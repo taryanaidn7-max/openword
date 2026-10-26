@@ -1,0 +1,276 @@
+import * as THREE from 'three';
+
+export type VehicleType = 'sedan' | 'sport' | 'suv' | 'pickup' | 'motorbike' | 'jetski';
+
+export interface VehicleSpec {
+  id: string;
+  name: string;
+  type: VehicleType;
+  maxSpeed: number; // km/h equivalent
+  acceleration: number;
+  handling: number;
+  color: number;
+  price: number;
+  isWaterVehicle?: boolean;
+}
+
+export interface FishItem {
+  id: string;
+  name: string;
+  rarity: 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Legendary';
+  price: number;
+  color: string;
+  weight: number;
+}
+
+export interface Mission {
+  id: string;
+  title: string;
+  description: string;
+  reward: number;
+  completed: boolean;
+  progress: number;
+  goal: number;
+  targetPos?: { x: number; z: number };
+}
+
+export interface SaveData {
+  money: number;
+  inventory: FishItem[];
+  ownedVehicles: VehicleType[];
+  completedMissions: string[];
+  currentMissionIndex: number;
+  totalFishCaught: number;
+  hasDeliveryPackage: boolean;
+  settings: {
+    soundEnabled: boolean;
+    musicVolume: number;
+    graphicsQuality: 'low' | 'medium' | 'high';
+    timeSpeed: number;
+  };
+}
+
+export interface ColliderBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  maxY?: number;
+  tag?: string;
+}
+
+export interface InteractZone {
+  id: string;
+  label: string;
+  type: 'fishing' | 'fish_market' | 'gas_station' | 'workshop' | 'car_shop' | 'delivery_pickup' | 'delivery_dropoff' | 'secret_spot';
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export type CameraMode = 'third_person' | 'far_chase' | 'hood';
+
+export interface GameHUDState {
+  started: boolean;
+  paused: boolean;
+  money: number;
+  speedKmh: number;
+  fuel: number;
+  vehicleHealth: number;
+  inVehicle: boolean;
+  activeVehicleName: string;
+  cameraMode: CameraMode;
+  timeOfDay: number; // 0 to 24
+  nearbyPrompt: string | null;
+  nearbyActionType: string | null;
+  canEnterVehicle: boolean;
+  canFish: boolean;
+  fishingState: 'idle' | 'casting' | 'waiting' | 'biting' | 'caught';
+  lastCaughtFish: FishItem | null;
+  inventory: FishItem[];
+  missions: Mission[];
+  activeMission: Mission | null;
+  notification: string | null;
+  hasDeliveryPackage: boolean;
+  playerPos: { x: number; z: number; rot: number };
+  trainWarning: boolean;
+  ownedVehicles: VehicleType[];
+  activeModal: 'none' | 'map' | 'inventory' | 'shop' | 'settings' | 'controls';
+  dockCollapsed: boolean;
+  webglError: string | null;
+}
+
+export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
+  sedan: {
+    id: 'sedan',
+    name: 'Civic Cruiser Sedan',
+    type: 'sedan',
+    maxSpeed: 95,
+    acceleration: 28,
+    handling: 2.6,
+    color: 0x2563eb,
+    price: 0,
+  },
+  sport: {
+    id: 'sport',
+    name: 'Apex GT Turbo',
+    type: 'sport',
+    maxSpeed: 145,
+    acceleration: 44,
+    handling: 3.1,
+    color: 0xef4444,
+    price: 450,
+  },
+  suv: {
+    id: 'suv',
+    name: 'TerraRover 4x4 SUV',
+    type: 'suv',
+    maxSpeed: 105,
+    acceleration: 31,
+    handling: 2.4,
+    color: 0x10b981,
+    price: 250,
+  },
+  pickup: {
+    id: 'pickup',
+    name: 'Hauler Pro Pickup',
+    type: 'pickup',
+    maxSpeed: 90,
+    acceleration: 26,
+    handling: 2.3,
+    color: 0xf59e0b,
+    price: 180,
+  },
+  motorbike: {
+    id: 'motorbike',
+    name: 'StreetPulse 600 Moto',
+    type: 'motorbike',
+    maxSpeed: 130,
+    acceleration: 48,
+    handling: 3.6,
+    color: 0x06b6d4,
+    price: 300,
+  },
+  jetski: {
+    id: 'jetski',
+    name: 'AquaWave Turbo JetSki',
+    type: 'jetski',
+    maxSpeed: 115,
+    acceleration: 52,
+    handling: 4.0,
+    color: 0x06b6d4,
+    price: 220,
+    isWaterVehicle: true,
+  },
+};
+
+export const FISH_CATALOG: Omit<FishItem, 'id' | 'weight'>[] = [
+  { name: 'Ikan Kecil (Minnow)', rarity: 'Common', price: 25, color: '#94a3b8' },
+  { name: 'Ikan Nila (Tilapia)', rarity: 'Uncommon', price: 50, color: '#38bdf8' },
+  { name: 'Ikan Lele (Catfish)', rarity: 'Rare', price: 85, color: '#a855f7' },
+  { name: 'Ikan Mas (Golden Carp)', rarity: 'Epic', price: 150, color: '#f59e0b' },
+  { name: 'Ikan Langka (Mythic Koi)', rarity: 'Legendary', price: 350, color: '#ef4444' },
+];
+
+export const INITIAL_MISSIONS: Mission[] = [
+  {
+    id: 'm_explore',
+    title: '01. Jelajahi Kota',
+    description: 'Berjalan atau berlari mengelilingi pusat kota sejauh 45 meter.',
+    reward: 100,
+    completed: false,
+    progress: 0,
+    goal: 45,
+    targetPos: { x: 0, z: 0 },
+  },
+  {
+    id: 'm_drive',
+    title: '02. Temukan & Kendarai Mobil',
+    description: 'Dekati kendaraan mana saja di kota dan tekan INTERAKSI (E) untuk mengemudi.',
+    reward: 120,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: -12, z: 12 },
+  },
+  {
+    id: 'm_lake',
+    title: '03. Berkendara ke Dermaga Danau',
+    description: 'Pergi menuju tepi Danau Biru di bagian Timur kota.',
+    reward: 150,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: 68, z: 22 },
+  },
+  {
+    id: 'm_fish3',
+    title: '04. Tangkap 3 Ekor Ikan',
+    description: 'Gunakan alat pancing di dermaga danau dan tangkap 3 ikan.',
+    reward: 250,
+    completed: false,
+    progress: 0,
+    goal: 3,
+    targetPos: { x: 75, z: 22 },
+  },
+  {
+    id: 'm_sell_fish',
+    title: '05. Jual Ikan ke Pasar Ikan',
+    description: 'Bawa hasil tangkapanmu ke Pasar Ikan di dekat dermaga danau.',
+    reward: 200,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: 58, z: 45 },
+  },
+  {
+    id: 'm_delivery',
+    title: '06. Antar Barang Toko ke Bengkel',
+    description: 'Ambil paket suku cadang di Minimarket lalu antarkan ke Bengkel Kota.',
+    reward: 300,
+    completed: false,
+    progress: 0,
+    goal: 2,
+    targetPos: { x: -24, z: -22 },
+  },
+  {
+    id: 'm_gas',
+    title: '07. Kunjungi Pom Bensin',
+    description: 'Bawa kendaraanmu ke Pom Bensin (Gas Station) dan isi bahan bakar.',
+    reward: 180,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: -58, z: -18 },
+  },
+  {
+    id: 'm_bridge',
+    title: '08. Seberangi Jembatan Danau',
+    description: 'Kendarai mobil atau berjalan melewati Jembatan layang di atas sungai danau.',
+    reward: 220,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: 60, z: -40 },
+  },
+  {
+    id: 'm_railway',
+    title: '09. Lewati Perlintasan Kereta Api',
+    description: 'Seberangi rel kereta api di bagian Utara kota dengan aman.',
+    reward: 250,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: 0, z: -70 },
+  },
+  {
+    id: 'm_secret',
+    title: '10. Temukan Monumen Rahasia',
+    description: 'Temukan Monumen Emas tersembunyi di Bukit Pedesaan Barat Laut.',
+    reward: 500,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: -95, z: -95 },
+  },
+];

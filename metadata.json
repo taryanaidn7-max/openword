@@ -1,0 +1,6 @@
+{
+  "name": "Mini Life City: Open World Adventure",
+  "description": "3D open-world adventure game with Roblox-inspired blocky characters, GTA-style vehicle driving, lake fishing, railway crossings, and dynamic city traffic.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

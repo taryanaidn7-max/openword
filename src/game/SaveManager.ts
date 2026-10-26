@@ -1,0 +1,70 @@
+import { SaveData, INITIAL_MISSIONS, VehicleType } from './types';
+
+const STORAGE_KEY = 'mini_life_city_save_v1';
+
+export const DEFAULT_SAVE_DATA: SaveData = {
+  money: 200,
+  inventory: [],
+  ownedVehicles: ['sedan', 'pickup'],
+  completedMissions: [],
+  currentMissionIndex: 0,
+  totalFishCaught: 0,
+  hasDeliveryPackage: false,
+  settings: {
+    soundEnabled: true,
+    musicVolume: 0.5,
+    graphicsQuality: 'high',
+    timeSpeed: 1,
+  },
+};
+
+export function loadGameData(): SaveData {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return structuredClone(DEFAULT_SAVE_DATA);
+    const parsed = JSON.parse(raw);
+    return {
+      ...structuredClone(DEFAULT_SAVE_DATA),
+      ...parsed,
+      settings: {
+        ...DEFAULT_SAVE_DATA.settings,
+        ...(parsed.settings || {}),
+      },
+    };
+  } catch {
+    return structuredClone(DEFAULT_SAVE_DATA);
+  }
+}
+
+export function saveGameData(data: SaveData): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function resetGameData(): SaveData {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+  return structuredClone(DEFAULT_SAVE_DATA);
+}
+
+export function hydrateMissions(save: SaveData) {
+  return INITIAL_MISSIONS.map((m) => ({
+    ...m,
+    completed: save.completedMissions.includes(m.id),
+    progress: save.completedMissions.includes(m.id) ? m.goal : 0,
+  }));
+}
+
+export function unlockVehicleInSave(save: SaveData, type: VehicleType): SaveData {
+  if (!save.ownedVehicles.includes(type)) {
+    save.ownedVehicles.push(type);
+  }
+  saveGameData(save);
+  return save;
+}
