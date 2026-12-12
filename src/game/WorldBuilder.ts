@@ -1882,32 +1882,52 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   });
   streetLightBulbs.push(bulbMat);
 
+  const lampPoleGeo = new THREE.CylinderGeometry(0.1, 0.14, 5.5, 6);
+  const lampHeadGeo = new THREE.BoxGeometry(0.6, 0.2, 0.4);
   for (let sz = -60; sz <= 60; sz += 30) {
     for (const sx of [-7.5, 7.5]) {
       const lamp = new THREE.Group();
       lamp.position.set(sx, 0, sz);
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 5.5, 6), poleMat);
+      const p = new THREE.Mesh(lampPoleGeo, poleMat);
       p.position.y = 2.75;
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.2, 0.4), bulbMat);
+      const head = new THREE.Mesh(lampHeadGeo, bulbMat);
       head.position.set(sx < 0 ? 0.3 : -0.3, 5.5, 0);
       lamp.add(p, head);
       scene.add(lamp);
     }
   }
 
-  // 10. Volumetric Clouds spread over expanded sky
+  // Freeze static Core City matrices (huge per-frame CPU savings; skip train, gates, and animated water)
+  const dynamicCoreRoots = new Set<THREE.Object3D>([train.group, waterMesh]);
+  gateArms.forEach((g) => dynamicCoreRoots.add(g));
+  scene.updateMatrixWorld(true);
+  for (const child of scene.children) {
+    if (dynamicCoreRoots.has(child) || child instanceof THREE.Light) continue;
+    child.traverse((obj) => {
+      if (dynamicCoreRoots.has(obj)) return;
+      obj.matrixAutoUpdate = false;
+    });
+  }
+
+  // 10. Volumetric Clouds spread over expanded sky (shared geometries for minimal memory & GPU state)
   const clouds = new THREE.Group();
   const cloudMat = getPBRMat('cloud', 0xffffff, 0.95, 0.0);
-  for (let c = 0; c < 54; c++) {
+  const cloudGeo1 = new THREE.BoxGeometry(12, 3.6, 7);
+  const cloudGeo2 = new THREE.BoxGeometry(7, 4.6, 5.5);
+  for (let c = 0; c < 28; c++) {
     const cCluster = new THREE.Group();
-    const cx = -780 + ((c * 197) % 1560);
-    const cz = -780 + ((c * 241) % 940);
-    const cy = 50 + (c % 5) * 6;
+    const cx = -760 + ((c * 283) % 1520);
+    const cz = -760 + ((c * 347) % 1020);
+    const cy = 52 + (c % 5) * 6;
     cCluster.position.set(cx, cy, cz);
 
-    const p1 = new THREE.Mesh(new THREE.BoxGeometry(12, 3.6, 7), cloudMat);
-    const p2 = new THREE.Mesh(new THREE.BoxGeometry(7, 4.6, 5.5), cloudMat);
+    const p1 = new THREE.Mesh(cloudGeo1, cloudMat);
+    const p2 = new THREE.Mesh(cloudGeo2, cloudMat);
     p2.position.set(2.5, 0.9, 0);
+    p1.matrixAutoUpdate = false;
+    p2.matrixAutoUpdate = false;
+    p1.updateMatrix();
+    p2.updateMatrix();
     cCluster.add(p1, p2);
     clouds.add(cCluster);
   }

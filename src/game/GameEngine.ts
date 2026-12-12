@@ -172,7 +172,15 @@ export class GameEngine {
   private fishingTimer = 0;
   private notificationTimer = 0;
   private hudSyncTimer = 0;
+  private promptCheckTimer = 0;
   private outerRelocateTimer = 0;
+  private lastIsNight: boolean | null = null;
+  private shadowFrameCounter = 0;
+  private shadowUpdateInterval = 2;
+  private currentPixelRatio = 1;
+  private avgFrameMs = 16.7;
+  private perfAdjustTimer = 0;
+  private isMobileDevice = false;
 
   private saveData: SaveData;
   private missions: Mission[];
@@ -265,34 +273,40 @@ export class GameEngine {
     }
 
     const isMobile = window.innerWidth < 900 || navigator.maxTouchPoints > 0;
+    this.isMobileDevice = isMobile;
     const maxDpr = this.isSoftwareGl
       ? 1
       : this.saveData.settings.graphicsQuality === 'low'
       ? 1
       : isMobile
-      ? 1.5
-      : 2;
+      ? 1.25
+      : 1.5;
+
+    this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
+    this.shadowUpdateInterval = isMobile ? 2 : 1;
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     this.renderer.setSize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.saveData.settings.graphicsQuality !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
 
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.scene.background = _skyColor;
-    this.scene.fog = new THREE.FogExp2(0x7dd3fc, isMobile ? 0.0048 : 0.0042);
+    this.scene.fog = new THREE.FogExp2(0x7dd3fc, isMobile ? 0.0052 : 0.0044);
 
     this.camera = new THREE.PerspectiveCamera(
       62,
       (this.container.clientWidth || window.innerWidth) / (this.container.clientHeight || window.innerHeight),
       0.2,
-      isMobile ? 225 : 290
+      isMobile ? 210 : 275
     );
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -1190,11 +1204,14 @@ export class GameEngine {
     this.saveData.settings = { ...this.saveData.settings, ...partial };
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
     if (!this.isSoftwareGl && this.renderer) {
-      const isMobile = window.innerWidth < 900 || navigator.maxTouchPoints > 0;
+      const isMobile = this.isMobileDevice;
       const q = this.saveData.settings.graphicsQuality;
       this.renderer.shadowMap.enabled = q !== 'low';
-      const maxDpr = q === 'low' ? 1 : q === 'medium' ? (isMobile ? 1.25 : 1.5) : isMobile ? 1.5 : 2;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowUpdateInterval = q === 'high' && !isMobile ? 1 : 2;
+      const maxDpr = q === 'low' ? 1 : q === 'medium' ? (isMobile ? 1.15 : 1.25) : isMobile ? 1.25 : 1.5;
+      this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
+      this.renderer.setPixelRatio(this.currentPixelRatio);
     }
     saveGameData(this.saveData);
     this.emitHUD();
@@ -2037,7 +2054,7 @@ export class GameEngine {
     }
     this.wasInWater = inWaterNow;
 
-    const moveSpeed = (this.effectiveSprint ? 10.5 : 6.2) * (inWaterNow ? 0.72 : 1.0);
+    const moveSpeed = (this.effectiveSprint ? 15.0 : 6.8) * (inWaterNow ? 0.75 : 1.0);
     const hasMoveInput = Math.abs(this.effectiveForward) > 0.05 || Math.abs(this.effectiveRight) > 0.05;
 
     if (hasMoveInput) {
@@ -2074,8 +2091,8 @@ export class GameEngine {
       while (diff < -Math.PI) diff += Math.PI * 2;
       this.playerYaw += diff * Math.min(1, dt * 12);
 
-      this.walkAnimTime += dt * (this.effectiveSprint ? 14 : 9);
-      const swing = Math.sin(this.walkAnimTime) * (this.effectiveSprint ? 0.78 : 0.52);
+      this.walkAnimTime += dt * (this.effectiveSprint ? 17.5 : 9.5);
+      const swing = Math.sin(this.walkAnimTime) * (this.effectiveSprint ? 0.88 : 0.52);
       this.playerRig.leftLegPivot.rotation.x = swing;
       this.playerRig.rightLegPivot.rotation.x = -swing;
       this.playerRig.leftArmPivot.rotation.x = -swing * 0.85;
@@ -3075,9 +3092,13 @@ export class GameEngine {
     this.hemiLight.intensity = 0.25 + dayFactor * 0.55;
 
     const isNight = hour < 6.2 || hour > 18.2;
-    this.world.streetLightBulbs.forEach((b) => {
-      b.emissiveIntensity = isNight ? 2.2 : 0.2;
-    });
+    if (isNight !== this.lastIsNight) {
+      this.lastIsNight = isNight;
+      const intensity = isNight ? 2.2 : 0.2;
+      for (let i = 0; i < this.world.streetLightBulbs.length; i++) {
+        this.world.streetLightBulbs[i].emissiveIntensity = intensity;
+      }
+    }
   }
 
   private checkLocationMissionsAndPrompts(dt: number) {
@@ -3103,6 +3124,21 @@ export class GameEngine {
         this.hudState.notification = null;
         this.emitHUD();
       }
+    }
+
+    // Throttle proximity, parked-vehicle culling & mission spatial queries to ~8 Hz (huge CPU savings)
+    this.promptCheckTimer += dt;
+    if (this.promptCheckTimer < 0.12) return;
+    this.promptCheckTimer = 0;
+
+    // Distance-cull distant parked playable vehicles so they consume zero GPU draw calls
+    const cullSq = this.isMobileDevice ? 165 * 165 : 220 * 220;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const veh = this.vehicles[i];
+      if (veh === this.activeVehicle || veh.isNpcTraffic) continue;
+      const dx = veh.group.position.x - this.playerPos.x;
+      const dz = veh.group.position.z - this.playerPos.z;
+      veh.group.visible = dx * dx + dz * dz < cullSq;
     }
 
     if (this.saveData.missionsActive) {
@@ -3218,9 +3254,33 @@ export class GameEngine {
   private startLoop() {
     const tick = () => {
       if (this.disposed) return;
+
+      // Skip simulation & GPU rendering while browser tab is hidden to save battery & CPU
+      if (document.hidden) {
+        this.clock.getDelta();
+        this.frameId = requestAnimationFrame(tick);
+        return;
+      }
+
       const rawDt = this.clock.getDelta();
       const dt = Math.min(rawDt, 0.05);
       const elapsed = this.clock.getElapsedTime();
+
+      // Adaptive performance guard: smoothly dial down DPR/shadow cadence on slow GPUs so game stays lag-free
+      if (!this.isSoftwareGl && this.hudState.started && !this.hudState.paused && rawDt < 0.25) {
+        this.avgFrameMs = this.avgFrameMs * 0.92 + rawDt * 1000 * 0.08;
+        this.perfAdjustTimer += dt;
+        if (this.perfAdjustTimer >= 1.8) {
+          this.perfAdjustTimer = 0;
+          if (this.avgFrameMs > 30 && this.currentPixelRatio > 0.85) {
+            this.currentPixelRatio = Math.max(0.85, Number((this.currentPixelRatio - 0.15).toFixed(2)));
+            this.renderer.setPixelRatio(this.currentPixelRatio);
+            this.shadowUpdateInterval = Math.min(4, this.shadowUpdateInterval + 1);
+          } else if (this.avgFrameMs < 19 && this.shadowUpdateInterval > (this.isMobileDevice ? 2 : 1)) {
+            this.shadowUpdateInterval -= 1;
+          }
+        }
+      }
 
       if (this.hudState.started && !this.hudState.paused) {
         this.syncInputFromKeyboard();
@@ -3242,26 +3302,26 @@ export class GameEngine {
         this.updateDayNightAndWater(dt, elapsed);
         this.checkLocationMissionsAndPrompts(dt);
 
-        if (!this.inTrain) {
-          this.hudState.speedKmh = this.activeVehicle ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6) : 0;
-        }
-        if (this.activeVehicle) {
-          this.hudState.fuel = Math.round(this.activeVehicle.fuel);
-          this.hudState.vehicleHealth = Math.round(this.activeVehicle.health);
-        }
-        this.hudState.playerPos = {
-          x: Number(this.playerPos.x.toFixed(1)),
-          z: Number(this.playerPos.z.toFixed(1)),
-          rot: this.playerYaw,
-        };
-        this.hudState.trainPos = {
-          x: Number(this.world.railway.trainX.toFixed(1)),
-          z: Number(this.world.railway.trainZ.toFixed(1)),
-        };
-
+        // Throttle React HUD & minimap sync to ~7 Hz with zero per-frame object allocations
         this.hudSyncTimer += dt;
-        if (this.hudSyncTimer >= 0.1) {
+        if (this.hudSyncTimer >= 0.14) {
           this.hudSyncTimer = 0;
+          if (!this.inTrain) {
+            this.hudState.speedKmh = this.activeVehicle ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6) : 0;
+          }
+          if (this.activeVehicle) {
+            this.hudState.fuel = Math.round(this.activeVehicle.fuel);
+            this.hudState.vehicleHealth = Math.round(this.activeVehicle.health);
+          }
+          this.hudState.playerPos = {
+            x: Number(this.playerPos.x.toFixed(1)),
+            z: Number(this.playerPos.z.toFixed(1)),
+            rot: this.playerYaw,
+          };
+          this.hudState.trainPos = {
+            x: Number(this.world.railway.trainX.toFixed(1)),
+            z: Number(this.world.railway.trainZ.toFixed(1)),
+          };
           this.emitHUD();
         }
       } else if (!this.hudState.started) {
@@ -3284,6 +3344,14 @@ export class GameEngine {
         }
         this.renderer.render(this.studioScene, this.studioCamera);
       } else {
+        // Throttled shadow map refresh halves GPU shadow pass load on mobile & busy cities
+        if (this.renderer.shadowMap.enabled) {
+          this.shadowFrameCounter++;
+          if (this.shadowFrameCounter >= this.shadowUpdateInterval) {
+            this.shadowFrameCounter = 0;
+            this.renderer.shadowMap.needsUpdate = true;
+          }
+        }
         this.renderer.render(this.scene, this.camera);
       }
 

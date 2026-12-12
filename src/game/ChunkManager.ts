@@ -1468,8 +1468,8 @@ export class ChunkManager {
       if (this.initialLoaded) {
         missing.sort((a, b) => a.distSq - b.distSq);
       }
-      // Budget chunk generation to 2 chunks/frame after startup so driving never stutters
-      const maxToBuild = this.initialLoaded ? 2 : missing.length;
+      // Budget chunk generation to 1 chunk/frame after startup so sprinting & cycling never stutter
+      const maxToBuild = this.initialLoaded ? 1 : missing.length;
       for (let i = 0; i < Math.min(maxToBuild, missing.length); i++) {
         const m = missing[i];
         const chunk = this.createChunk(m.cx, m.cz, m.key);
@@ -1527,7 +1527,7 @@ export class ChunkManager {
     const centerZ = startZ + CHUNK_SIZE / 2;
 
     // 1. Smooth Infinite Terrain Mesh
-    const segs = 12;
+    const segs = this.isMobile ? 10 : 12;
     const terrainGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segs, segs);
     terrainGeo.rotateX(-Math.PI / 2);
 
@@ -2266,6 +2266,8 @@ export class ChunkManager {
 
     group.clear();
     for (const k of keptChildren) {
+      k.updateMatrix();
+      k.matrixAutoUpdate = false;
       group.add(k);
     }
 
@@ -2282,8 +2284,13 @@ export class ChunkManager {
       const mesh = new THREE.Mesh(merged, bucket.mat);
       mesh.castShadow = bucket.castShadow;
       mesh.receiveShadow = bucket.receiveShadow;
+      mesh.updateMatrix();
+      mesh.matrixAutoUpdate = false;
       group.add(mesh);
     }
+
+    group.updateMatrix();
+    group.matrixAutoUpdate = false;
 
     disposables.length = 0;
     for (const g of nextDisposables) disposables.push(g);
