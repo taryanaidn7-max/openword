@@ -820,13 +820,13 @@ function getProceduralLakeLiftAt(x: number, z: number): { lakeDepth: number; bri
       const c = getMacroCellData(mx + dx, mz + dz);
       if (!c.lake) continue;
       const dl = Math.hypot(x - c.lake.x, z - c.lake.z);
-      if (dl < c.lake.r + 12) {
-        const depth = smoothstep(c.lake.r + 12, c.lake.r - 4, dl);
+      if (dl < c.lake.r + 22) {
+        const depth = smoothstep(c.lake.r + 22, c.lake.r - 4, dl);
         if (depth > lakeDepth) lakeDepth = depth;
       }
     }
   }
-  const bridgeLift = lakeDepth > 0.12 ? 1.5 * smoothstep(0.12, 0.56, lakeDepth) : 0;
+  const bridgeLift = lakeDepth > 0.05 ? 1.45 * smoothstep(0.05, 0.72, lakeDepth) : 0;
   return { lakeDepth, bridgeLift };
 }
 
@@ -883,11 +883,11 @@ function getProceduralRoadAndLakeMask(x: number, z: number): {
   let minDistSq = 999999;
   let lakeDepth = 0;
 
-  // Check current cell + adjacent cell only if near border (within 28m)
+  // Check current cell + adjacent cell whenever within 96m of border (covers wide lakes + roads seamlessly)
   const localX = x - (mx * CELL_SIZE - CELL_SIZE / 2);
   const localZ = z - (mz * CELL_SIZE - CELL_SIZE / 2);
-  const checkX = localX < 28 ? -1 : localX > CELL_SIZE - 28 ? 1 : 0;
-  const checkZ = localZ < 28 ? -1 : localZ > CELL_SIZE - 28 ? 1 : 0;
+  const checkX = localX < 96 ? -1 : localX > CELL_SIZE - 96 ? 1 : 0;
+  const checkZ = localZ < 96 ? -1 : localZ > CELL_SIZE - 96 ? 1 : 0;
 
   const inspectCell = (c: MacroCellData) => {
     for (let i = 0; i < c.roadSegs.length; i++) {
@@ -897,8 +897,8 @@ function getProceduralRoadAndLakeMask(x: number, z: number): {
     }
     if (c.lake) {
       const dl = Math.hypot(x - c.lake.x, z - c.lake.z);
-      if (dl < c.lake.r + 12) {
-        const depth = smoothstep(c.lake.r + 12, c.lake.r - 4, dl);
+      if (dl < c.lake.r + 22) {
+        const depth = smoothstep(c.lake.r + 22, c.lake.r - 4, dl);
         if (depth > lakeDepth) lakeDepth = depth;
       }
     }
@@ -921,8 +921,8 @@ function getProceduralRoadAndLakeMask(x: number, z: number): {
   }
 
   const roadDist = Math.sqrt(minDistSq);
-  // Smooth continuous bridge lift above standard 0.16m road surface (0 on land -> +1.50m over lake)
-  const bridgeHeight = roadDist < 8.5 && lakeDepth > 0.12 ? 1.5 * smoothstep(0.12, 0.56, lakeDepth) : 0;
+  // Smooth continuous bridge lift above standard road surface (0 on land -> +1.45m gently over lake)
+  const bridgeHeight = roadDist < 8.5 && lakeDepth > 0.05 ? 1.45 * smoothstep(0.05, 0.72, lakeDepth) : 0;
 
   return { roadDist, lakeDepth, biome: cell.biome, bridgeHeight };
 }
@@ -1037,7 +1037,8 @@ export function getTerrainHeight(x: number, z: number): number {
   if (lakeDepth > 0.08 && (bridgeHeight > 0.05 || roadDist > 13.5)) {
     return -0.58 * lakeDepth;
   }
-  // Wide flat road corridor (13.5m) guarantees hill slopes NEVER poke into curved roads or tunnel entrances
+  // Wide flat road corridor (13.5m) depressed slightly beneath asphalt so terrain triangles never poke through road curves
+  if (roadDist < 8.0) return -0.06;
   if (roadDist < 13.5) return 0;
 
   // Keep the entire dense multi-block downtown footprint of every 'city' cell flat for clean houses & streets
@@ -1645,12 +1646,18 @@ export class ChunkManager {
       renderedJointKeys.add(jKey);
 
       const { bridgeLift } = getProceduralLakeLiftAt(vx, vz);
-      const isBridge = bridgeLift > 0.12;
-      const deckH = isBridge ? 0.36 : 0.14;
+      const eL1 = getProceduralLakeLiftAt(vx + 6.9, vz).bridgeLift;
+      const eL2 = getProceduralLakeLiftAt(vx - 6.9, vz).bridgeLift;
+      const eL3 = getProceduralLakeLiftAt(vx, vz + 6.9).bridgeLift;
+      const eL4 = getProceduralLakeLiftAt(vx, vz - 6.9).bridgeLift;
+      const maxEdgeLift = Math.max(bridgeLift, eL1, eL2, eL3, eL4);
+      const minEdgeLift = Math.min(bridgeLift, eL1, eL2, eL3, eL4);
+      const isBridge = bridgeLift > 0.14;
+      const deckH = maxEdgeLift > 0.04 ? 0.42 : 0.16;
 
-      const swDiscGeo = new THREE.CylinderGeometry(6.9, 6.9, deckH, 14);
-      const rDiscGeo = new THREE.CylinderGeometry(5.7, 5.7, 0.06, 14);
-      if (bridgeLift > 0.005 && bridgeLift < 1.495) {
+      const swDiscGeo = new THREE.CylinderGeometry(6.95, 6.95, deckH, 14);
+      const rDiscGeo = new THREE.CylinderGeometry(5.72, 5.72, 0.07, 14);
+      if (maxEdgeLift - minEdgeLift > 0.003) {
         const warpDisc = (geo: THREE.CylinderGeometry) => {
           const p = geo.attributes.position as THREE.BufferAttribute;
           for (let i = 0; i < p.count; i++) {
@@ -1672,14 +1679,14 @@ export class ChunkManager {
       swDisc.receiveShadow = true;
 
       const rDisc = new THREE.Mesh(rDiscGeo, this.roadMat);
-      rDisc.position.set(vx, 0.186 + bridgeLift - 0.03, vz);
+      rDisc.position.set(vx, 0.186 + bridgeLift - 0.035, vz);
       rDisc.receiveShadow = true;
 
       group.add(swDisc, rDisc);
 
       // Grounded bridge pier underneath elevated over-water junctions & spans
       if (bridgeLift > 0.45) {
-        const pierH = bridgeLift + 1.15;
+        const pierH = bridgeLift + 1.25;
         const pierGeo = new THREE.CylinderGeometry(0.62, 0.78, pierH, 8);
         disposables.push(pierGeo);
         const pier = new THREE.Mesh(pierGeo, this.tunnelConcMat);
@@ -1706,32 +1713,42 @@ export class ChunkManager {
       const rx = -uz;
       const rz = ux;
 
-      const liftA = getProceduralLakeLiftAt(s.ax, s.az).bridgeLift;
+      // Sample 5 points along segment so shore ramps are always subdivided smoothly
+      const lift0 = getProceduralLakeLiftAt(s.ax, s.az).bridgeLift;
+      const lift25 = getProceduralLakeLiftAt(s.ax + (s.bx - s.ax) * 0.25, s.az + (s.bz - s.az) * 0.25).bridgeLift;
       const liftM = getProceduralLakeLiftAt(s.mx, s.mz).bridgeLift;
-      const liftB = getProceduralLakeLiftAt(s.bx, s.bz).bridgeLift;
-      const hasBridge = liftA > 0.005 || liftM > 0.005 || liftB > 0.005;
-      const isBridgeDeck = liftM > 0.12 || (liftA > 0.12 && liftB > 0.12);
-      const slices = hasBridge ? 6 : 1;
+      const lift75 = getProceduralLakeLiftAt(s.ax + (s.bx - s.ax) * 0.75, s.az + (s.bz - s.az) * 0.75).bridgeLift;
+      const lift1 = getProceduralLakeLiftAt(s.bx, s.bz).bridgeLift;
+      const maxLift = Math.max(lift0, lift25, liftM, lift75, lift1);
+      const hasBridge = maxLift > 0.002;
+      const isBridgeDeck = liftM > 0.14 || (lift0 > 0.14 && lift1 > 0.14);
+      const slices = hasBridge ? 10 : 1;
       const segBias = (Math.abs(Math.round(s.mx * 3 + s.mz * 7)) % 5) * 0.002;
-      const deckThickness = isBridgeDeck ? 0.36 : 0.14;
+      const deckThickness = hasBridge ? 0.42 : 0.16;
+
+      // Extend endpoints by 0.45m along travel tangent so consecutive sloped ribbons physically overlap with zero seams
+      const exAx = s.ax - ux * 0.45;
+      const exAz = s.az - uz * 0.45;
+      const exBx = s.bx + ux * 0.45;
+      const exBz = s.bz + uz * 0.45;
 
       const swGeo = createSlopedRibbonGeo(
-        s.ax,
-        s.az,
-        s.bx,
-        s.bz,
+        exAx,
+        exAz,
+        exBx,
+        exBz,
         13.8,
         deckThickness,
         slices,
         (wx, wz) => 0.14 + getProceduralLakeLiftAt(wx, wz).bridgeLift + segBias
       );
       const rGeo = createSlopedRibbonGeo(
-        s.ax,
-        s.az,
-        s.bx,
-        s.bz,
+        exAx,
+        exAz,
+        exBx,
+        exBz,
         11.4,
-        0.06,
+        0.07,
         slices,
         (wx, wz) => 0.19 + getProceduralLakeLiftAt(wx, wz).bridgeLift + segBias
       );
@@ -1955,11 +1972,11 @@ export class ChunkManager {
       }
     }
 
-    // 5. Dense Realistic Enterable Houses, Shophouses & Balcony Apartments inside Cities & Villages
-    if (!isCoreChunk && (cell.biome === 'city' || cell.biome === 'village' || hash2D(cx, cz, 99) > 0.6)) {
+    // 5. Dense Realistic Enterable Houses, Shophouses & Balcony Apartments ONLY on flat roadside lots in Cities & Villages
+    if (!isCoreChunk && (cell.biome === 'city' || cell.biome === 'village')) {
       const isDenseCity = cell.biome === 'city';
       const isVillage = cell.biome === 'village';
-      // Structured lot grid in cities (up to 6 buildings/chunk) & cozy clusters in villages (up to 3/chunk)
+      // Structured lot grid in cities (up to 6 buildings/chunk) & cozy roadside clusters in villages (up to 3/chunk)
       const candidates: { bx: number; bz: number; idx: number }[] = [];
       if (isDenseCity) {
         const slots = [11, 27, 43, 55];
@@ -1973,7 +1990,7 @@ export class ChunkManager {
           }
         }
       } else {
-        const count = isVillage ? 5 : 2;
+        const count = 6;
         for (let b = 0; b < count; b++) {
           const bx = startX + 12 + hash2D(cx, cz, 102 + b * 20) * (CHUNK_SIZE - 24);
           const bz = startZ + 12 + hash2D(cx, cz, 103 + b * 20) * (CHUNK_SIZE - 24);
@@ -1981,7 +1998,7 @@ export class ChunkManager {
         }
       }
 
-      const maxBuildings = isDenseCity ? 6 : isVillage ? 3 : 1;
+      const maxBuildings = isDenseCity ? 6 : 3;
       let builtCount = 0;
       const roadMargin = isDenseCity ? 4.8 : 6.0;
       const neighborMargin = isDenseCity ? 7.0 : 8.5;
@@ -2001,26 +2018,41 @@ export class ChunkManager {
         ) {
           continue;
         }
+
+        // Strict road proximity & flat ground check (NEVER spawn houses on isolated hills or slopes!)
+        const roadInfo = getNearestRoadInfo(bx, bz);
+        const maxRoadDist = isDenseCity ? 26 : 23;
+        if (roadInfo.dist > maxRoadDist) continue;
+
         const by = getTerrainHeight(bx, bz);
-        if (by < 0 || by > 2.4) continue;
+        if (by < -0.02 || by > 0.45) continue;
+
+        // Verify all 4 footprint corners sit on flat dry land (no hill clipping or floating foundations)
+        const c1 = getTerrainHeight(bx - 5.2, bz - 5.2);
+        const c2 = getTerrainHeight(bx + 5.2, bz - 5.2);
+        const c3 = getTerrainHeight(bx - 5.2, bz + 5.2);
+        const c4 = getTerrainHeight(bx + 5.2, bz + 5.2);
+        if (
+          Math.max(c1, c2, c3, c4) > 0.65 ||
+          Math.min(c1, c2, c3, c4) < -0.08 ||
+          getProceduralRoadAndLakeMask(bx, bz).lakeDepth > 0.02
+        ) {
+          continue;
+        }
 
         // Orient every house & building toward the exact closest point on the nearest road!
-        const roadInfo = getNearestRoadInfo(bx, bz);
-        if (isDenseCity && roadInfo.dist > 30) continue;
         const rotY = roadInfo.rotY;
         const sinR = Math.sin(rotY);
         const cosR = Math.cos(rotY);
 
         const isEnterableHouse = isVillage
           ? b % 3 !== 2
-          : isDenseCity
-          ? hash2D(cx, cz, 108 + b * 11) > 0.44
-          : true;
+          : hash2D(cx, cz, 108 + b * 11) > 0.44;
 
         if (isEnterableHouse) {
           // Ensure front gate & yard fence (8.5m ahead) stay clear of asphalt & lake water
           const gateMask = getProceduralRoadAndLakeMask(bx + sinR * 8.5, bz + cosR * 8.5);
-          if (gateMask.roadDist < 6.8 || gateMask.lakeDepth > 0.05) continue;
+          if (gateMask.roadDist < 6.8 || gateMask.lakeDepth > 0.04) continue;
 
           this.buildEnterableChunkHouse(
             group,

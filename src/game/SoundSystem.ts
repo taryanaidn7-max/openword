@@ -320,6 +320,30 @@ class SoundSystem {
       // Ignore
     }
   }
+
+  public playBikeBell() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      [0, 0.13].forEach((offset) => {
+        [1568, 3136].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + offset);
+          gain.gain.setValueAtTime(idx === 0 ? 0.065 : 0.025, now + offset);
+          gain.gain.exponentialRampToValueAtTime(0.0008, now + offset + 0.24);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.25);
+        });
+      });
+    } catch {
+      // Ignore
+    }
+  }
 }
 
 export const soundSystem = new SoundSystem();

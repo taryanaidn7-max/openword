@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type VehicleType = 'sedan' | 'sport' | 'suv' | 'pickup' | 'boxtruck' | 'motorbike' | 'scooter' | 'jetski';
+export type VehicleType = 'sedan' | 'sport' | 'suv' | 'pickup' | 'boxtruck' | 'motorbike' | 'scooter' | 'bicycle' | 'jetski';
 
 export interface VehicleSpec {
   id: string;
@@ -321,6 +321,16 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 4.1,
     color: 0xf97316,
     price: 120,
+  },
+  bicycle: {
+    id: 'bicycle',
+    name: 'CityCruise Sepeda',
+    type: 'bicycle',
+    maxSpeed: 38,
+    acceleration: 30,
+    handling: 4.6,
+    color: 0x22c55e,
+    price: 0,
   },
   jetski: {
     id: 'jetski',

@@ -342,18 +342,22 @@ export class GameEngine {
 
   private spawnPlayableVehicles() {
     const initialSpawns: { type: VehicleType; x: number; z: number; rot: number; color?: number; isOuter?: boolean }[] = [
-      // Core City 4-Wheeled Cars & Box Truck (parked cleanly off-lane & clear of buildings)
-      { type: 'sedan', x: -12, z: 9.5, rot: 0, color: 0x2563eb },
-      { type: 'sport', x: 14, z: 49.5, rot: Math.PI / 2, color: 0xef4444 },
-      { type: 'suv', x: 48, z: 16, rot: Math.PI, color: 0x10b981 },
-      { type: 'pickup', x: -28, z: -12, rot: -Math.PI / 2, color: 0xf59e0b },
-      { type: 'boxtruck', x: 31.5, z: -9.8, rot: -Math.PI / 2, color: 0x0ea5e9 },
+      // Core City 4-Wheeled Cars & Box Truck (parked cleanly along curbs, 100% clear of buildings & sidewalks)
+      { type: 'sedan', x: -20, z: 8.6, rot: Math.PI / 2, color: 0x2563eb },
+      { type: 'sport', x: 22, z: 47.6, rot: Math.PI / 2, color: 0xef4444 },
+      { type: 'suv', x: 49.4, z: 16, rot: Math.PI, color: 0x10b981 },
+      { type: 'pickup', x: -24, z: -10.2, rot: -Math.PI / 2, color: 0xf59e0b },
+      { type: 'boxtruck', x: 21, z: -8.6, rot: -Math.PI / 2, color: 0x0ea5e9 },
 
-      // Core City Parked Motorbikes & Scooters
-      { type: 'motorbike', x: 9.2, z: 14, rot: -0.35, color: 0x06b6d4 },
-      { type: 'scooter', x: -33.5, z: -15.5, rot: 0.4, color: 0xf97316 },
+      // Core City Parked Motorbikes, Scooters & Bicycles
+      { type: 'motorbike', x: 8.8, z: 15, rot: -0.25, color: 0x06b6d4 },
+      { type: 'scooter', x: -31.8, z: -11.5, rot: 0.4, color: 0xf97316 },
       { type: 'motorbike', x: 18, z: 97.5, rot: -Math.PI / 2, color: 0xdc2626 },
-      { type: 'scooter', x: 54, z: 42, rot: Math.PI / 2, color: 0xec4899 },
+      { type: 'scooter', x: 50.2, z: 51.5, rot: 0, color: 0xec4899 },
+      { type: 'bicycle', x: -9.4, z: 22, rot: 0, color: 0x22c55e },
+      { type: 'bicycle', x: -12, z: 99.5, rot: Math.PI / 2, color: 0x38bdf8 },
+      { type: 'bicycle', x: -49.5, z: 24, rot: 0, color: 0xf43f5e },
+      { type: 'bicycle', x: 8.5, z: -58, rot: Math.PI / 2, color: 0xfacc15 },
 
       // Parked Cars & Motorbikes at Satellite City Stations
       { type: 'sedan', x: 318, z: -226, rot: Math.PI / 2, color: 0x0ea5e9 },
@@ -367,6 +371,8 @@ export class GameEngine {
       { type: 'sedan', x: -220, z: -12, rot: 0, color: 0x3b82f6, isOuter: true },
       { type: 'motorbike', x: 190, z: -100, rot: 0.3, color: 0x14b8a6, isOuter: true },
       { type: 'scooter', x: 10, z: -210, rot: Math.PI, color: 0xf43f5e, isOuter: true },
+      { type: 'bicycle', x: -185, z: 8, rot: Math.PI / 2, color: 0x22c55e, isOuter: true },
+      { type: 'bicycle', x: 182, z: -96, rot: 0, color: 0x06b6d4, isOuter: true },
       { type: 'suv', x: -195, z: 12, rot: Math.PI / 2, color: 0x10b981, isOuter: true },
       { type: 'motorbike', x: 245, z: -185, rot: -0.4, color: 0xa855f7, isOuter: true },
       { type: 'pickup', x: -245, z: -195, rot: 0, color: 0xf59e0b, isOuter: true },
@@ -378,8 +384,25 @@ export class GameEngine {
 
     initialSpawns.forEach((sp, i) => {
       const v = createVehicleMesh(sp.type, sp.color, String(i), { hasNpcRider: false });
-      const y = this.world.getGroundHeight(sp.x, sp.z);
-      v.group.position.set(sp.x, y, sp.z);
+      let px = sp.x;
+      let pz = sp.z;
+      const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.35;
+      if (sp.type !== 'jetski' && this.checkCollision(px, pz, checkRad)) {
+        // Nudge parked vehicle cleanly out of any collider so it never overlaps a building
+        const dirs = [
+          [0, -2.5], [0, 2.5], [2.5, 0], [-2.5, 0],
+          [0, -4.5], [0, 4.5], [4.5, 0], [-4.5, 0],
+        ];
+        for (const [ox, oz] of dirs) {
+          if (!this.checkCollision(px + ox, pz + oz, checkRad)) {
+            px += ox;
+            pz += oz;
+            break;
+          }
+        }
+      }
+      const y = this.world.getGroundHeight(px, pz);
+      v.group.position.set(px, y, pz);
       v.group.rotation.y = sp.rot;
       this.scene.add(v.group);
       this.vehicles.push(v);
@@ -1060,7 +1083,7 @@ export class GameEngine {
     const oldBobberVisible = oldRig ? oldRig.bobber.visible : false;
 
     if (oldRig) {
-      this.scene.remove(oldRig.root);
+      oldRig.root.parent?.remove(oldRig.root);
       this.scene.remove(oldRig.bobber);
       disposeCharacterRig(oldRig);
     }
@@ -1074,6 +1097,10 @@ export class GameEngine {
     this.playerRig.bobber.visible = oldBobberVisible;
     this.scene.add(this.playerRig.root);
     this.scene.add(this.playerRig.bobber);
+
+    if (this.activeVehicle && this.activeVehicle.hasOpenCabin) {
+      this.attachPlayerRigToVehicle(this.activeVehicle);
+    }
   }
 
   public toggleDockCollapse() {
@@ -1214,8 +1241,31 @@ export class GameEngine {
 
     const px = this.activeVehicle ? this.activeVehicle.group.position.x : this.playerPos.x;
     const pz = this.activeVehicle ? this.activeVehicle.group.position.z : this.playerPos.z;
-    const spawnX = px + 4.5;
-    const spawnZ = pz + 2.5;
+    let spawnX = px + 4.5;
+    let spawnZ = pz + 2.5;
+    if (type === 'jetski') {
+      spawnX = THREE.MathUtils.clamp(px, -78, 78);
+      spawnZ = Math.max(131, pz);
+    } else {
+      const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
+      const offsets: [number, number][] = [
+        [4.5, 2.5], [-4.5, 2.5], [4.5, -2.5], [-4.5, -2.5],
+        [0, -5.0], [0, 5.0], [5.5, 0], [-5.5, 0],
+        [0, -8.0], [0, 8.0], [8.0, 0], [-8.0, 0],
+      ];
+      for (const [ox, oz] of offsets) {
+        const tx = px + ox;
+        const tz = pz + oz;
+        if (
+          !this.checkCollision(tx, tz, checkRad) &&
+          this.isVehicleSpotClear(tx, tz, 4.5, v)
+        ) {
+          spawnX = tx;
+          spawnZ = tz;
+          break;
+        }
+      }
+    }
     v.group.position.set(spawnX, this.world.getGroundHeight(spawnX, spawnZ), spawnZ);
     v.fuel = 100;
     v.health = 100;
@@ -1454,32 +1504,92 @@ export class GameEngine {
     }
   }
 
+  private attachPlayerRigToVehicle(vehicle: VehicleInstance) {
+    const rig = this.playerRig;
+    rig.root.parent?.remove(rig.root);
+    vehicle.bodyGroup.add(rig.root);
+    rig.root.visible = true;
+    rig.root.scale.setScalar(0.84);
+    rig.root.rotation.set(0, 0, 0);
+
+    const isPillion = vehicle.hasNpcRider;
+    if (vehicle.type === 'motorbike') {
+      rig.root.position.set(0, isPillion ? 0.48 : 0.44, isPillion ? -0.58 : -0.06);
+    } else if (vehicle.type === 'scooter') {
+      rig.root.position.set(0, isPillion ? 0.49 : 0.47, isPillion ? -0.56 : -0.14);
+    } else if (vehicle.type === 'bicycle') {
+      rig.root.position.set(0, 0.46, -0.22);
+    } else {
+      // jetski
+      rig.root.position.set(0, 0.30, -0.16);
+    }
+
+    // Natural seated riding pose (arms gripping handlebars / waist, legs straddling bike)
+    if (isPillion) {
+      rig.leftArmPivot.rotation.set(-0.72, 0, 0.08);
+      rig.rightArmPivot.rotation.set(-0.72, 0, -0.08);
+      rig.leftLegPivot.rotation.set(-0.92, 0, 0.24);
+      rig.rightLegPivot.rotation.set(-0.92, 0, -0.24);
+    } else if (vehicle.type === 'bicycle') {
+      rig.leftArmPivot.rotation.set(-1.05, 0, 0.14);
+      rig.rightArmPivot.rotation.set(-1.05, 0, -0.14);
+      rig.leftLegPivot.rotation.set(-0.72, 0, 0.16);
+      rig.rightLegPivot.rotation.set(-0.72, 0, -0.16);
+    } else {
+      rig.leftArmPivot.rotation.set(-1.14, 0, 0.15);
+      rig.rightArmPivot.rotation.set(-1.14, 0, -0.15);
+      rig.leftLegPivot.rotation.set(-0.94, 0, 0.22);
+      rig.rightLegPivot.rotation.set(-0.94, 0, -0.22);
+    }
+  }
+
+  private detachPlayerRigFromVehicle() {
+    const rig = this.playerRig;
+    rig.root.parent?.remove(rig.root);
+    this.scene.add(rig.root);
+    rig.root.scale.set(1, 1, 1);
+    rig.root.rotation.set(0, this.playerYaw, 0);
+    rig.leftArmPivot.rotation.set(0, 0, 0);
+    rig.rightArmPivot.rotation.set(0, 0, 0);
+    rig.leftLegPivot.rotation.set(0, 0, 0);
+    rig.rightLegPivot.rotation.set(0, 0, 0);
+  }
+
   public enterVehicle(vehicle: VehicleInstance) {
     this.cancelFishing();
     this.activeVehicle = vehicle;
-    this.playerRig.root.visible = false;
 
     if (!vehicle.hasOpenCabin) {
+      this.playerRig.root.visible = false;
       vehicle.driverDummy.visible = false;
       vehicle.passengerDummy.visible = false;
       this.hudState.isPillion = false;
     } else if (vehicle.hasNpcRider) {
+      // Mount player's exact customized character on the pillion seat behind the NPC rider!
       vehicle.driverDummy.visible = true;
-      vehicle.passengerDummy.visible = true;
+      vehicle.passengerDummy.visible = false;
+      this.attachPlayerRigToVehicle(vehicle);
       this.hudState.isPillion = true;
       this.showNotification(`Bonceng ${vehicle.name}! Kamu yang mengendalikan motor.`);
     } else {
-      vehicle.driverDummy.visible = true;
+      // Mount player's exact customized character directly onto the motorbike / scooter / bicycle / jetski!
+      vehicle.driverDummy.visible = false;
       vehicle.passengerDummy.visible = false;
+      this.attachPlayerRigToVehicle(vehicle);
       this.hudState.isPillion = false;
     }
 
     this.hudState.inVehicle = true;
     this.hudState.activeVehicleName = vehicle.name;
-    this.hudState.fuel = Math.round(vehicle.fuel);
+    this.hudState.fuel = vehicle.type === 'bicycle' ? 100 : Math.round(vehicle.fuel);
     this.hudState.vehicleHealth = Math.round(vehicle.health);
     this.camYaw = vehicle.group.rotation.y;
-    soundSystem.startEngine();
+    if (vehicle.type === 'bicycle') {
+      soundSystem.stopEngine();
+      soundSystem.playBikeBell();
+    } else {
+      soundSystem.startEngine();
+    }
     this.advanceMission('m_drive', 1);
     this.emitHUD();
   }
@@ -1488,6 +1598,10 @@ export class GameEngine {
     if (!this.activeVehicle) return;
     const v = this.activeVehicle;
     v.speed = 0;
+
+    if (v.hasOpenCabin) {
+      this.detachPlayerRigFromVehicle();
+    }
 
     if (v.hasOpenCabin && v.hasNpcRider) {
       v.passengerDummy.visible = false;
@@ -1696,7 +1810,30 @@ export class GameEngine {
     return null;
   }
 
-  private checkCollision(x: number, z: number, radius: number): boolean {
+  private checkCollision(x: number, z: number, radius: number, escapeOrigin?: { x: number; z: number }): boolean {
+    // One-way interior escape for trapped vehicles:
+    // - Outside moving INWARD -> walls are 100% solid (cannot penetrate into buildings)
+    // - Inside a house/building (or wedged in a wall) moving OUTWARD -> can pass cleanly out through the wall!
+    let insideRoomCenter: { x: number; z: number } | null = null;
+    if (escapeOrigin) {
+      const interiors = this.world.getAllActiveInteriors();
+      for (let r = 0; r < interiors.length; r++) {
+        const room = interiors[r];
+        if (
+          escapeOrigin.x >= room.minX - 0.85 &&
+          escapeOrigin.x <= room.maxX + 0.85 &&
+          escapeOrigin.z >= room.minZ - 0.85 &&
+          escapeOrigin.z <= room.maxZ + 0.85
+        ) {
+          insideRoomCenter = {
+            x: (room.minX + room.maxX) * 0.5,
+            z: (room.minZ + room.maxZ) * 0.5,
+          };
+          break;
+        }
+      }
+    }
+
     // Infinite open-world: only solid buildings, walls, trees, rocks, and closed crossing barriers collide!
     const activeColliders = this.world.getAllActiveColliders();
     for (let i = 0; i < activeColliders.length; i++) {
@@ -1718,6 +1855,45 @@ export class GameEngine {
             continue;
           }
         }
+
+        // One-way exit check for trapped vehicles inside houses or wedged inside walls
+        if (
+          escapeOrigin &&
+          (box.tag === 'house_wall' ||
+            box.tag === 'building_wall' ||
+            box.tag === 'yard_fence' ||
+            box.tag === 'building' ||
+            box.tag === 'rural_building')
+        ) {
+          if (insideRoomCenter) {
+            const origDistSq =
+              (escapeOrigin.x - insideRoomCenter.x) * (escapeOrigin.x - insideRoomCenter.x) +
+              (escapeOrigin.z - insideRoomCenter.z) * (escapeOrigin.z - insideRoomCenter.z);
+            const nextDistSq =
+              (x - insideRoomCenter.x) * (x - insideRoomCenter.x) +
+              (z - insideRoomCenter.z) * (z - insideRoomCenter.z);
+            if (nextDistSq > origDistSq + 0.0004) {
+              continue;
+            }
+          }
+          // If the vehicle origin is ALREADY overlapping this wall/building box, allow driving outward away from box center
+          const originOverlapsBox =
+            escapeOrigin.x + radius > box.minX &&
+            escapeOrigin.x - radius < box.maxX &&
+            escapeOrigin.z + radius > box.minZ &&
+            escapeOrigin.z - radius < box.maxZ;
+          if (originOverlapsBox) {
+            const bcx = (box.minX + box.maxX) * 0.5;
+            const bcz = (box.minZ + box.maxZ) * 0.5;
+            const origBoxDistSq =
+              (escapeOrigin.x - bcx) * (escapeOrigin.x - bcx) + (escapeOrigin.z - bcz) * (escapeOrigin.z - bcz);
+            const nextBoxDistSq = (x - bcx) * (x - bcx) + (z - bcz) * (z - bcz);
+            if (nextBoxDistSq > origBoxDistSq + 0.0004) {
+              continue;
+            }
+          }
+        }
+
         return true;
       }
     }
@@ -1735,6 +1911,7 @@ export class GameEngine {
    * Smooth vehicle obstacle & tree-trunk sliding resolver:
    * - Round/narrow props (trees, rocks, pillars) deflect along their circular tangent so steering
    *   beside a tree lets the vehicle glide forward cleanly without ever needing to reverse.
+   * - One-way interior wall escape: vehicles trapped inside a house/wall can drive cleanly outward.
    * - Walls/buildings allow X/Z axis sliding instead of locking movement.
    */
   private resolveVehicleWorldMove(
@@ -1745,7 +1922,8 @@ export class GameEngine {
     radius: number,
     steerInput: number
   ): { x: number; z: number; hit: boolean; slid: boolean } {
-    if (!this.checkCollision(nextX, nextZ, radius)) {
+    const escapeOrigin = { x: currX, z: currZ };
+    if (!this.checkCollision(nextX, nextZ, radius, escapeOrigin)) {
       return { x: nextX, z: nextZ, hit: false, slid: false };
     }
 
@@ -1796,13 +1974,13 @@ export class GameEngine {
       }
     }
 
-    if (touchedRound && !this.checkCollision(rx, rz, radius)) {
+    if (touchedRound && !this.checkCollision(rx, rz, radius, escapeOrigin)) {
       return { x: rx, z: rz, hit: true, slid: true };
     }
 
     // Wall/building axis slide fallback: try sliding along X alone or Z alone
-    const canSlideX = !this.checkCollision(nextX, currZ, radius);
-    const canSlideZ = !this.checkCollision(currX, nextZ, radius);
+    const canSlideX = !this.checkCollision(nextX, currZ, radius, escapeOrigin);
+    const canSlideZ = !this.checkCollision(currX, nextZ, radius, escapeOrigin);
     if (canSlideX && canSlideZ) {
       const dxAbs = Math.abs(nextX - currX);
       const dzAbs = Math.abs(nextZ - currZ);
@@ -1939,8 +2117,11 @@ export class GameEngine {
 
     const throttle = this.effectiveForward;
     const steerInput = -this.effectiveRight;
+    const isBicycle = v.type === 'bicycle';
 
-    if (Math.abs(throttle) > 0.1 && v.fuel > 0) {
+    if (isBicycle) {
+      v.fuel = 100;
+    } else if (Math.abs(throttle) > 0.1 && v.fuel > 0) {
       v.fuel = Math.max(0, v.fuel - dt * 0.45);
     }
 
@@ -1953,7 +2134,7 @@ export class GameEngine {
     }
     this.vehicleWasInWater = isSubmerged;
 
-    const canAccelerate = v.fuel > 0;
+    const canAccelerate = isBicycle || v.fuel > 0;
     const effectiveMaxSpeed = isSubmerged ? v.maxSpeed * 0.62 : v.maxSpeed;
     if (this.effectiveBrake) {
       v.speed = THREE.MathUtils.damp(v.speed, 0, 5.5, dt);
@@ -2124,7 +2305,7 @@ export class GameEngine {
       slopePitch = THREE.MathUtils.clamp(-Math.atan2(aheadY - behindY, sampleDist * 2), -0.45, 0.45);
     }
 
-    const leanMult = v.type === 'motorbike' || v.type === 'scooter' ? 0.24 : 0.065;
+    const leanMult = v.type === 'motorbike' || v.type === 'scooter' || isBicycle ? 0.25 : 0.065;
     const targetPitch = slopePitch - throttle * 0.035;
     const targetRoll = -steerInput * (v.speed / v.maxSpeed) * leanMult;
     v.bodyGroup.rotation.x = THREE.MathUtils.damp(v.bodyGroup.rotation.x, targetPitch, 8, dt);
@@ -2134,6 +2315,13 @@ export class GameEngine {
     v.wheels.forEach((w) => {
       w.rotation.x += wheelSpin;
     });
+
+    if (isBicycle) {
+      this.walkAnimTime += v.speed * dt * 1.45;
+      const pedalSwing = Math.sin(this.walkAnimTime) * (Math.abs(v.speed) > 0.2 ? 0.36 : 0);
+      this.playerRig.leftLegPivot.rotation.x = -0.72 + pedalSwing;
+      this.playerRig.rightLegPivot.rotation.x = -0.72 - pedalSwing;
+    }
 
     this.playerPos.copy(v.group.position);
     this.playerYaw = v.group.rotation.y;
@@ -2145,7 +2333,9 @@ export class GameEngine {
       this.camYaw += angleDiff * dt * 2.4;
     }
 
-    soundSystem.updateEngine(v.speed / v.maxSpeed, brakingNow);
+    if (!isBicycle) {
+      soundSystem.updateEngine(v.speed / v.maxSpeed, brakingNow);
+    }
   }
 
   private updateCamera(dt: number) {
@@ -2418,9 +2608,14 @@ export class GameEngine {
           if (pt) {
             const rx = -Math.cos(pt.yaw);
             const rz = Math.sin(pt.yaw);
-            const sideX = pt.x + rx * 5.1;
-            const sideZ = pt.z + rz * 5.1;
-            if (!getWaterSurfaceAndDepth(sideX, sideZ).inWater && this.isVehicleSpotClear(sideX, sideZ, 12, pv)) {
+            const sideX = pt.x + rx * 4.8;
+            const sideZ = pt.z + rz * 4.8;
+            const parkRad = Math.max(pv.halfWidth, pv.halfLength * 0.72) + 0.55;
+            if (
+              !getWaterSurfaceAndDepth(sideX, sideZ).inWater &&
+              !this.checkCollision(sideX, sideZ, parkRad) &&
+              this.isVehicleSpotClear(sideX, sideZ, 12, pv)
+            ) {
               pv.group.position.set(sideX, this.world.getGroundHeight(sideX, sideZ), sideZ);
               pv.group.rotation.y = pt.yaw;
             }

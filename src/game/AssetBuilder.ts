@@ -1885,7 +1885,7 @@ export function createVehicleMesh(
   const paintColor = customColor ?? spec.color;
   const hasNpcRider = options?.hasNpcRider ?? false;
   const isNpcTraffic = options?.isNpcTraffic ?? false;
-  const hasOpenCabin = type === 'motorbike' || type === 'scooter' || type === 'jetski';
+  const hasOpenCabin = type === 'motorbike' || type === 'scooter' || type === 'bicycle' || type === 'jetski';
 
   const group = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -2148,6 +2148,139 @@ export function createVehicleMesh(
     passengerDummy.position.set(0, 1.08, -0.56);
     passengerDummy.visible = false;
     bodyGroup.add(passengerDummy);
+  } else if (type === 'bicycle') {
+    halfWidth = 0.36;
+    halfLength = 0.98;
+
+    const makeBikeWheel = (radius: number) => {
+      const wGroup = new THREE.Group();
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.042, 10, 22), tireMat);
+      tire.rotation.y = Math.PI / 2;
+      tire.castShadow = true;
+
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(radius - 0.036, 0.018, 8, 22), chromeMat);
+      rim.rotation.y = Math.PI / 2;
+
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.12, 10), chromeMat);
+      hub.rotation.z = Math.PI / 2;
+
+      wGroup.add(tire, rim, hub);
+      for (let i = 0; i < 4; i++) {
+        const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, (radius - 0.04) * 2, 5), chromeMat);
+        spoke.rotation.x = (i * Math.PI) / 4;
+        wGroup.add(spoke);
+      }
+      return wGroup;
+    };
+
+    const addFrameTube = (
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      r = 0.028,
+      mat: THREE.Material = paintMat
+    ) => {
+      const len = Math.hypot(bx - ax, by - ay, bz - az);
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), mat);
+      mesh.position.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+      const dir = new THREE.Vector3(bx - ax, by - ay, bz - az).normalize();
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      mesh.castShadow = true;
+      bodyGroup.add(mesh);
+    };
+
+    // Diamond bicycle frame: Head tube, Top tube, Down tube, Seat tube, Chainstays & Seatstays
+    addFrameTube(0, 0.82, 0.54, 0, 1.0, 0.48, 0.032); // Head tube
+    addFrameTube(0, 0.96, 0.49, 0, 0.89, -0.18, 0.026); // Top tube
+    addFrameTube(0, 0.84, 0.52, 0, 0.36, -0.05, 0.03); // Down tube
+    addFrameTube(0, 0.36, -0.05, 0, 0.93, -0.2, 0.028); // Seat tube
+
+    // Rear stays straddling rear wheel
+    for (const sx of [-0.075, 0.075]) {
+      addFrameTube(sx * 0.5, 0.36, -0.05, sx, 0.38, -0.66, 0.018); // Chainstay
+      addFrameTube(sx * 0.5, 0.88, -0.18, sx, 0.38, -0.66, 0.018); // Seatstay
+      // Angled front fork blades
+      addFrameTube(sx * 0.65, 0.82, 0.54, sx, 0.38, 0.68, 0.02, chromeMat);
+    }
+
+    // Seatpost & contoured leather saddle
+    addFrameTube(0, 0.9, -0.19, 0, 1.04, -0.23, 0.02, chromeMat);
+    const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.34), darkTrimMat);
+    saddle.position.set(0, 1.05, -0.23);
+    saddle.castShadow = true;
+
+    // Stem, swept cruiser handlebars, grips & brass bell
+    addFrameTube(0, 0.99, 0.48, 0, 1.15, 0.44, 0.022, chromeMat);
+    const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.72, 8), chromeMat);
+    handlebar.rotation.z = Math.PI / 2;
+    handlebar.position.set(0, 1.15, 0.42);
+    bodyGroup.add(saddle, handlebar);
+
+    for (const sx of [-0.31, 0.31]) {
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.16, 8), darkTrimMat);
+      grip.rotation.z = Math.PI / 2;
+      grip.position.set(sx, 1.15, 0.42);
+      bodyGroup.add(grip);
+    }
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), getPBRMat('bikeBell', 0xfacc15, 0.25, 0.85));
+    bell.position.set(0.16, 1.19, 0.42);
+    bodyGroup.add(bell);
+
+    // Front wire basket & rear luggage carrier rack
+    const basketMat = getPBRMat('bikeBasket', 0x334155, 0.55, 0.55);
+    const basket = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.24), basketMat);
+    basket.position.set(0, 0.96, 0.64);
+    const rearRack = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.42), chromeMat);
+    rearRack.position.set(0, 0.82, -0.62);
+    addFrameTube(-0.09, 0.8, -0.78, -0.08, 0.38, -0.66, 0.012, chromeMat);
+    addFrameTube(0.09, 0.8, -0.78, 0.08, 0.38, -0.66, 0.012, chromeMat);
+
+    // Front LED headlight & rear red safety reflector
+    const hLight = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 10), headlightMat);
+    hLight.rotation.x = Math.PI / 2;
+    hLight.position.set(0, 0.84, 0.72);
+    const tLight = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.04), brakeMat);
+    tLight.position.set(0, 0.82, -0.84);
+    bodyGroup.add(basket, rearRack, hLight, tLight);
+
+    // Spinning crankset & alternating left/right pedals (rotates with wheel speed!)
+    const crankPivot = new THREE.Group();
+    crankPivot.position.set(0, 0.36, -0.05);
+    const chainring = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.025, 14), chromeMat);
+    chainring.rotation.z = Math.PI / 2;
+    chainring.position.x = 0.055;
+    crankPivot.add(chainring);
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.18, 0.032), chromeMat);
+      arm.position.set(side * 0.095, side * 0.08, 0);
+      const pedal = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.032, 0.08), darkTrimMat);
+      pedal.position.set(side * 0.15, side * 0.16, 0);
+      crankPivot.add(arm, pedal);
+    }
+    bodyGroup.add(crankPivot);
+    wheels.push(crankPivot);
+
+    // Spoked Front & Rear Wheels
+    const fwPivot = new THREE.Group();
+    fwPivot.position.set(0, 0.38, 0.68);
+    const fw = makeBikeWheel(0.38);
+    fwPivot.add(fw);
+    group.add(fwPivot);
+    frontWheelPivots.push(fwPivot);
+    wheels.push(fw);
+
+    const rw = makeBikeWheel(0.38);
+    rw.position.set(0, 0.38, -0.66);
+    group.add(rw);
+    wheels.push(rw);
+
+    driverDummy = createSeatedRider(0x2563eb, 0xef4444, false, true, 0.36);
+    driverDummy.position.set(0, 1.06, -0.16);
+    driverDummy.visible = false;
+    bodyGroup.add(driverDummy);
   } else if (type === 'jetski') {
     halfWidth = 0.65;
     halfLength = 1.35;
