@@ -5,7 +5,9 @@ import {
   ChunkManager,
   InteriorBounds,
   TRAIN_STATIONS,
+  WATER_SURFACE_Y,
   WalkableSurface,
+  createWavyWaterMaterial,
   getWorldGroundHeight,
   sampleRailAtDist,
 } from './ChunkManager';
@@ -87,51 +89,53 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     return h;
   };
 
-  // 2. Eastern Lake Basin & Animated 3D Water (Positioned safely at X = 108, Z = 20)
-  const sandShoreGeo = new THREE.CircleGeometry(42, 36);
+  // 2. Eastern Lake Basin & Animated Wavy 3D Water (Positioned at X = 108, Z = 20)
+  const sandShoreGeo = new THREE.RingGeometry(0.01, 42, 36, 10);
   sandShoreGeo.rotateX(-Math.PI / 2);
+  const lakeSandPos = sandShoreGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < lakeSandPos.count; i++) {
+    const lx = lakeSandPos.getX(i);
+    const lz = lakeSandPos.getZ(i);
+    const dl = Math.hypot(lx - 2, lz); // offset relative to water center (108 vs sand 106)
+    const t = Math.max(0, Math.min(1, (36 - dl) / 10.5));
+    const smooth = t * t * (3 - 2 * t);
+    lakeSandPos.setY(i, 0.02 - 0.6 * smooth);
+  }
+  sandShoreGeo.computeVertexNormals();
   const sandMat = getPBRMat('sand', 0xe2c792, 0.85, 0.05);
   const sandShore = new THREE.Mesh(sandShoreGeo, sandMat);
-  sandShore.position.set(106, 0.02, 20);
+  sandShore.position.set(106, 0, 20);
   sandShore.receiveShadow = true;
   scene.add(sandShore);
 
-  // River Channel flowing North under the Bridge at (x=60, z=-40)
-  const riverSandGeo = new THREE.PlaneGeometry(70, 16);
+  // River Channel flowing under the Bridge at (x=60, z=-40)
+  const riverSandGeo = new THREE.PlaneGeometry(106, 15, 32, 8);
   riverSandGeo.rotateX(-Math.PI / 2);
+  const rSandPos = riverSandGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < rSandPos.count; i++) {
+    const rz = Math.abs(rSandPos.getZ(i));
+    const t = Math.max(0, Math.min(1, (6.0 - rz) / 3.8));
+    const smooth = t * t * (3 - 2 * t);
+    rSandPos.setY(i, 0.02 - 0.56 * smooth);
+  }
+  riverSandGeo.computeVertexNormals();
   const riverSand = new THREE.Mesh(riverSandGeo, sandMat);
-  riverSand.position.set(95, 0.02, -40);
+  riverSand.position.set(76, 0, -40);
   scene.add(riverSand);
 
-  const riverWaterGeo = new THREE.PlaneGeometry(68, 12, 16, 4);
+  const riverWaterGeo = new THREE.PlaneGeometry(105, 11.6, 32, 8);
   riverWaterGeo.rotateX(-Math.PI / 2);
-  const waterMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0ea5e9,
-    roughness: 0.12,
-    metalness: 0.15,
-    transparent: true,
-    opacity: 0.84,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.1,
-  });
+  const waterMat = createWavyWaterMaterial(0x0ea5e9, 0.84);
   const riverWater = new THREE.Mesh(riverWaterGeo, waterMat);
-  riverWater.position.set(95, 0.04, -40);
+  riverWater.position.set(76, WATER_SURFACE_Y, -40);
   scene.add(riverWater);
 
-  // Main Lake Water
-  const lakeGeo = new THREE.CircleGeometry(36, 36);
+  // Main Lake Water (subdivided concentric rings for smooth shader waves)
+  const lakeGeo = new THREE.RingGeometry(0.01, 36, 28, 10);
   lakeGeo.rotateX(-Math.PI / 2);
   const waterMesh = new THREE.Mesh(lakeGeo, waterMat);
-  waterMesh.position.set(108, 0.04, 20);
+  waterMesh.position.set(108, WATER_SURFACE_Y, 20);
   scene.add(waterMesh);
-
-  colliders.push({
-    minX: 92,
-    maxX: 142,
-    minZ: -10,
-    maxZ: 50,
-    tag: 'lake_deep_water',
-  });
 
   // 3. Wooden Fishing Pier / Dock at (78, 22)
   const dockGroup = new THREE.Group();
@@ -164,29 +168,29 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   // 3b. SOUTHERN COASTAL BEACH, PROMENADE & JETSKI MARINA (Z = 110 to 150)
   const beachGroup = new THREE.Group();
 
-  // Golden Sand Shoreline
-  const beachSandGeo = new THREE.PlaneGeometry(190, 24);
+  // Golden Sand Shoreline sloping smoothly down into shallow ocean floor
+  const beachSandGeo = new THREE.PlaneGeometry(192, 50, 24, 18);
   beachSandGeo.rotateX(-Math.PI / 2);
+  const bSandPos = beachSandGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < bSandPos.count; i++) {
+    const wz = 136 + bSandPos.getZ(i);
+    const t = Math.max(0, Math.min(1, (wz - 125.5) / 10.5));
+    const smooth = t * t * (3 - 2 * t);
+    bSandPos.setY(i, 0.03 - 0.62 * smooth);
+  }
+  beachSandGeo.computeVertexNormals();
   const beachSandMat = getPBRMat('beachSand', 0xf0c068, 0.9, 0.02);
   const beachSand = new THREE.Mesh(beachSandGeo, beachSandMat);
-  beachSand.position.set(0, 0.03, 124);
+  beachSand.position.set(0, 0, 136);
   beachSand.receiveShadow = true;
   beachGroup.add(beachSand);
 
-  // Coastal Ocean Water Plane
-  const oceanWaterGeo = new THREE.PlaneGeometry(192, 42);
+  // Coastal Ocean Water Plane with subdivided animated waves
+  const oceanWaterGeo = new THREE.PlaneGeometry(192, 42, 44, 14);
   oceanWaterGeo.rotateX(-Math.PI / 2);
-  const oceanWaterMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0284c7,
-    roughness: 0.12,
-    metalness: 0.18,
-    transparent: true,
-    opacity: 0.88,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.1,
-  });
+  const oceanWaterMat = createWavyWaterMaterial(0x0284c7, 0.87);
   const oceanWater = new THREE.Mesh(oceanWaterGeo, oceanWaterMat);
-  oceanWater.position.set(0, 0.04, 142);
+  oceanWater.position.set(0, WATER_SURFACE_Y, 142);
   beachGroup.add(oceanWater);
 
   // Shore Foam
@@ -484,27 +488,32 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     tRoad.position.set(0, 0.16, -12);
     tGroup.add(tRoad);
 
-    // Side concrete walls (hollow inside so vehicles drive right through!)
+    // Side concrete walls (hollow inside: clear 12m roadway from -6.0 to +6.0!)
+    const mountainMat = getPBRMat('tunnelMountain', 0x274e31, 0.85, 0.05);
     for (const sx of [-7.5, 7.5]) {
       const wall = new THREE.Mesh(new THREE.BoxGeometry(3, 7.2, 24), tunnelConcreteMat);
       wall.position.set(sx, 3.6, -12);
       wall.castShadow = true;
       tGroup.add(wall);
 
-      // Flanking grassy mountain hills beside the tunnel (never blocking the road)
-      const hill = new THREE.Mesh(
-        new THREE.ConeGeometry(13, 14, 8),
-        getPBRMat('tunnelMountain', 0x274e31, 0.85, 0.05)
-      );
-      hill.position.set(sx * 1.9, 6.8, -12);
+      // Flanking grassy mountain hills placed strictly OUTSIDE the outer concrete wall (|x| >= 9.0)
+      const hillX = sx > 0 ? 19.2 : -19.2;
+      const hill = new THREE.Mesh(new THREE.ConeGeometry(10.0, 15.5, 8), mountainMat);
+      hill.position.set(hillX, 7.6, -12);
       tGroup.add(hill);
     }
 
-    // Tunnel roof slab above roadway
+    // Tunnel roof slab above roadway (y = 6.4 to 8.4)
     const roof = new THREE.Mesh(new THREE.BoxGeometry(18, 2.0, 24), tunnelConcreteMat);
     roof.position.set(0, 7.4, -12);
     roof.castShadow = true;
     tGroup.add(roof);
+
+    // Grassy mountain ridge cap resting cleanly ON TOP of the concrete roof (base at y = 8.1, never inside bore)
+    const ridgeCap = new THREE.Mesh(new THREE.ConeGeometry(12.2, 8.8, 8), mountainMat);
+    ridgeCap.position.set(0, 12.5, -12);
+    ridgeCap.scale.set(1.25, 1.0, 1.05);
+    tGroup.add(ridgeCap);
 
     // Warm overhead lights inside tunnel
     for (const lz of [-4, -12, -20]) {
@@ -574,38 +583,53 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   });
 
   // 5. Elevated 3D Bridge over the River at (X = 60, Z = -64 to -16)
+  // Ramps slope smoothly UP from ground road (0.16) at Z=-64 & Z=-16 up to centerDeck top (4.05)
   const bridgeGroup = new THREE.Group();
   const railGuardMat = getPBRMat('bridgeRail', 0xf59e0b, 0.4, 0.6);
 
-  const rampLen = Math.hypot(14, 3.8);
-  const rampAngle = Math.atan2(3.8, 14);
+  const rampDropY = 3.89; // 4.05 - 0.16
+  const rampLen = Math.hypot(14, rampDropY) + 0.35;
+  const rampAngle = Math.atan2(rampDropY, 14);
+  const rampCenterY = 1.865;
 
   const northRamp = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, rampLen), roadMat);
-  northRamp.position.set(60, 1.9, -57);
-  northRamp.rotation.x = rampAngle;
+  northRamp.position.set(60, rampCenterY, -57);
+  northRamp.rotation.x = -rampAngle;
+  northRamp.receiveShadow = true;
   bridgeGroup.add(northRamp);
 
   const centerDeck = new THREE.Mesh(new THREE.BoxGeometry(12, 0.6, 20.4), roadMat);
-  centerDeck.position.set(60, 3.8, -40);
+  centerDeck.position.set(60, 3.75, -40);
   centerDeck.castShadow = true;
+  centerDeck.receiveShadow = true;
   bridgeGroup.add(centerDeck);
 
   const southRamp = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, rampLen), roadMat);
-  southRamp.position.set(60, 1.9, -23);
-  southRamp.rotation.x = -rampAngle;
+  southRamp.position.set(60, rampCenterY, -23);
+  southRamp.rotation.x = rampAngle;
+  southRamp.receiveShadow = true;
   bridgeGroup.add(southRamp);
 
   for (const sideX of [53.6, 66.4]) {
-    const railBar = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.3, 48), railGuardMat);
-    railBar.position.set(sideX, 3.2, -40);
-    bridgeGroup.add(railBar);
+    const northRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, rampLen), railGuardMat);
+    northRail.position.set(sideX, rampCenterY + 0.7, -57);
+    northRail.rotation.x = -rampAngle;
+
+    const centerRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, 20.4), railGuardMat);
+    centerRail.position.set(sideX, 3.75 + 0.7, -40);
+
+    const southRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, rampLen), railGuardMat);
+    southRail.position.set(sideX, rampCenterY + 0.7, -23);
+    southRail.rotation.x = rampAngle;
+
+    bridgeGroup.add(northRail, centerRail, southRail);
 
     const arch = new THREE.Mesh(
       new THREE.TorusGeometry(9.5, 0.35, 10, 24, Math.PI),
       railGuardMat
     );
     arch.rotation.y = Math.PI / 2;
-    arch.position.set(sideX, 3.8, -40);
+    arch.position.set(sideX, 4.05, -40);
     bridgeGroup.add(arch);
 
     colliders.push({
@@ -1889,16 +1913,28 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   }
   scene.add(clouds);
 
+  let cachedChunkCollidersRef: ColliderBox[] | null = null;
+  let cachedMergedColliders: ColliderBox[] = colliders;
   const getAllActiveColliders = (): ColliderBox[] => {
     const active = chunkManager.getActiveColliders();
     if (active.length === 0) return colliders;
-    return colliders.concat(active);
+    if (active !== cachedChunkCollidersRef) {
+      cachedChunkCollidersRef = active;
+      cachedMergedColliders = colliders.concat(active);
+    }
+    return cachedMergedColliders;
   };
 
+  let cachedChunkInteriorsRef: InteriorBounds[] | null = null;
+  let cachedMergedInteriors: InteriorBounds[] = interiors;
   const getAllActiveInteriors = (): InteriorBounds[] => {
     const active = chunkManager.getActiveInteriors();
     if (active.length === 0) return interiors;
-    return interiors.concat(active);
+    if (active !== cachedChunkInteriorsRef) {
+      cachedChunkInteriorsRef = active;
+      cachedMergedInteriors = interiors.concat(active);
+    }
+    return cachedMergedInteriors;
   };
 
   const initialSample = sampleRailAtDist(0);

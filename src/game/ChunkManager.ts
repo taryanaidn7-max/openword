@@ -7,6 +7,114 @@ export const CHUNK_SIZE = 64;
 export const CHUNK_LOAD_RADIUS = 3; // 7x7 chunks = 448m x 448m active window
 export const CHUNK_UNLOAD_RADIUS = 4;
 export const CELL_SIZE = 320;
+export const WATER_SURFACE_Y = 0.04;
+
+export const waterWaveUniform = { value: 0 };
+
+let cachedWaterBumpTex: THREE.CanvasTexture | null = null;
+function getWaterRippleBumpTexture(): THREE.CanvasTexture {
+  if (cachedWaterBumpTex) return cachedWaterBumpTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(256, 256);
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const u = (x / 256) * Math.PI * 2;
+      const v = (y / 256) * Math.PI * 2;
+      const h =
+        Math.sin(u * 3 + Math.cos(v * 2)) * 0.35 +
+        Math.cos(v * 4 - Math.sin(u * 2)) * 0.3 +
+        Math.sin((u + v) * 6) * 0.2 +
+        Math.cos((u - v) * 5) * 0.15;
+      const val = Math.max(0, Math.min(255, Math.round(128 + h * 115)));
+      const idx = (y * 256 + x) * 4;
+      img.data[idx] = val;
+      img.data[idx + 1] = val;
+      img.data[idx + 2] = val;
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 8);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedWaterBumpTex = tex;
+  return tex;
+}
+
+export function updateWaterWaves(elapsed: number) {
+  waterWaveUniform.value = elapsed;
+  if (cachedWaterBumpTex) {
+    cachedWaterBumpTex.offset.set((elapsed * 0.028) % 1, (elapsed * 0.019) % 1);
+  }
+}
+
+export function createWavyWaterMaterial(color: number, opacity = 0.85): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.12,
+    metalness: 0.24,
+    transparent: true,
+    opacity,
+    bumpMap: getWaterRippleBumpTexture(),
+    bumpScale: 0.036,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaterTime = waterWaveUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWaterTime;
+        varying float vWaveCrest;`
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+        vec4 wPosN = modelMatrix * vec4(position, 1.0);
+        float dHx = (
+          0.42 * cos(wPosN.x * 0.42 + uWaterTime * 2.1) * cos(wPosN.z * 0.36 + uWaterTime * 1.6)
+          + 0.36 * cos((wPosN.x * 0.72 - wPosN.z * 0.55) * 0.55 - uWaterTime * 2.5) * 0.5
+          - 0.25 * sin(wPosN.x * 0.9 + wPosN.z * 0.8 + uWaterTime * 3.0)
+        ) * 0.08;
+        float dHz = (
+          -0.36 * sin(wPosN.x * 0.42 + uWaterTime * 2.1) * sin(wPosN.z * 0.36 + uWaterTime * 1.6)
+          - 0.28 * cos((wPosN.x * 0.72 - wPosN.z * 0.55) * 0.55 - uWaterTime * 2.5) * 0.5
+          - 0.22 * sin(wPosN.x * 0.9 + wPosN.z * 0.8 + uWaterTime * 3.0)
+        ) * 0.08;
+        objectNormal = normalize(vec3(-dHx, 1.0, -dHz));`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 wPosV = modelMatrix * vec4(transformed, 1.0);
+        float w1 = sin(wPosV.x * 0.42 + uWaterTime * 2.1) * cos(wPosV.z * 0.36 + uWaterTime * 1.6);
+        float w2 = sin((wPosV.x * 0.72 - wPosV.z * 0.55) * 0.55 - uWaterTime * 2.5) * 0.55;
+        float w3 = cos(wPosV.x * 0.9 + wPosV.z * 0.8 + uWaterTime * 3.0) * 0.28;
+        float waveH = (w1 + w2 + w3) * 0.085;
+        transformed.y += waveH;
+        vWaveCrest = clamp((waveH + 0.08) * 3.8, 0.0, 1.0);`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying float vWaveCrest;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 foamTint = vec3(0.75, 0.95, 1.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, foamTint, smoothstep(0.58, 1.0, vWaveCrest) * 0.28);`
+      );
+  };
+  return mat;
+}
 
 export type MacroBiome = 'core' | 'city' | 'village' | 'lake' | 'hills';
 
@@ -53,6 +161,7 @@ export interface RoadSeg {
   mx: number;
   mz: number;
   isTunnel?: boolean;
+  isTunnelPortal?: boolean;
 }
 
 export interface LakeDef {
@@ -280,6 +389,43 @@ function distToSegmentSq(px: number, pz: number, ax: number, az: number, bx: num
   return dx * dx + dz * dz;
 }
 
+interface RailChunkBox {
+  start: number;
+  end: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+const RAIL_CHUNK_BOXES: RailChunkBox[] = (() => {
+  const boxes: RailChunkBox[] = [];
+  const pts = RAIL_LOOP_POINTS;
+  const n = pts.length;
+  const stride = 24;
+  for (let start = 0; start < n; start += stride) {
+    const end = Math.min(n, start + stride);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = start; i < end; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      if (a.x < minX) minX = a.x;
+      if (a.x > maxX) maxX = a.x;
+      if (a.z < minZ) minZ = a.z;
+      if (a.z > maxZ) maxZ = a.z;
+      if (b.x < minX) minX = b.x;
+      if (b.x > maxX) maxX = b.x;
+      if (b.z < minZ) minZ = b.z;
+      if (b.z > maxZ) maxZ = b.z;
+    }
+    boxes.push({ start, end, minX, maxX, minZ, maxZ });
+  }
+  return boxes;
+})();
+
 function getMinDistToRailLoop(x: number, z: number): number {
   // Broad bounding reject for infinite chunks far outside the railway loop
   if (x < -360 || x > 360 || z < -580 || z > -35) return 999;
@@ -287,13 +433,21 @@ function getMinDistToRailLoop(x: number, z: number): number {
   let minSq = 999999;
   const pts = RAIL_LOOP_POINTS;
   const n = pts.length;
-  for (let i = 0; i < n; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % n];
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const dSq = distToSegmentSq(x, z, a.x, a.z, b.x, b.z, dx * dx + dz * dz);
-    if (dSq < minSq) minSq = dSq;
+
+  for (let bi = 0; bi < RAIL_CHUNK_BOXES.length; bi++) {
+    const box = RAIL_CHUNK_BOXES[bi];
+    const dxBox = x < box.minX ? box.minX - x : x > box.maxX ? x - box.maxX : 0;
+    const dzBox = z < box.minZ ? box.minZ - z : z > box.maxZ ? z - box.maxZ : 0;
+    if (dxBox * dxBox + dzBox * dzBox >= minSq) continue;
+
+    for (let i = box.start; i < box.end; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const dSq = distToSegmentSq(x, z, a.x, a.z, b.x, b.z, dx * dx + dz * dz);
+      if (dSq < minSq) minSq = dSq;
+    }
   }
   return Math.sqrt(minSq);
 }
@@ -321,14 +475,21 @@ export function getMacroCellCoords(x: number, z: number): { mx: number; mz: numb
 
 export function getMacroBiome(mx: number, mz: number): MacroBiome {
   if (mx === 0 && mz === 0) return 'core';
-  // Force Satellite Cities right at the 3 outer Train Station hubs!
-  if ((mx === 1 && mz === -1) || (mx === -1 && mz === -1) || (mx === 0 && mz === -2)) {
+  // Force major bustling cities at all 3 outer Train Station hubs AND right beyond main tunnels!
+  if (
+    (mx === 1 && mz === -1) ||
+    (mx === -1 && mz === -1) ||
+    (mx === 0 && mz === -2) ||
+    (mx === -1 && mz === 0) ||
+    (mx === 0 && mz === -1) ||
+    (mx === 1 && mz === 0)
+  ) {
     return 'city';
   }
   const h = hash2D(mx, mz, 777);
-  if (h < 0.24) return 'city';
-  if (h < 0.52) return 'village';
-  if (h < 0.72) return 'lake';
+  if (h < 0.36) return 'city';
+  if (h < 0.68) return 'village';
+  if (h < 0.84) return 'lake';
   return 'hills';
 }
 
@@ -384,18 +545,27 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
     return coreData;
   }
 
-  // Internal junction / curve hub (shifted slightly for organic winding layout)
-  let hubX = cx + (hash2D(mx, mz, 33) - 0.5) * 100;
-  let hubZ = cz + (hash2D(mx, mz, 44) - 0.5) * 100;
+  // Internal junction / city center hub
+  let hubX = cx + (hash2D(mx, mz, 33) - 0.5) * (biome === 'city' ? 40 : 100);
+  let hubZ = cz + (hash2D(mx, mz, 44) - 0.5) * (biome === 'city' ? 40 : 100);
   if (mx === 1 && mz === -1) {
-    hubX = 300;
-    hubZ = -265;
+    hubX = 310;
+    hubZ = -310;
   } else if (mx === -1 && mz === -1) {
-    hubX = -300;
-    hubZ = -265;
+    hubX = -310;
+    hubZ = -310;
   } else if (mx === 0 && mz === -2) {
     hubX = 0;
-    hubZ = -580;
+    hubZ = -635;
+  } else if (mx === -1 && mz === 0) {
+    hubX = -320;
+    hubZ = 0;
+  } else if (mx === 0 && mz === -1) {
+    hubX = 0;
+    hubZ = -320;
+  } else if (mx === 1 && mz === 0) {
+    hubX = 320;
+    hubZ = -20;
   }
 
   if (biome === 'lake') {
@@ -436,68 +606,120 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
     ports.push({ x: p.x, z: p.z, inX: -1, inZ: 0 });
   }
 
-  // Build smooth quadratic Bezier curves from each active port into the cell's internal junction/curve
-  ports.forEach((pt, idx) => {
-    const curveSwirl = (hash2D(mx, mz, 90 + idx) - 0.5) * 70;
-    // Control point enters perpendicular from border so cross-cell transitions stay smooth
-    const ctrlX = pt.x + pt.inX * 82 + (pt.inX === 0 ? curveSwirl : 0);
-    const ctrlZ = pt.z + pt.inZ * 82 + (pt.inZ === 0 ? curveSwirl : 0);
+  const pushSeg = (ax: number, az: number, bx: number, bz: number, isTunnel = false, isTunnelPortal = false) => {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const lenSq = dx * dx + dz * dz;
+    if (lenSq < 1) return;
+    roadSegs.push({
+      ax,
+      az,
+      bx,
+      bz,
+      len: Math.sqrt(lenSq),
+      lenSq,
+      mx: (ax + bx) * 0.5,
+      mz: (az + bz) * 0.5,
+      isTunnel,
+      isTunnelPortal,
+    });
+  };
 
-    const steps = 8;
-    let prevX = pt.x;
-    let prevZ = pt.z;
-    for (let s = 1; s <= steps; s++) {
-      const t = s / steps;
-      const omt = 1 - t;
-      const nx = omt * omt * pt.x + 2 * omt * t * ctrlX + t * t * hubX;
-      const nz = omt * omt * pt.z + 2 * omt * t * ctrlZ + t * t * hubZ;
-      const dx = nx - prevX;
-      const dz = nz - prevZ;
-      const lenSq = dx * dx + dz * dz;
-      const len = Math.sqrt(lenSq);
-      const midX = (prevX + nx) * 0.5;
-      const midZ = (prevZ + nz) * 0.5;
-      const isTunnel = biome === 'hills' && s >= 3 && s <= 5 && idx % 2 === 0;
-      roadSegs.push({
-        ax: prevX,
-        az: prevZ,
-        bx: nx,
-        bz: nz,
-        len,
-        lenSq,
-        mx: midX,
-        mz: midZ,
-        isTunnel,
-      });
-      prevX = nx;
-      prevZ = nz;
-    }
-  });
-
-  // In 'city' cells, add an urban cross-loop street around hub so cities feel dense & lively
   if (biome === 'city') {
-    const r = 34;
-    const corners: [number, number][] = [
-      [hubX - r, hubZ - r],
-      [hubX + r, hubZ - r],
-      [hubX + r, hubZ + r],
-      [hubX - r, hubZ + r],
-    ];
-    for (let i = 0; i < 4; i++) {
-      const a = corners[i];
-      const b = corners[(i + 1) % 4];
-      const dx = b[0] - a[0];
-      const dz = b[1] - a[1];
-      roadSegs.push({
-        ax: a[0],
-        az: a[1],
-        bx: b[0],
-        bz: b[1],
-        len: Math.hypot(dx, dz),
-        lenSq: dx * dx + dz * dz,
-        mx: (a[0] + b[0]) * 0.5,
-        mz: (a[1] + b[1]) * 0.5,
-      });
+    // True dense 3x3 Urban Street Grid (4 N-S avenues x 4 E-W avenues = 9 city blocks!)
+    const gridOffsets = [-84, -28, 28, 84];
+    for (let r = 0; r < gridOffsets.length; r++) {
+      const oz = hubZ + gridOffsets[r];
+      for (let c = 0; c < gridOffsets.length - 1; c++) {
+        // Split each 56m block into 2 clean 28m segments for smooth chunk culling & traffic turns
+        const x0 = hubX + gridOffsets[c];
+        const x1 = hubX + gridOffsets[c + 1];
+        const xm = (x0 + x1) * 0.5;
+        pushSeg(x0, oz, xm, oz);
+        pushSeg(xm, oz, x1, oz);
+      }
+    }
+    for (let c = 0; c < gridOffsets.length; c++) {
+      const ox = hubX + gridOffsets[c];
+      for (let r = 0; r < gridOffsets.length - 1; r++) {
+        const z0 = hubZ + gridOffsets[r];
+        const z1 = hubZ + gridOffsets[r + 1];
+        const zm = (z0 + z1) * 0.5;
+        pushSeg(ox, z0, ox, zm);
+        pushSeg(ox, zm, ox, z1);
+      }
+    }
+
+    // Connect each outer highway border port smoothly into the nearest perimeter city intersection
+    ports.forEach((pt) => {
+      let targetX = hubX;
+      let targetZ = hubZ;
+      if (pt.inZ === 1) {
+        targetZ = hubZ - 84;
+        targetX = hubX + (pt.x < hubX ? -28 : 28);
+      } else if (pt.inZ === -1) {
+        targetZ = hubZ + 84;
+        targetX = hubX + (pt.x < hubX ? -28 : 28);
+      } else if (pt.inX === 1) {
+        targetX = hubX - 84;
+        targetZ = hubZ + (pt.z < hubZ ? -28 : 28);
+      } else {
+        targetX = hubX + 84;
+        targetZ = hubZ + (pt.z < hubZ ? -28 : 28);
+      }
+
+      const ctrlX = pt.x + pt.inX * 36;
+      const ctrlZ = pt.z + pt.inZ * 36;
+      const steps = 4;
+      let prevX = pt.x;
+      let prevZ = pt.z;
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const omt = 1 - t;
+        const nx = omt * omt * pt.x + 2 * omt * t * ctrlX + t * t * targetX;
+        const nz = omt * omt * pt.z + 2 * omt * t * ctrlZ + t * t * targetZ;
+        pushSeg(prevX, prevZ, nx, nz);
+        prevX = nx;
+        prevZ = nz;
+      }
+    });
+  } else {
+    // Build smooth quadratic Bezier curves from each active port into the cell's internal junction/curve
+    ports.forEach((pt, idx) => {
+      const curveSwirl = (hash2D(mx, mz, 90 + idx) - 0.5) * 70;
+      const ctrlX = pt.x + pt.inX * 82 + (pt.inX === 0 ? curveSwirl : 0);
+      const ctrlZ = pt.z + pt.inZ * 82 + (pt.inZ === 0 ? curveSwirl : 0);
+
+      const steps = 8;
+      let prevX = pt.x;
+      let prevZ = pt.z;
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const omt = 1 - t;
+        const nx = omt * omt * pt.x + 2 * omt * t * ctrlX + t * t * hubX;
+        const nz = omt * omt * pt.z + 2 * omt * t * ctrlZ + t * t * hubZ;
+        const isTunnel = biome === 'hills' && s >= 3 && s <= 5 && idx % 2 === 0;
+        const isTunnelPortal = isTunnel && (s === 3 || s === 5);
+        pushSeg(prevX, prevZ, nx, nz, isTunnel, isTunnelPortal);
+        prevX = nx;
+        prevZ = nz;
+      }
+    });
+
+    // In 'village' cells, add a cozy side street loop around the village center
+    if (biome === 'village') {
+      const r = 32;
+      const corners: [number, number][] = [
+        [hubX - r, hubZ - r],
+        [hubX + r, hubZ - r],
+        [hubX + r, hubZ + r],
+        [hubX - r, hubZ + r],
+      ];
+      for (let i = 0; i < 4; i++) {
+        const a = corners[i];
+        const b = corners[(i + 1) % 4];
+        pushSeg(a[0], a[1], b[0], b[1]);
+      }
     }
   }
 
@@ -510,8 +732,13 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
   return data;
 }
 
+const activeRoadSegsCache = new Map<string, RoadSeg[]>();
 export function getActiveRoadSegmentsNear(x: number, z: number): RoadSeg[] {
   const { mx, mz } = getMacroCellCoords(x, z);
+  const key = `${mx},${mz}`;
+  const cached = activeRoadSegsCache.get(key);
+  if (cached) return cached;
+
   const segs: RoadSeg[] = [];
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
@@ -519,27 +746,52 @@ export function getActiveRoadSegmentsNear(x: number, z: number): RoadSeg[] {
       for (const s of cell.roadSegs) segs.push(s);
     }
   }
+  if (activeRoadSegsCache.size > 64) {
+    const firstKey = activeRoadSegsCache.keys().next().value;
+    if (firstKey) activeRoadSegsCache.delete(firstKey);
+  }
+  activeRoadSegsCache.set(key, segs);
   return segs;
 }
 
-export function sampleNearbyRoadPoint(x: number, z: number, minDist = 55, maxDist = 210): {
+export function sampleNearbyRoadPoint(
+  x: number,
+  z: number,
+  minDist = 55,
+  maxDist = 210,
+  seedOffset = Math.floor(Math.random() * 997)
+): {
   x: number;
   z: number;
   yaw: number;
   biome: MacroBiome;
 } | null {
   const { mx, mz } = getMacroCellCoords(x, z);
-  for (let dz = -1; dz <= 1; dz++) {
-    for (let dx = -1; dx <= 1; dx++) {
-      const cell = getMacroCellData(mx + dx, mz + dz);
-      if (cell.roadSegs.length === 0) continue;
-      for (let i = 0; i < cell.roadSegs.length; i++) {
-        const seg = cell.roadSegs[(i * 3 + Math.abs(mx + mz)) % cell.roadSegs.length];
-        const d = Math.hypot(seg.mx - x, seg.mz - z);
-        if (d >= minDist && d <= maxDist) {
-          const yaw = Math.atan2(seg.bx - seg.ax, seg.bz - seg.az);
-          return { x: seg.mx, z: seg.mz, yaw, biome: cell.biome };
-        }
+  // Check current cell first so pedestrians & traffic prioritize the city the player is actually inside
+  const offsets: [number, number][] = [
+    [0, 0],
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ];
+  for (const [dx, dz] of offsets) {
+    const cell = getMacroCellData(mx + dx, mz + dz);
+    const len = cell.roadSegs.length;
+    if (len === 0) continue;
+    const seedInt = Number.isFinite(seedOffset) ? Math.floor(Math.abs(seedOffset)) : 0;
+    const startIdx = Math.abs(seedInt + mx * 13 + mz * 29) % len;
+    for (let i = 0; i < len; i++) {
+      const seg = cell.roadSegs[(startIdx + i * 5) % len];
+      if (!seg || seg.isTunnel) continue;
+      const d = Math.hypot(seg.mx - x, seg.mz - z);
+      if (d >= minDist && d <= maxDist) {
+        const yaw = Math.atan2(seg.bx - seg.ax, seg.bz - seg.az);
+        return { x: seg.mx, z: seg.mz, yaw, biome: cell.biome };
       }
     }
   }
@@ -560,6 +812,66 @@ export function isNearProceduralLake(x: number, z: number): LakeDef | null {
   return null;
 }
 
+function getProceduralLakeLiftAt(x: number, z: number): { lakeDepth: number; bridgeLift: number } {
+  const { mx, mz } = getMacroCellCoords(x, z);
+  let lakeDepth = 0;
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const c = getMacroCellData(mx + dx, mz + dz);
+      if (!c.lake) continue;
+      const dl = Math.hypot(x - c.lake.x, z - c.lake.z);
+      if (dl < c.lake.r + 12) {
+        const depth = smoothstep(c.lake.r + 12, c.lake.r - 4, dl);
+        if (depth > lakeDepth) lakeDepth = depth;
+      }
+    }
+  }
+  const bridgeLift = lakeDepth > 0.12 ? 1.5 * smoothstep(0.12, 0.56, lakeDepth) : 0;
+  return { lakeDepth, bridgeLift };
+}
+
+function getNearestRoadInfo(x: number, z: number): {
+  dist: number;
+  roadX: number;
+  roadZ: number;
+  rotY: number;
+} {
+  const { mx, mz } = getMacroCellCoords(x, z);
+  let minDistSq = Infinity;
+  let nearestX = x;
+  let nearestZ = z + 10;
+
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const c = getMacroCellData(mx + dx, mz + dz);
+      for (let i = 0; i < c.roadSegs.length; i++) {
+        const s = c.roadSegs[i];
+        let t = 0;
+        if (s.lenSq > 1e-6) {
+          t = Math.max(0, Math.min(1, ((x - s.ax) * (s.bx - s.ax) + (z - s.az) * (s.bz - s.az)) / s.lenSq));
+        }
+        const px = s.ax + t * (s.bx - s.ax);
+        const pz = s.az + t * (s.bz - s.az);
+        const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+        if (dSq < minDistSq) {
+          minDistSq = dSq;
+          nearestX = px;
+          nearestZ = pz;
+        }
+      }
+    }
+  }
+
+  const rawYaw = Math.atan2(nearestX - x, nearestZ - z);
+  const rotSteps = Math.round(rawYaw / (Math.PI / 2));
+  return {
+    dist: Math.sqrt(minDistSq),
+    roadX: nearestX,
+    roadZ: nearestZ,
+    rotY: rotSteps * (Math.PI / 2),
+  };
+}
+
 function getProceduralRoadAndLakeMask(x: number, z: number): {
   roadDist: number;
   lakeDepth: number;
@@ -571,7 +883,7 @@ function getProceduralRoadAndLakeMask(x: number, z: number): {
   let minDistSq = 999999;
   let lakeDepth = 0;
 
-  // Check current cell + adjacent cell only if near border (within 26m)
+  // Check current cell + adjacent cell only if near border (within 28m)
   const localX = x - (mx * CELL_SIZE - CELL_SIZE / 2);
   const localZ = z - (mz * CELL_SIZE - CELL_SIZE / 2);
   const checkX = localX < 28 ? -1 : localX > CELL_SIZE - 28 ? 1 : 0;
@@ -585,8 +897,8 @@ function getProceduralRoadAndLakeMask(x: number, z: number): {
     }
     if (c.lake) {
       const dl = Math.hypot(x - c.lake.x, z - c.lake.z);
-      if (dl < c.lake.r + 8) {
-        const depth = smoothstep(c.lake.r + 8, c.lake.r - 4, dl);
+      if (dl < c.lake.r + 12) {
+        const depth = smoothstep(c.lake.r + 12, c.lake.r - 4, dl);
         if (depth > lakeDepth) lakeDepth = depth;
       }
     }
@@ -609,10 +921,84 @@ function getProceduralRoadAndLakeMask(x: number, z: number): {
   }
 
   const roadDist = Math.sqrt(minDistSq);
-  // If road crosses over a procedural lake, elevate smoothly onto a 1.6m bridge
-  const bridgeHeight = roadDist < 8.5 && lakeDepth > 0.15 ? 1.65 * smoothstep(0.15, 0.55, lakeDepth) : 0;
+  // Smooth continuous bridge lift above standard 0.16m road surface (0 on land -> +1.50m over lake)
+  const bridgeHeight = roadDist < 8.5 && lakeDepth > 0.12 ? 1.5 * smoothstep(0.12, 0.56, lakeDepth) : 0;
 
   return { roadDist, lakeDepth, biome: cell.biome, bridgeHeight };
+}
+
+export function getWaterSurfaceAndDepth(x: number, z: number): {
+  inWater: boolean;
+  waterSurfaceY: number;
+  bedY: number;
+  depth: number;
+} {
+  // Elevated piers, bridges, boardwalk and paved crossing avenues sit DRY above water
+  if (x >= 53 && x <= 67 && z >= -64 && z <= -16) {
+    return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0, depth: 0 };
+  }
+  if (x >= 67 && x <= 89 && z >= 18.7 && z <= 25.3) {
+    return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.525, depth: 0 };
+  }
+  if (z >= 108.2 && z <= 115.8 && Math.abs(x) <= 82) {
+    return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.625, depth: 0 };
+  }
+  if (Math.abs(x) <= 3.1 && z >= 114 && z <= 138) {
+    return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.74, depth: 0 };
+  }
+
+  // 1. Core Eastern Lake (center 108, 20, radius 36) excluding East Ring Ave asphalt (|x - 105| <= 6.2)
+  const dl = Math.hypot(x - 108, z - 20);
+  if (dl < 35.8 && Math.abs(x - 105) > 6.2) {
+    const bedY = 0.02 - 0.58 * smoothstep(35.8, 25.5, dl);
+    return {
+      inWater: bedY < WATER_SURFACE_Y - 0.04,
+      waterSurfaceY: WATER_SURFACE_Y,
+      bedY,
+      depth: Math.max(0, WATER_SURFACE_Y - bedY),
+    };
+  }
+
+  // 2. Core River Channel under Bridge (x in [24, 129], z around -40, outside road x=40, x=105, bridge)
+  if (x >= 24 && x <= 129 && Math.abs(z + 40) < 5.8 && Math.abs(x - 40) > 6.5 && Math.abs(x - 105) > 6.5) {
+    const edgeFactor = smoothstep(5.8, 2.2, Math.abs(z + 40));
+    const bedY = 0.02 - 0.54 * edgeFactor;
+    return {
+      inWater: bedY < WATER_SURFACE_Y - 0.04,
+      waterSurfaceY: WATER_SURFACE_Y,
+      bedY,
+      depth: Math.max(0, WATER_SURFACE_Y - bedY),
+    };
+  }
+
+  // 3. Core Southern Coastal Beach Cove Water (|x| <= 96, z in [125.5, 163])
+  if (Math.abs(x) <= 96 && z >= 125.5 && z <= 163) {
+    const bedY = 0.02 - 0.60 * smoothstep(125.5, 136, z);
+    return {
+      inWater: bedY < WATER_SURFACE_Y - 0.04,
+      waterSurfaceY: WATER_SURFACE_Y,
+      bedY,
+      depth: Math.max(0, WATER_SURFACE_Y - bedY),
+    };
+  }
+
+  // 4. Procedural Infinite Lakes (outside wooden piers & elevated bridges)
+  const lake = isNearProceduralLake(x, z);
+  if (lake && Math.abs(z - lake.pierZ) <= 2.35 && x >= lake.pierX - 6 && x <= lake.pierX + 10) {
+    return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.525, depth: 0 };
+  }
+  const { roadDist, lakeDepth, bridgeHeight } = getProceduralRoadAndLakeMask(x, z);
+  if (bridgeHeight <= 0 && lakeDepth > 0.14 && roadDist > 10.5) {
+    const bedY = -0.58 * lakeDepth;
+    return {
+      inWater: bedY < WATER_SURFACE_Y - 0.04,
+      waterSurfaceY: WATER_SURFACE_Y,
+      bedY,
+      depth: Math.max(0, WATER_SURFACE_Y - bedY),
+    };
+  }
+
+  return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0, depth: 0 };
 }
 
 /**
@@ -623,13 +1009,19 @@ export function getTerrainHeight(x: number, z: number): number {
   if (x >= -160 && x <= 160 && z >= -160 && z <= 160) {
     if (z > 108) {
       if (z <= 118 && Math.abs(x) <= 62) return 0.45; // Boardwalk
-      if (z >= 118 && z <= 130 && Math.abs(x) <= 105) {
-        const t = smoothstep(118, 130, z);
+      if (z >= 118 && z <= 125.5 && Math.abs(x) <= 105) {
+        const t = smoothstep(118, 125.5, z);
         const startH = Math.abs(x) <= 62 ? 0.45 : 0.15;
         return THREE.MathUtils.lerp(startH, 0.02, t);
       }
-      if (z > 130 && Math.abs(x) <= 105) return 0.02;
+      if (z > 125.5 && z <= 163 && Math.abs(x) <= 96) {
+        return 0.02 - 0.60 * smoothstep(125.5, 136, z);
+      }
       if (Math.abs(x) <= 105) return 0.15 * smoothstep(108, 118, z);
+    }
+    const lakeWater = getWaterSurfaceAndDepth(x, z);
+    if (lakeWater.inWater) {
+      return lakeWater.bedY;
     }
     if (x >= -124 && x <= 156 && z >= -122 && z <= 112) {
       return 0;
@@ -641,15 +1033,28 @@ export function getTerrainHeight(x: number, z: number): number {
   if (railDist < 12) return 0;
 
   const { roadDist, lakeDepth, biome, bridgeHeight } = getProceduralRoadAndLakeMask(x, z);
-  if (bridgeHeight > 0) return bridgeHeight;
-  if (roadDist < 10.5) return 0;
+  // Keep lakebed smoothly depressed underneath elevated bridges so water flows visibly under bridge decks
+  if (lakeDepth > 0.08 && (bridgeHeight > 0.05 || roadDist > 13.5)) {
+    return -0.58 * lakeDepth;
+  }
+  // Wide flat road corridor (13.5m) guarantees hill slopes NEVER poke into curved roads or tunnel entrances
+  if (roadDist < 13.5) return 0;
 
-  // Lower terrain cleanly under procedural lake water (y = -0.9m basin)
-  if (lakeDepth > 0.05 && roadDist > 11) {
-    return -0.9 * lakeDepth;
+  // Keep the entire dense multi-block downtown footprint of every 'city' cell flat for clean houses & streets
+  if (biome === 'city') {
+    const { mx, mz } = getMacroCellCoords(x, z);
+    const cityCell = getMacroCellData(mx, mz);
+    if (Math.abs(x - cityCell.hubX) < 112 && Math.abs(z - cityCell.hubZ) < 112) {
+      return 0;
+    }
   }
 
-  const roadMask = smoothstep(10.5, 25, roadDist);
+  // Gentle shallow basin under procedural lake water (submerges user slightly while remaining drivable/walkable)
+  if (lakeDepth > 0.05 && roadDist > 13.5) {
+    return -0.58 * lakeDepth;
+  }
+
+  const roadMask = smoothstep(13.5, 29, roadDist);
   const railMask = smoothstep(12, 26, railDist);
   const flatMask = Math.min(roadMask, railMask);
   if (flatMask <= 0.001) return 0;
@@ -660,8 +1065,8 @@ export function getTerrainHeight(x: number, z: number): number {
   const w3 = Math.cos(x * 0.045 - z * 0.039) * 0.22;
 
   let amp = 5.5;
-  if (biome === 'city') amp = 1.8;
-  else if (biome === 'village') amp = 3.8;
+  if (biome === 'city') amp = 1.4;
+  else if (biome === 'village') amp = 3.2;
   else if (biome === 'lake') amp = 4.2;
   else if (biome === 'hills') amp = 12.5;
 
@@ -724,12 +1129,12 @@ export function getWorldGroundHeight(x: number, z: number): number {
     }
   }
 
-  // 2. Core Elevated Lake Bridge (X in [53, 67], Z in [-64, -16])
+  // 2. Core Elevated Lake Bridge (X in [53, 67], Z in [-64, -16]) matching fixed ramp slopes
   if (x >= 53 && x <= 67 && z >= -64 && z <= -16) {
-    const maxBridgeHeight = 3.8;
-    if (z < -50) return THREE.MathUtils.clamp((z - -64) / 14, 0, 1) * maxBridgeHeight + 0.15;
-    if (z <= -30) return maxBridgeHeight + 0.28;
-    return THREE.MathUtils.clamp((-16 - z) / 14, 0, 1) * maxBridgeHeight + 0.15;
+    const rampTopSpan = 3.89; // 0.16 road -> 4.05 deck
+    if (z < -50) return 0.16 + THREE.MathUtils.clamp((z - -64) / 14, 0, 1) * rampTopSpan;
+    if (z <= -30) return 4.05;
+    return 0.16 + THREE.MathUtils.clamp((-16 - z) / 14, 0, 1) * rampTopSpan;
   }
 
   // 3. Core Eastern Lake Pier (deck at y=0.35, height=0.35 -> top=0.525)
@@ -754,13 +1159,11 @@ export function getWorldGroundHeight(x: number, z: number): number {
   const coreRoadH = getCoreCityRoadSurfaceHeight(x, z);
   if (coreRoadH > 0) return coreRoadH;
 
-  // 9. Procedural Curvy Roads, Shoulders & Lake Bridges
+  // 9. Procedural Curvy Roads, Shoulders & Sloped Lake Bridges (100% continuous with visual deck)
   const { roadDist, bridgeHeight } = getProceduralRoadAndLakeMask(x, z);
-  if (bridgeHeight > 0) {
-    return roadDist < 5.7 ? bridgeHeight + 0.03 : bridgeHeight;
-  }
-  if (roadDist < 5.7) return 0.19;
-  if (roadDist < 7.0) return 0.14;
+  if (roadDist < 5.7) return 0.19 + bridgeHeight;
+  if (roadDist < 7.0) return 0.14 + bridgeHeight;
+  if (bridgeHeight > 0) return 0.14 + bridgeHeight;
 
   return getTerrainHeight(x, z);
 }
@@ -773,6 +1176,94 @@ function prepPart(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   if (!nonIdx.attributes.normal) nonIdx.computeVertexNormals();
   if (nonIdx.attributes.uv) nonIdx.deleteAttribute('uv');
   return nonIdx;
+}
+
+/**
+ * Builds a watertight sloped 3D ribbon along (ax, az) -> (bx, bz) whose top surface tracks
+ * getTopY(x, z) smoothly across slices. Eliminates vertical steps between land roads and bridges.
+ */
+function createSlopedRibbonGeo(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  width: number,
+  thickness: number,
+  slices: number,
+  getTopY: (wx: number, wz: number, t: number) => number
+): THREE.BufferGeometry {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dz) || 1;
+  const ux = dx / len;
+  const uz = dz / len;
+  const rx = -uz;
+  const rz = ux;
+  const hw = width * 0.5;
+
+  const rings: {
+    tlx: number;
+    tlz: number;
+    trx: number;
+    trz: number;
+    topY: number;
+    botY: number;
+  }[] = [];
+
+  for (let i = 0; i <= slices; i++) {
+    const t = i / slices;
+    const cx = ax + dx * t;
+    const cz = az + dz * t;
+    const topY = getTopY(cx, cz, t);
+    rings.push({
+      tlx: cx - rx * hw,
+      tlz: cz - rz * hw,
+      trx: cx + rx * hw,
+      trz: cz + rz * hw,
+      topY,
+      botY: topY - thickness,
+    });
+  }
+
+  const pos: number[] = [];
+  const pushTri = (
+    x0: number, y0: number, z0: number,
+    x1: number, y1: number, z1: number,
+    x2: number, y2: number, z2: number
+  ) => {
+    pos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
+  };
+
+  for (let i = 0; i < slices; i++) {
+    const a = rings[i];
+    const b = rings[i + 1];
+    // Top face (+Y normal)
+    pushTri(a.tlx, a.topY, a.tlz, a.trx, a.topY, a.trz, b.tlx, b.topY, b.tlz);
+    pushTri(a.trx, a.topY, a.trz, b.trx, b.topY, b.trz, b.tlx, b.topY, b.tlz);
+    // Right face (+R normal)
+    pushTri(a.trx, a.topY, a.trz, a.trx, a.botY, a.trz, b.trx, b.topY, b.trz);
+    pushTri(a.trx, a.botY, a.trz, b.trx, b.botY, b.trz, b.trx, b.topY, b.trz);
+    // Left face (-R normal)
+    pushTri(a.tlx, a.topY, a.tlz, b.tlx, b.topY, b.tlz, a.tlx, a.botY, a.tlz);
+    pushTri(a.tlx, a.botY, a.tlz, b.tlx, b.topY, b.tlz, b.tlx, b.botY, b.tlz);
+    // Bottom face (-Y normal)
+    pushTri(a.tlx, a.botY, a.tlz, b.tlx, b.botY, b.tlz, a.trx, a.botY, a.trz);
+    pushTri(a.trx, a.botY, a.trz, b.tlx, b.botY, b.tlz, b.trx, b.botY, b.trz);
+  }
+
+  // Start cap (-U normal) & End cap (+U normal)
+  const first = rings[0];
+  pushTri(first.tlx, first.topY, first.tlz, first.tlx, first.botY, first.tlz, first.trx, first.topY, first.trz);
+  pushTri(first.tlx, first.botY, first.tlz, first.trx, first.botY, first.trz, first.trx, first.topY, first.trz);
+
+  const last = rings[slices];
+  pushTri(last.trx, last.topY, last.trz, last.trx, last.botY, last.trz, last.tlx, last.topY, last.tlz);
+  pushTri(last.trx, last.botY, last.trz, last.tlx, last.botY, last.tlz, last.tlx, last.topY, last.tlz);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function buildClusteredBubbleTreeGeo(): THREE.BufferGeometry {
@@ -841,6 +1332,10 @@ export class ChunkManager {
   private activeCollidersCache: ColliderBox[] = [];
   private activeInteriorsCache: InteriorBounds[] = [];
   private activeWalkablesCache: WalkableSurface[] = [];
+  private isMobile: boolean;
+  private loadRadius: number;
+  private unloadRadius: number;
+  private initialLoaded = false;
 
   // Shared materials
   private terrainMat: THREE.MeshStandardMaterial;
@@ -850,7 +1345,7 @@ export class ChunkManager {
   private trunkMat: THREE.MeshStandardMaterial;
   private crownMat: THREE.MeshStandardMaterial;
   private rockMat: THREE.MeshStandardMaterial;
-  private waterLakeMat: THREE.MeshPhysicalMaterial;
+  private waterLakeMat: THREE.MeshStandardMaterial;
   private sandMat: THREE.MeshStandardMaterial;
   private poleMat: THREE.MeshStandardMaterial;
   private lampBulbMat: THREE.MeshStandardMaterial;
@@ -860,8 +1355,9 @@ export class ChunkManager {
   private tunnelConcMat: THREE.MeshStandardMaterial;
   private tunnelLightMat: THREE.MeshStandardMaterial;
   private tunnelStripeMat: THREE.MeshStandardMaterial;
-  private winGlassMat: THREE.MeshPhysicalMaterial;
-  private balconyGlassMat: THREE.MeshPhysicalMaterial;
+  private tunnelMountainMat: THREE.MeshStandardMaterial;
+  private winGlassMat: THREE.MeshStandardMaterial;
+  private balconyGlassMat: THREE.MeshStandardMaterial;
   private frameWhiteMat: THREE.MeshStandardMaterial;
   private fenceDarkMat: THREE.MeshStandardMaterial;
   private flowerMat: THREE.MeshStandardMaterial;
@@ -873,6 +1369,9 @@ export class ChunkManager {
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
+    this.isMobile = typeof window !== 'undefined' && (window.innerWidth < 900 || navigator.maxTouchPoints > 0);
+    this.loadRadius = this.isMobile ? 2 : CHUNK_LOAD_RADIUS;
+    this.unloadRadius = this.isMobile ? 3 : CHUNK_UNLOAD_RADIUS;
 
     this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -890,14 +1389,7 @@ export class ChunkManager {
     });
     this.rockMat = getPBRMat('rock', 0x64748b, 0.88, 0.08);
     this.sandMat = getPBRMat('sand', 0xe2c792, 0.88, 0.04);
-    this.waterLakeMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0ea5e9,
-      roughness: 0.12,
-      metalness: 0.16,
-      transparent: true,
-      opacity: 0.86,
-      clearcoat: 0.95,
-    });
+    this.waterLakeMat = createWavyWaterMaterial(0x0ea5e9, 0.84);
     this.poleMat = getPBRMat('pole', 0x334155, 0.5, 0.7);
     this.lampBulbMat = getPBRMat('chunkLamp', 0xfef08a, 0.2, 0.1, 0xfef08a, 0.8);
     this.woodMat = getPBRMat('wood', 0x92400e, 0.8, 0.05);
@@ -906,20 +1398,18 @@ export class ChunkManager {
     this.tunnelConcMat = getPBRMat('tunnelConc', 0x334155, 0.7, 0.2);
     this.tunnelLightMat = getPBRMat('tLight', 0xfef08a, 0.2, 0.1, 0xfef08a, 1.4);
     this.tunnelStripeMat = getPBRMat('tunnelStripe', 0xf59e0b, 0.3, 0.1);
-    this.winGlassMat = new THREE.MeshPhysicalMaterial({
+    this.tunnelMountainMat = getPBRMat('tunnelMountain', 0x274e31, 0.85, 0.05);
+    this.winGlassMat = new THREE.MeshStandardMaterial({
       color: 0x0c192c,
       roughness: 0.06,
-      metalness: 0.12,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      metalness: 0.42,
     });
-    this.balconyGlassMat = new THREE.MeshPhysicalMaterial({
+    this.balconyGlassMat = new THREE.MeshStandardMaterial({
       color: 0x93c5fd,
-      roughness: 0.05,
-      metalness: 0.1,
-      clearcoat: 1.0,
+      roughness: 0.06,
+      metalness: 0.3,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.48,
     });
     this.frameWhiteMat = getPBRMat('winFrame', 0xf8fafc, 0.45, 0.12);
     this.fenceDarkMat = getPBRMat('fenceDark', 0x1e293b, 0.5, 0.45);
@@ -939,37 +1429,57 @@ export class ChunkManager {
     const pcx = Math.floor(playerX / CHUNK_SIZE);
     const pcz = Math.floor(playerZ / CHUNK_SIZE);
 
-    if (pcx === this.lastPlayerChunkX && pcz === this.lastPlayerChunkZ) {
-      return;
-    }
-    this.lastPlayerChunkX = pcx;
-    this.lastPlayerChunkZ = pcz;
+    let changed = false;
+    const movedChunk = pcx !== this.lastPlayerChunkX || pcz !== this.lastPlayerChunkZ;
+    if (movedChunk) {
+      this.lastPlayerChunkX = pcx;
+      this.lastPlayerChunkZ = pcz;
 
-    // 1. Unload distant chunks infinitely
-    for (const [key, chunk] of this.loadedChunks.entries()) {
-      const dist = Math.max(Math.abs(chunk.cx - pcx), Math.abs(chunk.cz - pcz));
-      if (dist > CHUNK_UNLOAD_RADIUS) {
-        this.scene.remove(chunk.group);
-        for (const geo of chunk.disposables) {
-          geo.dispose();
+      // 1. Unload distant chunks infinitely
+      for (const [key, chunk] of this.loadedChunks.entries()) {
+        const dist = Math.max(Math.abs(chunk.cx - pcx), Math.abs(chunk.cz - pcz));
+        if (dist > this.unloadRadius) {
+          this.scene.remove(chunk.group);
+          for (const geo of chunk.disposables) {
+            geo.dispose();
+          }
+          this.loadedChunks.delete(key);
+          changed = true;
         }
-        this.loadedChunks.delete(key);
       }
     }
 
-    // 2. Load nearby chunks infinitely in EVERY direction
-    for (let dz = -CHUNK_LOAD_RADIUS; dz <= CHUNK_LOAD_RADIUS; dz++) {
-      for (let dx = -CHUNK_LOAD_RADIUS; dx <= CHUNK_LOAD_RADIUS; dx++) {
+    // 2. Collect missing chunks within active window, closest-first
+    const missing: { cx: number; cz: number; key: string; distSq: number }[] = [];
+    const r = this.loadRadius;
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
         const cx = pcx + dx;
         const cz = pcz + dz;
         const key = `${cx},${cz}`;
         if (!this.loadedChunks.has(key)) {
-          const chunk = this.createChunk(cx, cz, key);
-          this.loadedChunks.set(key, chunk);
-          this.scene.add(chunk.group);
+          missing.push({ cx, cz, key, distSq: dx * dx + dz * dz });
         }
       }
     }
+
+    if (missing.length > 0) {
+      if (this.initialLoaded) {
+        missing.sort((a, b) => a.distSq - b.distSq);
+      }
+      // Budget chunk generation to 2 chunks/frame after startup so driving never stutters
+      const maxToBuild = this.initialLoaded ? 2 : missing.length;
+      for (let i = 0; i < Math.min(maxToBuild, missing.length); i++) {
+        const m = missing[i];
+        const chunk = this.createChunk(m.cx, m.cz, m.key);
+        this.loadedChunks.set(m.key, chunk);
+        this.scene.add(chunk.group);
+        changed = true;
+      }
+      this.initialLoaded = true;
+    }
+
+    if (!changed) return;
 
     // Rebuild cached colliders, enterable room bounds & walkable porches/floors
     const nextColliders: ColliderBox[] = [];
@@ -1070,19 +1580,30 @@ export class ChunkManager {
         if (nc.lake && nc.lake.x >= startX - 68 && nc.lake.x <= endX + 68 && nc.lake.z >= startZ - 68 && nc.lake.z <= endZ + 68) {
           // Only instantiate the lake water plane in the chunk containing the lake center
           if (nc.lake.x >= startX && nc.lake.x < endX && nc.lake.z >= startZ && nc.lake.z < endZ) {
-            const sandGeo = new THREE.CircleGeometry(nc.lake.r + 6, 32);
+            const sandGeo = new THREE.RingGeometry(0.01, nc.lake.r + 6, 32, 8);
             sandGeo.rotateX(-Math.PI / 2);
-            const lakeGeo = new THREE.CircleGeometry(nc.lake.r, 32);
+            const sAttr = sandGeo.attributes.position as THREE.BufferAttribute;
+            for (let si = 0; si < sAttr.count; si++) {
+              const sx = sAttr.getX(si);
+              const sz = sAttr.getZ(si);
+              const dl = Math.hypot(sx, sz);
+              const dDepth = smoothstep(nc.lake.r + 6, nc.lake.r - 4, dl);
+              sAttr.setY(si, 0.01 - 0.62 * dDepth);
+            }
+            sandGeo.computeVertexNormals();
+
+            // Subdivided concentric rings so shader water waves ripple across the full lake
+            const lakeGeo = new THREE.RingGeometry(0.01, nc.lake.r, 26, 10);
             lakeGeo.rotateX(-Math.PI / 2);
             const pierGeo = new THREE.BoxGeometry(16, 0.35, 4.6);
             disposables.push(sandGeo, lakeGeo, pierGeo);
 
             const sandMesh = new THREE.Mesh(sandGeo, this.sandMat);
-            sandMesh.position.set(nc.lake.x, 0.01, nc.lake.z);
+            sandMesh.position.set(nc.lake.x, 0, nc.lake.z);
             sandMesh.receiveShadow = true;
 
             const lakeMesh = new THREE.Mesh(lakeGeo, this.waterLakeMat);
-            lakeMesh.position.set(nc.lake.x, 0.04, nc.lake.z);
+            lakeMesh.position.set(nc.lake.x, WATER_SURFACE_Y, nc.lake.z);
 
             const pierMesh = new THREE.Mesh(pierGeo, this.woodMat);
             pierMesh.position.set(nc.lake.pierX + 2, 0.35, nc.lake.pierZ);
@@ -1094,128 +1615,305 @@ export class ChunkManager {
       }
     }
 
-    // 3. Render Winding Curvy Roads, Bridges & Mountain Tunnels
-    const renderedMidKeys = new Set<string>();
+    // 3. Render Continuous Winding Curvy Roads, Sloped Lake Bridges, Joint Discs & Mountain Tunnels
+    const nearbySegs: RoadSeg[] = [];
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         const nc = getMacroCellData(mx + dx, mz + dz);
-        for (const s of nc.roadSegs) {
-          // Render segment in the chunk that owns its midpoint
-          if (s.mx < startX || s.mx >= endX || s.mz < startZ || s.mz >= endZ) continue;
-          const segKey = `${s.mx.toFixed(1)},${s.mz.toFixed(1)}`;
-          if (renderedMidKeys.has(segKey)) continue;
-          renderedMidKeys.add(segKey);
+        for (const s of nc.roadSegs) nearbySegs.push(s);
+      }
+    }
 
-          const angle = Math.atan2(s.bx - s.ax, s.bz - s.az);
-          const segLen = s.len + 2.4; // slight overlap hides polygon seams on curves
-          const overLake = nc.lake && Math.hypot(s.mx - nc.lake.x, s.mz - nc.lake.z) < nc.lake.r + 2;
-          const roadY = overLake ? 1.65 : 0.16;
+    const isPointBlockedByOtherRoad = (px: number, pz: number, selfSeg: RoadSeg, clearSq: number): boolean => {
+      for (let i = 0; i < nearbySegs.length; i++) {
+        const other = nearbySegs[i];
+        if (other === selfSeg) continue;
+        if (distToSegmentSq(px, pz, other.ax, other.az, other.bx, other.bz, other.lenSq) < clearSq) {
+          return true;
+        }
+      }
+      return false;
+    };
 
-          const swGeo = new THREE.BoxGeometry(13.8, overLake ? 0.38 : 0.14, segLen);
-          const rGeo = new THREE.BoxGeometry(11.4, 0.06, segLen);
-          const dashGeo = new THREE.BoxGeometry(0.28, 0.04, Math.min(3.5, s.len * 0.48));
-          disposables.push(swGeo, rGeo, dashGeo);
+    const renderedMidKeys = new Set<string>();
+    const renderedJointKeys = new Set<string>();
 
-          const sw = new THREE.Mesh(swGeo, overLake ? this.woodMat : this.shoulderMat);
-          sw.position.set(s.mx, overLake ? 1.48 : 0.07, s.mz);
-          sw.rotation.y = angle;
-          sw.receiveShadow = true;
+    const addRoadJointAt = (vx: number, vz: number) => {
+      if (vx < startX || vx >= endX || vz < startZ || vz >= endZ) return;
+      const jKey = `${vx.toFixed(1)},${vz.toFixed(1)}`;
+      if (renderedJointKeys.has(jKey)) return;
+      renderedJointKeys.add(jKey);
 
-          const rMesh = new THREE.Mesh(rGeo, this.roadMat);
-          rMesh.position.set(s.mx, roadY, s.mz);
-          rMesh.rotation.y = angle;
-          rMesh.receiveShadow = true;
+      const { bridgeLift } = getProceduralLakeLiftAt(vx, vz);
+      const isBridge = bridgeLift > 0.12;
+      const deckH = isBridge ? 0.36 : 0.14;
 
-          const dash = new THREE.Mesh(dashGeo, this.lineYellowMat);
-          dash.position.set(s.mx, roadY + 0.05, s.mz);
-          dash.rotation.y = angle;
+      const swDiscGeo = new THREE.CylinderGeometry(6.9, 6.9, deckH, 14);
+      const rDiscGeo = new THREE.CylinderGeometry(5.7, 5.7, 0.06, 14);
+      if (bridgeLift > 0.005 && bridgeLift < 1.495) {
+        const warpDisc = (geo: THREE.CylinderGeometry) => {
+          const p = geo.attributes.position as THREE.BufferAttribute;
+          for (let i = 0; i < p.count; i++) {
+            const lx = p.getX(i);
+            const lz = p.getZ(i);
+            const dLift = getProceduralLakeLiftAt(vx + lx, vz + lz).bridgeLift - bridgeLift;
+            p.setY(i, p.getY(i) + dLift);
+          }
+          p.needsUpdate = true;
+          geo.computeVertexNormals();
+        };
+        warpDisc(swDiscGeo);
+        warpDisc(rDiscGeo);
+      }
+      disposables.push(swDiscGeo, rDiscGeo);
 
-          group.add(sw, rMesh, dash);
+      const swDisc = new THREE.Mesh(swDiscGeo, isBridge ? this.woodMat : this.shoulderMat);
+      swDisc.position.set(vx, 0.136 + bridgeLift - deckH * 0.5, vz);
+      swDisc.receiveShadow = true;
 
-          if (overLake) {
-            const railGeo = new THREE.BoxGeometry(0.32, 0.9, segLen);
+      const rDisc = new THREE.Mesh(rDiscGeo, this.roadMat);
+      rDisc.position.set(vx, 0.186 + bridgeLift - 0.03, vz);
+      rDisc.receiveShadow = true;
+
+      group.add(swDisc, rDisc);
+
+      // Grounded bridge pier underneath elevated over-water junctions & spans
+      if (bridgeLift > 0.45) {
+        const pierH = bridgeLift + 1.15;
+        const pierGeo = new THREE.CylinderGeometry(0.62, 0.78, pierH, 8);
+        disposables.push(pierGeo);
+        const pier = new THREE.Mesh(pierGeo, this.tunnelConcMat);
+        pier.position.set(vx, 0.136 + bridgeLift - deckH - pierH * 0.5 + 0.08, vz);
+        group.add(pier);
+      }
+    };
+
+    for (let si = 0; si < nearbySegs.length; si++) {
+      const s = nearbySegs[si];
+      // Add seamless circular road/bridge joint discs at every vertex owned by this chunk
+      addRoadJointAt(s.ax, s.az);
+      addRoadJointAt(s.bx, s.bz);
+
+      // Render road segment in the chunk that owns its midpoint
+      if (s.mx < startX || s.mx >= endX || s.mz < startZ || s.mz >= endZ) continue;
+      const segKey = `${s.mx.toFixed(1)},${s.mz.toFixed(1)}`;
+      if (renderedMidKeys.has(segKey)) continue;
+      renderedMidKeys.add(segKey);
+
+      const angle = Math.atan2(s.bx - s.ax, s.bz - s.az);
+      const ux = (s.bx - s.ax) / s.len;
+      const uz = (s.bz - s.az) / s.len;
+      const rx = -uz;
+      const rz = ux;
+
+      const liftA = getProceduralLakeLiftAt(s.ax, s.az).bridgeLift;
+      const liftM = getProceduralLakeLiftAt(s.mx, s.mz).bridgeLift;
+      const liftB = getProceduralLakeLiftAt(s.bx, s.bz).bridgeLift;
+      const hasBridge = liftA > 0.005 || liftM > 0.005 || liftB > 0.005;
+      const isBridgeDeck = liftM > 0.12 || (liftA > 0.12 && liftB > 0.12);
+      const slices = hasBridge ? 6 : 1;
+      const segBias = (Math.abs(Math.round(s.mx * 3 + s.mz * 7)) % 5) * 0.002;
+      const deckThickness = isBridgeDeck ? 0.36 : 0.14;
+
+      const swGeo = createSlopedRibbonGeo(
+        s.ax,
+        s.az,
+        s.bx,
+        s.bz,
+        13.8,
+        deckThickness,
+        slices,
+        (wx, wz) => 0.14 + getProceduralLakeLiftAt(wx, wz).bridgeLift + segBias
+      );
+      const rGeo = createSlopedRibbonGeo(
+        s.ax,
+        s.az,
+        s.bx,
+        s.bz,
+        11.4,
+        0.06,
+        slices,
+        (wx, wz) => 0.19 + getProceduralLakeLiftAt(wx, wz).bridgeLift + segBias
+      );
+      disposables.push(swGeo, rGeo);
+
+      const sw = new THREE.Mesh(swGeo, isBridgeDeck ? this.woodMat : this.shoulderMat);
+      sw.receiveShadow = true;
+      const rMesh = new THREE.Mesh(rGeo, this.roadMat);
+      rMesh.receiveShadow = true;
+      group.add(sw, rMesh);
+
+      // Sloped yellow centerline dash (skip if another road crosses right over midpoint)
+      if (s.len > 6 && !isPointBlockedByOtherRoad(s.mx, s.mz, s, 4.5 * 4.5)) {
+        const dashHalf = Math.min(1.85, s.len * 0.24);
+        const dax = s.mx - ux * dashHalf;
+        const daz = s.mz - uz * dashHalf;
+        const dbx = s.mx + ux * dashHalf;
+        const dbz = s.mz + uz * dashHalf;
+        const dashGeo = createSlopedRibbonGeo(
+          dax,
+          daz,
+          dbx,
+          dbz,
+          0.28,
+          0.03,
+          hasBridge ? 2 : 1,
+          (wx, wz) => 0.215 + getProceduralLakeLiftAt(wx, wz).bridgeLift + segBias
+        );
+        disposables.push(dashGeo);
+        group.add(new THREE.Mesh(dashGeo, this.lineYellowMat));
+      }
+
+      // Smart Intersection-Clipped Sloped Bridge Guardrails (NEVER crosses or blocks another road!)
+      if (hasBridge) {
+        const railSteps = Math.max(2, Math.ceil(s.len / 4.2));
+        const clearSq = 6.2 * 6.2;
+        for (const side of [-6.45, 6.45]) {
+          for (let k = 0; k < railSteps; k++) {
+            const t0 = k / railSteps;
+            const t1 = (k + 1) / railSteps;
+            const tm = (t0 + t1) * 0.5;
+            const c0x = s.ax + (s.bx - s.ax) * t0;
+            const c0z = s.az + (s.bz - s.az) * t0;
+            const cmx = s.ax + (s.bx - s.ax) * tm;
+            const cmz = s.az + (s.bz - s.az) * tm;
+            const c1x = s.ax + (s.bx - s.ax) * t1;
+            const c1z = s.az + (s.bz - s.az) * t1;
+
+            const l0 = getProceduralLakeLiftAt(c0x, c0z).bridgeLift;
+            const lm = getProceduralLakeLiftAt(cmx, cmz).bridgeLift;
+            const l1 = getProceduralLakeLiftAt(c1x, c1z).bridgeLift;
+            if (lm < 0.12) continue;
+
+            const x0 = c0x + rx * side;
+            const z0 = c0z + rz * side;
+            const xm = cmx + rx * side;
+            const zm = cmz + rz * side;
+            const x1 = c1x + rx * side;
+            const z1 = c1z + rz * side;
+
+            // Skip any rail sub-span whose inner zone comes within 6.2m of another road centerline
+            const chkAX = x0 + (x1 - x0) * 0.18;
+            const chkAZ = z0 + (z1 - z0) * 0.18;
+            const chkBX = x0 + (x1 - x0) * 0.82;
+            const chkBZ = z0 + (z1 - z0) * 0.82;
+            if (
+              isPointBlockedByOtherRoad(xm, zm, s, clearSq) ||
+              isPointBlockedByOtherRoad(chkAX, chkAZ, s, clearSq) ||
+              isPointBlockedByOtherRoad(chkBX, chkBZ, s, clearSq)
+            ) {
+              continue;
+            }
+
+            const railGeo = createSlopedRibbonGeo(
+              x0,
+              z0,
+              x1,
+              z1,
+              0.34,
+              0.92,
+              1,
+              (_wx, _wz, t) => 0.14 + THREE.MathUtils.lerp(l0, l1, t) + 0.92
+            );
             disposables.push(railGeo);
-            for (const side of [-6.4, 6.4]) {
-              const rail = new THREE.Mesh(railGeo, this.woodMat);
-              rail.position.set(
-                s.mx + Math.cos(angle) * side,
-                2.0,
-                s.mz - Math.sin(angle) * side
-              );
-              rail.rotation.y = angle;
-              group.add(rail);
-            }
+            group.add(new THREE.Mesh(railGeo, this.woodMat));
           }
+        }
+      }
 
-          // Streetlamp every second segment
-          if (Math.floor(Math.abs(s.mx + s.mz)) % 2 === 0 && !s.isTunnel) {
-            const poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 4.8, 6);
-            const bulbGeo = new THREE.BoxGeometry(0.55, 0.2, 0.38);
-            disposables.push(poleGeo, bulbGeo);
-            const lx = s.mx + Math.cos(angle) * 6.6;
-            const lz = s.mz - Math.sin(angle) * 6.6;
-            const pole = new THREE.Mesh(poleGeo, this.poleMat);
-            pole.position.set(lx, roadY + 2.4, lz);
-            const bulb = new THREE.Mesh(bulbGeo, this.lampBulbMat);
-            bulb.position.set(lx - Math.cos(angle) * 0.3, roadY + 4.8, lz + Math.sin(angle) * 0.3);
-            group.add(pole, bulb);
-          }
+      // Streetlamp every second segment (skip if pole falls inside an intersecting road)
+      if (Math.floor(Math.abs(s.mx + s.mz)) % 2 === 0 && !s.isTunnel) {
+        const lx = s.mx + rx * 6.6;
+        const lz = s.mz + rz * 6.6;
+        if (!isPointBlockedByOtherRoad(lx, lz, s, 6.4 * 6.4)) {
+          const roadY = 0.16 + liftM;
+          const poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 4.8, 6);
+          const bulbGeo = new THREE.BoxGeometry(0.55, 0.2, 0.38);
+          disposables.push(poleGeo, bulbGeo);
+          const pole = new THREE.Mesh(poleGeo, this.poleMat);
+          pole.position.set(lx, roadY + 2.4, lz);
+          const bulb = new THREE.Mesh(bulbGeo, this.lampBulbMat);
+          bulb.position.set(lx - rx * 0.3, roadY + 4.8, lz - rz * 0.3);
+          group.add(pole, bulb);
+        }
+      }
 
-          // Mountain Road Tunnel along hill ridge segments
-          if (s.isTunnel) {
-            const wallGeo = new THREE.BoxGeometry(2.0, 6.5, segLen * 0.96);
-            const roofGeo = new THREE.BoxGeometry(15.6, 1.6, segLen * 0.96);
-            const hillCapGeo = new THREE.ConeGeometry(13.5, 9.5, 7);
-            const lightGeo = new THREE.BoxGeometry(3.2, 0.16, 1.8);
-            const stripeGeo = new THREE.BoxGeometry(12.2, 0.85, 0.35);
-            disposables.push(wallGeo, roofGeo, hillCapGeo, lightGeo, stripeGeo);
+      // Mountain Road Tunnel along hill ridge segments (hollow 12.8m bore, hills strictly outside walls & above roof)
+      if (s.isTunnel) {
+        const segLen = s.len + 2.4;
+        const wallGeo = new THREE.BoxGeometry(2.0, 6.6, segLen * 0.98);
+        const roofGeo = new THREE.BoxGeometry(16.8, 1.6, segLen * 0.98);
+        const hillCapGeo = new THREE.ConeGeometry(12.2, 9.0, 7);
+        const sideHillGeo = new THREE.ConeGeometry(9.2, 13.0, 7);
+        const lightGeo = new THREE.BoxGeometry(3.2, 0.16, 1.8);
+        disposables.push(wallGeo, roofGeo, hillCapGeo, sideHillGeo, lightGeo);
 
-            for (const side of [-7.0, 7.0]) {
-              const wall = new THREE.Mesh(wallGeo, this.tunnelConcMat);
-              wall.position.set(s.mx + Math.cos(angle) * side, 3.25, s.mz - Math.sin(angle) * side);
-              wall.rotation.y = angle;
-              group.add(wall);
-            }
-            const roof = new THREE.Mesh(roofGeo, this.tunnelConcMat);
-            roof.position.set(s.mx, 6.9, s.mz);
-            roof.rotation.y = angle;
-            const hillCap = new THREE.Mesh(hillCapGeo, getPBRMat('tunnelMountain', 0x274e31, 0.85, 0.05));
-            hillCap.position.set(s.mx, 10.8, s.mz);
-            const strip = new THREE.Mesh(lightGeo, this.tunnelLightMat);
-            strip.position.set(s.mx, 5.9, s.mz);
-            strip.rotation.y = angle;
-            const portal = new THREE.Mesh(stripeGeo, this.tunnelStripeMat);
-            portal.position.set(s.mx, 6.9, s.mz);
-            portal.rotation.y = angle;
-            group.add(roof, hillCap, strip, portal);
-          }
+        const cosA = Math.cos(angle);
+        const sinA = Math.sin(angle);
+        for (const side of [-7.4, 7.4]) {
+          const wx = s.mx + cosA * side;
+          const wz = s.mz - sinA * side;
+          const wall = new THREE.Mesh(wallGeo, this.tunnelConcMat);
+          wall.position.set(wx, 3.3, wz);
+          wall.rotation.y = angle;
+          group.add(wall);
+
+          // Flanking ridge hills strictly outside outer wall (|side| = 18.4, radius = 9.2 -> inner edge 9.2 > 8.4)
+          const hx = s.mx + cosA * (side > 0 ? 18.4 : -18.4);
+          const hz = s.mz - sinA * (side > 0 ? 18.4 : -18.4);
+          const sideHill = new THREE.Mesh(sideHillGeo, this.tunnelMountainMat);
+          sideHill.position.set(hx, 6.4, hz);
+          group.add(sideHill);
+
+          // Wall colliders along the tunnel flanks
+          colliders.push({
+            minX: wx - 1.2,
+            maxX: wx + 1.2,
+            minZ: wz - 1.2,
+            maxZ: wz + 1.2,
+            tag: 'tunnel_wall',
+          });
+        }
+
+        const roof = new THREE.Mesh(roofGeo, this.tunnelConcMat);
+        roof.position.set(s.mx, 7.0, s.mz);
+        roof.rotation.y = angle;
+
+        // Grassy mountain ridge cap cleanly seated ON TOP of roof (base at y = 7.7)
+        const hillCap = new THREE.Mesh(hillCapGeo, this.tunnelMountainMat);
+        hillCap.position.set(s.mx, 12.2, s.mz);
+
+        const strip = new THREE.Mesh(lightGeo, this.tunnelLightMat);
+        strip.position.set(s.mx, 6.0, s.mz);
+        strip.rotation.y = angle;
+        group.add(roof, hillCap, strip);
+
+        if (s.isTunnelPortal) {
+          const stripeGeo = new THREE.BoxGeometry(13.2, 0.85, 0.38);
+          disposables.push(stripeGeo);
+          const portal = new THREE.Mesh(stripeGeo, this.tunnelStripeMat);
+          portal.position.set(s.mx, 7.0, s.mz);
+          portal.rotation.y = angle;
+          group.add(portal);
         }
       }
     }
 
-    // Core Tunnel Connector Stubs (X=-160..-135, Z=0 | Z=-160..-135, X=0 | X=110..160, Z=-105)
-    if (isCoreChunk) {
-      const addStub = (rx: number, rz: number, w: number, d: number) => {
-        const rGeo = new THREE.PlaneGeometry(w, d);
-        rGeo.rotateX(-Math.PI / 2);
-        const sGeo = new THREE.BoxGeometry(w + 2.4, 0.14, d + 2.4);
-        disposables.push(rGeo, sGeo);
-        const sw = new THREE.Mesh(sGeo, this.shoulderMat);
-        sw.position.set(rx, 0.07, rz);
-        const r = new THREE.Mesh(rGeo, this.roadMat);
-        r.position.set(rx, 0.16, rz);
-        group.add(sw, r);
-      };
-      if (startX <= -135 && endX >= -160 && startZ <= 12 && endZ >= -12) {
-        addStub(-147.5, 0, 26, 12);
-      }
-      if (startZ <= -135 && endZ >= -160 && startX <= 12 && endX >= -12) {
-        addStub(0, -147.5, 12, 26);
-      }
-      if (startX <= 160 && endX >= 105 && startZ <= -95 && endZ >= -115) {
-        addStub(132.5, -105, 56, 12);
-      }
-    }
+    // Core Tunnel Connector Stubs (strictly midpoint-owned so rendered exactly once with seamless border link)
+    const addStub = (rxPos: number, rzPos: number, w: number, d: number) => {
+      if (rxPos < startX || rxPos >= endX || rzPos < startZ || rzPos >= endZ) return;
+      const rGeo = new THREE.BoxGeometry(w, 0.06, d);
+      const sGeo = new THREE.BoxGeometry(w + 2.4, 0.14, d + 2.4);
+      disposables.push(rGeo, sGeo);
+      const sw = new THREE.Mesh(sGeo, this.shoulderMat);
+      sw.position.set(rxPos, 0.07, rzPos);
+      const r = new THREE.Mesh(rGeo, this.roadMat);
+      r.position.set(rxPos, 0.16, rzPos);
+      group.add(sw, r);
+    };
+    addStub(-147.5, 0, 27, 11.4);
+    addStub(0, -147.5, 11.4, 27);
+    addStub(132.5, -105, 57, 11.4);
 
     // 4. Grand Closed-Loop Railway Tracks streamed cleanly per chunk
     if (endX >= -340 && startX <= 340 && endZ >= -560 && startZ <= -55) {
@@ -1257,21 +1955,73 @@ export class ChunkManager {
       }
     }
 
-    // 5. Realistic Enterable Houses, Shophouses & Balcony Apartments inside Cities & Villages
-    if (!isCoreChunk && (cell.biome === 'city' || cell.biome === 'village' || hash2D(cx, cz, 99) > 0.65)) {
-      const maxBuildings = cell.biome === 'city' ? 2 : 1;
-      for (let b = 0; b < maxBuildings; b++) {
-        const bx = startX + 14 + hash2D(cx, cz, 102 + b * 20) * (CHUNK_SIZE - 28);
-        const bz = startZ + 14 + hash2D(cx, cz, 103 + b * 20) * (CHUNK_SIZE - 28);
-        if (!this.isClearForProp(bx, bz, 11.2)) continue;
-        if (colliders.some((c) => bx > c.minX - 10.5 && bx < c.maxX + 10.5 && bz > c.minZ - 10.5 && bz < c.maxZ + 10.5)) {
+    // 5. Dense Realistic Enterable Houses, Shophouses & Balcony Apartments inside Cities & Villages
+    if (!isCoreChunk && (cell.biome === 'city' || cell.biome === 'village' || hash2D(cx, cz, 99) > 0.6)) {
+      const isDenseCity = cell.biome === 'city';
+      const isVillage = cell.biome === 'village';
+      // Structured lot grid in cities (up to 6 buildings/chunk) & cozy clusters in villages (up to 3/chunk)
+      const candidates: { bx: number; bz: number; idx: number }[] = [];
+      if (isDenseCity) {
+        const slots = [11, 27, 43, 55];
+        let idx = 0;
+        for (const ox of slots) {
+          for (const oz of slots) {
+            const jx = (hash2D(cx, cz, 100 + idx * 7) - 0.5) * 3.5;
+            const jz = (hash2D(cx, cz, 101 + idx * 7) - 0.5) * 3.5;
+            candidates.push({ bx: startX + ox + jx, bz: startZ + oz + jz, idx });
+            idx++;
+          }
+        }
+      } else {
+        const count = isVillage ? 5 : 2;
+        for (let b = 0; b < count; b++) {
+          const bx = startX + 12 + hash2D(cx, cz, 102 + b * 20) * (CHUNK_SIZE - 24);
+          const bz = startZ + 12 + hash2D(cx, cz, 103 + b * 20) * (CHUNK_SIZE - 24);
+          candidates.push({ bx, bz, idx: b });
+        }
+      }
+
+      const maxBuildings = isDenseCity ? 6 : isVillage ? 3 : 1;
+      let builtCount = 0;
+      const roadMargin = isDenseCity ? 4.8 : 6.0;
+      const neighborMargin = isDenseCity ? 7.0 : 8.5;
+
+      for (const cand of candidates) {
+        if (builtCount >= maxBuildings) break;
+        const { bx, bz, idx: b } = cand;
+        if (!this.isClearForProp(bx, bz, roadMargin)) continue;
+        if (
+          colliders.some(
+            (c) =>
+              bx > c.minX - neighborMargin &&
+              bx < c.maxX + neighborMargin &&
+              bz > c.minZ - neighborMargin &&
+              bz < c.maxZ + neighborMargin
+          )
+        ) {
           continue;
         }
         const by = getTerrainHeight(bx, bz);
         if (by < 0 || by > 2.4) continue;
 
-        const isEnterableHouse = b === 0 && (cell.biome === 'village' || hash2D(cx, cz, 108) > 0.35);
+        // Orient every house & building toward the exact closest point on the nearest road!
+        const roadInfo = getNearestRoadInfo(bx, bz);
+        if (isDenseCity && roadInfo.dist > 30) continue;
+        const rotY = roadInfo.rotY;
+        const sinR = Math.sin(rotY);
+        const cosR = Math.cos(rotY);
+
+        const isEnterableHouse = isVillage
+          ? b % 3 !== 2
+          : isDenseCity
+          ? hash2D(cx, cz, 108 + b * 11) > 0.44
+          : true;
+
         if (isEnterableHouse) {
+          // Ensure front gate & yard fence (8.5m ahead) stay clear of asphalt & lake water
+          const gateMask = getProceduralRoadAndLakeMask(bx + sinR * 8.5, bz + cosR * 8.5);
+          if (gateMask.roadDist < 6.8 || gateMask.lakeDepth > 0.05) continue;
+
           this.buildEnterableChunkHouse(
             group,
             colliders,
@@ -1281,8 +2031,9 @@ export class ChunkManager {
             bx,
             by,
             bz,
-            cell.biome === 'city',
-            hash2D(cx, cz, 107 + b * 20)
+            isDenseCity,
+            hash2D(cx, cz, 107 + b * 20),
+            rotY
           );
         } else {
           this.buildDetailedCityTower(
@@ -1292,13 +2043,15 @@ export class ChunkManager {
             bx,
             by,
             bz,
-            cell.biome === 'city',
+            isDenseCity,
             hash2D(cx, cz, 104 + b * 20),
             hash2D(cx, cz, 105 + b * 20),
             hash2D(cx, cz, 106 + b * 20),
-            hash2D(cx, cz, 107 + b * 20)
+            hash2D(cx, cz, 107 + b * 20),
+            rotY
           );
         }
+        builtCount++;
       }
     }
 
@@ -1337,7 +2090,7 @@ export class ChunkManager {
     if (placements.length > 0) {
       const dummy = new THREE.Object3D();
       const trunkInst = new THREE.InstancedMesh(this.trunkGeo, this.trunkMat, placements.length);
-      trunkInst.castShadow = true;
+      trunkInst.castShadow = false;
 
       for (let i = 0; i < placements.length; i++) {
         const p = placements[i];
@@ -1356,7 +2109,7 @@ export class ChunkManager {
         const subset = placements.filter((p) => p.kind === k);
         if (subset.length === 0) continue;
         const inst = new THREE.InstancedMesh(this.canopyGeos[k], this.crownMat, subset.length);
-        inst.castShadow = true;
+        inst.castShadow = !this.isMobile;
         const canopyHeightOffset = k === 1 ? 3.5 : k === 3 ? 3.7 : 3.4;
 
         for (let i = 0; i < subset.length; i++) {
@@ -1389,7 +2142,7 @@ export class ChunkManager {
         rMesh.scale.set(s * 1.3, s * 0.85, s);
         rMesh.position.set(rx, ry + s * 0.4, rz);
         rMesh.rotation.set(r * 0.5, r * 1.1, 0);
-        rMesh.castShadow = true;
+        rMesh.castShadow = false;
         group.add(rMesh);
 
         colliders.push({
@@ -1402,7 +2155,106 @@ export class ChunkManager {
       }
     }
 
+    // Batch all static chunk meshes by material into merged draw calls (huge mobile & desktop FPS boost!)
+    this.mergeChunkStaticMeshes(group, disposables);
+
     return { key, cx, cz, group, colliders, interiors, walkables, disposables };
+  }
+
+  /**
+   * Collapses hundreds of static meshes inside a chunk (buildings, windows, balconies, roads,
+   * rails, tunnels, fences, rocks) into one merged BufferGeometry per shared material.
+   */
+  private mergeChunkStaticMeshes(group: THREE.Group, disposables: THREE.BufferGeometry[]) {
+    group.updateMatrixWorld(true);
+
+    interface Bucket {
+      mat: THREE.Material;
+      geos: THREE.BufferGeometry[];
+      castShadow: boolean;
+      receiveShadow: boolean;
+    }
+
+    const buckets = new Map<THREE.Material, Bucket>();
+    const keptChildren: THREE.Object3D[] = [];
+    const keptGeos = new Set<THREE.BufferGeometry>();
+
+    const collect = (obj: THREE.Object3D) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        keptChildren.push(obj);
+        return;
+      }
+      if (obj instanceof THREE.Mesh) {
+        const mat = obj.material;
+        if (Array.isArray(mat)) {
+          keptChildren.push(obj);
+          keptGeos.add(obj.geometry);
+          return;
+        }
+        const std = mat as THREE.MeshStandardMaterial;
+        // Keep vertex-colored terrain and bump-mapped animated water intact
+        if (std.vertexColors || std.bumpMap || std.map) {
+          keptChildren.push(obj);
+          keptGeos.add(obj.geometry);
+          return;
+        }
+        const cloned = obj.geometry.clone();
+        cloned.applyMatrix4(obj.matrixWorld);
+        const prepped = prepPart(cloned);
+        if (prepped !== cloned) cloned.dispose();
+
+        let bucket = buckets.get(mat);
+        if (!bucket) {
+          bucket = { mat, geos: [], castShadow: false, receiveShadow: false };
+          buckets.set(mat, bucket);
+        }
+        bucket.geos.push(prepped);
+        if (obj.castShadow && !this.isMobile) bucket.castShadow = true;
+        if (obj.receiveShadow) bucket.receiveShadow = true;
+        return;
+      }
+      for (const child of obj.children) {
+        collect(child);
+      }
+    };
+
+    for (const child of group.children) {
+      collect(child);
+    }
+
+    // Dispose original unmerged geometries that are not shared and not kept
+    const nextDisposables: THREE.BufferGeometry[] = [];
+    for (const geo of disposables) {
+      if (keptGeos.has(geo)) {
+        nextDisposables.push(geo);
+      } else {
+        geo.dispose();
+      }
+    }
+
+    group.clear();
+    for (const k of keptChildren) {
+      group.add(k);
+    }
+
+    for (const bucket of buckets.values()) {
+      if (bucket.geos.length === 0) continue;
+      const merged = bucket.geos.length === 1 ? bucket.geos[0] : mergeGeometries(bucket.geos, false);
+      if (bucket.geos.length > 1) {
+        for (const g of bucket.geos) g.dispose();
+      }
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      nextDisposables.push(merged);
+
+      const mesh = new THREE.Mesh(merged, bucket.mat);
+      mesh.castShadow = bucket.castShadow;
+      mesh.receiveShadow = bucket.receiveShadow;
+      group.add(mesh);
+    }
+
+    disposables.length = 0;
+    for (const g of nextDisposables) disposables.push(g);
   }
 
   /**
@@ -1420,7 +2272,8 @@ export class ChunkManager {
     wSeed: number,
     dSeed: number,
     hSeed: number,
-    cSeed: number
+    cSeed: number,
+    rotY = 0
   ) {
     const bw = 9.0 + wSeed * 5.0;
     const bd = 8.6 + dSeed * 4.8;
@@ -1437,6 +2290,7 @@ export class ChunkManager {
 
     const bGroup = new THREE.Group();
     bGroup.position.set(x, y, z);
+    bGroup.rotation.y = rotY;
 
     // Main building volume
     const bodyGeo = new THREE.BoxGeometry(bw, bh, bd);
@@ -1546,11 +2400,14 @@ export class ChunkManager {
     }
 
     group.add(bGroup);
+    const swapped = Math.abs(Math.sin(rotY)) > 0.5;
+    const halfX = (swapped ? bd : bw) / 2 + 0.45;
+    const halfZ = (swapped ? bw : bd) / 2 + 0.45;
     colliders.push({
-      minX: x - bw / 2 - 0.45,
-      maxX: x + bw / 2 + 0.45,
-      minZ: z - bd / 2 - 0.45,
-      maxZ: z + bd / 2 + 0.45,
+      minX: x - halfX,
+      maxX: x + halfX,
+      minZ: z - halfZ,
+      maxZ: z + halfZ,
       tag: 'rural_building',
     });
   }
@@ -1570,7 +2427,8 @@ export class ChunkManager {
     y: number,
     z: number,
     isCityHouse: boolean,
-    colorSeed: number
+    colorSeed: number,
+    rotY = 0
   ) {
     const w = 10.6;
     const d = 9.4;
@@ -1591,6 +2449,7 @@ export class ChunkManager {
 
     const hGroup = new THREE.Group();
     hGroup.position.set(x, y, z);
+    hGroup.rotation.y = rotY;
 
     // 1. Raised Interior Tiled Floor & Front Porch Terrace (Teras)
     const floorGeo = new THREE.BoxGeometry(w - 0.15, 0.24, d - 0.15);
@@ -1843,34 +2702,53 @@ export class ChunkManager {
 
     group.add(hGroup);
 
+    // Exact 90-degree cardinal rotation transform for walkables, wall/fence colliders & interior bounds
+    const cosR = Math.round(Math.cos(rotY));
+    const sinR = Math.round(Math.sin(rotY));
+    const toWorldBox = (lMinX: number, lMaxX: number, lMinZ: number, lMaxZ: number) => {
+      const pts: [number, number][] = [
+        [lMinX, lMinZ],
+        [lMaxX, lMinZ],
+        [lMinX, lMaxZ],
+        [lMaxX, lMaxZ],
+      ];
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const [lx, lz] of pts) {
+        const wx = x + lx * cosR + lz * sinR;
+        const wz = z - lx * sinR + lz * cosR;
+        if (wx < minX) minX = wx;
+        if (wx > maxX) maxX = wx;
+        if (wz < minZ) minZ = wz;
+        if (wz > maxZ) maxZ = wz;
+      }
+      return { minX, maxX, minZ, maxZ };
+    };
+
     // Register Walkable Floor + Porch Surface so feet sit flush at y + floorTopOffset
     walkables.push({
-      minX: x - w / 2,
-      maxX: x + w / 2,
-      minZ: z - d / 2,
-      maxZ: z + d / 2 + 2.7,
+      ...toWorldBox(-w / 2, w / 2, -d / 2, d / 2 + 2.7),
       topY: y + floorTopOffset,
     });
 
-    // Hollow wall + yard fence colliders around open south doorway & open front gate
+    // Hollow wall + yard fence colliders around open road-facing doorway & open front gate
     colliders.push(
-      { minX: x - w / 2 - 0.2, maxX: x + w / 2 + 0.2, minZ: z - d / 2 - 0.2, maxZ: z - d / 2 + wallT + 0.2, tag: 'house_wall' },
-      { minX: x - w / 2 - 0.2, maxX: x - w / 2 + wallT + 0.2, minZ: z - d / 2 - 0.2, maxZ: z + d / 2 + 0.2, tag: 'house_wall' },
-      { minX: x + w / 2 - wallT - 0.2, maxX: x + w / 2 + 0.2, minZ: z - d / 2 - 0.2, maxZ: z + d / 2 + 0.2, tag: 'house_wall' },
-      { minX: x - w / 2 - 0.2, maxX: x - doorW / 2 + 0.2, minZ: z + d / 2 - wallT - 0.2, maxZ: z + d / 2 + 0.2, tag: 'house_wall' },
-      { minX: x + doorW / 2 - 0.2, maxX: x + w / 2 + 0.2, minZ: z + d / 2 - wallT - 0.2, maxZ: z + d / 2 + 0.2, tag: 'house_wall' },
+      { ...toWorldBox(-w / 2 - 0.2, w / 2 + 0.2, -d / 2 - 0.2, -d / 2 + wallT + 0.2), tag: 'house_wall' },
+      { ...toWorldBox(-w / 2 - 0.2, -w / 2 + wallT + 0.2, -d / 2 - 0.2, d / 2 + 0.2), tag: 'house_wall' },
+      { ...toWorldBox(w / 2 - wallT - 0.2, w / 2 + 0.2, -d / 2 - 0.2, d / 2 + 0.2), tag: 'house_wall' },
+      { ...toWorldBox(-w / 2 - 0.2, -doorW / 2 + 0.2, d / 2 - wallT - 0.2, d / 2 + 0.2), tag: 'house_wall' },
+      { ...toWorldBox(doorW / 2 - 0.2, w / 2 + 0.2, d / 2 - wallT - 0.2, d / 2 + 0.2), tag: 'house_wall' },
       // Front yard fences (leaving center 4m gate open)
-      { minX: x - w / 2 - 0.9, maxX: x - 2.0, minZ: z + fenceZ - 0.25, maxZ: z + fenceZ + 0.25, tag: 'yard_fence' },
-      { minX: x + 2.0, maxX: x + w / 2 + 0.9, minZ: z + fenceZ - 0.25, maxZ: z + fenceZ + 0.25, tag: 'yard_fence' },
+      { ...toWorldBox(-w / 2 - 0.9, -2.0, fenceZ - 0.25, fenceZ + 0.25), tag: 'yard_fence' },
+      { ...toWorldBox(2.0, w / 2 + 0.9, fenceZ - 0.25, fenceZ + 0.25), tag: 'yard_fence' },
       // Front yard ornamental tree
-      { minX: x + yardTreeX - 0.4, maxX: x + yardTreeX + 0.4, minZ: z + yardTreeZ - 0.4, maxZ: z + yardTreeZ + 0.4, tag: 'tree' }
+      { ...toWorldBox(yardTreeX - 0.4, yardTreeX + 0.4, yardTreeZ - 0.4, yardTreeZ + 0.4), tag: 'tree' }
     );
 
     interiors.push({
-      minX: x - w / 2 + wallT,
-      maxX: x + w / 2 - wallT,
-      minZ: z - d / 2 + wallT,
-      maxZ: z + d / 2 - wallT,
+      ...toWorldBox(-w / 2 + wallT, w / 2 - wallT, -d / 2 + wallT, d / 2 - wallT),
       ceilingY: y + h,
       name: isCityHouse ? 'Rumah Kota' : 'Rumah Pedesaan',
     });

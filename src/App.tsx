@@ -24,9 +24,11 @@ import {
   Briefcase,
   Target,
   Zap,
+  User,
   X,
 } from 'lucide-react';
 import { GameEngine } from './game/GameEngine';
+import CharacterCustomizerModal from './components/CharacterCustomizerModal';
 import {
   RAIL_LOOP_POINTS,
   TRAIN_STATIONS,
@@ -66,14 +68,16 @@ export default function App() {
     };
   }, []);
 
-  // Camera look drag handlers on the 3D viewport
+  // Camera look drag handlers on the 3D viewport (disabled in Character Studio so OrbitControls owns input)
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (hud?.activeModal === 'character') return;
     if (camPointerId.current !== null) return;
     camPointerId.current = e.pointerId;
     lastCamPos.current = { x: e.clientX, y: e.clientY };
   };
 
   const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (hud?.activeModal === 'character') return;
     if (camPointerId.current !== e.pointerId) return;
     const dx = e.clientX - lastCamPos.current.x;
     const dy = e.clientY - lastCamPos.current.y;
@@ -159,11 +163,11 @@ export default function App() {
         onPointerMove={handleViewportPointerMove}
         onPointerUp={handleViewportPointerUp}
         onPointerCancel={handleViewportPointerUp}
-        className="w-full h-full cursor-grab active:cursor-grabbing"
+        className="w-full h-full touch-none cursor-grab active:cursor-grabbing"
       />
 
-      {/* Top Navigation & Status Bar (Strict 3-Zone Contract) */}
-      {hud && (
+      {/* Top Navigation & Status Bar (Hidden in Character Studio so only Studio Karakter is shown) */}
+      {hud && hud.activeModal !== 'character' && (
         <header className="fixed top-0 left-0 right-0 z-20 flex items-center justify-between gap-4 px-4 py-2.5 bg-[#090d16]/90 border-b border-white/10">
           {/* Zone 1: Single text wordmark */}
           <button
@@ -190,6 +194,12 @@ export default function App() {
               }`}
             >
               Inventaris ({hud.inventory.length})
+            </button>
+            <button
+              onClick={() => engineRef.current?.toggleModal('character')}
+              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Karakter
             </button>
             <button
               onClick={() => engineRef.current?.toggleModal('shop')}
@@ -238,7 +248,7 @@ export default function App() {
       )}
 
       {/* Minimal Active Delivery / Courier Chip (only shown when actively carrying a package or order) */}
-      {hud && hud.started && !hud.paused && (hud.hasDeliveryPackage || (hud.courierJobActive && hud.activeCourierJob)) && (
+      {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (hud.hasDeliveryPackage || (hud.courierJobActive && hud.activeCourierJob)) && (
         <div className="fixed top-14 left-4 z-10 pointer-events-none flex flex-col gap-1.5">
           {hud.courierJobActive && hud.activeCourierJob && (
             <div className="bg-[#090d16]/90 border border-emerald-400/50 text-white text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
@@ -262,7 +272,7 @@ export default function App() {
       )}
 
       {/* Real-Time Infinite Procedural Scrolling Radar Mini-Map (Top-Right Corner) */}
-      {hud && hud.started && !hud.paused && (() => {
+      {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (() => {
         const px = hud.playerPos.x;
         const pz = hud.playerPos.z;
         const headingDeg = 180 - (hud.playerPos.rot * 180) / Math.PI;
@@ -413,7 +423,7 @@ export default function App() {
       )}
 
       {/* Interactive Contextual Prompt Banner (Above Bottom Dock) */}
-      {hud && hud.started && !hud.paused && (hud.nearbyPrompt || hud.fishingState !== 'idle') && (
+      {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (hud.nearbyPrompt || hud.fishingState !== 'idle') && (
         <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2">
           {hud.fishingState === 'waiting' && (
             <div className="bg-[#090d16]/90 border border-sky-400/40 text-sky-200 px-4 py-2 rounded-xl text-xs md:text-sm font-medium">
@@ -443,7 +453,7 @@ export default function App() {
       )}
 
       {/* Mobile Touch Virtual Joystick (Bottom-Left) & Action Pad (Bottom-Right) */}
-      {hud && hud.started && !hud.paused && (
+      {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (
         <>
           {/* Left Virtual Joystick */}
           <div
@@ -630,7 +640,7 @@ export default function App() {
       )}
 
       {/* Unified Collapsible Bottom Control Dock (Three.js Spatial Ergonomic Standard) */}
-      {hud && hud.started && (
+      {hud && hud.started && hud.activeModal !== 'character' && (
         <div
           style={{
             bottom: '12px',
@@ -730,6 +740,14 @@ export default function App() {
               >
                 <Fish className="w-3.5 h-3.5 text-sky-400" />
                 <span>Ikan ({hud.inventory.length})</span>
+              </button>
+
+              <button
+                onClick={() => engineRef.current?.toggleModal('character')}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <User className="w-3.5 h-3.5 text-pink-400" />
+                <span>Karakter</span>
               </button>
 
               <button
@@ -1057,6 +1075,19 @@ export default function App() {
         </div>
       )}
 
+      {/* Full-Body 3D Character Studio */}
+      {hud && hud.activeModal === 'character' && (
+        <CharacterCustomizerModal
+          character={hud.character}
+          onUpdate={(partial) => engineRef.current?.updateCharacterAppearance(partial)}
+          onRandomize={() => engineRef.current?.randomizeCharacterAppearance()}
+          onSetFacing={(facing) => engineRef.current?.setCharacterPreviewFacing(facing)}
+          onSetControlMode={(mode) => engineRef.current?.setStudioControlMode(mode)}
+          onZoom={(factor) => engineRef.current?.zoomStudio(factor)}
+          onClose={() => engineRef.current?.toggleModal('none')}
+        />
+      )}
+
       {/* Modal: Controls Guide */}
       {hud && hud.activeModal === 'controls' && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
@@ -1261,17 +1292,27 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
               <button
                 onClick={() => engineRef.current?.startGame()}
-                className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold font-display text-sm md:text-base transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold font-display text-sm md:text-base transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Gamepad2 className="w-5 h-5" />
                 <span>{hud.started ? 'LANJUTKAN BERMAIN' : 'MULAI PETUALANGAN SEKARANG'}</span>
               </button>
               <button
+                onClick={() => {
+                  engineRef.current?.startGame();
+                  engineRef.current?.toggleModal('character');
+                }}
+                className="w-full sm:w-auto px-4 py-3.5 rounded-xl bg-pink-500/20 border border-pink-400/50 hover:bg-pink-500/30 text-pink-200 font-semibold text-xs md:text-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <User className="w-4 h-4" />
+                <span>Ganti Karakter</span>
+              </button>
+              <button
                 onClick={() => engineRef.current?.toggleModal('controls')}
-                className="w-full sm:w-auto px-5 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs md:text-sm transition-colors cursor-pointer"
+                className="w-full sm:w-auto px-4 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs md:text-sm transition-colors cursor-pointer"
               >
                 Lihat Kontrol
               </button>

@@ -34,6 +34,123 @@ export interface Mission {
   targetPos?: { x: number; z: number };
 }
 
+export type HairStyleId =
+  | 'bald'
+  | 'short_neat'
+  | 'spiky'
+  | 'messy'
+  | 'curtain'
+  | 'side_swept'
+  | 'samurai_bun'
+  | 'pompadour'
+  | 'mohawk'
+  | 'bob'
+  | 'long_wavy'
+  | 'ponytail'
+  | 'twin_tails'
+  | 'afro'
+  | 'cap_forward'
+  | 'cap_backward'
+  | 'beanie'
+  | 'bucket_hat'
+  | 'cowboy'
+  | 'crown'
+  | 'headphones';
+
+export type FaceEmojiId =
+  | '😀'
+  | '😎'
+  | '😁'
+  | '🥳'
+  | '😜'
+  | '🤩'
+  | '😇'
+  | '😏'
+  | '😡'
+  | '🥶'
+  | '🤠'
+  | '🤓'
+  | '😴'
+  | '🤖'
+  | '👾'
+  | '🦊'
+  | '🐱'
+  | '🐶'
+  | '😈'
+  | '🥺';
+
+export type ShirtPatternId =
+  | 'solid'
+  | 'stripes_h'
+  | 'stripes_v'
+  | 'checker'
+  | 'hoodie'
+  | 'jacket'
+  | 'jersey'
+  | 'tuxedo'
+  | 'camo'
+  | 'gradient';
+
+export type BackGraphicId =
+  | 'none'
+  | '⚡'
+  | '🔥'
+  | '⭐'
+  | '👑'
+  | '🐉'
+  | '💀'
+  | '❤️'
+  | '🚀'
+  | '🎮'
+  | '⚽'
+  | '🦋'
+  | '🌸'
+  | '💎'
+  | '🛡️'
+  | '🎵'
+  | '☀️'
+  | '🌙'
+  | '88'
+  | '99'
+  | 'PRO'
+  | 'VIP';
+
+export type PantsStyleId = 'jeans' | 'cargo' | 'shorts' | 'sport_stripe' | 'camo' | 'formal';
+
+export type ShoeStyleId = 'sneakers' | 'boots' | 'sport_neon' | 'sandals' | 'loafers' | 'checker_skate';
+
+export interface CharacterAppearance {
+  skinColor: number;
+  hairStyle: HairStyleId;
+  hairColor: number;
+  faceEmoji: FaceEmojiId;
+  shirtPattern: ShirtPatternId;
+  shirtColor: number;
+  shirtAccentColor: number;
+  backGraphic: BackGraphicId;
+  backGraphicColor: number;
+  pantsStyle: PantsStyleId;
+  pantsColor: number;
+  shoeStyle: ShoeStyleId;
+  shoeColor: number;
+}
+
+export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
+  skinColor: 0xfcd34d,
+  hairStyle: 'cap_forward',
+  hairColor: 0xef4444,
+  faceEmoji: '😀',
+  shirtPattern: 'hoodie',
+  shirtColor: 0x2563eb,
+  shirtAccentColor: 0xfacc15,
+  backGraphic: '⚡',
+  backGraphicColor: 0xfacc15,
+  pantsStyle: 'jeans',
+  pantsColor: 0x1e293b,
+  shoeStyle: 'sneakers',
+  shoeColor: 0x0f172a,
+};
+
 export interface SaveData {
   money: number;
   inventory: FishItem[];
@@ -44,6 +161,7 @@ export interface SaveData {
   hasDeliveryPackage: boolean;
   courierJobActive: boolean;
   missionsActive: boolean;
+  character: CharacterAppearance;
   settings: {
     soundEnabled: boolean;
     musicVolume: number;
@@ -127,7 +245,8 @@ export interface GameHUDState {
   trainPos: { x: number; z: number };
   trainWarning: boolean;
   ownedVehicles: VehicleType[];
-  activeModal: 'none' | 'map' | 'inventory' | 'shop' | 'settings' | 'controls';
+  character: CharacterAppearance;
+  activeModal: 'none' | 'map' | 'inventory' | 'shop' | 'settings' | 'controls' | 'character';
   dockCollapsed: boolean;
   webglError: string | null;
 }

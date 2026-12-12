@@ -1,4 +1,4 @@
-import { SaveData, INITIAL_MISSIONS, VehicleType } from './types';
+import { SaveData, INITIAL_MISSIONS, VehicleType, DEFAULT_CHARACTER_APPEARANCE } from './types';
 
 const STORAGE_KEY = 'mini_life_city_save_v1';
 
@@ -12,6 +12,7 @@ export const DEFAULT_SAVE_DATA: SaveData = {
   hasDeliveryPackage: false,
   courierJobActive: false,
   missionsActive: true,
+  character: { ...DEFAULT_CHARACTER_APPEARANCE },
   settings: {
     soundEnabled: true,
     musicVolume: 0.5,
@@ -28,6 +29,10 @@ export function loadGameData(): SaveData {
     return {
       ...structuredClone(DEFAULT_SAVE_DATA),
       ...parsed,
+      character: {
+        ...DEFAULT_CHARACTER_APPEARANCE,
+        ...(parsed.character || {}),
+      },
       settings: {
         ...DEFAULT_SAVE_DATA.settings,
         ...(parsed.settings || {}),
