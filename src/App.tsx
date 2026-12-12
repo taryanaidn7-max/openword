@@ -26,6 +26,9 @@ import {
   Zap,
   User,
   X,
+  Moon,
+  Store,
+  Sparkles,
 } from 'lucide-react';
 import { GameEngine } from './game/GameEngine';
 import CharacterCustomizerModal from './components/CharacterCustomizerModal';
@@ -38,7 +41,7 @@ import {
   getMacroCellCoords,
   getMacroCellData,
 } from './game/ChunkManager';
-import { GameHUDState, VEHICLE_SPECS, VehicleType } from './game/types';
+import { GameHUDState, SHOP_CATALOG, VEHICLE_SPECS, VehicleType } from './game/types';
 import { loadGameData } from './game/SaveManager';
 
 export default function App() {
@@ -250,9 +253,17 @@ export default function App() {
         </header>
       )}
 
-      {/* Minimal Active Delivery / Courier Chip (only shown when actively carrying a package or order) */}
-      {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (hud.hasDeliveryPackage || (hud.courierJobActive && hud.activeCourierJob)) && (
+      {/* Minimal Active Delivery / Courier / Energy Boost Chips */}
+      {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (hud.hasDeliveryPackage || (hud.courierJobActive && hud.activeCourierJob) || hud.speedBoostTimer > 0) && (
         <div className="fixed top-14 left-4 z-10 pointer-events-none flex flex-col gap-1.5">
+          {hud.speedBoostTimer > 0 && (
+            <div className="bg-[#090d16]/90 border border-pink-400/50 text-pink-200 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
+              <Zap className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+              <span>
+                Energi Jajanan · <strong className="font-mono-num text-white">{hud.speedBoostTimer}d</strong>
+              </span>
+            </div>
+          )}
           {hud.courierJobActive && hud.activeCourierJob && (
             <div className="bg-[#090d16]/90 border border-emerald-400/50 text-white text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
               <Briefcase className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -425,6 +436,15 @@ export default function App() {
                   {/* Live Moving Train */}
                   <circle cx={hud.trainPos.x} cy={hud.trainPos.z} r={6.5} fill="#ef4444" stroke="#ffffff" strokeWidth={2} />
 
+                  {/* Retail Shops (Ice Cream, Cafe, Bakso, Souvenir) */}
+                  <circle cx={17} cy={86} r={5} fill="#ec4899" stroke="#ffffff" strokeWidth={1.5} />
+                  <circle cx={-17} cy={86} r={5} fill="#f59e0b" stroke="#ffffff" strokeWidth={1.5} />
+                  <circle cx={56} cy={-20} r={5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
+                  <circle cx={56} cy={18} r={5} fill="#14b8a6" stroke="#ffffff" strokeWidth={1.5} />
+
+                  {/* Amusement Park (Taman Wahana Rekreasi) */}
+                  <circle cx={73} cy={81} r={9} fill="#a855f7" stroke="#fde047" strokeWidth={2} opacity={0.95} />
+
                   {/* Active Objective Pin */}
                   {target && (
                     <g transform={`translate(${pinX}, ${pinZ})`}>
@@ -572,7 +592,20 @@ export default function App() {
                 </>
               )}
 
-              {!hud.inTrain && !hud.inCableCar && (hud.canFish || hud.fishingState !== 'idle') && (!hud.inVehicle || hud.inBoat) && (
+              {hud.inFerrisWheel && (
+                <button
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.triggerPrimaryInteract();
+                  }}
+                  className="px-3.5 py-2.5 rounded-xl bg-amber-400 active:bg-amber-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>Turun Bianglala (E)</span>
+                </button>
+              )}
+
+              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && (hud.canFish || hud.fishingState !== 'idle') && (!hud.inVehicle || hud.inBoat) && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -585,7 +618,7 @@ export default function App() {
                 </button>
               )}
 
-              {!hud.inTrain && !hud.inCableCar && (hud.canEnterVehicle || hud.nearbyPrompt) && (
+              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && (hud.canEnterVehicle || hud.nearbyPrompt) && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -599,7 +632,7 @@ export default function App() {
               )}
             </div>
 
-            {!hud.inTrain && !hud.inCableCar && !hud.inVehicle ? (
+            {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.inVehicle ? (
               <div className="flex items-center gap-2">
                 <button
                   onPointerDown={(e) => {
@@ -764,6 +797,14 @@ export default function App() {
                     <div className="text-lg font-bold font-mono-num text-white leading-none">
                       {hud.speedKmh} <span className="text-xs font-normal text-slate-300">KM/H</span>
                     </div>
+                  </div>
+                </div>
+              ) : hud.inFerrisWheel ? (
+                <div className="flex items-center gap-3 text-xs">
+                  <Sparkles className="w-4 h-4 text-purple-400" />
+                  <div>
+                    <div className="text-[10px] text-purple-300 font-semibold">Taman Wahana Rekreasi</div>
+                    <div className="text-sm font-bold text-white leading-none">Naik Bianglala Raksasa</div>
                   </div>
                 </div>
               ) : hud.inVehicle ? (
@@ -995,6 +1036,18 @@ export default function App() {
                       ))}
                       <circle cx={hud.trainPos.x} cy={hud.trainPos.z} r={16} fill="#ef4444" stroke="#ffffff" strokeWidth={4} />
 
+                      {/* Retail Shops & Amusement Park */}
+                      <circle cx={17} cy={86} r={11} fill="#ec4899" stroke="#ffffff" strokeWidth={3} />
+                      <circle cx={-17} cy={86} r={11} fill="#f59e0b" stroke="#ffffff" strokeWidth={3} />
+                      <circle cx={56} cy={-20} r={11} fill="#ef4444" stroke="#ffffff" strokeWidth={3} />
+                      <circle cx={56} cy={18} r={11} fill="#14b8a6" stroke="#ffffff" strokeWidth={3} />
+                      <g>
+                        <circle cx={73} cy={81} r={20} fill="#a855f7" stroke="#fde047" strokeWidth={4} />
+                        <text x={73} y={114} textAnchor="middle" fill="#e9d5ff" fontSize={19} fontWeight="bold">
+                          WAHANA
+                        </text>
+                      </g>
+
                       {/* Courier Job Pin */}
                       {courierTarget && (
                         <circle cx={courierTarget.x} cy={courierTarget.z} r={24} fill="#10b981" stroke="#ffffff" strokeWidth={5} />
@@ -1010,7 +1063,7 @@ export default function App() {
                     </svg>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-2 text-center">
-                    Biru = Kamu ({px}, {pz}) · Merah = Kereta · Cyan = Monorel / KRL Gantung · Danau Raya di Selatan
+                    Biru = Kamu ({px}, {pz}) · Cyan = KRL Gantung · Ungu = Taman Wahana · Pink/Oranye = Kedai & Kafe
                   </p>
                 </div>
 
@@ -1200,6 +1253,77 @@ export default function App() {
         </div>
       )}
 
+      {/* Modal: Interactive Retail Shop (Ice Cream, Cafe, Bakso, Souvenir) */}
+      {hud && hud.activeModal === 'retail_shop' && hud.activeRetailShopId && (() => {
+        const shop = SHOP_CATALOG[hud.activeRetailShopId];
+        if (!shop) return null;
+        return (
+          <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
+            <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div className="flex items-center gap-3">
+                  <div
+                    style={{ backgroundColor: shop.accentColor }}
+                    className="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-md shrink-0"
+                  >
+                    {shop.items[0]?.emoji ?? '🏪'}
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold font-display text-white">{shop.name}</h2>
+                    <p className="text-xs text-slate-400">{shop.subtitle}</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => engineRef.current?.toggleModal('none')}
+                  className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between bg-[#090d16] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs">
+                <span className="text-slate-300 flex items-center gap-1.5">
+                  <Store className="w-4 h-4 text-amber-400" />
+                  <span>Saldo Dompet Kamu</span>
+                </span>
+                <span className="font-mono-num font-bold text-emerald-400 text-sm">${hud.money}</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[52vh] overflow-y-auto pr-0.5">
+                {shop.items.map((item) => {
+                  const canAfford = hud.money >= item.price;
+                  return (
+                    <div
+                      key={item.id}
+                      className="bg-[#090d16] border border-white/10 rounded-xl p-3.5 flex flex-col justify-between gap-3"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xl">{item.emoji}</span>
+                          <div className="font-bold text-sm text-white leading-tight">{item.name}</div>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1.5 leading-snug">{item.description}</p>
+                      </div>
+                      <button
+                        onClick={() => engineRef.current?.buyRetailItem(shop.id, item.id)}
+                        disabled={!canAfford}
+                        className={`w-full py-2 rounded-lg text-xs font-bold transition-colors ${
+                          canAfford
+                            ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer'
+                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {canAfford ? `Beli Sekarang ($${item.price})` : `Uang Kurang ($${item.price})`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Full-Body 3D Character Studio */}
       {hud && hud.activeModal === 'character' && (
         <CharacterCustomizerModal
@@ -1230,7 +1354,7 @@ export default function App() {
               <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan, Mengemudi, atau Percepat Kereta Wisata</p>
               <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi)</p>
               <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint)</p>
-              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan & Perahu, Naik/Turun Kereta & Monorel / KRL Gantung di Stasiun, Masuk Rumah/Gedung</p>
+              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan & Perahu, Naik/Turun Kereta, KRL Gantung & Bianglala, Belanja di Kedai/Kafe, atau Tidur di Tempat Tidur saat malam hari agar langsung pagi</p>
               <p><strong className="text-white">F:</strong> Memancing di sepanjang Sungai, Danau Biru, Danau Raya, atau langsung dari atas Perahu Mancing</p>
               <p><strong className="text-white">C:</strong> Ganti Sudut Kamera (Third-Person, Jauh, Kap Mobil / Panorama Kabin)</p>
               <p><strong className="text-white">M:</strong> Buka Peta Tak Terbatas, Toggle Kurir & Misi</p>
@@ -1443,6 +1567,19 @@ export default function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Night-to-Morning Sleep Transition Overlay */}
+      {hud?.sleepingOverlay && (
+        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#050814]/95 p-6 text-center space-y-3">
+          <div className="w-16 h-16 rounded-2xl bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center">
+            <Moon className="w-8 h-8 text-amber-300" />
+          </div>
+          <h2 className="text-2xl font-bold font-display text-white">Tidur Nyenyak...</h2>
+          <p className="text-xs md:text-sm text-slate-300 max-w-xs">
+            Mempercepat waktu malam hingga matahari terbit pagi hari (06:30).
+          </p>
         </div>
       )}
     </div>

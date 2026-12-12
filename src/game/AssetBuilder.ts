@@ -1849,6 +1849,7 @@ export interface VehicleInstance {
   wheels: THREE.Object3D[];
   frontWheelPivots: THREE.Group[];
   brakeLights: THREE.MeshStandardMaterial[];
+  emergencyLights?: THREE.MeshStandardMaterial[];
   headlights: THREE.SpotLight[];
   driverDummy: THREE.Group;
   passengerDummy: THREE.Group;
@@ -1938,6 +1939,7 @@ export function createVehicleMesh(
 
   const wheels: THREE.Object3D[] = [];
   const frontWheelPivots: THREE.Group[] = [];
+  const emergencyLights: THREE.MeshStandardMaterial[] = [];
   const tireMat = getPBRMat('tire', 0x111827, 0.85, 0.08);
 
   const makeWheel = (radius: number, width: number) => {
@@ -2476,17 +2478,21 @@ export function createVehicleMesh(
     const isSport = type === 'sport';
     const isSuv = type === 'suv';
     const isPickup = type === 'pickup';
+    const isPolice = type === 'police';
+    const isAmbulance = type === 'ambulance';
+    const isFiretruck = type === 'firetruck';
     const isBoxTruck = type === 'boxtruck';
+    const isCabOver = isBoxTruck || isAmbulance || isFiretruck;
 
-    const chassisWidth = isBoxTruck ? 2.34 : isSuv ? 2.3 : isPickup ? 2.25 : 2.15;
-    const chassisLength = isBoxTruck ? 5.45 : isPickup ? 5.0 : isSuv ? 4.75 : 4.65;
+    const chassisWidth = isCabOver ? 2.34 : isSuv ? 2.3 : isPickup ? 2.25 : 2.15;
+    const chassisLength = isFiretruck ? 5.85 : isCabOver ? 5.45 : isPickup ? 5.0 : isSuv ? 4.75 : 4.65;
     halfWidth = chassisWidth / 2;
     halfLength = chassisLength / 2;
 
     let bodyProfile: [number, number][] = [];
     let glassProfile: [number, number][] = [];
 
-    if (isBoxTruck) {
+    if (isCabOver) {
       // Cab-over Delivery Box Truck chassis + front cab (tall cargo container added below)
       bodyProfile = [
         [-2.62, 0.48], // 0: rear frame bottom
@@ -2617,7 +2623,7 @@ export function createVehicleMesh(
     };
 
     // Front Windshield & Rear Window mapped to exact sloped pillar segments per body class
-    if (isBoxTruck) {
+    if (isCabOver) {
       addSlopedGlassPane(bodyProfile[4], bodyProfile[5], chassisWidth * 0.84, 0.82); // Cab-over front windshield
     } else if (isSuv) {
       addSlopedGlassPane(bodyProfile[1], bodyProfile[2], chassisWidth * 0.78, 0.78); // SUV rear hatch glass
@@ -2626,13 +2632,13 @@ export function createVehicleMesh(
       addSlopedGlassPane(bodyProfile[2], bodyProfile[3], chassisWidth * 0.8, 0.76);  // Pickup rear cab glass
       addSlopedGlassPane(bodyProfile[4], bodyProfile[5], chassisWidth * 0.82, 0.84); // Pickup front windshield
     } else {
-      // Sedan & Sport
+      // Sedan, Sport & Police
       addSlopedGlassPane(bodyProfile[2], bodyProfile[3], chassisWidth * 0.76, 0.78); // Sloped rear glass
       addSlopedGlassPane(bodyProfile[4], bodyProfile[5], chassisWidth * 0.8, 0.84);  // Sloped front windshield
     }
 
-    // Sleek dark B-pillar divider between front & rear side windows on Sedan / SUV
-    if (isSuv || (!isPickup && !isSport && !isBoxTruck)) {
+    // Sleek dark B-pillar divider between front & rear side windows on Sedan / SUV / Police
+    if (isSuv || (!isPickup && !isSport && !isCabOver)) {
       const bPillar = new THREE.Mesh(
         new THREE.BoxGeometry(chassisWidth + 0.1, 0.56, 0.14),
         darkTrimMat
@@ -2650,7 +2656,7 @@ export function createVehicleMesh(
     bodyGroup.add(rockerSkirt);
 
     // Front Chrome Grille
-    const grilleY = isBoxTruck ? 0.98 : isSuv || isPickup ? 0.95 : 0.72;
+    const grilleY = isCabOver ? 0.98 : isSuv || isPickup ? 0.95 : 0.72;
     const grille = new THREE.Mesh(
       new THREE.BoxGeometry(chassisWidth * 0.56, 0.3, 0.14),
       chromeMat
@@ -2659,12 +2665,12 @@ export function createVehicleMesh(
     bodyGroup.add(grille);
 
     // Side Rear-View Mirrors
-    const mirrorY = isBoxTruck ? 1.66 : isSuv || isPickup ? 1.38 : isSport ? 1.16 : 1.26;
-    const mirrorZ = isBoxTruck ? 2.15 : isPickup ? 0.85 : 0.72;
+    const mirrorY = isCabOver ? 1.66 : isSuv || isPickup ? 1.38 : isSport ? 1.16 : 1.26;
+    const mirrorZ = isCabOver ? 2.15 : isPickup ? 0.85 : 0.72;
     for (const side of [-1, 1]) {
       const mirror = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, isBoxTruck ? 0.28 : 0.14, 0.16),
-        isBoxTruck ? darkTrimMat : paintMat
+        new THREE.BoxGeometry(0.24, isCabOver ? 0.28 : 0.14, 0.16),
+        isCabOver ? darkTrimMat : paintMat
       );
       mirror.position.set(side * (chassisWidth / 2 + 0.14), mirrorY, mirrorZ);
       bodyGroup.add(mirror);
@@ -2755,10 +2761,108 @@ export function createVehicleMesh(
       );
       rollBar.position.set(0, 1.35, -0.65);
       bodyGroup.add(bedLiner, rollBar);
+    } else if (isPolice) {
+      // Police Cruiser: white doors + blue patrol stripe + front push bumper + flashing red/blue lightbar
+      const polWhiteMat = getPBRMat('polWhite', 0xf8fafc, 0.28, 0.18);
+      const polBlueMat = getPBRMat('polBlue', 0x2563eb, 0.3, 0.25);
+      const emRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.2 });
+      const emBlueMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 0.25 });
+      emergencyLights.push(emRedMat, emBlueMat);
+
+      const whiteDoors = new THREE.Mesh(new THREE.BoxGeometry(chassisWidth + 0.14, 0.68, 1.95), polWhiteMat);
+      whiteDoors.position.set(0, 0.92, -0.2);
+      const blueStripe = new THREE.Mesh(new THREE.BoxGeometry(chassisWidth + 0.16, 0.16, 3.85), polBlueMat);
+      blueStripe.position.set(0, 0.86, 0.0);
+      const bullbar = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.56, 0.2), darkTrimMat);
+      bullbar.position.set(0, 0.78, chassisLength / 2 + 0.1);
+
+      const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.08, 0.34), darkTrimMat);
+      barBase.position.set(0, 1.94, -0.22);
+      const redPod = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.2, 0.28), emRedMat);
+      redPod.position.set(-0.34, 2.04, -0.22);
+      const bluePod = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.2, 0.28), emBlueMat);
+      bluePod.position.set(0.34, 2.04, -0.22);
+
+      bodyGroup.add(whiteDoors, blueStripe, bullbar, barBase, redPod, bluePod);
+    } else if (isAmbulance) {
+      // Emergency Ambulance Box: crisp white medical unit + red stripe + 3D Red Crosses + flashing beacons
+      const ambWhiteMat = getPBRMat('ambWhite', 0xf8fafc, 0.28, 0.15);
+      const ambRedMat = getPBRMat('ambRed', 0xef4444, 0.32, 0.2);
+      const emRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.3 });
+      const emWhiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfef08a, emissiveIntensity: 0.25 });
+      emergencyLights.push(emRedMat, emWhiteMat);
+
+      const medBox = new THREE.Mesh(new THREE.BoxGeometry(2.46, 1.78, 3.38), ambWhiteMat);
+      medBox.position.set(0, 1.92, -0.98);
+      medBox.castShadow = true;
+      medBox.receiveShadow = true;
+      bodyGroup.add(medBox);
+
+      for (const sx of [-1.25, 1.25]) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.28, 3.32), ambRedMat);
+        stripe.position.set(sx, 1.56, -0.98);
+        const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.86, 0.24), ambRedMat);
+        crossV.position.set(sx, 2.16, -0.98);
+        const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.86), ambRedMat);
+        crossH.position.set(sx, 2.16, -0.98);
+        bodyGroup.add(stripe, crossV, crossH);
+      }
+      // Front upper brow + red cross + flashing roof lightbar
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.42, 0.72), ambWhiteMat);
+      brow.position.set(0, 2.58, 1.22);
+      const redPodL = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.22, 0.28), emRedMat);
+      redPodL.position.set(-0.62, 2.9, 1.38);
+      const whitePodM = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.22, 0.28), emWhiteMat);
+      whitePodM.position.set(0, 2.9, 1.38);
+      const redPodR = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.22, 0.28), emRedMat);
+      redPodR.position.set(0.62, 2.9, 1.38);
+      bodyGroup.add(brow, redPodL, whitePodM, redPodR);
+    } else if (isFiretruck) {
+      // Heavy Fire Engine (Damkar): bold red equipment body, metallic shutter bays, aluminum ladder & beacons
+      const fireRedMat = getPBRMat('fireRed', 0xdc2626, 0.28, 0.25);
+      const fireSilverMat = getPBRMat('fireSilver', 0xcbd5e1, 0.28, 0.75);
+      const fireWhiteMat = getPBRMat('fireWhite', 0xf8fafc, 0.35, 0.15);
+      const emRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.3 });
+      const emAmberMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xfacc15, emissiveIntensity: 0.25 });
+      emergencyLights.push(emRedMat, emAmberMat);
+
+      const pumpBody = new THREE.Mesh(new THREE.BoxGeometry(2.44, 1.72, 3.65), fireRedMat);
+      pumpBody.position.set(0, 1.88, -1.06);
+      pumpBody.castShadow = true;
+      pumpBody.receiveShadow = true;
+      bodyGroup.add(pumpBody);
+
+      for (const sx of [-1.24, 1.24]) {
+        const whiteStripe = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.22, 3.55), fireWhiteMat);
+        whiteStripe.position.set(sx, 2.48, -1.06);
+        bodyGroup.add(whiteStripe);
+        for (const bz of [-2.25, -1.05, 0.15]) {
+          const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, 0.92), fireSilverMat);
+          shutter.position.set(sx, 1.72, bz);
+          bodyGroup.add(shutter);
+        }
+      }
+      // Roof-mounted extendable rescue ladder (twin silver rails + rungs)
+      for (const lx of [-0.36, 0.36]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.18, 4.15), fireSilverMat);
+        rail.position.set(lx, 2.94, -0.82);
+        bodyGroup.add(rail);
+      }
+      for (let rz = -2.6; rz <= 1.0; rz += 0.45) {
+        const rung = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.06, 0.06), fireSilverMat);
+        rung.position.set(0, 2.94, rz);
+        bodyGroup.add(rung);
+      }
+      // Cab roof flashing lightbar
+      const fLightL = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.24, 0.3), emRedMat);
+      fLightL.position.set(-0.56, 2.52, 1.65);
+      const fLightR = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.24, 0.3), emAmberMat);
+      fLightR.position.set(0.56, 2.52, 1.65);
+      bodyGroup.add(fLightL, fLightR);
     }
 
     // Headlights & Taillights
-    const lightY = isBoxTruck ? 0.86 : isSuv || isPickup ? 0.96 : isSport ? 0.74 : 0.82;
+    const lightY = isCabOver ? 0.86 : isSuv || isPickup ? 0.96 : isSport ? 0.74 : 0.82;
     const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.12), headlightMat);
     hlLeft.position.set(-chassisWidth * 0.34, lightY, chassisLength / 2 - 0.04);
     const hlRight = hlLeft.clone();
@@ -2771,11 +2875,11 @@ export function createVehicleMesh(
     bodyGroup.add(hlLeft, hlRight, tlLeft, tlRight);
 
     // Larger Wheels + Sculpted Wheel Well Arches
-    const wheelRadius = isBoxTruck ? 0.54 : isSuv ? 0.54 : isPickup ? 0.52 : 0.46;
+    const wheelRadius = isCabOver ? 0.54 : isSuv ? 0.54 : isPickup ? 0.52 : 0.46;
     const wheelWidth = isSport ? 0.36 : 0.32;
     const wheelX = chassisWidth / 2 - 0.02;
-    const frontWheelZ = isBoxTruck ? 1.85 : chassisLength * 0.32;
-    const rearWheelZ = isBoxTruck ? -1.78 : -chassisLength * 0.32;
+    const frontWheelZ = isCabOver ? 1.85 : chassisLength * 0.32;
+    const rearWheelZ = isCabOver ? -1.78 : -chassisLength * 0.32;
 
     const positions = [
       { x: -wheelX, z: frontWheelZ, front: true },
@@ -2833,6 +2937,7 @@ export function createVehicleMesh(
     frontWheelPivots,
     brakeLights: [brakeMat],
     headlights: [],
+    emergencyLights: emergencyLights.length > 0 ? emergencyLights : undefined,
     driverDummy,
     passengerDummy,
     hasOpenCabin,
@@ -3174,4 +3279,489 @@ export function createSuspendedMonorailSet(accentColor: number): SuspendedMonora
 
   return { group, cars, carPivots, passengerDummy: passengerDummy! };
 }
+
+// =========================================================================
+// COMPOSITE 3D ANIMALS (KUCING, ANJING, BURUNG) — LIGHTWEIGHT & ANIMATED!
+// =========================================================================
+export interface PetAnimalInstance {
+  group: THREE.Group;
+  kind: 'cat' | 'dog';
+  legs: THREE.Group[];
+  tailPivot: THREE.Group;
+}
+
+export function createPetAnimalMesh(kind: 'cat' | 'dog', furColor: number, accentColor?: number): PetAnimalInstance {
+  const group = new THREE.Group();
+  const isCat = kind === 'cat';
+  const furMat = getPBRMat(`petFur_${kind}_${furColor.toString(16)}`, furColor, 0.82, 0.04);
+  const accentMat = getPBRMat(
+    `petAcc_${kind}_${(accentColor ?? 0xffffff).toString(16)}`,
+    accentColor ?? 0xfef3c7,
+    0.82,
+    0.04
+  );
+  const noseMat = getPBRMat('petNose', isCat ? 0xf472b6 : 0x0f172a, 0.45, 0.1);
+  const eyeMat = getPBRMat('petEye', 0x0f172a, 0.15, 0.3);
+  const collarMat = getPBRMat(`petCollar_${kind}`, isCat ? 0xec4899 : 0xef4444, 0.4, 0.2);
+
+  const bodyLen = isCat ? 0.62 : 0.86;
+  const bodyW = isCat ? 0.28 : 0.38;
+  const bodyH = isCat ? 0.26 : 0.38;
+  const legH = isCat ? 0.24 : 0.34;
+  const bodyY = legH + bodyH * 0.5;
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyLen), furMat);
+  torso.position.set(0, bodyY, 0);
+  torso.castShadow = true;
+
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.84, bodyH * 0.78, 0.12), accentMat);
+  chest.position.set(0, bodyY - 0.02, bodyLen * 0.5);
+
+  const collar = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.92, 0.07, 0.12), collarMat);
+  collar.position.set(0, bodyY + 0.06, bodyLen * 0.42);
+
+  // Head + Snout + Ears + Eyes
+  const headSize = isCat ? 0.28 : 0.34;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(headSize, headSize, headSize), furMat);
+  head.position.set(0, bodyY + bodyH * 0.45, bodyLen * 0.52);
+  head.castShadow = true;
+
+  const snout = new THREE.Mesh(
+    new THREE.BoxGeometry(isCat ? 0.14 : 0.18, isCat ? 0.1 : 0.14, isCat ? 0.08 : 0.2),
+    accentMat
+  );
+  snout.position.set(0, bodyY + bodyH * 0.36, bodyLen * 0.52 + headSize * 0.5 + (isCat ? 0.02 : 0.08));
+
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.05), noseMat);
+  nose.position.set(0, bodyY + bodyH * 0.4, snout.position.z + (isCat ? 0.04 : 0.1));
+
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, 0.03), eyeMat);
+    eye.position.set(sx * headSize * 0.26, bodyY + bodyH * 0.52, bodyLen * 0.52 + headSize * 0.5);
+    group.add(eye);
+
+    const ear = isCat
+      ? new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.14, 4), furMat)
+      : new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.18, 0.11), accentMat);
+    ear.position.set(
+      sx * (isCat ? 0.09 : 0.17),
+      bodyY + bodyH * 0.45 + (isCat ? 0.19 : 0.06),
+      bodyLen * 0.5
+    );
+    group.add(ear);
+  }
+
+  // Animated Wagging Tail
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, bodyY + bodyH * 0.25, -bodyLen * 0.48);
+  const tail = new THREE.Mesh(
+    new THREE.BoxGeometry(0.075, isCat ? 0.42 : 0.32, 0.075),
+    isCat ? furMat : accentMat
+  );
+  tail.position.set(0, isCat ? 0.2 : 0.14, -0.06);
+  tail.rotation.x = isCat ? -0.4 : -0.65;
+  tailPivot.add(tail);
+
+  // 4 Animated Legs
+  const legs: THREE.Group[] = [];
+  const legGeo = new THREE.BoxGeometry(isCat ? 0.085 : 0.11, legH, isCat ? 0.085 : 0.11);
+  const legCoords: [number, number][] = [
+    [-bodyW * 0.34, bodyLen * 0.32],
+    [bodyW * 0.34, bodyLen * 0.32],
+    [-bodyW * 0.34, -bodyLen * 0.32],
+    [bodyW * 0.34, -bodyLen * 0.32],
+  ];
+  legCoords.forEach(([lx, lz]) => {
+    const lp = new THREE.Group();
+    lp.position.set(lx, legH, lz);
+    const lm = new THREE.Mesh(legGeo, furMat);
+    lm.position.y = -legH * 0.5;
+    lp.add(lm);
+    group.add(lp);
+    legs.push(lp);
+  });
+
+  group.add(torso, chest, collar, head, snout, nose, tailPivot);
+  return { group, kind, legs, tailPivot };
+}
+
+export interface BirdInstance {
+  group: THREE.Group;
+  leftWing: THREE.Group;
+  rightWing: THREE.Group;
+}
+
+export function createBirdMesh(plumageColor: number): BirdInstance {
+  const group = new THREE.Group();
+  const bodyMat = getPBRMat(`bird_${plumageColor.toString(16)}`, plumageColor, 0.72, 0.05);
+  const wingTipMat = getPBRMat('birdTip', 0x1e293b, 0.7, 0.08);
+  const beakMat = getPBRMat('birdBeak', 0xf59e0b, 0.45, 0.1);
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.62), bodyMat);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.26), wingTipMat);
+  tail.position.set(0, 0.02, -0.4);
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 4), beakMat);
+  beak.rotation.x = Math.PI / 2;
+  beak.position.set(0, 0.02, 0.38);
+
+  const leftWing = new THREE.Group();
+  leftWing.position.set(-0.12, 0.04, 0.02);
+  const lwInner = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.04, 0.26), bodyMat);
+  lwInner.position.set(-0.28, 0, 0);
+  const lwTip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.035, 0.2), wingTipMat);
+  lwTip.position.set(-0.68, 0, -0.02);
+  leftWing.add(lwInner, lwTip);
+
+  const rightWing = new THREE.Group();
+  rightWing.position.set(0.12, 0.04, 0.02);
+  const rwInner = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.04, 0.26), bodyMat);
+  rwInner.position.set(0.28, 0, 0);
+  const rwTip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.035, 0.2), wingTipMat);
+  rwTip.position.set(0.68, 0, -0.02);
+  rightWing.add(rwInner, rwTip);
+
+  group.add(body, tail, beak, leftWing, rightWing);
+  return { group, leftWing, rightWing };
+}
+
+// =========================================================================
+// COZY FURNISHED BED (FOR HOUSES & HOTEL — SLEEP AT NIGHT TO SKIP TO MORNING)
+// =========================================================================
+export function createFurnishedBed(duvetColor = 0x2563eb): THREE.Group {
+  const bedGroup = new THREE.Group();
+  const woodMat = getPBRMat('bedWood', 0x78350f, 0.72, 0.08);
+  const sheetMat = getPBRMat('bedSheet', 0xf8fafc, 0.88, 0.02);
+  const duvetMat = getPBRMat(`bedDuvet_${duvetColor.toString(16)}`, duvetColor, 0.85, 0.03);
+  const lampGlow = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfacc15,
+    emissiveIntensity: 1.1,
+  });
+
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.36, 1.85), woodMat);
+  frame.position.set(0, 0.24, 0);
+  const headboard = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.18, 1.9), woodMat);
+  headboard.position.set(-1.24, 0.62, 0);
+  const mattress = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.28, 1.72), sheetMat);
+  mattress.position.set(0.04, 0.54, 0);
+  const duvet = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.32, 1.78), duvetMat);
+  duvet.position.set(0.38, 0.56, 0);
+
+  for (const pz of [-0.42, 0.42]) {
+    const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.64), sheetMat);
+    pillow.position.set(-0.84, 0.74, pz);
+    bedGroup.add(pillow);
+  }
+
+  // Cozy bedside nightstand + warm lamp
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.56, 0.55), woodMat);
+  stand.position.set(-0.98, 0.28, 1.28);
+  const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.28, 8), lampGlow);
+  lampShade.position.set(-0.98, 0.82, 1.28);
+  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.18, 6), woodMat);
+  lampBase.position.set(-0.98, 0.64, 1.28);
+
+  bedGroup.add(frame, headboard, mattress, duvet, stand, lampShade, lampBase);
+  return bedGroup;
+}
+
+// =========================================================================
+// AMUSEMENT PARK RIDES (BIANGLALA, KOMIDI PUTAR, AYUNAN & KAPAL AYUN)
+// =========================================================================
+export interface AmusementParkAnimRefs {
+  ferrisWheelHub: THREE.Group;
+  ferrisCabins: THREE.Group[];
+  ferrisCenterWorld: { x: number; y: number; z: number };
+  ferrisRadius: number;
+  carouselDeck: THREE.Group;
+  carouselHorses: { group: THREE.Group; baseY: number; phase: number }[];
+  swingPivots: THREE.Group[];
+  pirateShipPivot: THREE.Group;
+}
+
+export function createAmusementParkRides(originX: number, originZ: number): {
+  group: THREE.Group;
+  anim: AmusementParkAnimRefs;
+} {
+  const group = new THREE.Group();
+  group.position.set(originX, 0, originZ);
+
+  const whiteSteel = getPBRMat('apWhiteSteel', 0xf8fafc, 0.3, 0.55);
+  const redPaint = getPBRMat('apRed', 0xef4444, 0.32, 0.25);
+  const goldPaint = getPBRMat('apGold', 0xf59e0b, 0.25, 0.65);
+  const bluePaint = getPBRMat('apBlue', 0x0284c7, 0.3, 0.3);
+  const darkSteel = getPBRMat('apDark', 0x1e293b, 0.45, 0.65);
+  const woodMat = getPBRMat('apWood', 0xb45309, 0.72, 0.08);
+  const festLightMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfacc15,
+    emissiveIntensity: 1.9,
+  });
+
+  // ---------------------------------------------------------------------
+  // 1. BIANGLALA RAKSASA (24m GIANT FERRIS WHEEL at local +11, 0, -1)
+  // ---------------------------------------------------------------------
+  const fwX = 11;
+  const fwZ = -1;
+  const fwHubY = 13.6;
+  const fwRadius = 10.2;
+
+  const fwGroup = new THREE.Group();
+  fwGroup.position.set(fwX, 0, fwZ);
+
+  // Concrete base platform & boarding steps
+  const fwBase = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.55, 8.2), getPBRMat('apConc', 0xcbd5e1, 0.78, 0.08));
+  fwBase.position.set(0, 0.275, 0);
+  fwBase.receiveShadow = true;
+  fwGroup.add(fwBase);
+
+  // Twin A-frame structural support legs (front & back of wheel plane Z = ±2.1)
+  for (const lz of [-2.1, 2.1]) {
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 14.5, 8), whiteSteel);
+      leg.position.set(side * 2.55, fwHubY * 0.5, lz);
+      leg.rotation.z = side * 0.34;
+      leg.castShadow = true;
+      fwGroup.add(leg);
+    }
+  }
+  const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 5.2, 12), goldPaint);
+  axle.rotation.x = Math.PI / 2;
+  axle.position.set(0, fwHubY, 0);
+  fwGroup.add(axle);
+
+  // Rotating Wheel Hub (rotates around local Z axis!)
+  const ferrisWheelHub = new THREE.Group();
+  ferrisWheelHub.position.set(0, fwHubY, 0);
+
+  for (const rz of [-1.25, 1.25]) {
+    const outerRim = new THREE.Mesh(new THREE.TorusGeometry(fwRadius, 0.22, 8, 36), whiteSteel);
+    outerRim.position.z = rz;
+    const innerRim = new THREE.Mesh(new THREE.TorusGeometry(fwRadius * 0.64, 0.14, 6, 28), redPaint);
+    innerRim.position.z = rz;
+    ferrisWheelHub.add(outerRim, innerRim);
+  }
+
+  const cabinPalette = [0xef4444, 0xf59e0b, 0x10b981, 0x0ea5e9, 0x8b5cf6, 0xec4899];
+  const ferrisCabins: THREE.Group[] = [];
+  const cabinRoofGeo = new THREE.BoxGeometry(1.75, 0.16, 1.75);
+  const cabinBodyGeo = new THREE.BoxGeometry(1.7, 1.05, 1.7);
+  const cabinBarGeo = new THREE.CylinderGeometry(0.08, 0.08, 2.7, 6);
+  const spokeGeo = new THREE.CylinderGeometry(0.09, 0.09, fwRadius * 2, 6);
+  const ledBulbGeo = new THREE.SphereGeometry(0.22, 6, 6);
+
+  for (let i = 0; i < 12; i++) {
+    const angle = (i / 12) * Math.PI * 2;
+    if (i < 6) {
+      for (const rz of [-1.25, 1.25]) {
+        const spoke = new THREE.Mesh(spokeGeo, whiteSteel);
+        spoke.rotation.z = angle;
+        spoke.position.z = rz;
+        ferrisWheelHub.add(spoke);
+      }
+    }
+
+    const cx = Math.cos(angle) * fwRadius;
+    const cy = Math.sin(angle) * fwRadius;
+
+    // Glowing rim LED at each gondola vertex
+    const bulb = new THREE.Mesh(ledBulbGeo, festLightMat);
+    bulb.position.set(cx, cy, 1.48);
+    ferrisWheelHub.add(bulb);
+
+    // Self-leveling hanging gondola pivot
+    const cabPivot = new THREE.Group();
+    cabPivot.position.set(cx, cy, 0);
+
+    const crossBar = new THREE.Mesh(cabinBarGeo, darkSteel);
+    crossBar.rotation.x = Math.PI / 2;
+    const hangerL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.9, 6), darkSteel);
+    hangerL.position.set(0, -0.45, -0.75);
+    const hangerR = hangerL.clone();
+    hangerR.position.z = 0.75;
+
+    const cabMat = getPBRMat(`fwCab_${i % cabinPalette.length}`, cabinPalette[i % cabinPalette.length], 0.3, 0.25);
+    const cabRoof = new THREE.Mesh(cabinRoofGeo, whiteSteel);
+    cabRoof.position.set(0, -0.9, 0);
+    const cabBody = new THREE.Mesh(cabinBodyGeo, cabMat);
+    cabBody.position.set(0, -1.95, 0);
+    cabBody.castShadow = true;
+
+    cabPivot.add(crossBar, hangerL, hangerR, cabRoof, cabBody);
+    ferrisWheelHub.add(cabPivot);
+    ferrisCabins.push(cabPivot);
+  }
+
+  fwGroup.add(ferrisWheelHub);
+  group.add(fwGroup);
+
+  // ---------------------------------------------------------------------
+  // 2. KOMIDI PUTAR (MERRY-GO-ROUND / CAROUSEL at local -11, 0, -5)
+  // ---------------------------------------------------------------------
+  const crGroup = new THREE.Group();
+  crGroup.position.set(-11, 0, -5);
+
+  const crBase = new THREE.Mesh(new THREE.CylinderGeometry(6.3, 6.7, 0.65, 20), redPaint);
+  crBase.position.y = 0.325;
+  crBase.receiveShadow = true;
+  crGroup.add(crBase);
+
+  const carouselDeck = new THREE.Group();
+  carouselDeck.position.y = 0.65;
+
+  const deckFloor = new THREE.Mesh(new THREE.CylinderGeometry(5.9, 5.9, 0.16, 20), woodMat);
+  deckFloor.position.y = 0.08;
+  const centerCore = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 4.4, 14), goldPaint);
+  centerCore.position.y = 2.2;
+  const canopyCone = new THREE.Mesh(new THREE.ConeGeometry(6.45, 2.55, 16), redPaint);
+  canopyCone.position.y = 5.6;
+  canopyCone.castShadow = true;
+  const canopyTrim = new THREE.Mesh(new THREE.CylinderGeometry(6.42, 6.42, 0.52, 16), goldPaint);
+  canopyTrim.position.y = 4.32;
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), festLightMat);
+  finial.position.y = 7.05;
+  carouselDeck.add(deckFloor, centerCore, canopyCone, canopyTrim, finial);
+
+  const carouselHorses: { group: THREE.Group; baseY: number; phase: number }[] = [];
+  const horseColors = [0xf8fafc, 0xfbbf24, 0xf472b6, 0x38bdf8, 0xa78bfa, 0x34d399, 0xfb923c, 0xfef08a];
+  const poleGeo = new THREE.CylinderGeometry(0.055, 0.055, 4.2, 6);
+  const horseBodyGeo = new THREE.BoxGeometry(0.42, 0.48, 1.15);
+  const horseNeckGeo = new THREE.BoxGeometry(0.28, 0.52, 0.34);
+  const horseHeadGeo = new THREE.BoxGeometry(0.26, 0.24, 0.44);
+
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2;
+    const hr = 4.35;
+    const hx = Math.cos(ang) * hr;
+    const hz = Math.sin(ang) * hr;
+
+    const pole = new THREE.Mesh(poleGeo, goldPaint);
+    pole.position.set(hx, 2.15, hz);
+    carouselDeck.add(pole);
+
+    const horse = new THREE.Group();
+    const baseY = 1.45;
+    horse.position.set(hx, baseY, hz);
+    horse.rotation.y = -ang; // Facing tangent forward!
+
+    const hMat = getPBRMat(`crHorse_${i}`, horseColors[i], 0.35, 0.2);
+    const hBody = new THREE.Mesh(horseBodyGeo, hMat);
+    const hNeck = new THREE.Mesh(horseNeckGeo, hMat);
+    hNeck.position.set(0, 0.35, 0.42);
+    hNeck.rotation.x = 0.35;
+    const hHead = new THREE.Mesh(horseHeadGeo, hMat);
+    hHead.position.set(0, 0.56, 0.62);
+    const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.48), redPaint);
+    saddle.position.set(0, 0.24, -0.04);
+    horse.add(hBody, hNeck, hHead, saddle);
+
+    carouselDeck.add(horse);
+    carouselHorses.push({ group: horse, baseY, phase: i * 0.9 });
+  }
+  crGroup.add(carouselDeck);
+  group.add(crGroup);
+
+  // ---------------------------------------------------------------------
+  // 3. TAMAN AYUNAN (TWIN PARK SWINGS at local -11, 0, +9)
+  // ---------------------------------------------------------------------
+  const swingFrame = new THREE.Group();
+  swingFrame.position.set(-11, 0, 9);
+  const topBar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 6.2, 8), bluePaint);
+  topBar.rotation.z = Math.PI / 2;
+  topBar.position.set(0, 3.85, 0);
+  swingFrame.add(topBar);
+
+  for (const sx of [-2.9, 2.9]) {
+    for (const sz of [-1, 1]) {
+      const aLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 4.2, 8), bluePaint);
+      aLeg.position.set(sx, 1.95, sz * 0.95);
+      aLeg.rotation.x = -sz * 0.42;
+      swingFrame.add(aLeg);
+    }
+  }
+
+  const swingPivots: THREE.Group[] = [];
+  for (const sx of [-1.25, 1.25]) {
+    const sp = new THREE.Group();
+    sp.position.set(sx, 3.85, 0);
+    for (const rx of [-0.45, 0.45]) {
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.85, 5), darkSteel);
+      chain.position.set(rx, -1.42, 0);
+      sp.add(chain);
+    }
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 0.48), goldPaint);
+    seat.position.set(0, -2.85, 0);
+    sp.add(seat);
+    swingFrame.add(sp);
+    swingPivots.push(sp);
+  }
+  group.add(swingFrame);
+
+  // ---------------------------------------------------------------------
+  // 4. KAPAL AYUN KORA-KORA (ROCKING PENDULUM SHIP at local +1, 0, +10)
+  // ---------------------------------------------------------------------
+  const koraGroup = new THREE.Group();
+  koraGroup.position.set(1, 0, 10);
+  for (const kz of [-1.8, 1.8]) {
+    for (const side of [-1, 1]) {
+      const kLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 6.8, 8), whiteSteel);
+      kLeg.position.set(side * 1.4, 3.25, kz);
+      kLeg.rotation.z = side * 0.36;
+      koraGroup.add(kLeg);
+    }
+  }
+  const kAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 4.2, 10), goldPaint);
+  kAxle.rotation.x = Math.PI / 2;
+  kAxle.position.set(0, 6.25, 0);
+  koraGroup.add(kAxle);
+
+  const pirateShipPivot = new THREE.Group();
+  pirateShipPivot.position.set(0, 6.25, 0);
+  for (const sx of [-1.4, 1.4]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 4.6, 0.18), darkSteel);
+    arm.position.set(sx, -2.3, 0);
+    pirateShipPivot.add(arm);
+  }
+  const shipHull = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.15, 2.15), woodMat);
+  shipHull.position.set(0, -4.65, 0);
+  shipHull.castShadow = true;
+  const shipTrim = new THREE.Mesh(new THREE.BoxGeometry(6.1, 0.28, 2.28), redPaint);
+  shipTrim.position.set(0, -4.08, 0);
+  const bowL = new THREE.Mesh(new THREE.ConeGeometry(0.65, 1.6, 4), goldPaint);
+  bowL.rotation.z = Math.PI / 2 - 0.35;
+  bowL.position.set(-3.2, -3.95, 0);
+  const bowR = new THREE.Mesh(new THREE.ConeGeometry(0.65, 1.6, 4), goldPaint);
+  bowR.rotation.z = -Math.PI / 2 + 0.35;
+  bowR.position.set(3.2, -3.95, 0);
+  pirateShipPivot.add(shipHull, shipTrim, bowL, bowR);
+  koraGroup.add(pirateShipPivot);
+  group.add(koraGroup);
+
+  // Entrance Arch Sign ("TAMAN WAHANA") facing South Boulevard (local 0, 0, +15.5)
+  for (const gx of [-3.6, 3.6]) {
+    const gPost = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 5.2, 8), redPaint);
+    gPost.position.set(gx, 2.6, 15.5);
+    group.add(gPost);
+  }
+  const gArch = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.05, 0.55), goldPaint);
+  gArch.position.set(0, 5.1, 15.5);
+  const gGlow = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.36, 0.65), festLightMat);
+  gGlow.position.set(0, 5.1, 15.5);
+  group.add(gArch, gGlow);
+
+  return {
+    group,
+    anim: {
+      ferrisWheelHub,
+      ferrisCabins,
+      ferrisCenterWorld: { x: originX + fwX, y: fwHubY, z: originZ + fwZ },
+      ferrisRadius: fwRadius,
+      carouselDeck,
+      carouselHorses,
+      swingPivots,
+      pirateShipPivot,
+    },
+  };
+}
+
 

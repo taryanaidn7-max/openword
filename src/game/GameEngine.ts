@@ -17,14 +17,19 @@ import {
   SaveData,
   ShirtPatternId,
   ShoeStyleId,
+  SHOP_CATALOG,
   VehicleType,
   VEHICLE_SPECS,
 } from './types';
 import {
+  BirdInstance,
   CharacterRig,
+  createBirdMesh,
   createBlockyCharacter,
+  createPetAnimalMesh,
   createVehicleMesh,
   disposeCharacterRig,
+  PetAnimalInstance,
   VehicleInstance,
 } from './AssetBuilder';
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
@@ -158,10 +163,41 @@ export class GameEngine {
   private trainSpeedBoost = false;
   private inCableCar = false;
   private cableCarSpeedBoost = false;
+  private inFerrisWheel = false;
+  private sleepTimer = 0;
+  private speedBoostTimer = 0;
+  private emergencySirenCooldown = 0;
 
-  // NPCs
+  // NPCs & Ambient Wildlife
   private pedestrians: NPCPedestrian[] = [];
   private npcCars: NPCCar[] = [];
+  private petAnimals: {
+    mesh: PetAnimalInstance;
+    kind: 'cat' | 'dog';
+    anchorX: number;
+    anchorZ: number;
+    dirX: number;
+    dirZ: number;
+    offset: number;
+    span: number;
+    dir: number;
+    speed: number;
+    phase: number;
+    x: number;
+    z: number;
+  }[] = [];
+  private birds: {
+    mesh: BirdInstance;
+    centerX: number;
+    centerZ: number;
+    radiusX: number;
+    radiusZ: number;
+    altitude: number;
+    angle: number;
+    angularSpeed: number;
+    flapSpeed: number;
+    flapPhase: number;
+  }[] = [];
 
   // Camera
   private camYaw = 0;
@@ -228,6 +264,10 @@ export class GameEngine {
       inCableCar: false,
       cableCarStationName: '',
       cableCarSpeedBoost: false,
+      inFerrisWheel: false,
+      sleepingOverlay: false,
+      activeRetailShopId: null,
+      speedBoostTimer: 0,
       activeVehicleName: '',
       isPillion: false,
       cameraMode: 'third_person',
@@ -605,6 +645,34 @@ export class GameEngine {
         startIdx: 2,
         waypoints: [[-108, -43], [-108, 3], [43, 3], [43, -43]],
       },
+      // Occasional Emergency Patrol Vehicles cruising through the city (Polisi, Ambulan, Damkar!)
+      {
+        type: 'police',
+        color: 0x1d4ed8,
+        speed: 11.8,
+        startX: -102,
+        startZ: -80,
+        startIdx: 1,
+        waypoints: [[-102, -102], [-102, 102], [102, 102], [102, -102]],
+      },
+      {
+        type: 'ambulance',
+        color: 0xf8fafc,
+        speed: 11.4,
+        startX: 102,
+        startZ: 45,
+        startIdx: 3,
+        waypoints: [[-43, -102], [-43, 102], [102, 102], [102, -102]],
+      },
+      {
+        type: 'firetruck',
+        color: 0xdc2626,
+        speed: 10.6,
+        startX: 43,
+        startZ: -95,
+        startIdx: 0,
+        waypoints: [[43, 102], [-102, 102], [-102, -102], [43, -102]],
+      },
     ];
 
     coreCarLoops.forEach((cfg, idx) => {
@@ -798,8 +866,8 @@ export class GameEngine {
     // Dynamic Infinite-World Traffic Pool (lively mix of motorbikes, scooters, cyclists & cars!)
     const outerTypes: VehicleType[] = [
       'motorbike', 'bicycle', 'sedan', 'scooter', 'motorbike', 'bicycle',
-      'suv', 'motorbike', 'scooter', 'bicycle', 'pickup', 'motorbike',
-      'scooter', 'boxtruck', 'motorbike', 'bicycle', 'sedan', 'motorbike',
+      'suv', 'police', 'scooter', 'bicycle', 'pickup', 'motorbike',
+      'scooter', 'boxtruck', 'ambulance', 'bicycle', 'sedan', 'motorbike',
       'scooter', 'sport', 'motorbike', 'bicycle', 'scooter', 'motorbike',
     ];
     const outerColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf97316, 0x8b5cf6, 0xeab308, 0x06b6d4, 0xec4899];
@@ -875,6 +943,72 @@ export class GameEngine {
         segIsTunnel: Boolean(segRef?.isTunnel),
       });
     });
+
+    // Occasional Friendly Cats & Dogs strolling along sidewalks, shops & Taman Wahana
+    const petConfigs: {
+      kind: 'cat' | 'dog';
+      fur: number;
+      accent: number;
+      ax: number;
+      az: number;
+      dx: number;
+      dz: number;
+      span: number;
+      speed: number;
+    }[] = [
+      { kind: 'cat', fur: 0xf97316, accent: 0xffffff, ax: 8.4, az: 78, dx: 0, dz: 1, span: 18, speed: 2.1 },
+      { kind: 'dog', fur: 0xb45309, accent: 0xfef3c7, ax: -8.4, az: 74, dx: 0, dz: 1, span: 20, speed: 2.6 },
+      { kind: 'cat', fur: 0x334155, accent: 0xf8fafc, ax: 48.2, az: 82, dx: 0, dz: 1, span: 16, speed: 2.0 },
+      { kind: 'dog', fur: 0xfde68a, accent: 0x92400e, ax: 64, az: 98.5, dx: 1, dz: 0, span: 18, speed: 2.5 },
+      { kind: 'cat', fur: 0xfef3c7, accent: 0xd97706, ax: 48.2, az: -12, dx: 0, dz: 1, span: 20, speed: 2.2 },
+      { kind: 'dog', fur: 0x78350f, accent: 0xf8fafc, ax: -48.2, az: 26, dx: 0, dz: 1, span: 22, speed: 2.7 },
+    ];
+    petConfigs.forEach((pc, idx) => {
+      const pet = createPetAnimalMesh(pc.kind, pc.fur, pc.accent);
+      pet.group.position.set(pc.ax, this.world.getGroundHeight(pc.ax, pc.az), pc.az);
+      this.scene.add(pet.group);
+      this.petAnimals.push({
+        mesh: pet,
+        kind: pc.kind,
+        anchorX: pc.ax,
+        anchorZ: pc.az,
+        dirX: pc.dx,
+        dirZ: pc.dz,
+        offset: (idx % 2 === 0 ? -1 : 1) * 4,
+        span: pc.span,
+        dir: idx % 2 === 0 ? 1 : -1,
+        speed: pc.speed,
+        phase: idx * 1.4,
+        x: pc.ax,
+        z: pc.az,
+      });
+    });
+
+    // Soaring Sky Birds gliding smoothly overhead across the open world
+    const birdColors = [0xf8fafc, 0xe2e8f0, 0x38bdf8, 0xfef08a, 0xfb923c];
+    for (let b = 0; b < 10; b++) {
+      const bird = createBirdMesh(birdColors[b % birdColors.length]);
+      const cx = (b - 4.5) * 28;
+      const cz = ((b % 3) - 1) * 45;
+      const alt = 21 + (b % 5) * 3.8;
+      const rx = 28 + (b % 4) * 14;
+      const rz = 24 + ((b + 2) % 4) * 13;
+      const angle = (b / 10) * Math.PI * 2;
+      bird.group.position.set(cx + Math.cos(angle) * rx, alt, cz + Math.sin(angle) * rz);
+      this.scene.add(bird.group);
+      this.birds.push({
+        mesh: bird,
+        centerX: cx,
+        centerZ: cz,
+        radiusX: rx,
+        radiusZ: rz,
+        altitude: alt,
+        angle,
+        angularSpeed: (0.22 + (b % 3) * 0.07) * (b % 2 === 0 ? 1 : -1),
+        flapSpeed: 6.8 + (b % 4) * 1.1,
+        flapPhase: b * 0.9,
+      });
+    }
   }
 
   private getVehicleCapsuleSpec(v: VehicleInstance): { axle: number; radius: number } {
@@ -1150,6 +1284,10 @@ export class GameEngine {
         this.showNotification('Turun dari kereta gantung (E) terlebih dahulu untuk membuka Studio Karakter.');
         return;
       }
+      if (this.inFerrisWheel) {
+        this.showNotification('Turun dari Bianglala (E) terlebih dahulu untuk membuka Studio Karakter.');
+        return;
+      }
       if (this.activeVehicle) {
         this.exitVehicle();
       }
@@ -1160,7 +1298,38 @@ export class GameEngine {
     } else if (prevModal === 'character') {
       this.studioControls.enabled = false;
     }
+    if (nextModal === 'none') {
+      this.hudState.activeRetailShopId = null;
+    }
     this.hudState.activeModal = nextModal;
+    this.emitHUD();
+  }
+
+  public buyRetailItem(shopId: string, itemId: string) {
+    const shop = SHOP_CATALOG[shopId];
+    if (!shop) return;
+    const item = shop.items.find((it) => it.id === itemId);
+    if (!item) return;
+    if (this.saveData.money < item.price) {
+      this.showNotification(`Uang tidak cukup untuk membeli ${item.name} ($${item.price})!`);
+      return;
+    }
+    this.saveData.money -= item.price;
+    this.hudState.money = this.saveData.money;
+    saveGameData(this.saveData);
+    soundSystem.playCashRegister();
+
+    if (item.boostType === 'speed') {
+      this.speedBoostTimer = Math.max(this.speedBoostTimer, 30);
+      this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);
+      this.showNotification(`Membeli ${item.emoji} ${item.name}! (-$${item.price}) · Lari Lebih Cepat 30 dtk!`);
+    } else if (item.boostType === 'energy') {
+      this.speedBoostTimer = Math.max(this.speedBoostTimer, 18);
+      this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);
+      this.showNotification(`Nikmatnya ${item.emoji} ${item.name}! (-$${item.price}) · Stamina & Energi Penuh!`);
+    } else {
+      this.showNotification(`Membeli ${item.emoji} ${item.name}! (-$${item.price}) · Terima kasih sudah berbelanja!`);
+    }
     this.emitHUD();
   }
 
@@ -1464,15 +1633,19 @@ export class GameEngine {
   }
 
   public triggerPrimaryInteract() {
-    if (!this.hudState.started || this.hudState.paused) return;
+    if (!this.hudState.started || this.hudState.paused || this.sleepTimer > 0) return;
 
-    // 0. If currently riding the train or skyline cable car, disembark cleanly!
+    // 0. If currently riding the train, suspended monorail, or Ferris wheel, disembark cleanly!
     if (this.inTrain) {
       this.exitTrain();
       return;
     }
     if (this.inCableCar) {
       this.exitCableCar();
+      return;
+    }
+    if (this.inFerrisWheel) {
+      this.exitFerrisWheel();
       return;
     }
 
@@ -1487,6 +1660,12 @@ export class GameEngine {
     }
 
     const actorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+
+    // 1b. Check usable bed inside any procedural or Core house when on foot!
+    if (!this.activeVehicle && this.findNearbyBed(this.playerPos.x, this.playerPos.z)) {
+      this.trySleepInBed();
+      return;
+    }
 
     // 2. Active Courier / Driver Job Pickup or Dropoff (works on foot OR from vehicle!)
     if (this.saveData.courierJobActive && this.activeCourierJob) {
@@ -1521,7 +1700,7 @@ export class GameEngine {
       }
     }
 
-    // 4. Interactive zones (Stations, Gas station, Workshop, Fish Market, Delivery, Secret)
+    // 4. Interactive zones (Stations, Retail Shops, Ferris Wheel, Beds, Gas, Workshop, Fish Market, Delivery, Secret)
     const zone = this.findNearestZone(actorPos.x, actorPos.z);
     if (zone && zone.type !== 'fishing') {
       this.handleZoneInteraction(zone);
@@ -1544,6 +1723,60 @@ export class GameEngine {
     if (zone && zone.type === 'fishing') {
       this.triggerFishingAction();
     }
+  }
+
+  private findNearbyBed(px: number, pz: number): { name: string; x: number; z: number } | null {
+    const interiors = this.world.getAllActiveInteriors();
+    for (let i = 0; i < interiors.length; i++) {
+      const room = interiors[i];
+      if (room.bedX !== undefined && room.bedZ !== undefined) {
+        if (Math.hypot(px - room.bedX, pz - room.bedZ) <= 3.8) {
+          return { name: room.name, x: room.bedX, z: room.bedZ };
+        }
+      }
+    }
+    return null;
+  }
+
+  private trySleepInBed() {
+    if (this.sleepTimer > 0) return;
+    const hour = this.hudState.timeOfDay;
+    const isNight = hour >= 18.0 || hour < 6.0;
+    if (!isNight) {
+      this.showNotification('Masih siang hari! Tempat tidur bisa dipakai saat malam (18:00 - 06:00) agar langsung pagi.');
+      return;
+    }
+    this.cancelFishing();
+    this.sleepTimer = 1.45;
+    this.hudState.sleepingOverlay = true;
+    this.emitHUD();
+  }
+
+  private boardFerrisWheel() {
+    this.cancelFishing();
+    if (this.activeVehicle) {
+      this.exitVehicle();
+    }
+    this.inFerrisWheel = true;
+    this.playerRig.root.visible = false;
+    this.hudState.inFerrisWheel = true;
+    soundSystem.playBikeBell();
+    this.showNotification('Naik Bianglala Raksasa! Putar kamera menikmati pemandangan kota, tekan E untuk turun.');
+    this.emitHUD();
+  }
+
+  private exitFerrisWheel() {
+    if (!this.inFerrisWheel) return;
+    this.inFerrisWheel = false;
+    const center = this.world.amusementPark.ferrisCenterWorld;
+    const landX = center.x;
+    const landZ = center.z + 7.5;
+    this.playerPos.set(landX, this.world.getGroundHeight(landX, landZ), landZ);
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.visible = true;
+    this.hudState.inFerrisWheel = false;
+    this.showNotification('Turun dari Bianglala Raksasa.');
+    this.emitHUD();
   }
 
   private boardTrain(stationLoopDist?: number, stationName?: string) {
@@ -1791,6 +2024,14 @@ export class GameEngine {
       this.emitHUD();
     } else if (zone.type === 'car_shop') {
       this.toggleModal('shop');
+    } else if (zone.type === 'retail_shop' && zone.shopId) {
+      this.hudState.activeRetailShopId = zone.shopId;
+      this.hudState.activeModal = 'retail_shop';
+      this.emitHUD();
+    } else if (zone.type === 'bed') {
+      this.trySleepInBed();
+    } else if (zone.type === 'ferris_wheel') {
+      this.boardFerrisWheel();
     } else if (zone.type === 'secret_spot') {
       this.advanceMission('m_secret', 1);
       this.showNotification('Selamat! Kamu menemukan Monumen Emas Rahasia!');
@@ -2423,7 +2664,8 @@ export class GameEngine {
     }
     this.wasInWater = inWaterNow;
 
-    const moveSpeed = (this.effectiveSprint ? 15.0 : 6.8) * (inWaterNow ? 0.75 : 1.0);
+    const boostMult = this.speedBoostTimer > 0 ? 1.25 : 1.0;
+    const moveSpeed = (this.effectiveSprint ? 15.0 : 6.8) * boostMult * (inWaterNow ? 0.75 : 1.0);
     const hasMoveInput = Math.abs(this.effectiveForward) > 0.05 || Math.abs(this.effectiveRight) > 0.05;
 
     if (hasMoveInput) {
@@ -2853,6 +3095,21 @@ export class GameEngine {
       this.camera.position.set(
         _camTarget.x + _camOffset.x,
         Math.max(4.5, _camTarget.y + _camOffset.y),
+        _camTarget.z + _camOffset.z
+      );
+      this.camera.lookAt(_camTarget);
+      return;
+    }
+
+    if (this.inFerrisWheel) {
+      const dist = this.cameraMode === 'far_chase' ? 24 : 15;
+      _camTarget.set(this.playerPos.x, this.playerPos.y + 0.4, this.playerPos.z);
+      const horizDist = dist * Math.cos(this.camPitch);
+      const vertDist = dist * Math.sin(this.camPitch);
+      _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
+      this.camera.position.set(
+        _camTarget.x + _camOffset.x,
+        Math.max(2.5, _camTarget.y + _camOffset.y),
         _camTarget.z + _camOffset.z
       );
       this.camera.lookAt(_camTarget);
@@ -3814,6 +4071,122 @@ export class GameEngine {
         });
       }
     }
+
+    // 4. Flash Emergency Vehicle Roof Beacons & Play Occasional Gentle Siren Chirps Nearby
+    if (this.emergencySirenCooldown > 0) {
+      this.emergencySirenCooldown = Math.max(0, this.emergencySirenCooldown - dt);
+    }
+    const beaconPhase = Math.floor(this.elapsedTime * 8.0) % 2;
+    for (let i = 0; i < this.npcCars.length; i++) {
+      const ev = this.npcCars[i].vehicle;
+      if (!ev.emergencyLights || ev.emergencyLights.length === 0 || !ev.group.visible) continue;
+      for (let li = 0; li < ev.emergencyLights.length; li++) {
+        ev.emergencyLights[li].emissiveIntensity = li % 2 === beaconPhase ? 2.8 : 0.15;
+      }
+      const dEv = Math.hypot(ev.group.position.x - this.playerPos.x, ev.group.position.z - this.playerPos.z);
+      if (
+        dEv < 56 &&
+        this.emergencySirenCooldown <= 0 &&
+        (ev.type === 'police' || ev.type === 'ambulance' || ev.type === 'firetruck')
+      ) {
+        this.emergencySirenCooldown = 4.8;
+        soundSystem.playEmergencySirenChirp(ev.type, Math.max(0.15, 1 - dEv / 56));
+      }
+    }
+  }
+
+  private updateWildlifeAndRides(dt: number, elapsed: number) {
+    // 1. Animate Taman Wahana Rekreasi Rides (Bianglala, Komidi Putar, Ayunan & Kapal Kora-Kora)
+    const ap = this.world.amusementPark;
+    ap.ferrisWheelHub.rotation.z += dt * 0.24;
+    const hubAngle = ap.ferrisWheelHub.rotation.z;
+    for (let i = 0; i < ap.ferrisCabins.length; i++) {
+      ap.ferrisCabins[i].rotation.z = -hubAngle;
+    }
+    if (this.inFerrisWheel) {
+      const wx = ap.ferrisCenterWorld.x + Math.cos(hubAngle) * ap.ferrisRadius;
+      const wy = ap.ferrisCenterWorld.y + Math.sin(hubAngle) * ap.ferrisRadius - 1.95;
+      const wz = ap.ferrisCenterWorld.z;
+      this.playerPos.set(wx, wy, wz);
+    }
+
+    ap.carouselDeck.rotation.y += dt * 0.72;
+    for (let i = 0; i < ap.carouselHorses.length; i++) {
+      const h = ap.carouselHorses[i];
+      h.group.position.y = h.baseY + Math.sin(elapsed * 3.2 + h.phase) * 0.26;
+    }
+
+    if (ap.swingPivots.length >= 2) {
+      ap.swingPivots[0].rotation.x = Math.sin(elapsed * 2.1) * 0.54;
+      ap.swingPivots[1].rotation.x = Math.sin(elapsed * 2.1 + 1.45) * 0.48;
+    }
+    ap.pirateShipPivot.rotation.z = Math.sin(elapsed * 1.55) * 0.62;
+
+    // 2. Friendly Cats & Dogs strolling around sidewalks & parks (re-anchor near player if very far)
+    for (let i = 0; i < this.petAnimals.length; i++) {
+      const pet = this.petAnimals[i];
+      const distP = Math.hypot(pet.x - this.playerPos.x, pet.z - this.playerPos.z);
+      if (distP > 195) {
+        const pt = sampleNearbyRoadPoint(this.playerPos.x, this.playerPos.z, 28, 120, i * 19, true);
+        if (pt) {
+          const sideSign = i % 2 === 0 ? 1 : -1;
+          const nx = pt.x + Math.cos(pt.yaw) * 6.4 * sideSign;
+          const nz = pt.z - Math.sin(pt.yaw) * 6.4 * sideSign;
+          if (!getWaterSurfaceAndDepth(nx, nz).inWater) {
+            pet.anchorX = nx;
+            pet.anchorZ = nz;
+            pet.dirX = Math.sin(pt.yaw);
+            pet.dirZ = Math.cos(pt.yaw);
+            pet.offset = 0;
+            pet.x = nx;
+            pet.z = nz;
+          }
+        }
+      }
+      pet.offset += pet.dir * pet.speed * dt;
+      if (pet.offset > pet.span) {
+        pet.offset = pet.span;
+        pet.dir = -1;
+      } else if (pet.offset < -pet.span) {
+        pet.offset = -pet.span;
+        pet.dir = 1;
+      }
+      pet.x = pet.anchorX + pet.dirX * pet.offset;
+      pet.z = pet.anchorZ + pet.dirZ * pet.offset;
+      const visible = Math.hypot(pet.x - this.playerPos.x, pet.z - this.playerPos.z) < 145;
+      pet.mesh.group.visible = visible;
+      if (!visible) continue;
+
+      pet.mesh.group.position.set(pet.x, this.world.getGroundHeight(pet.x, pet.z), pet.z);
+      pet.mesh.group.rotation.y = Math.atan2(pet.dirX * pet.dir, pet.dirZ * pet.dir);
+      pet.phase += dt * (pet.kind === 'dog' ? 11.5 : 9.2);
+      const legSwing = Math.sin(pet.phase) * 0.55;
+      pet.mesh.legs[0].rotation.x = legSwing;
+      pet.mesh.legs[3].rotation.x = legSwing;
+      pet.mesh.legs[1].rotation.x = -legSwing;
+      pet.mesh.legs[2].rotation.x = -legSwing;
+      pet.mesh.tailPivot.rotation.y = Math.sin(elapsed * (pet.kind === 'dog' ? 9.5 : 3.8) + i) * 0.45;
+    }
+
+    // 3. Soaring Sky Birds circling gracefully overhead (gently recenter around player's region)
+    for (let i = 0; i < this.birds.length; i++) {
+      const b = this.birds[i];
+      if (Math.hypot(b.centerX - this.playerPos.x, b.centerZ - this.playerPos.z) > 210) {
+        b.centerX = this.playerPos.x + Math.cos(i * 1.7) * 55;
+        b.centerZ = this.playerPos.z + Math.sin(i * 1.7) * 55;
+      }
+      b.angle += b.angularSpeed * dt;
+      const bx = b.centerX + Math.cos(b.angle) * b.radiusX;
+      const bz = b.centerZ + Math.sin(b.angle) * b.radiusZ;
+      const by = b.altitude + Math.sin(elapsed * 1.4 + b.flapPhase) * 1.6;
+      const vx = -Math.sin(b.angle) * b.radiusX * b.angularSpeed;
+      const vz = Math.cos(b.angle) * b.radiusZ * b.angularSpeed;
+      b.mesh.group.position.set(bx, by, bz);
+      b.mesh.group.rotation.y = Math.atan2(vx, vz);
+      const flap = Math.sin(elapsed * b.flapSpeed + b.flapPhase) * 0.68;
+      b.mesh.leftWing.rotation.z = flap;
+      b.mesh.rightWing.rotation.z = -flap;
+    }
   }
 
   private updateDayNightAndWater(dt: number, elapsed: number) {
@@ -3953,6 +4326,16 @@ export class GameEngine {
       return;
     }
 
+    if (this.inFerrisWheel) {
+      prompt = 'Sedang Naik Bianglala Raksasa · Tekan E untuk Turun';
+      actionType = 'ferris_wheel';
+      this.hudState.nearbyPrompt = prompt;
+      this.hudState.nearbyActionType = actionType;
+      this.hudState.canEnterVehicle = false;
+      this.hudState.canFish = false;
+      return;
+    }
+
     // Check active Courier / Driver pickup or dropoff target first
     if (this.saveData.courierJobActive && this.activeCourierJob) {
       const target = this.activeCourierJob.pickedUp ? this.activeCourierJob.dropoffPos : this.activeCourierJob.pickupPos;
@@ -3961,6 +4344,18 @@ export class GameEngine {
           ? `Tekan (E) Selesaikan Pengantaran di ${this.activeCourierJob.dropoffLabel} (+$${this.activeCourierJob.reward})`
           : `Tekan (E) Ambil Muatan Kurir di ${this.activeCourierJob.pickupLabel}`;
         actionType = 'courier';
+      }
+    }
+
+    if (!prompt && !this.activeVehicle) {
+      const nearBed = this.findNearbyBed(this.playerPos.x, this.playerPos.z);
+      if (nearBed) {
+        const h = this.hudState.timeOfDay;
+        const isNightNow = h >= 18.0 || h < 6.0;
+        prompt = isNightNow
+          ? `Tempat Tidur (${nearBed.name}) - Tekan (E) Tidur -> Langsung Pagi (06:30)`
+          : `Tempat Tidur (${nearBed.name}) - Bisa dipakai tidur saat malam (18:00 - 06:00)`;
+        actionType = 'bed';
       }
     }
 
@@ -3975,7 +4370,15 @@ export class GameEngine {
     if (!prompt) {
       const zone = this.findNearestZone(this.playerPos.x, this.playerPos.z);
       if (zone) {
-        prompt = zone.label;
+        if (zone.type === 'bed') {
+          const h = this.hudState.timeOfDay;
+          const isNightNow = h >= 18.0 || h < 6.0;
+          prompt = isNightNow
+            ? zone.label
+            : 'Tempat Tidur - Bisa dipakai tidur saat malam (18:00 - 06:00) agar langsung pagi';
+        } else {
+          prompt = zone.label;
+        }
         actionType = zone.type;
         if (zone.type === 'fishing') canFish = true;
       }
@@ -4070,7 +4473,28 @@ export class GameEngine {
 
       if (this.hudState.started && !this.hudState.paused) {
         this.syncInputFromKeyboard();
-        if (!this.inTrain && !this.inCableCar && this.hudState.activeModal !== 'character') {
+        if (this.speedBoostTimer > 0) {
+          this.speedBoostTimer = Math.max(0, this.speedBoostTimer - dt);
+        }
+        if (this.sleepTimer > 0) {
+          this.sleepTimer -= dt;
+          if (this.sleepTimer <= 0) {
+            this.sleepTimer = 0;
+            this.hudState.timeOfDay = 6.5;
+            this.hudState.sleepingOverlay = false;
+            soundSystem.playWakeUpChime();
+            this.showNotification('Tidur nyenyak! Matahari sudah terbit — Selamat pagi (06:30)!');
+            this.emitHUD();
+          }
+        }
+        if (
+          !this.inTrain &&
+          !this.inCableCar &&
+          !this.inFerrisWheel &&
+          this.sleepTimer <= 0 &&
+          this.hudState.activeModal !== 'character' &&
+          this.hudState.activeModal !== 'retail_shop'
+        ) {
           if (this.activeVehicle) {
             this.updateActiveVehicle(dt);
           } else {
@@ -4086,6 +4510,7 @@ export class GameEngine {
         this.updateRailway(dt);
         this.updateCableCar(dt);
         this.updateNPCs(dt);
+        this.updateWildlifeAndRides(dt, elapsed);
         this.updateDayNightAndWater(dt, elapsed);
         this.checkLocationMissionsAndPrompts(dt);
 
@@ -4093,6 +4518,7 @@ export class GameEngine {
         this.hudSyncTimer += dt;
         if (this.hudSyncTimer >= 0.14) {
           this.hudSyncTimer = 0;
+          this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);
           if (!this.inTrain && !this.inCableCar) {
             this.hudState.speedKmh = this.activeVehicle ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6) : 0;
           }
@@ -4123,6 +4549,7 @@ export class GameEngine {
         this.updateRailway(dt);
         this.updateCableCar(dt);
         this.updateNPCs(dt);
+        this.updateWildlifeAndRides(dt, elapsed);
         this.updateDayNightAndWater(dt, elapsed);
       }
 

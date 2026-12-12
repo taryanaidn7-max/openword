@@ -6,6 +6,9 @@ import {
   TrainInstance,
   createSuspendedMonorailSet,
   SuspendedMonorailTrainInstance,
+  createFurnishedBed,
+  createAmusementParkRides,
+  AmusementParkAnimRefs,
 } from './AssetBuilder';
 import {
   CABLE_CAR_TOWERS,
@@ -72,6 +75,7 @@ export interface WorldContext {
   trafficLights: TrafficLightGroup[];
   railway: RailwaySystem;
   cableCar: CableCarSystem;
+  amusementPark: AmusementParkAnimRefs;
   waterMesh: THREE.Mesh;
   streetLightBulbs: THREE.MeshStandardMaterial[];
   clouds: THREE.Group;
@@ -1725,9 +1729,11 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     flowers.position.set(w * 0.34, 0.46, d / 2 + 2.8);
     hGroup.add(yTrunk, yLeaf, planter, flowers);
 
-    // 6. Interior Bed & Table
-    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.7, 1.6), getPBRMat('houseBed', 0x3b82f6, 0.7, 0.05));
-    bed.position.set(-2.4, floorTopY + 0.35, -2.5);
+    // 6. Usable Detailed Interior Bed (Skip Night -> Morning!) & Table
+    const duvetPalette = [0x3b82f6, 0xec4899, 0x10b981, 0xf59e0b, 0x8b5cf6];
+    const duvetColor = duvetPalette[Math.abs(Math.round(x + z)) % duvetPalette.length];
+    const bed = createFurnishedBed(duvetColor);
+    bed.position.set(-2.4, floorTopY, -2.5);
     const table = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.85, 1.4), woodMat);
     table.position.set(2.4, floorTopY + 0.42, -2.2);
     hGroup.add(bed, table);
@@ -1754,8 +1760,21 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       { ...treeCol, tag: 'tree' }
     );
 
+    const cosB = Math.cos(rotY);
+    const sinB = Math.sin(rotY);
+    const bedWorldX = x + -2.4 * cosB + -2.5 * sinB;
+    const bedWorldZ = z - -2.4 * sinB + -2.5 * cosB;
+
     const innerBox = toWorldAABB(0, 0, w / 2 - wallT, d / 2 - wallT);
-    interiors.push({ ...innerBox, ceilingY: h, name });
+    interiors.push({ ...innerBox, ceilingY: h, name, bedX: bedWorldX, bedZ: bedWorldZ });
+    interactZones.push({
+      id: `zone_bed_${Math.round(x)}_${Math.round(z)}`,
+      label: `Tempat Tidur (${name}) - Tekan (E) untuk Tidur Malam -> Pagi`,
+      type: 'bed',
+      x: bedWorldX,
+      z: bedWorldZ,
+      radius: 3.8,
+    });
   };
 
   // --- 1. MINI LIFE GRAND MALL (Enterable at -20, 20; Door East onto Main Ave) ---
@@ -1833,11 +1852,24 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     getPBRMat('elevGold', 0xd97706, 0.25, 0.75)
   );
   elevatorFrame.position.set(0, 1.9, -7.8);
-  hotelGroup.add(redCarpet, receptionDesk, loungeSofa, elevatorFrame);
+
+  // VIP Guest Suite Bed inside Skyline Hotel lobby wing (usable at night to skip to morning!)
+  const hotelSuiteBed = createFurnishedBed(0xdc2626);
+  hotelSuiteBed.position.set(4.5, 0.18, -5.6);
+  hotelSuiteBed.rotation.y = Math.PI / 2;
+  hotelGroup.add(redCarpet, receptionDesk, loungeSofa, elevatorFrame, hotelSuiteBed);
   colliders.push(
     { minX: 23.3, maxX: 25.7, minZ: -23.2, maxZ: -16.8, tag: 'interior_prop' },
     { minX: 16.4, maxX: 20.6, minZ: -15.1, maxZ: -13.3, tag: 'interior_prop' }
   );
+  interactZones.push({
+    id: 'zone_bed_hotel',
+    label: 'Kasur VIP Skyline Hotel - Tekan (E) untuk Tidur Malam -> Pagi',
+    type: 'bed',
+    x: 24.5,
+    z: -25.6,
+    radius: 4.2,
+  });
 
   // --- 3. MINIMARKET 24 JAM (Enterable at -24, -22; Door South onto Z=-16.5) ---
   const marketGroup = addEnterableBuilding(
@@ -1997,6 +2029,210 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     x: 58,
     z: 45,
     radius: 7.0,
+  });
+
+  // =========================================================================
+  // 8b. INTERACTIVE RETAIL SHOPS & ICE CREAM PARLOR (Bisa Beli Makanan/Jajanan!)
+  // =========================================================================
+  const addRetailShop = (
+    shopId: string,
+    title: string,
+    x: number,
+    z: number,
+    facing: 'west' | 'east',
+    wallColor: number,
+    awningColor: number,
+    accentColor: number,
+    propKind: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir'
+  ) => {
+    const shopGroup = new THREE.Group();
+    shopGroup.position.set(x, 0, z);
+    const rotY = facing === 'west' ? -Math.PI / 2 : Math.PI / 2;
+    shopGroup.rotation.y = rotY;
+
+    const w = 9.2;
+    const h = 4.6;
+    const d = 7.4;
+
+    const wallMat = getPBRMat(`rShopW_${shopId}`, wallColor, 0.65, 0.08);
+    const awnMat = getPBRMat(`rShopA_${shopId}`, awningColor, 0.5, 0.08);
+    const accMat = getPBRMat(`rShopAcc_${shopId}`, accentColor, 0.35, 0.15, accentColor, 0.35);
+
+    const basePad = new THREE.Mesh(new THREE.BoxGeometry(w + 1.2, 0.22, d + 2.4), sidewalkMat);
+    basePad.position.set(0, 0.11, 0.6);
+    basePad.receiveShadow = true;
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+    body.position.y = h / 2 + 0.18;
+    body.castShadow = true;
+    body.receiveShadow = true;
+
+    const roofParapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.55, d + 0.5), awnMat);
+    roofParapet.position.y = h + 0.42;
+
+    // Large glowing display showcase window & service counter on front (+Z)
+    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.2, 0.18), archFrameMat);
+    winFrame.position.set(0, 2.1, d / 2 + 0.04);
+    const winGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(5.9, 1.85, 0.22),
+      getPBRMat(`rShopGlow_${shopId}`, 0xfef9c3, 0.15, 0.1, 0xfef3c7, 0.45)
+    );
+    winGlass.position.set(0, 2.1, d / 2 + 0.06);
+
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.05, 0.9), woodMat);
+    counter.position.set(0, 0.72, d / 2 + 0.48);
+
+    // Striped Shop Awning Canopy
+    for (let s = -3; s <= 3; s++) {
+      const stripeMat = Math.abs(s) % 2 === 0 ? awnMat : archFrameMat;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.16, 2.1), stripeMat);
+      stripe.position.set(s * 1.18, 3.65, d / 2 + 0.85);
+      stripe.rotation.x = 0.24;
+      stripe.castShadow = true;
+      shopGroup.add(stripe);
+    }
+
+    // Outdoor Cafe / Ice Cream Umbrella Table in front
+    const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.9, 6), poleMat);
+    tableLeg.position.set(-2.6, 0.65, d / 2 + 1.85);
+    const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.1, 10), archFrameMat);
+    tableTop.position.set(-2.6, 1.1, d / 2 + 1.85);
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.78, 0.28), accMat);
+    signBoard.position.set(0, h + 0.45, d / 2 + 0.24);
+
+    shopGroup.add(basePad, body, roofParapet, winFrame, winGlass, counter, tableLeg, tableTop, signBoard);
+
+    // Signature Giant 3D Rooftop Prop so every shop is immediately recognizable from afar!
+    const roofY = h + 0.72;
+    if (propKind === 'ice_cream') {
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(0.78, 2.1, 10),
+        getPBRMat('icCone', 0xd97706, 0.75, 0.04)
+      );
+      cone.rotation.x = Math.PI;
+      cone.position.set(0, roofY + 1.15, 0.6);
+      const scoop1 = new THREE.Mesh(
+        new THREE.SphereGeometry(0.84, 12, 10),
+        getPBRMat('icPink', 0xf472b6, 0.35, 0.05)
+      );
+      scoop1.position.set(0, roofY + 2.35, 0.6);
+      const scoop2 = new THREE.Mesh(
+        new THREE.SphereGeometry(0.68, 12, 10),
+        getPBRMat('icVanilla', 0xfef3c7, 0.35, 0.05)
+      );
+      scoop2.position.set(0.28, roofY + 3.15, 0.6);
+      const cherry = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 8, 8),
+        getPBRMat('icCherry', 0xef4444, 0.2, 0.1)
+      );
+      cherry.position.set(0.28, roofY + 3.85, 0.6);
+      shopGroup.add(cone, scoop1, scoop2, cherry);
+    } else if (propKind === 'coffee') {
+      const cup = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.95, 0.72, 1.75, 12),
+        getPBRMat('cfCup', 0xfffbeb, 0.3, 0.08)
+      );
+      cup.position.set(0, roofY + 0.95, 0.6);
+      const coffeeTop = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.84, 0.84, 0.08, 12),
+        getPBRMat('cfBrew', 0x451a03, 0.2, 0.1)
+      );
+      coffeeTop.position.set(0, roofY + 1.82, 0.6);
+      const handle = new THREE.Mesh(
+        new THREE.TorusGeometry(0.45, 0.14, 8, 12),
+        getPBRMat('cfCupH', 0xfffbeb, 0.3, 0.08)
+      );
+      handle.position.set(0.95, roofY + 1.0, 0.6);
+      shopGroup.add(cup, coffeeTop, handle);
+    } else if (propKind === 'bakso') {
+      const bowl = new THREE.Mesh(
+        new THREE.SphereGeometry(1.15, 12, 8, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55),
+        getPBRMat('bkBowl', 0xf8fafc, 0.3, 0.1)
+      );
+      bowl.position.set(0, roofY + 1.35, 0.6);
+      const broth = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.06, 1.06, 0.12, 12),
+        getPBRMat('bkBroth', 0xd97706, 0.2, 0.1)
+      );
+      broth.position.set(0, roofY + 1.48, 0.6);
+      const meatballMat = getPBRMat('bkBall', 0x78350f, 0.75, 0.05);
+      for (const [bx, bz] of [[-0.36, 0.5], [0.36, 0.45], [0, 0.92]]) {
+        const mb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), meatballMat);
+        mb.position.set(bx, roofY + 1.68, bz);
+        shopGroup.add(mb);
+      }
+      shopGroup.add(bowl, broth);
+    } else {
+      const giftBox = new THREE.Mesh(
+        new THREE.BoxGeometry(1.85, 1.65, 1.85),
+        getPBRMat('giftBox', 0x8b5cf6, 0.4, 0.1)
+      );
+      giftBox.position.set(0, roofY + 0.88, 0.6);
+      const rib1 = new THREE.Mesh(new THREE.BoxGeometry(1.94, 1.72, 0.34), accMat);
+      rib1.position.set(0, roofY + 0.88, 0.6);
+      const rib2 = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.72, 1.94), accMat);
+      rib2.position.set(0, roofY + 0.88, 0.6);
+      shopGroup.add(giftBox, rib1, rib2);
+    }
+
+    scene.add(shopGroup);
+
+    // Since rotated +/-90 deg, width/depth swap in world space
+    colliders.push({
+      minX: x - d / 2 - 0.5,
+      maxX: x + d / 2 + 0.5,
+      minZ: z - w / 2 - 0.5,
+      maxZ: z + w / 2 + 0.5,
+      tag: 'retail_shop',
+    });
+
+    const frontOffsetX = facing === 'west' ? -(d / 2 + 2.4) : d / 2 + 2.4;
+    interactZones.push({
+      id: `zone_shop_${shopId}`,
+      label: `${title} - Tekan (E) untuk Belanja & Beli Jajanan`,
+      type: 'retail_shop',
+      shopId,
+      x: x + frontOffsetX,
+      z,
+      radius: 7.5,
+    });
+  };
+
+  addRetailShop('ice_cream', 'Kedai Es Krim Gelato Ceria', 17, 86, 'west', 0xfce7f3, 0xec4899, 0xf472b6, 'ice_cream');
+  addRetailShop('cafe_bakery', 'Kafe Kopi Senja & Bakery', -17, 86, 'east', 0xfef3c7, 0x92400e, 0xf59e0b, 'coffee');
+  addRetailShop('bakso_noodle', 'Warung Bakso & Mie Juara', 56, -20, 'west', 0xffedd5, 0xdc2626, 0xf97316, 'bakso');
+  addRetailShop('souvenir_snack', 'Toko Suvenir & Jajanan Taman', 56, 18, 'west', 0xede9fe, 0x7c3aed, 0x22d3ee, 'souvenir');
+
+  // =========================================================================
+  // 8c. TAMAN WAHANA REKREASI (Bianglala, Komidi Putar, Ayunan & Kora-Kora!)
+  // =========================================================================
+  const parkOriginX = 73;
+  const parkOriginZ = 81;
+  const parkPlaza = new THREE.Mesh(
+    new THREE.BoxGeometry(42, 0.24, 34),
+    getPBRMat('parkPlazaTile', 0xfde68a, 0.72, 0.05)
+  );
+  parkPlaza.position.set(parkOriginX, 0.12, parkOriginZ + 1.5);
+  parkPlaza.receiveShadow = true;
+  scene.add(parkPlaza);
+
+  const amusementParkRes = createAmusementParkRides(parkOriginX, parkOriginZ);
+  scene.add(amusementParkRes.group);
+
+  // Colliders for major ride bases (Ferris wheel legs, Carousel center, Pirate ship supports)
+  colliders.push(
+    { minX: parkOriginX + 7.5, maxX: parkOriginX + 14.5, minZ: parkOriginZ - 7.0, maxZ: parkOriginZ - 1.5, tag: 'ride_ferris' },
+    { minX: parkOriginX - 15.5, maxX: parkOriginX - 6.5, minZ: parkOriginZ - 9.5, maxZ: parkOriginZ - 0.5, tag: 'ride_carousel' },
+    { minX: parkOriginX - 2.5, maxX: parkOriginX + 4.5, minZ: parkOriginZ + 7.2, maxZ: parkOriginZ + 12.8, tag: 'ride_kora' }
+  );
+
+  interactZones.push({
+    id: 'zone_ferris_wheel',
+    label: 'Bianglala Raksasa Taman Wahana - Tekan (E) untuk Naik Wahana',
+    type: 'ferris_wheel',
+    x: parkOriginX + 11,
+    z: parkOriginZ + 3.5,
+    radius: 8.5,
   });
 
   // Suburban Houses (All Enterable with Pitched Genteng Roofs, Porches, Glass Balconies, Fences & Trees!)
@@ -2292,8 +2528,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   });
   const initCableSample = sampleCableCarAtDist(0);
 
-  // Freeze static Core City matrices (huge per-frame CPU savings; skip train, monorail KRL, gates, and animated water)
-  const dynamicCoreRoots = new Set<THREE.Object3D>([train.group, waterMesh]);
+  // Freeze static Core City matrices (huge per-frame CPU savings; skip train, monorail KRL, rides, gates, and animated water)
+  const dynamicCoreRoots = new Set<THREE.Object3D>([train.group, waterMesh, amusementParkRes.group]);
   gateArms.forEach((g) => dynamicCoreRoots.add(g));
   monorailTrains.forEach((m) => dynamicCoreRoots.add(m.group));
   scene.updateMatrixWorld(true);
@@ -2382,6 +2618,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       leadY: initCableSample.y,
       leadZ: initCableSample.z,
     },
+    amusementPark: amusementParkRes.anim,
     waterMesh,
     streetLightBulbs,
     clouds,

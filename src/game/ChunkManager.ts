@@ -125,6 +125,8 @@ export interface InteriorBounds {
   maxZ: number;
   ceilingY: number;
   name: string;
+  bedX?: number;
+  bedZ?: number;
 }
 
 export interface WalkableSurface {
@@ -481,30 +483,43 @@ export interface CableCarSample {
 }
 
 export const CABLE_CAR_TOWERS: CableCarTowerDef[] = [
-  // 1. Core City Central Station (off-road in central civic park)
-  { x: -12, z: -13, height: 17.0, isStation: true, stationId: 'cc_central', stationName: 'Stasiun KRL Gantung Pusat Kota' },
-  { x: -76, z: -15, height: 17.5 },
-  { x: -192, z: -18, height: 19.5 },
-  // 2. Outer Western City (Kota Barat downtown plaza, hub = -320, 0)
-  { x: -320, z: -14, height: 17.5, isStation: true, stationId: 'cc_west_city', stationName: 'Stasiun KRL Gantung Kota Barat' },
-  { x: -296, z: 152, height: 22.0 },
-  { x: -168, z: 358, height: 18.5 },
-  // 3. South Landmass across Grand Lake (Danau Selatan, hub = 0, 420)
-  { x: -24, z: 384, height: 17.5, isStation: true, stationId: 'cc_south_lake', stationName: 'Stasiun KRL Gantung Danau Selatan' },
-  { x: 168, z: 358, height: 18.5 },
-  { x: 296, z: 152, height: 22.0 },
-  // 4. Outer Eastern City (Kota Timur downtown plaza, hub = 320, -20)
+  // 1. Core City Central Station (dead-straight NE tangent, wide curve clearance)
+  { x: -10, z: -13, height: 17.2, isStation: true, stationId: 'cc_central', stationName: 'Stasiun KRL Gantung Pusat Kota' },
+  { x: 30, z: -52, height: 18.0 },
+  { x: 34, z: -128, height: 19.0 },
+  { x: -4, z: -206, height: 19.5 },
+  { x: -26, z: -272, height: 19.0 },
+  // 2. Outer Northern City (Kota Utara downtown plaza, gentle tangent < 10 deg)
+  { x: 14, z: -332, height: 17.5, isStation: true, stationId: 'cc_north_city', stationName: 'Stasiun KRL Gantung Kota Utara' },
+  { x: 74, z: -368, height: 19.5 },
+  { x: 168, z: -368, height: 20.5 },
+  { x: 258, z: -302, height: 21.5 },
+  { x: 312, z: -196, height: 21.0 },
+  { x: 322, z: -84, height: 19.0 },
+  // 3. Outer Eastern City (Kota Timur downtown plaza, dead-straight N->S tangent)
   { x: 320, z: -6, height: 17.5, isStation: true, stationId: 'cc_east_city', stationName: 'Stasiun KRL Gantung Kota Timur' },
-  { x: 232, z: -178, height: 22.0 },
-  { x: 128, z: -296, height: 20.0 },
-  // 5. Outer Northern City (Kota Utara downtown plaza, hub = 0, -320)
-  { x: 14, z: -320, height: 17.5, isStation: true, stationId: 'cc_north_city', stationName: 'Stasiun KRL Gantung Kota Utara' },
-  { x: -24, z: -182, height: 19.5 },
-  { x: -22, z: -88, height: 17.5 },
+  { x: 316, z: 76, height: 19.0 },
+  { x: 286, z: 190, height: 21.0 },
+  { x: 214, z: 298, height: 20.0 },
+  { x: 112, z: 366, height: 18.5 },
+  { x: 44, z: 384, height: 18.0 },
+  // 4. South Landmass across Grand Lake (Danau Selatan, dead-straight E->W tangent)
+  { x: -24, z: 384, height: 17.5, isStation: true, stationId: 'cc_south_lake', stationName: 'Stasiun KRL Gantung Danau Selatan' },
+  { x: -98, z: 382, height: 18.0 },
+  { x: -198, z: 346, height: 19.0 },
+  { x: -284, z: 270, height: 21.0 },
+  { x: -324, z: 182, height: 20.5 },
+  // 5. Outer Western City (Kota Barat downtown plaza, gentle S->N tangent)
+  { x: -330, z: 108, height: 17.5, isStation: true, stationId: 'cc_west_city', stationName: 'Stasiun KRL Gantung Kota Barat' },
+  { x: -322, z: 46, height: 18.5 },
+  { x: -272, z: 10, height: 19.5 },
+  { x: -186, z: 16, height: 19.0 },
+  { x: -108, z: 28, height: 18.5 },
+  { x: -52, z: 18, height: 17.8 },
 ];
 
-// Smooth dense closed spline (~210 pts) for overhead steel monorail box-girder & articulated KRL cars
-const MONORAIL_SAMPLES_PER_SEG = 14;
+// Smooth dense closed spline (~252 pts) for overhead steel monorail box-girder & articulated KRL cars
+const MONORAIL_SAMPLES_PER_SEG = 9;
 interface MonorailSplinePt {
   x: number;
   y: number;
@@ -524,7 +539,7 @@ function ensureMonorailSpline(): MonorailSplinePt[] {
     const beamY = Math.max(t.height, groundY + 13.0);
     return new THREE.Vector3(t.x, beamY, t.z);
   });
-  const curve = new THREE.CatmullRomCurve3(ctrlPts, true, 'catmullrom', 0.35);
+  const curve = new THREE.CatmullRomCurve3(ctrlPts, true, 'centripetal', 0.5);
   const totalSamples = CABLE_CAR_TOWERS.length * MONORAIL_SAMPLES_PER_SEG;
   const rawPts: { x: number; y: number; z: number }[] = [];
 
@@ -538,13 +553,27 @@ function ensureMonorailSpline(): MonorailSplinePt[] {
     });
   }
 
-  // Two-pass vertical smoothing so the elevated box-girder glides gently over hills
+  // Keep station indices pinned while applying 2-pass gentle horizontal + vertical smoothing
+  const stationSampleIndices = new Set<number>();
+  CABLE_CAR_TOWERS.forEach((t, idx) => {
+    if (t.isStation) {
+      const centerIdx = idx * MONORAIL_SAMPLES_PER_SEG;
+      stationSampleIndices.add(centerIdx);
+      stationSampleIndices.add((centerIdx - 1 + totalSamples) % totalSamples);
+      stationSampleIndices.add((centerIdx + 1) % totalSamples);
+    }
+  });
+
   for (let pass = 0; pass < 2; pass++) {
-    const copyY = rawPts.map((p) => p.y);
+    const copy = rawPts.map((p) => ({ x: p.x, y: p.y, z: p.z }));
     for (let i = 0; i < totalSamples; i++) {
-      const prevY = copyY[(i - 1 + totalSamples) % totalSamples];
-      const nextY = copyY[(i + 1) % totalSamples];
-      rawPts[i].y = Math.max(rawPts[i].y, prevY * 0.25 + copyY[i] * 0.5 + nextY * 0.25);
+      const prev = copy[(i - 1 + totalSamples) % totalSamples];
+      const next = copy[(i + 1) % totalSamples];
+      rawPts[i].y = Math.max(rawPts[i].y, prev.y * 0.25 + copy[i].y * 0.5 + next.y * 0.25);
+      if (!stationSampleIndices.has(i)) {
+        rawPts[i].x = prev.x * 0.22 + copy[i].x * 0.56 + next.x * 0.22;
+        rawPts[i].z = prev.z * 0.22 + copy[i].z * 0.56 + next.z * 0.22;
+      }
     }
   }
 
@@ -586,12 +615,12 @@ export function getMonorailLoopLength(): number {
   return cachedMonorailLoopLen;
 }
 
-// Coarse polygon for fast SVG minimap & world map rendering (4 points per segment = 60 smooth vertices)
+// Coarse polygon for fast SVG minimap & world map rendering (3 points per segment = 84 smooth vertices)
 export const CABLE_CAR_LOOP_POINTS: { x: number; z: number }[] = (() => {
   const ctrl = CABLE_CAR_TOWERS.map((t) => new THREE.Vector3(t.x, 0, t.z));
-  const c = new THREE.CatmullRomCurve3(ctrl, true, 'catmullrom', 0.35);
+  const c = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal', 0.5);
   const res: { x: number; z: number }[] = [];
-  const count = CABLE_CAR_TOWERS.length * 4;
+  const count = CABLE_CAR_TOWERS.length * 3;
   for (let i = 0; i < count; i++) {
     const p = c.getPoint(i / count);
     res.push({ x: p.x, z: p.z });
@@ -3037,15 +3066,32 @@ export class ChunkManager {
     flowers.position.set(w * 0.34, 0.46, d / 2 + 2.8);
     hGroup.add(yTrunk, yLeaf, planter, flowers);
 
-    // 6. Interior Furniture (Bed & Table)
-    const bedGeo = new THREE.BoxGeometry(2.4, 0.65, 1.5);
+    // 6. Interior Furniture (Usable Detailed Bed with Headboard, Mattress, Pillow, Blanket & Table)
+    const bedLocalX = -2.6;
+    const bedLocalZ = -2.5;
+    const bedFrameGeo = new THREE.BoxGeometry(2.5, 0.34, 1.68);
+    const bedHeadGeo = new THREE.BoxGeometry(0.18, 0.96, 1.72);
+    const mattressGeo = new THREE.BoxGeometry(2.36, 0.24, 1.54);
+    const duvetGeo = new THREE.BoxGeometry(1.66, 0.14, 1.56);
+    const pillowGeo = new THREE.BoxGeometry(0.42, 0.14, 0.62);
     const tableGeo = new THREE.BoxGeometry(1.8, 0.85, 1.2);
-    disposables.push(bedGeo, tableGeo);
-    const bed = new THREE.Mesh(bedGeo, getPBRMat('bed', 0x3b82f6, 0.7, 0.05));
-    bed.position.set(-2.6, floorTopOffset + 0.32, -2.5);
+    disposables.push(bedFrameGeo, bedHeadGeo, mattressGeo, duvetGeo, pillowGeo, tableGeo);
+
+    const duvetPalette = [0x3b82f6, 0xec4899, 0x10b981, 0xf59e0b, 0x8b5cf6];
+    const duvetColor = duvetPalette[Math.floor(colorSeed * duvetPalette.length)];
+    const bedFrame = new THREE.Mesh(bedFrameGeo, this.woodMat);
+    bedFrame.position.set(bedLocalX, floorTopOffset + 0.2, bedLocalZ);
+    const bedHead = new THREE.Mesh(bedHeadGeo, this.woodMat);
+    bedHead.position.set(bedLocalX - 1.18, floorTopOffset + 0.56, bedLocalZ);
+    const mattress = new THREE.Mesh(mattressGeo, this.frameWhiteMat);
+    mattress.position.set(bedLocalX, floorTopOffset + 0.44, bedLocalZ);
+    const duvet = new THREE.Mesh(duvetGeo, getPBRMat('chunkBedDuvet', duvetColor, 0.78, 0.04));
+    duvet.position.set(bedLocalX + 0.32, floorTopOffset + 0.54, bedLocalZ);
+    const pillow = new THREE.Mesh(pillowGeo, this.frameWhiteMat);
+    pillow.position.set(bedLocalX - 0.82, floorTopOffset + 0.6, bedLocalZ);
     const table = new THREE.Mesh(tableGeo, this.woodMat);
     table.position.set(2.5, floorTopOffset + 0.42, -2.0);
-    hGroup.add(bed, table);
+    hGroup.add(bedFrame, bedHead, mattress, duvet, pillow, table);
 
     group.add(hGroup);
 
@@ -3094,10 +3140,14 @@ export class ChunkManager {
       { ...toWorldBox(yardTreeX - 0.4, yardTreeX + 0.4, yardTreeZ - 0.4, yardTreeZ + 0.4), tag: 'tree' }
     );
 
+    const bedWorldX = x + bedLocalX * cosR + bedLocalZ * sinR;
+    const bedWorldZ = z - bedLocalX * sinR + bedLocalZ * cosR;
     interiors.push({
       ...toWorldBox(-w / 2 + wallT, w / 2 - wallT, -d / 2 + wallT, d / 2 - wallT),
       ceilingY: y + h,
       name: isCityHouse ? 'Rumah Kota' : 'Rumah Pedesaan',
+      bedX: bedWorldX,
+      bedZ: bedWorldZ,
     });
   }
 

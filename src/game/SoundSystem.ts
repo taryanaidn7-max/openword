@@ -344,6 +344,68 @@ class SoundSystem {
       // Ignore
     }
   }
+  private lastSirenTime = 0;
+  public playEmergencySirenChirp(kind: 'police' | 'ambulance' | 'firetruck', volumeScale = 1.0) {
+    const nowMs = performance.now();
+    if (nowMs - this.lastSirenTime < 1450) return;
+    this.lastSirenTime = nowMs;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = kind === 'firetruck' ? 'sawtooth' : 'triangle';
+
+      const f1 = kind === 'police' ? 760 : kind === 'ambulance' ? 660 : 480;
+      const f2 = kind === 'police' ? 1080 : kind === 'ambulance' ? 880 : 620;
+      osc.frequency.setValueAtTime(f1, now);
+      osc.frequency.linearRampToValueAtTime(f2, now + 0.32);
+      osc.frequency.linearRampToValueAtTime(f1, now + 0.65);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1400, now);
+
+      const vol = Math.min(0.055, 0.042 * Math.max(0.12, volumeScale));
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.7);
+    } catch {
+      // Ignore
+    }
+  }
+
+  public playWakeUpChime() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const notes = [392.0, 493.88, 587.33, 783.99]; // Warm G major morning arpeggio
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.14);
+        gain.gain.setValueAtTime(0.065, now + i * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.14);
+        osc.stop(now + i * 0.14 + 0.48);
+      });
+    } catch {
+      // Ignore
+    }
+  }
 }
 
 export const soundSystem = new SoundSystem();
+

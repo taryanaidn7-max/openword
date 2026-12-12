@@ -1,6 +1,87 @@
 import * as THREE from 'three';
 
-export type VehicleType = 'sedan' | 'sport' | 'suv' | 'pickup' | 'boxtruck' | 'motorbike' | 'scooter' | 'bicycle' | 'jetski' | 'boat';
+export type VehicleType =
+  | 'sedan'
+  | 'sport'
+  | 'suv'
+  | 'pickup'
+  | 'boxtruck'
+  | 'motorbike'
+  | 'scooter'
+  | 'bicycle'
+  | 'jetski'
+  | 'boat'
+  | 'ambulance'
+  | 'firetruck'
+  | 'police';
+
+export interface ShopItem {
+  id: string;
+  name: string;
+  emoji: string;
+  price: number;
+  description: string;
+  boostType: 'speed' | 'joy' | 'energy';
+}
+
+export interface ShopDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  accentColor: string;
+  items: ShopItem[];
+}
+
+export const SHOP_CATALOG: Record<string, ShopDef> = {
+  ice_cream: {
+    id: 'ice_cream',
+    name: 'Kedai Es Krim Gelato Ceria',
+    subtitle: 'Es krim dingin segar buatan rumah!',
+    accentColor: '#ec4899',
+    items: [
+      { id: 'ic_choco', name: 'Cone Es Krim Cokelat', emoji: '🍦', price: 8, description: 'Manis lembut bikin semangat!', boostType: 'joy' },
+      { id: 'ic_straw', name: 'Sundae Stroberi Segar', emoji: '🍨', price: 12, description: 'Topping buah stroberi & sirup', boostType: 'speed' },
+      { id: 'ic_matcha', name: 'Gelato Matcha Premium', emoji: '🍧', price: 15, description: 'Bikin langkah makin cepat & segar!', boostType: 'speed' },
+      { id: 'ic_waffle', name: 'Waffle Es Krim Pelangi', emoji: '🧇', price: 18, description: 'Porsi spesial favorit kota', boostType: 'energy' },
+    ],
+  },
+  cafe_bakery: {
+    id: 'cafe_bakery',
+    name: 'Kafe Kopi Senja & Bakery',
+    subtitle: 'Kopi hangat & roti panggang fresh dari oven.',
+    accentColor: '#d97706',
+    items: [
+      { id: 'cf_latte', name: 'Es Kopi Susu Gula Aren', emoji: '🧋', price: 10, description: 'Tambah energi & kecepatan lari!', boostType: 'speed' },
+      { id: 'cf_croissant', name: 'Croissant Mentega Hangat', emoji: '🥐', price: 12, description: 'Renyah wangi baru matang', boostType: 'energy' },
+      { id: 'cf_donut', name: 'Donat Glaze Cokelat', emoji: '🍩', price: 9, description: 'Cemilan manis teman jalan-jalan', boostType: 'joy' },
+      { id: 'cf_cake', name: 'Kue Tart Mini Spesial', emoji: '🍰', price: 16, description: 'Lembut dengan krim vanila', boostType: 'joy' },
+    ],
+  },
+  bakso_noodle: {
+    id: 'bakso_noodle',
+    name: 'Warung Bakso & Mie Juara',
+    subtitle: 'Kuah kaldu gurih hangat sepanjang hari.',
+    accentColor: '#ef4444',
+    items: [
+      { id: 'bk_spesial', name: 'Bakso Urat Komplit', emoji: '🍜', price: 14, description: 'Kenyang mantap, tenaga penuh!', boostType: 'energy' },
+      { id: 'bk_mieayam', name: 'Mie Ayam Pangsit', emoji: '🍝', price: 12, description: 'Gurih manis dengan pangsit renyah', boostType: 'energy' },
+      { id: 'bk_esteh', name: 'Es Teh Manis Jumbo', emoji: '🧋', price: 6, description: 'Segar penghilang dahaga', boostType: 'speed' },
+      { id: 'bk_sate', name: 'Sate Ayam Bumbu Kacang', emoji: '🍢', price: 15, description: 'Bakar arang wangi menggoda', boostType: 'joy' },
+    ],
+  },
+  souvenir_snack: {
+    id: 'souvenir_snack',
+    name: 'Toko Suvenir & Jajanan Taman',
+    subtitle: 'Popcorn, permen kapas & oleh-oleh wahana!',
+    accentColor: '#8b5cf6',
+    items: [
+      { id: 'sv_cotton', name: 'Permen Kapas Awan', emoji: '🍭', price: 8, description: 'Manis lembut khas taman bermain', boostType: 'joy' },
+      { id: 'sv_popcorn', name: 'Popcorn Karamel Besar', emoji: '🍿', price: 10, description: 'Teman asyik naik Bianglala!', boostType: 'joy' },
+      { id: 'sv_energy', name: 'Minuman Isotonik Turbo', emoji: '⚡', price: 14, description: 'Lari lebih kencang sementara!', boostType: 'speed' },
+      { id: 'sv_plush', name: 'Boneka Maskot Mini City', emoji: '🧸', price: 25, description: 'Oleh-oleh lucu edisi terbatas', boostType: 'joy' },
+    ],
+  },
+};
 
 export interface VehicleSpec {
   id: string;
@@ -194,7 +275,11 @@ export interface InteractZone {
     | 'train_station'
     | 'cable_car_station'
     | 'courier_pickup'
-    | 'courier_dropoff';
+    | 'courier_dropoff'
+    | 'retail_shop'
+    | 'bed'
+    | 'ferris_wheel';
+  shopId?: string;
   x: number;
   z: number;
   radius: number;
@@ -228,6 +313,10 @@ export interface GameHUDState {
   inCableCar: boolean;
   cableCarStationName: string;
   cableCarSpeedBoost: boolean;
+  inFerrisWheel: boolean;
+  sleepingOverlay: boolean;
+  activeRetailShopId: string | null;
+  speedBoostTimer: number;
   isPillion: boolean;
   activeVehicleName: string;
   cameraMode: CameraMode;
@@ -252,7 +341,7 @@ export interface GameHUDState {
   trainWarning: boolean;
   ownedVehicles: VehicleType[];
   character: CharacterAppearance;
-  activeModal: 'none' | 'map' | 'inventory' | 'shop' | 'settings' | 'controls' | 'character';
+  activeModal: 'none' | 'map' | 'inventory' | 'shop' | 'retail_shop' | 'settings' | 'controls' | 'character';
   dockCollapsed: boolean;
   webglError: string | null;
 }
@@ -359,6 +448,36 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     color: 0xf8fafc,
     price: 0,
     isWaterVehicle: true,
+  },
+  police: {
+    id: 'police',
+    name: 'Mobil Polisi Patroli',
+    type: 'police',
+    maxSpeed: 132,
+    acceleration: 42,
+    handling: 3.0,
+    color: 0x0f172a,
+    price: 380,
+  },
+  ambulance: {
+    id: 'ambulance',
+    name: 'Ambulan Gawat Darurat',
+    type: 'ambulance',
+    maxSpeed: 118,
+    acceleration: 36,
+    handling: 2.5,
+    color: 0xf8fafc,
+    price: 340,
+  },
+  firetruck: {
+    id: 'firetruck',
+    name: 'Mobil Pemadam Kebakaran',
+    type: 'firetruck',
+    maxSpeed: 102,
+    acceleration: 29,
+    handling: 2.2,
+    color: 0xdc2626,
+    price: 420,
   },
 };
 
