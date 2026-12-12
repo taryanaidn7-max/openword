@@ -754,12 +754,26 @@ export function getActiveRoadSegmentsNear(x: number, z: number): RoadSeg[] {
   return segs;
 }
 
+export function isUrbanOrResidentialArea(x: number, z: number): boolean {
+  if (Math.abs(x) < 120 && z > -115 && z < 118) return true;
+  const { mx, mz } = getMacroCellCoords(x, z);
+  const cell = getMacroCellData(mx, mz);
+  if (cell.biome === 'city') {
+    return Math.hypot(x - cell.hubX, z - cell.hubZ) <= 122;
+  }
+  if (cell.biome === 'village') {
+    return Math.hypot(x - cell.hubX, z - cell.hubZ) <= 84;
+  }
+  return false;
+}
+
 export function sampleNearbyRoadPoint(
   x: number,
   z: number,
   minDist = 55,
   maxDist = 210,
-  seedOffset = Math.floor(Math.random() * 997)
+  seedOffset = Math.floor(Math.random() * 997),
+  urbanOnly = false
 ): {
   x: number;
   z: number;
@@ -781,13 +795,17 @@ export function sampleNearbyRoadPoint(
   ];
   for (const [dx, dz] of offsets) {
     const cell = getMacroCellData(mx + dx, mz + dz);
+    if (urbanOnly && cell.biome !== 'city' && cell.biome !== 'village') continue;
     const len = cell.roadSegs.length;
     if (len === 0) continue;
+    const maxHubRadius = cell.biome === 'city' ? 112 : 76;
     const seedInt = Number.isFinite(seedOffset) ? Math.floor(Math.abs(seedOffset)) : 0;
     const startIdx = Math.abs(seedInt + mx * 13 + mz * 29) % len;
     for (let i = 0; i < len; i++) {
       const seg = cell.roadSegs[(startIdx + i * 5) % len];
       if (!seg || seg.isTunnel) continue;
+      if (urbanOnly && Math.hypot(seg.mx - cell.hubX, seg.mz - cell.hubZ) > maxHubRadius) continue;
+      if (getProceduralLakeLiftAt(seg.mx, seg.mz).lakeDepth > 0.05) continue;
       const d = Math.hypot(seg.mx - x, seg.mz - z);
       if (d >= minDist && d <= maxDist) {
         const yaw = Math.atan2(seg.bx - seg.ax, seg.bz - seg.az);

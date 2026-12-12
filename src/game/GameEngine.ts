@@ -71,6 +71,15 @@ interface NPCPedestrian {
   speed: number;
   walkPhase: number;
   isDynamicOuter?: boolean;
+  urbanOnly?: boolean;
+  active?: boolean;
+  relocateCooldown?: number;
+  anchorX?: number;
+  anchorZ?: number;
+  dirX?: number;
+  dirZ?: number;
+  patrolOffset?: number;
+  patrolSpan?: number;
 }
 
 interface NPCCar {
@@ -465,7 +474,7 @@ export class GameEngine {
       });
     });
 
-    // Dynamic Infinite-World Pedestrians (relocate to roads/cities/villages wherever the player drives!)
+    // Dynamic Infinite-World Pedestrians: 20 strictly inside outer cities/villages + only 2 rare rural roadside walkers
     const pantsPalette = [0x1e293b, 0x334155, 0x1d4ed8, 0x475569, 0x3f3f46, 0x78350f];
     const skinPalette = [0xfde68a, 0xfed7aa, 0xfdba74, 0xe7c39f, 0xd4a373];
     const outerPedCenters: [number, number][] = [
@@ -475,7 +484,8 @@ export class GameEngine {
       [320, -320],
       [-320, -320],
     ];
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 22; i++) {
+      const urbanOnly = i >= 2;
       const rig = createBlockyCharacter(
         shirtPalette[(i + 3) % shirtPalette.length],
         pantsPalette[i % pantsPalette.length],
@@ -483,25 +493,37 @@ export class GameEngine {
         false
       );
       const hub = outerPedCenters[i % outerPedCenters.length];
-      const pt = sampleNearbyRoadPoint(hub[0], hub[1], 10, 120, i * 17 + 3);
+      const pt = sampleNearbyRoadPoint(hub[0], hub[1], 10, 120, i * 17 + 3, urbanOnly);
       const sideSign = i % 2 === 0 ? 1 : -1;
-      const startX = pt ? pt.x + Math.cos(pt.yaw) * 6.5 * sideSign : hub[0] + (i % 7) * 14 - 42;
-      const startZ = pt ? pt.z - Math.sin(pt.yaw) * 6.5 * sideSign : hub[1] + Math.floor(i / 7) * 14 - 28;
-      const pedAxis: 'x' | 'z' = pt ? (Math.abs(Math.sin(pt.yaw)) > 0.7 ? 'x' : 'z') : i % 2 === 0 ? 'x' : 'z';
-      const anchor = pedAxis === 'x' ? startX : startZ;
+      const dirX = pt ? Math.sin(pt.yaw) : 0;
+      const dirZ = pt ? Math.cos(pt.yaw) : 1;
+      const startX = pt ? pt.x + Math.cos(pt.yaw) * 6.2 * sideSign : hub[0];
+      const startZ = pt ? pt.z - Math.sin(pt.yaw) * 6.2 * sideSign : hub[1];
+      const isDry = pt ? !getWaterSurfaceAndDepth(startX, startZ).inWater : false;
+      const active = Boolean(pt && isDry);
       rig.root.position.set(startX, this.world.getGroundHeight(startX, startZ), startZ);
+      rig.root.visible = active;
       this.scene.add(rig.root);
       this.pedestrians.push({
         rig,
         x: startX,
         z: startZ,
         dir: i % 2 === 0 ? 1 : -1,
-        axis: pedAxis,
-        minBound: anchor - 20,
-        maxBound: anchor + 20,
+        axis: Math.abs(dirX) > Math.abs(dirZ) ? 'x' : 'z',
+        minBound: -16,
+        maxBound: 16,
         speed: 1.9 + (i % 4) * 0.28,
         walkPhase: i * 0.9,
         isDynamicOuter: true,
+        urbanOnly,
+        active,
+        relocateCooldown: (i % 6) * 0.18,
+        anchorX: startX,
+        anchorZ: startZ,
+        dirX,
+        dirZ,
+        patrolOffset: 0,
+        patrolSpan: 15,
       });
     }
 
@@ -585,9 +607,9 @@ export class GameEngine {
       });
     });
 
-    // Core City NPC Riding Motorbikes & Scooters (Bonceng-capable closed-loop circuits!)
+    // Core City NPC Riding Motorbikes, Scooters & Bicycles (Bonceng-capable closed-loop circuits!)
     const coreBikeLoops: {
-      type: 'motorbike' | 'scooter';
+      type: 'motorbike' | 'scooter' | 'bicycle';
       color: number;
       shirt: number;
       helmet: number;
@@ -602,7 +624,7 @@ export class GameEngine {
         color: 0xef4444,
         shirt: 0x10b981,
         helmet: 0xf8fafc,
-        speed: 9.2,
+        speed: 10.2,
         startX: -43,
         startZ: -10,
         startIdx: 1,
@@ -613,7 +635,7 @@ export class GameEngine {
         color: 0x38bdf8,
         shirt: 0xf59e0b,
         helmet: 0x0f172a,
-        speed: 8.4,
+        speed: 9.2,
         startX: 18,
         startZ: -3,
         startIdx: 0,
@@ -624,7 +646,7 @@ export class GameEngine {
         color: 0xa855f7,
         shirt: 0xec4899,
         helmet: 0xfacc15,
-        speed: 9.5,
+        speed: 10.6,
         startX: 37,
         startZ: 72,
         startIdx: 3,
@@ -635,11 +657,88 @@ export class GameEngine {
         color: 0x14b8a6,
         shirt: 0x6366f1,
         helmet: 0xe2e8f0,
-        speed: 8.8,
+        speed: 9.4,
         startX: 43,
         startZ: -25,
         startIdx: 3,
         waypoints: [[-108, -108], [-108, 107], [43, 107], [43, -108]],
+      },
+      {
+        type: 'motorbike',
+        color: 0xf97316,
+        shirt: 0x0ea5e9,
+        helmet: 0x1e293b,
+        speed: 10.8,
+        startX: 3,
+        startZ: -22,
+        startIdx: 0,
+        waypoints: [[3, -43], [-43, -43], [-43, 3], [3, 3]],
+      },
+      {
+        type: 'motorbike',
+        color: 0x22c55e,
+        shirt: 0xf43f5e,
+        helmet: 0xf8fafc,
+        speed: 10.4,
+        startX: -12,
+        startZ: 37,
+        startIdx: 1,
+        waypoints: [[-37, 37], [37, 37], [37, -3], [-37, -3]],
+      },
+      {
+        type: 'scooter',
+        color: 0xec4899,
+        shirt: 0xfacc15,
+        helmet: 0xf8fafc,
+        speed: 9.0,
+        startX: -3,
+        startZ: 58,
+        startIdx: 2,
+        waypoints: [[-43, 43], [-43, 107], [-3, 107], [-3, 43]],
+      },
+      {
+        type: 'bicycle',
+        color: 0x22c55e,
+        shirt: 0x3b82f6,
+        helmet: 0xfacc15,
+        speed: 6.8,
+        startX: -3.8,
+        startZ: -12,
+        startIdx: 0,
+        waypoints: [[-3.8, 37.8], [37.8, 37.8], [37.8, -37.8], [-3.8, -37.8]],
+      },
+      {
+        type: 'bicycle',
+        color: 0xf43f5e,
+        shirt: 0x14b8a6,
+        helmet: 0xf8fafc,
+        speed: 6.5,
+        startX: 26,
+        startZ: 43.8,
+        startIdx: 2,
+        waypoints: [[-43.8, 43.8], [-43.8, -3.8], [43.8, -3.8], [43.8, 43.8]],
+      },
+      {
+        type: 'bicycle',
+        color: 0x06b6d4,
+        shirt: 0xf97316,
+        helmet: 0x0f172a,
+        speed: 7.0,
+        startX: -18,
+        startZ: 102.8,
+        startIdx: 1,
+        waypoints: [[-37.8, 102.8], [37.8, 102.8], [37.8, 43.8], [-37.8, 43.8]],
+      },
+      {
+        type: 'bicycle',
+        color: 0xeab308,
+        shirt: 0x8b5cf6,
+        helmet: 0xef4444,
+        speed: 6.6,
+        startX: -43.8,
+        startZ: -64,
+        startIdx: 0,
+        waypoints: [[-43.8, -3.8], [3.8, -3.8], [3.8, -102.8], [-43.8, -102.8]],
       },
     ];
 
@@ -672,11 +771,12 @@ export class GameEngine {
       });
     });
 
-    // Dynamic Infinite-World Traffic Pool (placed strictly on real outer road lanes across dense outer cities!)
+    // Dynamic Infinite-World Traffic Pool (lively mix of motorbikes, scooters, cyclists & cars!)
     const outerTypes: VehicleType[] = [
-      'sedan', 'motorbike', 'suv', 'boxtruck', 'scooter', 'pickup',
-      'sport', 'motorbike', 'sedan', 'scooter', 'boxtruck', 'suv',
-      'motorbike', 'pickup', 'sedan', 'scooter', 'suv', 'motorbike',
+      'motorbike', 'bicycle', 'sedan', 'scooter', 'motorbike', 'bicycle',
+      'suv', 'motorbike', 'scooter', 'bicycle', 'pickup', 'motorbike',
+      'scooter', 'boxtruck', 'motorbike', 'bicycle', 'sedan', 'motorbike',
+      'scooter', 'sport', 'motorbike', 'bicycle', 'scooter', 'motorbike',
     ];
     const outerColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf97316, 0x8b5cf6, 0xeab308, 0x06b6d4, 0xec4899];
     const seedRoadSegs = [
@@ -687,11 +787,12 @@ export class GameEngine {
     ];
 
     outerTypes.forEach((vType, idx) => {
-      const isBike = vType === 'motorbike' || vType === 'scooter';
+      const isBicycle = vType === 'bicycle';
+      const isBike = vType === 'motorbike' || vType === 'scooter' || isBicycle;
       const v = createVehicleMesh(vType, outerColors[idx % outerColors.length], `dyn_npc_${idx}`, {
         hasNpcRider: isBike,
         npcShirtColor: shirtPalette[idx % shirtPalette.length],
-        npcHelmetColor: idx % 2 === 0 ? 0xf8fafc : 0xfacc15,
+        npcHelmetColor: idx % 3 === 0 ? 0xf8fafc : idx % 3 === 1 ? 0xfacc15 : 0xef4444,
       });
       v.isNpcTraffic = true;
       v.driverDummy.visible = isBike;
@@ -713,9 +814,11 @@ export class GameEngine {
         const duz = uz * dirSign;
         const rx = -duz;
         const rz = dux;
-        const cx = cand.mx + rx * 2.6;
-        const cz = cand.mz + rz * 2.6;
-        if (this.isVehicleSpotClear(cx, cz, 14, v)) {
+        const baseLaneOff = cand.isTunnel ? 2.25 : 2.6;
+        const laneOff = isBicycle && !cand.isTunnel ? baseLaneOff + 0.85 : baseLaneOff;
+        const cx = cand.mx + rx * laneOff;
+        const cz = cand.mz + rz * laneOff;
+        if (this.isVehicleSpotClear(cx, cz, 12, v)) {
           sx = cx;
           sz = cz;
           yaw = Math.atan2(dux, duz);
@@ -734,7 +837,7 @@ export class GameEngine {
         laneXOrZ: sx,
         axis: 'z',
         dir: 1,
-        speed: isBike ? 11.4 : 13.0,
+        speed: isBicycle ? 7.4 + (idx % 3) * 0.45 : isBike ? 11.8 + (idx % 3) * 0.45 : 13.0,
         minPos: -999999,
         maxPos: 999999,
         resumeCooldown: 0,
@@ -753,6 +856,7 @@ export class GameEngine {
 
   private getVehicleCapsuleSpec(v: VehicleInstance): { axle: number; radius: number } {
     if (v.type === 'boxtruck') return { axle: 1.65, radius: 1.45 };
+    if (v.type === 'bicycle') return { axle: 0.52, radius: 0.62 };
     if (v.type === 'motorbike' || v.type === 'scooter') return { axle: 0.65, radius: 0.78 };
     if (v.type === 'jetski') return { axle: 0.8, radius: 0.85 };
     return { axle: 1.15, radius: 1.32 };
@@ -1535,7 +1639,7 @@ export class GameEngine {
     } else if (vehicle.type === 'scooter') {
       rig.root.position.set(0, isPillion ? 0.49 : 0.47, isPillion ? -0.56 : -0.14);
     } else if (vehicle.type === 'bicycle') {
-      rig.root.position.set(0, 0.46, -0.22);
+      rig.root.position.set(0, isPillion ? 0.36 : 0.46, isPillion ? -0.62 : -0.22);
     } else {
       // jetski
       rig.root.position.set(0, 0.30, -0.16);
@@ -1587,7 +1691,8 @@ export class GameEngine {
       vehicle.passengerDummy.visible = false;
       this.attachPlayerRigToVehicle(vehicle);
       this.hudState.isPillion = true;
-      this.showNotification(`Bonceng ${vehicle.name}! Kamu yang mengendalikan motor.`);
+      const vehKind = vehicle.type === 'bicycle' ? 'sepeda' : 'motor';
+      this.showNotification(`Bonceng ${vehicle.name}! Kamu yang mengendalikan ${vehKind}.`);
     } else {
       // Mount player's exact customized character directly onto the motorbike / scooter / bicycle / jetski!
       vehicle.driverDummy.visible = false;
@@ -2641,36 +2746,87 @@ export class GameEngine {
       }
     }
 
-    // 2. Pedestrians (Core + Dynamic Infinite-World)
+    // 2. Pedestrians (Core + Dynamic Infinite-World, heavily concentrated in cities & residential neighborhoods)
     for (const ped of this.pedestrians) {
-      if (ped.axis === 'z') {
-        ped.z += ped.dir * ped.speed * dt;
-        if (ped.z > ped.maxBound) ped.dir = -1;
-        if (ped.z < ped.minBound) ped.dir = 1;
-        ped.rig.root.rotation.y = ped.dir === 1 ? 0 : Math.PI;
-      } else {
-        ped.x += ped.dir * ped.speed * dt;
-        if (ped.x > ped.maxBound) ped.dir = -1;
-        if (ped.x < ped.minBound) ped.dir = 1;
-        ped.rig.root.rotation.y = ped.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
-      }
-
-      const distToPlayer = Math.hypot(ped.x - this.playerPos.x, ped.z - this.playerPos.z);
-      if (ped.isDynamicOuter && distToPlayer > 175) {
-        const pt = sampleNearbyRoadPoint(this.playerPos.x, this.playerPos.z, 26, 155, Math.floor(Math.random() * 999));
-        if (pt) {
-          const sideSign = Math.random() > 0.5 ? 1 : -1;
-          ped.x = pt.x + Math.cos(pt.yaw) * 6.5 * sideSign;
-          ped.z = pt.z - Math.sin(pt.yaw) * 6.5 * sideSign;
-          ped.axis = Math.abs(Math.sin(pt.yaw)) > 0.7 ? 'x' : 'z';
-          ped.minBound = (ped.axis === 'x' ? ped.x : ped.z) - 20;
-          ped.maxBound = (ped.axis === 'x' ? ped.x : ped.z) + 20;
+      if (ped.isDynamicOuter) {
+        const distToPlayer = Math.hypot(ped.x - this.playerPos.x, ped.z - this.playerPos.z);
+        const needsRelocate = !ped.active || distToPlayer > 170;
+        if (needsRelocate) {
+          ped.relocateCooldown = (ped.relocateCooldown ?? 0) - dt;
+          if (ped.relocateCooldown <= 0) {
+            ped.relocateCooldown = 1.15;
+            const pt = sampleNearbyRoadPoint(
+              this.playerPos.x,
+              this.playerPos.z,
+              24,
+              155,
+              Math.floor(Math.random() * 999),
+              Boolean(ped.urbanOnly)
+            );
+            if (pt) {
+              const sideSign = Math.random() > 0.5 ? 1 : -1;
+              const nx = pt.x + Math.cos(pt.yaw) * 6.2 * sideSign;
+              const nz = pt.z - Math.sin(pt.yaw) * 6.2 * sideSign;
+              if (!getWaterSurfaceAndDepth(nx, nz).inWater) {
+                ped.anchorX = nx;
+                ped.anchorZ = nz;
+                ped.dirX = Math.sin(pt.yaw);
+                ped.dirZ = Math.cos(pt.yaw);
+                ped.patrolOffset = 0;
+                ped.patrolSpan = 15;
+                ped.x = nx;
+                ped.z = nz;
+                ped.active = true;
+              } else if (ped.urbanOnly) {
+                ped.active = false;
+              }
+            } else {
+              // No city/residential sidewalk nearby: keep rural/highway roads peacefully free of urban crowds
+              ped.active = false;
+            }
+          }
         }
-      }
 
-      const isNearby = distToPlayer < 165;
-      ped.rig.root.visible = isNearby;
-      if (!isNearby) continue;
+        if (!ped.active) {
+          ped.rig.root.visible = false;
+          continue;
+        }
+
+        const span = ped.patrolSpan ?? 15;
+        ped.patrolOffset = (ped.patrolOffset ?? 0) + ped.dir * ped.speed * dt;
+        if (ped.patrolOffset > span) {
+          ped.patrolOffset = span;
+          ped.dir = -1;
+        } else if (ped.patrolOffset < -span) {
+          ped.patrolOffset = -span;
+          ped.dir = 1;
+        }
+        const dx = ped.dirX ?? 0;
+        const dz = ped.dirZ ?? 1;
+        ped.x = (ped.anchorX ?? ped.x) + dx * ped.patrolOffset;
+        ped.z = (ped.anchorZ ?? ped.z) + dz * ped.patrolOffset;
+        ped.rig.root.rotation.y = Math.atan2(dx * ped.dir, dz * ped.dir);
+
+        const isNearby = Math.hypot(ped.x - this.playerPos.x, ped.z - this.playerPos.z) < 160;
+        ped.rig.root.visible = isNearby;
+        if (!isNearby) continue;
+      } else {
+        if (ped.axis === 'z') {
+          ped.z += ped.dir * ped.speed * dt;
+          if (ped.z > ped.maxBound) ped.dir = -1;
+          if (ped.z < ped.minBound) ped.dir = 1;
+          ped.rig.root.rotation.y = ped.dir === 1 ? 0 : Math.PI;
+        } else {
+          ped.x += ped.dir * ped.speed * dt;
+          if (ped.x > ped.maxBound) ped.dir = -1;
+          if (ped.x < ped.minBound) ped.dir = 1;
+          ped.rig.root.rotation.y = ped.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
+        }
+
+        const isNearby = Math.hypot(ped.x - this.playerPos.x, ped.z - this.playerPos.z) < 165;
+        ped.rig.root.visible = isNearby;
+        if (!isNearby) continue;
+      }
 
       ped.rig.root.position.set(ped.x, this.world.getGroundHeight(ped.x, ped.z), ped.z);
 
@@ -2682,7 +2838,7 @@ export class GameEngine {
       ped.rig.rightArmPivot.rotation.x = sw * 0.7;
     }
 
-    // 3. NPC Traffic Cars & Motorbikes (Strict Road-Lane Following + Anti-Overlap Braking)
+    // 3. NPC Traffic Cars, Motorbikes, Scooters & Cyclists (Strict Road-Lane Following + Anti-Overlap Braking)
     const mainTL = this.world.trafficLights[0];
     const nearbyRoadSegs = getActiveRoadSegmentsNear(this.playerPos.x, this.playerPos.z);
 
@@ -2733,7 +2889,7 @@ export class GameEngine {
         if (inspectOther(v)) return { stop: true, factor: 0 };
       }
       for (const nc of this.npcCars) {
-        // Motorbikes/scooters with NPC riders are already included in this.vehicles
+        // Motorbikes/scooters/bicycles with NPC riders are already included in this.vehicles
         if (nc.vehicle.hasNpcRider) continue;
         if (inspectOther(nc.vehicle)) return { stop: true, factor: 0 };
       }
@@ -2779,8 +2935,9 @@ export class GameEngine {
       const distToPlayer = Math.hypot(pos.x - this.playerPos.x, pos.z - this.playerPos.z);
 
       if (car.isDynamicOuter) {
+        const isBicycle = car.vehicle.type === 'bicycle';
         // Relocate dynamic outer traffic onto a free nearby road lane whenever far from player
-        if (distToPlayer > 220 || car.segAx === undefined) {
+        if (distToPlayer > 195 || car.segAx === undefined) {
           let placed = false;
           const segCount = nearbyRoadSegs.length;
           if (segCount > 0) {
@@ -2789,14 +2946,15 @@ export class GameEngine {
               const s = nearbyRoadSegs[(startIdx + k) % segCount];
               if (s.len < 6) continue;
               const dP = Math.hypot(s.mx - this.playerPos.x, s.mz - this.playerPos.z);
-              if (dP < 55 || dP > 195) continue;
+              if (dP < 38 || dP > 175) continue;
               const fwd = Math.random() > 0.5;
               const dux = ((s.bx - s.ax) / s.len) * (fwd ? 1 : -1);
               const duz = ((s.bz - s.az) / s.len) * (fwd ? 1 : -1);
-              const laneOff = s.isTunnel ? 2.25 : 2.6;
+              const baseOff = s.isTunnel ? 2.25 : 2.6;
+              const laneOff = isBicycle && !s.isTunnel ? baseOff + 0.85 : baseOff;
               const laneX = s.mx - duz * laneOff;
               const laneZ = s.mz + dux * laneOff;
-              if (this.isVehicleSpotClear(laneX, laneZ, 15, car.vehicle)) {
+              if (this.isVehicleSpotClear(laneX, laneZ, 12, car.vehicle)) {
                 const yaw = Math.atan2(dux, duz);
                 pos.set(laneX, this.world.getGroundHeight(laneX, laneZ), laneZ);
                 car.roadYaw = yaw;
@@ -2817,7 +2975,7 @@ export class GameEngine {
           }
         }
 
-        const isVisible = distToPlayer < 210;
+        const isVisible = distToPlayer < 195;
         car.vehicle.group.visible = isVisible;
         if (!isVisible) continue;
 
@@ -2835,7 +2993,8 @@ export class GameEngine {
           const uz = sdz / sLen;
           const rightX = -uz;
           const rightZ = ux;
-          const laneOff = car.segIsTunnel ? 2.25 : 2.6;
+          const baseLaneOff = car.segIsTunnel ? 2.25 : 2.6;
+          const laneOff = isBicycle && !car.segIsTunnel ? baseLaneOff + 0.85 : baseLaneOff;
 
           const proj = ((pos.x - sx) * ux + (pos.z - sz) * uz) / sLen;
           const distToEnd = Math.hypot(ex + rightX * laneOff - pos.x, ez + rightZ * laneOff - pos.z);
@@ -2913,7 +3072,8 @@ export class GameEngine {
           const cuz = cdz / cLen;
           const crx = -cuz;
           const crz = cux;
-          const activeLaneOff = car.segIsTunnel ? 2.25 : 2.6;
+          const baseActiveOff = car.segIsTunnel ? 2.25 : 2.6;
+          const activeLaneOff = isBicycle && !car.segIsTunnel ? baseActiveOff + 0.85 : baseActiveOff;
 
           const cProj = THREE.MathUtils.clamp(((pos.x - csx) * cux + (pos.z - csz) * cuz) / cLen, 0, 1);
           const lookT = Math.min(1, cProj + 4.2 / cLen);

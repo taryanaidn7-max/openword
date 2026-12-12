@@ -2277,9 +2277,11 @@ export function createVehicleMesh(
     group.add(rw);
     wheels.push(rw);
 
-    driverDummy = createSeatedRider(0x2563eb, 0xef4444, false, true, 0.36);
+    const riderShirt = hasNpcRider ? (options?.npcShirtColor ?? 0x10b981) : 0x2563eb;
+    const riderCap = hasNpcRider ? (options?.npcHelmetColor ?? 0xf59e0b) : 0xef4444;
+    driverDummy = createSeatedRider(riderShirt, riderCap, false, !hasNpcRider, 0.36);
     driverDummy.position.set(0, 1.06, -0.16);
-    driverDummy.visible = false;
+    driverDummy.visible = hasNpcRider;
     bodyGroup.add(driverDummy);
   } else if (type === 'jetski') {
     halfWidth = 0.65;
