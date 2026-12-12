@@ -10,6 +10,8 @@ export const DEFAULT_SAVE_DATA: SaveData = {
   currentMissionIndex: 0,
   totalFishCaught: 0,
   hasDeliveryPackage: false,
+  courierJobActive: false,
+  missionsActive: true,
   settings: {
     soundEnabled: true,
     musicVolume: 0.5,

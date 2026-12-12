@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type VehicleType = 'sedan' | 'sport' | 'suv' | 'pickup' | 'motorbike' | 'jetski';
+export type VehicleType = 'sedan' | 'sport' | 'suv' | 'pickup' | 'motorbike' | 'scooter' | 'jetski';
 
 export interface VehicleSpec {
   id: string;
@@ -42,6 +42,8 @@ export interface SaveData {
   currentMissionIndex: number;
   totalFishCaught: number;
   hasDeliveryPackage: boolean;
+  courierJobActive: boolean;
+  missionsActive: boolean;
   settings: {
     soundEnabled: boolean;
     musicVolume: number;
@@ -62,10 +64,32 @@ export interface ColliderBox {
 export interface InteractZone {
   id: string;
   label: string;
-  type: 'fishing' | 'fish_market' | 'gas_station' | 'workshop' | 'car_shop' | 'delivery_pickup' | 'delivery_dropoff' | 'secret_spot';
+  type:
+    | 'fishing'
+    | 'fish_market'
+    | 'gas_station'
+    | 'workshop'
+    | 'car_shop'
+    | 'delivery_pickup'
+    | 'delivery_dropoff'
+    | 'secret_spot'
+    | 'train_station'
+    | 'courier_pickup'
+    | 'courier_dropoff';
   x: number;
   z: number;
   radius: number;
+}
+
+export interface CourierJob {
+  id: string;
+  title: string;
+  pickupLabel: string;
+  dropoffLabel: string;
+  pickupPos: { x: number; z: number };
+  dropoffPos: { x: number; z: number };
+  pickedUp: boolean;
+  reward: number;
 }
 
 export type CameraMode = 'third_person' | 'far_chase' | 'hood';
@@ -78,6 +102,10 @@ export interface GameHUDState {
   fuel: number;
   vehicleHealth: number;
   inVehicle: boolean;
+  inTrain: boolean;
+  trainStationName: string;
+  trainSpeedBoost: boolean;
+  isPillion: boolean;
   activeVehicleName: string;
   cameraMode: CameraMode;
   timeOfDay: number; // 0 to 24
@@ -90,9 +118,13 @@ export interface GameHUDState {
   inventory: FishItem[];
   missions: Mission[];
   activeMission: Mission | null;
+  missionsActive: boolean;
+  courierJobActive: boolean;
+  activeCourierJob: CourierJob | null;
   notification: string | null;
   hasDeliveryPackage: boolean;
   playerPos: { x: number; z: number; rot: number };
+  trainPos: { x: number; z: number };
   trainWarning: boolean;
   ownedVehicles: VehicleType[];
   activeModal: 'none' | 'map' | 'inventory' | 'shop' | 'settings' | 'controls';
@@ -105,8 +137,8 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     id: 'sedan',
     name: 'Civic Cruiser Sedan',
     type: 'sedan',
-    maxSpeed: 95,
-    acceleration: 28,
+    maxSpeed: 98,
+    acceleration: 30,
     handling: 2.6,
     color: 0x2563eb,
     price: 0,
@@ -115,8 +147,8 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     id: 'sport',
     name: 'Apex GT Turbo',
     type: 'sport',
-    maxSpeed: 145,
-    acceleration: 44,
+    maxSpeed: 150,
+    acceleration: 46,
     handling: 3.1,
     color: 0xef4444,
     price: 450,
@@ -125,8 +157,8 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     id: 'suv',
     name: 'TerraRover 4x4 SUV',
     type: 'suv',
-    maxSpeed: 105,
-    acceleration: 31,
+    maxSpeed: 110,
+    acceleration: 33,
     handling: 2.4,
     color: 0x10b981,
     price: 250,
@@ -135,8 +167,8 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     id: 'pickup',
     name: 'Hauler Pro Pickup',
     type: 'pickup',
-    maxSpeed: 90,
-    acceleration: 26,
+    maxSpeed: 96,
+    acceleration: 28,
     handling: 2.3,
     color: 0xf59e0b,
     price: 180,
@@ -145,11 +177,21 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     id: 'motorbike',
     name: 'StreetPulse 600 Moto',
     type: 'motorbike',
-    maxSpeed: 130,
-    acceleration: 48,
-    handling: 3.6,
+    maxSpeed: 135,
+    acceleration: 50,
+    handling: 3.7,
     color: 0x06b6d4,
     price: 300,
+  },
+  scooter: {
+    id: 'scooter',
+    name: 'VeloCity 150 Matic',
+    type: 'scooter',
+    maxSpeed: 92,
+    acceleration: 42,
+    handling: 4.1,
+    color: 0xf97316,
+    price: 120,
   },
   jetski: {
     id: 'jetski',

@@ -11,8 +11,6 @@ import {
   RotateCcw,
   Settings,
   ShoppingBag,
-  Sun,
-  Moon,
   Volume2,
   VolumeX,
   Wrench,
@@ -22,9 +20,19 @@ import {
   CheckCircle2,
   AlertTriangle,
   Package,
+  Train,
+  Briefcase,
+  Target,
+  Zap,
   X,
 } from 'lucide-react';
 import { GameEngine } from './game/GameEngine';
+import {
+  RAIL_LOOP_POINTS,
+  TRAIN_STATIONS,
+  getMacroCellCoords,
+  getMacroCellData,
+} from './game/ChunkManager';
 import { GameHUDState, VEHICLE_SPECS, VehicleType } from './game/types';
 import { loadGameData } from './game/SaveManager';
 
@@ -229,208 +237,172 @@ export default function App() {
         </header>
       )}
 
-      {/* Active Mission & Status Banner (Top-Left below Header, Compact) */}
-      {hud && hud.started && !hud.paused && (
-        <div className="fixed top-14 left-4 z-10 pointer-events-none flex flex-col gap-2 max-w-xs sm:max-w-sm">
-          {hud.activeMission && (
-            <div className="bg-[#090d16]/85 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs">
-              <div className="text-amber-400 font-semibold font-display tracking-wide flex items-center justify-between gap-2">
-                <span>{hud.activeMission.title}</span>
-                <span className="font-mono-num text-emerald-400">+${hud.activeMission.reward}</span>
-              </div>
-              <p className="text-slate-300 mt-0.5 leading-snug">{hud.activeMission.description}</p>
-              <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 font-mono-num">
-                <span>
-                  Progres: {Math.floor(hud.activeMission.progress)} / {hud.activeMission.goal}
-                </span>
-                <span>
-                  Posisi: ({hud.playerPos.x}, {hud.playerPos.z})
-                </span>
-              </div>
+      {/* Minimal Active Delivery / Courier Chip (only shown when actively carrying a package or order) */}
+      {hud && hud.started && !hud.paused && (hud.hasDeliveryPackage || (hud.courierJobActive && hud.activeCourierJob)) && (
+        <div className="fixed top-14 left-4 z-10 pointer-events-none flex flex-col gap-1.5">
+          {hud.courierJobActive && hud.activeCourierJob && (
+            <div className="bg-[#090d16]/90 border border-emerald-400/50 text-white text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
+              <Briefcase className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>
+                {hud.activeCourierJob.pickedUp
+                  ? `Antar ke ${hud.activeCourierJob.dropoffLabel}`
+                  : `Jemput di ${hud.activeCourierJob.pickupLabel}`}
+                {' · '}
+                <strong className="text-emerald-400">+${hud.activeCourierJob.reward}</strong>
+              </span>
             </div>
           )}
-
           {hud.hasDeliveryPackage && (
-            <div className="bg-amber-500/90 text-slate-950 font-semibold text-xs px-3 py-1.5 rounded-lg flex items-center gap-2">
+            <div className="bg-amber-500/95 text-slate-950 font-semibold text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
               <Package className="w-4 h-4 shrink-0" />
-              <span>Membawa Paket Minimarket → Antar ke Bengkel Kota!</span>
-            </div>
-          )}
-
-          {hud.trainWarning && (
-            <div className="bg-red-600/90 text-white font-semibold text-xs px-3 py-1.5 rounded-lg flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>PERINGATAN: Kereta Api Melintas di Jalur Utara!</span>
+              <span>Antar Paket ke Bengkel Kota</span>
             </div>
           )}
         </div>
       )}
 
-      {/* Real-Time Live Mini-Map & GPS Road Navigation HUD (Top-Right Corner) */}
-      {hud && hud.started && !hud.paused && (
-        <div className="fixed top-14 right-4 z-20 flex flex-col items-end gap-1.5">
-          <div className="relative w-36 h-36 sm:w-44 sm:h-44 rounded-2xl bg-[#090d16]/90 border border-white/20 p-1.5 shadow-2xl backdrop-blur-md overflow-hidden">
-            {/* Compass Heading Indicator */}
-            <div className="absolute top-2 left-2 z-10 flex items-center gap-1 text-[10px] font-mono-num font-bold text-amber-400 bg-black/60 px-1.5 py-0.5 rounded">
-              <Compass className="w-3 h-3 text-amber-400" />
-              <span>
-                {Math.abs(hud.playerPos.rot) < 0.8
-                  ? 'U (N)'
-                  : Math.abs(hud.playerPos.rot - Math.PI / 2) < 0.8
-                  ? 'B (W)'
-                  : Math.abs(hud.playerPos.rot + Math.PI / 2) < 0.8
-                  ? 'T (E)'
-                  : 'S (S)'}
-              </span>
-            </div>
+      {/* Real-Time Infinite Procedural Scrolling Radar Mini-Map (Top-Right Corner) */}
+      {hud && hud.started && !hud.paused && (() => {
+        const px = hud.playerPos.x;
+        const pz = hud.playerPos.z;
+        const headingDeg = 180 - (hud.playerPos.rot * 180) / Math.PI;
+        const { mx: baseMx, mz: baseMz } = getMacroCellCoords(px, pz);
 
-            {/* GPS Distance to Objective */}
-            {hud.activeMission?.targetPos && (
-              <div className="absolute top-2 right-2 z-10 text-[10px] font-mono-num font-bold text-emerald-400 bg-black/60 px-1.5 py-0.5 rounded">
-                {Math.round(
-                  Math.hypot(
-                    hud.playerPos.x - hud.activeMission.targetPos.x,
-                    hud.playerPos.z - hud.activeMission.targetPos.z
-                  )
-                )}m
+        // Priority GPS target: active Courier pickup/dropoff if active, else Mission if missionsActive
+        const courierTarget =
+          hud.courierJobActive && hud.activeCourierJob
+            ? hud.activeCourierJob.pickedUp
+              ? hud.activeCourierJob.dropoffPos
+              : hud.activeCourierJob.pickupPos
+            : null;
+        const target = courierTarget || (hud.missionsActive ? hud.activeMission?.targetPos : undefined);
+        const targetColor = courierTarget ? '#10b981' : '#fbbf24';
+
+        let pinX = target ? target.x : 0;
+        let pinZ = target ? target.z : 0;
+        let isPinClamped = false;
+        if (target) {
+          const dx = target.x - px;
+          const dz = target.z - pz;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 106) {
+            pinX = px + (dx / dist) * 106;
+            pinZ = pz + (dz / dist) * 106;
+            isPinClamped = true;
+          }
+        }
+
+        const radarCells = [];
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            radarCells.push(getMacroCellData(baseMx + dx, baseMz + dz));
+          }
+        }
+        const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
+
+        return (
+          <div className="fixed top-14 right-4 z-20 flex flex-col items-end gap-1.5">
+            <div className="relative w-36 h-36 sm:w-44 sm:h-44 rounded-2xl bg-[#090d16]/95 border border-white/20 p-1.5 shadow-2xl overflow-hidden">
+              <div className="absolute top-2 left-2 z-10 flex items-center gap-1 text-[10px] font-mono-num font-bold text-amber-400 bg-black/75 px-1.5 py-0.5 rounded">
+                <Compass className="w-3 h-3 text-amber-400" />
+                <span>
+                  {Math.abs(hud.playerPos.rot) < 0.8
+                    ? 'S'
+                    : Math.abs(hud.playerPos.rot - Math.PI / 2) < 0.8
+                    ? 'T'
+                    : Math.abs(hud.playerPos.rot + Math.PI / 2) < 0.8
+                    ? 'B'
+                    : 'U'}
+                </span>
               </div>
-            )}
 
-            {/* Minimap Map Ground */}
-            {/* Minimap Map Ground (World coordinate range: -125 to +125 = total span 250) */}
-            <div className="relative w-full h-full bg-[#1b3a2a] rounded-xl overflow-hidden border border-white/10">
-              {/* Outer Ring Highway Loop at +/- 105: mapped as (105 + 125) / 250 = 92%, (-105 + 125) / 250 = 8% */}
-              {/* North Ring (Z = -105) */}
-              <div style={{ top: '8%', left: '8%', width: '84%', height: '5%' }} className="absolute bg-slate-600 rounded-sm" />
-              {/* South Ring (Z = +105) */}
-              <div style={{ top: '88%', left: '8%', width: '84%', height: '5%' }} className="absolute bg-slate-600 rounded-sm" />
-              {/* West Ring (X = -105) */}
-              <div style={{ left: '8%', top: '8%', width: '5%', height: '84%' }} className="absolute bg-slate-600 rounded-sm" />
-              {/* East Ring (X = +105) */}
-              <div style={{ left: '88%', top: '8%', width: '5%', height: '84%' }} className="absolute bg-slate-600 rounded-sm" />
-
-              {/* Inner Road Grid (X = -40, 0, +40; Z = -40, 0, +40) */}
-              {/* X = -40: (85/250) = 34% */}
-              <div style={{ left: '34%', top: '8%', width: '4%', height: '84%' }} className="absolute bg-slate-700" />
-              {/* X = 0: (125/250) = 50% */}
-              <div style={{ left: '48%', top: '8%', width: '4%', height: '84%' }} className="absolute bg-slate-700" />
-              {/* X = +40: (165/250) = 66% */}
-              <div style={{ left: '64%', top: '8%', width: '4%', height: '84%' }} className="absolute bg-slate-700" />
-
-              {/* Z = -40: 34% */}
-              <div style={{ top: '34%', left: '8%', height: '4%', width: '84%' }} className="absolute bg-slate-700" />
-              {/* Z = 0: 50% */}
-              <div style={{ top: '48%', left: '8%', height: '4%', width: '84%' }} className="absolute bg-slate-700" />
-              {/* Z = +40: 66% */}
-              <div style={{ top: '64%', left: '8%', height: '4%', width: '84%' }} className="absolute bg-slate-700" />
-
-              {/* Lake Basin (Safely east at X=108, Z=20 -> 93%, 58%) */}
-              <div
-                style={{ left: '92%', top: '58%', width: '22%', height: '22%' }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-500/80"
-              />
-              {/* River under bridge (X=95, Z=-40 -> 88%, 34%) */}
-              <div
-                style={{ left: '76%', top: '34%', width: '24%', height: '4%' }}
-                className="absolute bg-sky-500/70"
-              />
-
-              {/* Railway Line (Z = -70 -> 22%) */}
-              <div
-                style={{ top: '22%', left: '4%', width: '92%', height: '2%' }}
-                className="absolute bg-amber-500/70"
-              />
-
-              {/* Railway Mountain Tunnels at West & East ends of the track */}
-              <div
-                style={{ left: '1%', top: '19%', width: '5%', height: '8%' }}
-                className="absolute bg-slate-900 border border-amber-400 rounded-sm"
-                title="Terowongan Rel Barat"
-              />
-              <div
-                style={{ right: '1%', top: '19%', width: '5%', height: '8%' }}
-                className="absolute bg-slate-900 border border-amber-400 rounded-sm"
-                title="Terowongan Rel Timur"
-              />
-
-              {/* Southern Coastal Beach & Ocean Waters (Z = 115 to 146) */}
-              <div
-                style={{ top: '88%', left: '6%', width: '88%', height: '4%' }}
-                className="absolute bg-amber-300/85 rounded-sm"
-                title="Pantai Pasir Emas"
-              />
-              <div
-                style={{ top: '92%', left: '4%', width: '92%', height: '8%' }}
-                className="absolute bg-cyan-500/90 rounded-b-md"
-                title="Wilayah Perairan Pantai & JetSki"
-              />
-              {/* Beach Fishing Pier at X = 0 (Center 48.5%) */}
-              <div
-                style={{ left: '48.5%', top: '87%', width: '3%', height: '9%' }}
-                className="absolute bg-amber-800 border-x border-amber-950"
-                title="Dermaga Mancing Pantai"
-              />
-              {/* JetSki icon at X = 8 (53%), Z = 133 (94%) */}
-              <div
-                style={{ left: '54%', top: '94%' }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-cyan-200 border border-white shadow"
-                title="JetSki Parkir di Perairan Pantai"
-              />
-
-              {/* 2 Road Departure Tunnels */}
-              {/* West Tunnel (X = -112, Z = 0) */}
-              <div
-                style={{ left: '3%', top: '47%', width: '6%', height: '6%' }}
-                className="absolute bg-slate-900 border border-amber-400 rounded"
-                title="Terowongan Barat Keluar Kota"
-              />
-              {/* North Tunnel (X = 0, Z = -112) */}
-              <div
-                style={{ left: '47%', top: '3%', width: '6%', height: '6%' }}
-                className="absolute bg-slate-900 border border-amber-400 rounded"
-                title="Terowongan Utara Keluar Kota"
-              />
-
-              {/* Active Mission GPS Waypoint Ping (Gold Star Pin) */}
-              {hud.activeMission?.targetPos && (
-                <div
-                  style={{
-                    left: `${Math.max(4, Math.min(96, ((hud.activeMission.targetPos.x + 125) / 250) * 100))}%`,
-                    top: `${Math.max(4, Math.min(96, ((hud.activeMission.targetPos.z + 125) / 250) * 100))}%`,
-                  }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 z-10 w-3.5 h-3.5 rounded-full bg-amber-400 border border-white animate-bounce shadow-md"
-                  title={hud.activeMission.title}
-                />
+              {target && (
+                <div className="absolute top-2 right-2 z-10 text-[10px] font-mono-num font-bold text-emerald-400 bg-black/75 px-1.5 py-0.5 rounded">
+                  {Math.round(Math.hypot(px - target.x, pz - target.z))}m
+                </div>
               )}
 
-              {/* Real-time Player Position & Direction Arrow (Active GPS Tracker) */}
-              <div
-                style={{
-                  left: `${Math.max(3, Math.min(97, ((hud.playerPos.x + 125) / 250) * 100))}%`,
-                  top: `${Math.max(3, Math.min(97, ((hud.playerPos.z + 125) / 250) * 100))}%`,
-                  transform: `translate(-50%, -50%) rotate(${-hud.playerPos.rot + Math.PI}rad)`,
-                }}
-                className="absolute z-20 w-4 h-4 flex items-center justify-center pointer-events-none transition-all duration-75"
-              >
-                <div className="w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-b-[9px] border-b-cyan-300 drop-shadow-[0_0_4px_rgba(6,182,212,0.9)]" />
+              <div className="relative w-full h-full bg-[#1b3a2a] rounded-xl overflow-hidden border border-white/10">
+                <svg
+                  viewBox={`${px - 125} ${pz - 125} 250 250`}
+                  className="w-full h-full block"
+                  preserveAspectRatio="xMidYMid slice"
+                >
+                  {/* Infinite Procedural Lakes & Winding Curvy Roads */}
+                  {radarCells.map((cell) => (
+                    <g key={`${cell.mx},${cell.mz}`}>
+                      {cell.biome === 'city' && (
+                        <circle cx={cell.hubX} cy={cell.hubZ} r={54} fill="#263549" opacity={0.65} />
+                      )}
+                      {cell.lake && (
+                        <circle cx={cell.lake.x} cy={cell.lake.z} r={cell.lake.r} fill="#0ea5e9" opacity={0.85} />
+                      )}
+                      <g stroke="#475569" strokeWidth={12} strokeLinecap="round" fill="none">
+                        {cell.roadSegs.map((s, idx) => (
+                          <line key={idx} x1={s.ax} y1={s.az} x2={s.bx} y2={s.bz} />
+                        ))}
+                      </g>
+                    </g>
+                  ))}
+
+                  {/* Core City Landmarks, Beach Bay & Street Grid */}
+                  <rect x={-95} y={118} width={190} height={14} fill="#eab308" opacity={0.85} />
+                  <rect x={-95} y={130} width={190} height={36} fill="#0284c7" opacity={0.9} />
+                  <circle cx={108} cy={20} r={36} fill="#0ea5e9" opacity={0.85} />
+                  <rect x={60} y={-46} width={70} height={12} fill="#0ea5e9" opacity={0.8} />
+
+                  <g stroke="#64748b" strokeWidth={11} strokeLinecap="round" fill="none">
+                    <line x1={-40} y1={-105} x2={-40} y2={105} />
+                    <line x1={0} y1={-160} x2={0} y2={105} />
+                    <line x1={40} y1={-105} x2={40} y2={105} />
+                    <line x1={60} y1={-81} x2={60} y2={40} />
+                    <line x1={-105} y1={-40} x2={105} y2={-40} />
+                    <line x1={-160} y1={0} x2={105} y2={0} />
+                    <line x1={-105} y1={40} x2={105} y2={40} />
+                    <line x1={-105} y1={-105} x2={-105} y2={105} />
+                    <line x1={105} y1={-105} x2={160} y2={-105} />
+                    <line x1={-105} y1={-105} x2={105} y2={-105} />
+                    <line x1={-105} y1={105} x2={105} y2={105} />
+                    <line x1={105} y1={-105} x2={105} y2={105} />
+                  </g>
+
+                  {/* Grand Closed-Loop Railway & 4 City Stations */}
+                  <polygon points={railPointsStr} fill="none" stroke="#f59e0b" strokeWidth={4} strokeDasharray="7 5" />
+                  {TRAIN_STATIONS.map((st) => (
+                    <rect key={st.id} x={st.x - 8} y={st.z - 6} width={16} height={12} rx={2} fill="#1d4ed8" stroke="#fbbf24" strokeWidth={2} />
+                  ))}
+                  {/* Live Moving Train */}
+                  <circle cx={hud.trainPos.x} cy={hud.trainPos.z} r={6.5} fill="#ef4444" stroke="#ffffff" strokeWidth={2} />
+
+                  {/* Active Objective Pin */}
+                  {target && (
+                    <g transform={`translate(${pinX}, ${pinZ})`}>
+                      <circle r={isPinClamped ? 6 : 7.5} fill={targetColor} stroke="#ffffff" strokeWidth={2} />
+                    </g>
+                  )}
+
+                  {/* Player Marker & Heading Arrow */}
+                  <g transform={`translate(${px}, ${pz}) rotate(${headingDeg})`}>
+                    <polygon points="0,-10 7,7 0,3.5 -7,7" fill="#38bdf8" stroke="#0f172a" strokeWidth={1.8} />
+                  </g>
+                </svg>
+              </div>
+
+              <div className="mt-1 flex items-center justify-between text-[10px] text-slate-300 font-mono-num px-1">
+                <span className="truncate max-w-[100px] text-slate-400">
+                  X:{Math.round(px)} Z:{Math.round(pz)}
+                </span>
+                <button
+                  onClick={() => engineRef.current?.toggleModal('map')}
+                  className="text-amber-400 hover:text-white font-bold cursor-pointer"
+                >
+                  PETA (M)
+                </button>
               </div>
             </div>
-
-            {/* Bottom Label on MiniMap */}
-            <div className="mt-1 flex items-center justify-between text-[10px] text-slate-300 font-mono-num px-1">
-              <span className="truncate max-w-[100px] text-slate-400">
-                X:{hud.playerPos.x} Z:{hud.playerPos.z}
-              </span>
-              <button
-                onClick={() => engineRef.current?.toggleModal('map')}
-                className="text-amber-400 hover:text-white font-bold cursor-pointer"
-              >
-                PETA (M)
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Toast Notification Banner (Top-Center) */}
       {hud?.notification && (
@@ -455,7 +427,7 @@ export default function App() {
               className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold font-display px-6 py-3 rounded-xl shadow-xl text-sm md:text-base flex items-center gap-2 cursor-pointer"
             >
               <Fish className="w-5 h-5" />
-              <span>IKAN MENGGIGIT! TEKAN TARik PANCING SEKARANG!</span>
+              <span>IKAN MENGGIGIT! TEKAN TARIK PANCING SEKARANG!</span>
             </button>
           )}
 
@@ -490,10 +462,37 @@ export default function App() {
             />
           </div>
 
-          {/* Right Touch Action Buttons (Walking vs Driving Mode) */}
+          {/* Right Touch Action Buttons (Walking, Driving, or Train Mode) */}
           <div className="fixed bottom-24 right-5 z-20 flex flex-col items-end gap-2">
             <div className="flex items-center gap-2">
-              {(hud.canFish || hud.fishingState !== 'idle') && !hud.inVehicle && (
+              {hud.inTrain && (
+                <>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      engineRef.current?.toggleTrainSpeedBoost();
+                    }}
+                    className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md ${
+                      hud.trainSpeedBoost ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-white border border-white/20'
+                    }`}
+                  >
+                    <Zap className="w-4 h-4" />
+                    <span>{hud.trainSpeedBoost ? 'Ekspres' : 'Percepat'}</span>
+                  </button>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      engineRef.current?.triggerPrimaryInteract();
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl bg-amber-400 active:bg-amber-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md"
+                  >
+                    <Train className="w-4 h-4" />
+                    <span>Turun (E)</span>
+                  </button>
+                </>
+              )}
+
+              {!hud.inTrain && (hud.canFish || hud.fishingState !== 'idle') && !hud.inVehicle && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -506,7 +505,7 @@ export default function App() {
                 </button>
               )}
 
-              {(hud.canEnterVehicle || hud.nearbyPrompt) && (
+              {!hud.inTrain && (hud.canEnterVehicle || hud.nearbyPrompt) && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -520,7 +519,7 @@ export default function App() {
               )}
             </div>
 
-            {!hud.inVehicle ? (
+            {!hud.inTrain && !hud.inVehicle ? (
               <div className="flex items-center gap-2">
                 <button
                   onPointerDown={(e) => {
@@ -661,12 +660,31 @@ export default function App() {
 
           {/* Main Dock Bar */}
           <div className="w-full bg-[#090d16]/95 border border-white/15 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-2xl">
-            {/* Vehicle Telemetry or Player Walking Status */}
+            {/* Vehicle, Train, or Walking Status */}
             <div className="flex items-center gap-4">
-              {hud.inVehicle ? (
+              {hud.inTrain ? (
                 <div className="flex items-center gap-4 text-xs">
                   <div>
-                    <div className="text-[10px] text-slate-400">{hud.activeVehicleName}</div>
+                    <div className="text-[10px] text-amber-400 font-semibold flex items-center gap-1">
+                      <Train className="w-3.5 h-3.5" />
+                      <span>Kereta Wisata · {hud.trainStationName || 'Rute Kota'}</span>
+                    </div>
+                    <div className="text-lg font-bold font-mono-num text-white leading-none">
+                      {hud.speedKmh} <span className="text-xs font-normal text-slate-300">KM/H</span>
+                    </div>
+                  </div>
+                </div>
+              ) : hud.inVehicle ? (
+                <div className="flex items-center gap-4 text-xs">
+                  <div>
+                    <div className="text-[10px] text-slate-400 flex items-center gap-1.5">
+                      <span>{hud.activeVehicleName}</span>
+                      {hud.isPillion && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-bold text-[9px]">
+                          BONCENG (KONTROL PENUH)
+                        </span>
+                      )}
+                    </div>
                     <div className="text-lg font-bold font-mono-num text-amber-400 leading-none">
                       {hud.speedKmh} <span className="text-xs font-normal text-slate-300">KM/H</span>
                     </div>
@@ -683,7 +701,7 @@ export default function App() {
               ) : (
                 <div className="flex items-center gap-2 text-xs text-slate-300">
                   <Compass className="w-4 h-4 text-amber-400" />
-                  <span>Mode Jalan Kaki · Geser layar untuk memutar kamera</span>
+                  <span>Jalan Kaki</span>
                 </div>
               )}
             </div>
@@ -734,117 +752,211 @@ export default function App() {
         </div>
       )}
 
-      {/* Modal: Peta Kota (Interactive Minimap) & Daftar 10 Misi */}
-      {hud && hud.activeModal === 'map' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
-          <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-3xl w-full p-5 max-h-[88vh] overflow-y-auto space-y-4">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h2 className="text-lg font-bold font-display text-white">
-                Peta Kota & Daftar Misi Petualangan
-              </h2>
-              <button
-                onClick={() => engineRef.current?.toggleModal('none')}
-                className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {/* Modal: Infinite Live World Map, Mode Toggles (Kurir & Misi), & Mission List */}
+      {hud && hud.activeModal === 'map' && (() => {
+        const px = hud.playerPos.x;
+        const pz = hud.playerPos.z;
+        const { mx: baseMx, mz: baseMz } = getMacroCellCoords(px, pz);
+        const cells = [];
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            cells.push(getMacroCellData(baseMx + dx, baseMz + dz));
+          }
+        }
+        const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
+        const courierTarget =
+          hud.courierJobActive && hud.activeCourierJob
+            ? hud.activeCourierJob.pickedUp
+              ? hud.activeCourierJob.dropoffPos
+              : hud.activeCourierJob.pickupPos
+            : null;
+        const missionTarget = hud.missionsActive ? hud.activeMission?.targetPos : undefined;
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {/* Interactive 2D Radar Map */}
-              <div className="bg-[#090d16] border border-white/10 rounded-xl p-3 flex flex-col items-center">
-                <div className="relative w-64 h-64 bg-[#1e3a2f] rounded-lg overflow-hidden border border-white/10">
-                  {/* Lake East */}
-                  <div
-                    style={{ left: '75%', top: '56%', width: '28%', height: '28%' }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-500/70"
-                  />
-                  {/* River & Bridge */}
-                  <div
-                    style={{ left: '55%', top: '34%', width: '45%', height: '7%' }}
-                    className="absolute bg-sky-500/60"
-                  />
-                  {/* Roads */}
-                  <div style={{ left: '36%', top: 0, width: '4%', height: '100%' }} className="absolute bg-slate-700" />
-                  <div style={{ left: '50%', top: 0, width: '4%', height: '100%' }} className="absolute bg-slate-700" />
-                  <div style={{ left: '64%', top: 0, width: '4%', height: '100%' }} className="absolute bg-slate-700" />
-                  <div style={{ top: '36%', left: 0, height: '4%', width: '100%' }} className="absolute bg-slate-700" />
-                  <div style={{ top: '50%', left: 0, height: '4%', width: '100%' }} className="absolute bg-slate-700" />
-                  <div style={{ top: '64%', left: 0, height: '4%', width: '100%' }} className="absolute bg-slate-700" />
-                  {/* Railway Track North */}
-                  <div style={{ top: '25%', left: 0, height: '2%', width: '100%' }} className="absolute bg-amber-500/70" />
-                  {/* Railway Tunnels */}
-                  <div style={{ top: '23%', left: 0, width: '4%', height: '6%' }} className="absolute bg-slate-900 border border-amber-400" title="Terowongan Rel Barat" />
-                  <div style={{ top: '23%', right: 0, width: '4%', height: '6%' }} className="absolute bg-slate-900 border border-amber-400" title="Terowongan Rel Timur" />
-
-                  {/* Southern Beach & Ocean Water */}
-                  <div style={{ bottom: '4%', left: 0, width: '100%', height: '5%' }} className="absolute bg-amber-300/80" />
-                  <div style={{ bottom: 0, left: 0, width: '100%', height: '5%' }} className="absolute bg-cyan-500/80" />
-                  <div style={{ bottom: 0, left: '48%', width: '4%', height: '9%' }} className="absolute bg-amber-800" />
-
-                  {/* Key Landmarks */}
-                  <div style={{ left: '76%', top: '58%' }} className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] font-bold text-sky-200 bg-sky-900/90 px-1 rounded">
-                    Danau
-                  </div>
-                  <div style={{ left: '50%', top: '93%' }} className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] font-bold text-cyan-200 bg-cyan-950/90 px-1 rounded shadow">
-                    Pantai & JetSki
-                  </div>
-                  <div style={{ left: '30%', top: '44%' }} className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] font-bold text-red-200 bg-red-900/90 px-1 rounded">
-                    Bensin
-                  </div>
-                  <div style={{ left: '42%', top: '69%' }} className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] font-bold text-amber-200 bg-amber-900/90 px-1 rounded">
-                    Bengkel
-                  </div>
-                  <div style={{ left: '70%', top: '66%' }} className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] font-bold text-cyan-200 bg-cyan-900/90 px-1 rounded">
-                    Pasar Ikan
-                  </div>
-                  <div style={{ left: '71%', top: '36%' }} className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] font-bold text-emerald-200 bg-emerald-900/90 px-1 rounded">
-                    Jembatan
-                  </div>
-                  <div style={{ left: '16%', top: '16%' }} className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] font-bold text-yellow-200 bg-yellow-900/90 px-1 rounded">
-                    Rahasia
-                  </div>
-
-                  {/* Player Position Marker */}
-                  <div
-                    style={{
-                      left: `${50 + (hud.playerPos.x / 280) * 100}%`,
-                      top: `${50 + (hud.playerPos.z / 280) * 100}%`,
-                    }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-amber-400 border-2 border-slate-950 shadow"
-                    title="Posisi Pemain"
-                  />
-                </div>
-                <p className="text-xs text-slate-400 mt-2">
-                  Titik Kuning = Posisi Kamu ({hud.playerPos.x}, {hud.playerPos.z})
-                </p>
+        return (
+          <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
+            <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-3xl w-full p-5 max-h-[88vh] overflow-y-auto space-y-4">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <h2 className="text-lg font-bold font-display text-white">
+                  Peta Dunia Tak Terbatas, Pekerjaan & Misi
+                </h2>
+                <button
+                  onClick={() => engineRef.current?.toggleModal('none')}
+                  className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              {/* 10 Missions List */}
-              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                {hud.missions.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`p-3 rounded-xl border text-xs ${
-                      m.completed
-                        ? 'bg-emerald-950/30 border-emerald-500/30 text-slate-300'
-                        : 'bg-[#090d16] border-white/10 text-white'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between font-semibold">
-                      <span>{m.title}</span>
-                      <span className="font-mono-num text-emerald-400">
-                        {m.completed ? 'SELESAI ✓' : `+$${m.reward}`}
-                      </span>
-                    </div>
-                    <p className="text-slate-400 mt-0.5">{m.description}</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {/* Infinite Live World SVG Map (1040m x 1040m centered on player) */}
+                <div className="bg-[#090d16] border border-white/10 rounded-xl p-3 flex flex-col items-center">
+                  <div className="w-full max-w-[360px] aspect-square bg-[#1b3a2a] rounded-lg overflow-hidden border border-white/10">
+                    <svg viewBox={`${px - 520} ${pz - 520} 1040 1040`} className="w-full h-full block">
+                      {cells.map((cell) => (
+                        <g key={`${cell.mx},${cell.mz}`}>
+                          {cell.biome === 'city' && (
+                            <circle cx={cell.hubX} cy={cell.hubZ} r={82} fill="#263549" opacity={0.7} />
+                          )}
+                          {cell.lake && (
+                            <circle cx={cell.lake.x} cy={cell.lake.z} r={cell.lake.r} fill="#0ea5e9" opacity={0.85} />
+                          )}
+                          <g stroke="#475569" strokeWidth={18} strokeLinecap="round" fill="none">
+                            {cell.roadSegs.map((s, idx) => (
+                              <line key={idx} x1={s.ax} y1={s.az} x2={s.bx} y2={s.bz} />
+                            ))}
+                          </g>
+                          {cell.biome !== 'core' && (
+                            <text
+                              x={cell.hubX}
+                              y={cell.hubZ - 24}
+                              textAnchor="middle"
+                              fill="#cbd5e1"
+                              fontSize={26}
+                              fontWeight="bold"
+                              opacity={0.75}
+                            >
+                              {cell.biome === 'city' ? 'KOTA BARU' : cell.biome === 'village' ? 'DESA' : cell.biome === 'lake' ? 'DANAU' : 'BUKIT'}
+                            </text>
+                          )}
+                        </g>
+                      ))}
+
+                      {/* Core City Base */}
+                      <rect x={-95} y={118} width={190} height={14} fill="#eab308" opacity={0.85} />
+                      <rect x={-95} y={130} width={190} height={36} fill="#0284c7" opacity={0.9} />
+                      <circle cx={108} cy={20} r={36} fill="#0ea5e9" opacity={0.85} />
+                      <rect x={60} y={-46} width={70} height={12} fill="#0ea5e9" opacity={0.8} />
+                      <g stroke="#94a3b8" strokeWidth={13} strokeLinecap="round" fill="none">
+                        <line x1={-40} y1={-105} x2={-40} y2={105} />
+                        <line x1={0} y1={-160} x2={0} y2={105} />
+                        <line x1={40} y1={-105} x2={40} y2={105} />
+                        <line x1={-105} y1={-40} x2={105} y2={-40} />
+                        <line x1={-160} y1={0} x2={105} y2={0} />
+                        <line x1={-105} y1={40} x2={105} y2={40} />
+                        <line x1={-105} y1={-105} x2={160} y2={-105} />
+                        <line x1={-105} y1={105} x2={105} y2={105} />
+                        <line x1={-105} y1={-105} x2={-105} y2={105} />
+                        <line x1={105} y1={-105} x2={105} y2={105} />
+                      </g>
+                      <text x={0} y={8} textAnchor="middle" fill="#f8fafc" fontSize={28} fontWeight="bold">KOTA UTAMA</text>
+
+                      {/* Grand Railway Loop & 4 Stations */}
+                      <polygon points={railPointsStr} fill="none" stroke="#f59e0b" strokeWidth={8} strokeDasharray="16 10" />
+                      {TRAIN_STATIONS.map((st) => (
+                        <g key={st.id}>
+                          <rect x={st.x - 16} y={st.z - 12} width={32} height={24} rx={4} fill="#1d4ed8" stroke="#fbbf24" strokeWidth={4} />
+                          <text x={st.x} y={st.z - 18} textAnchor="middle" fill="#93c5fd" fontSize={22} fontWeight="bold">
+                            {st.name}
+                          </text>
+                        </g>
+                      ))}
+                      <circle cx={hud.trainPos.x} cy={hud.trainPos.z} r={16} fill="#ef4444" stroke="#ffffff" strokeWidth={4} />
+
+                      {/* Courier Job Pin */}
+                      {courierTarget && (
+                        <circle cx={courierTarget.x} cy={courierTarget.z} r={24} fill="#10b981" stroke="#ffffff" strokeWidth={5} />
+                      )}
+
+                      {/* Active Mission Target */}
+                      {missionTarget && (
+                        <circle cx={missionTarget.x} cy={missionTarget.z} r={22} fill="#fbbf24" stroke="#ffffff" strokeWidth={5} />
+                      )}
+
+                      {/* Player Marker */}
+                      <circle cx={px} cy={pz} r={24} fill="#38bdf8" stroke="#090d16" strokeWidth={6} />
+                    </svg>
                   </div>
-                ))}
+                  <p className="text-[11px] text-slate-400 mt-2 text-center">
+                    Biru = Kamu ({px}, {pz}) · Merah = Kereta · Kotak Biru = Stasiun
+                  </p>
+                </div>
+
+                {/* Right Column: Menu Toggles (Kurir / Driver & Misi) + Missions */}
+                <div className="flex flex-col gap-3">
+                  {/* Toggle Kurir / Driver & Toggle Misi */}
+                  <div className="bg-[#090d16] border border-white/10 rounded-xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <Briefcase className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <div>
+                          <div className="font-bold text-white">Job Kurir / Driver</div>
+                          <div className="text-[11px] text-slate-400">Aktifkan untuk ambil order antar barang</div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => engineRef.current?.toggleCourierJob()}
+                        className={`px-3 py-1.5 rounded-lg font-bold text-xs cursor-pointer transition-colors ${
+                          hud.courierJobActive
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {hud.courierJobActive ? 'Aktif' : 'Nonaktif'}
+                      </button>
+                    </div>
+
+                    {hud.courierJobActive && hud.activeCourierJob && (
+                      <div className="bg-emerald-950/35 border border-emerald-500/30 rounded-lg px-2.5 py-2 text-[11px] text-emerald-200">
+                        {hud.activeCourierJob.pickedUp ? 'Menuju Tujuan: ' : 'Jemput Muatan: '}
+                        <strong>
+                          {hud.activeCourierJob.pickedUp
+                            ? hud.activeCourierJob.dropoffLabel
+                            : hud.activeCourierJob.pickupLabel}
+                        </strong>{' '}
+                        (+${hud.activeCourierJob.reward})
+                      </div>
+                    )}
+
+                    <div className="border-t border-white/10 pt-2.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <Target className="w-4 h-4 text-amber-400 shrink-0" />
+                        <div>
+                          <div className="font-bold text-white">Mode Misi Petualangan</div>
+                          <div className="text-[11px] text-slate-400">Matikan untuk eksplorasi bebas</div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => engineRef.current?.toggleMissions()}
+                        className={`px-3 py-1.5 rounded-lg font-bold text-xs cursor-pointer transition-colors ${
+                          hud.missionsActive
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {hud.missionsActive ? 'Aktif' : 'Nonaktif'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Missions List */}
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {hud.missions.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`p-3 rounded-xl border text-xs ${
+                          !hud.missionsActive
+                            ? 'bg-[#090d16]/50 border-white/5 text-slate-500'
+                            : m.completed
+                            ? 'bg-emerald-950/30 border-emerald-500/30 text-slate-300'
+                            : 'bg-[#090d16] border-white/10 text-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between font-semibold">
+                          <span>{m.title}</span>
+                          <span className="font-mono-num text-emerald-400">
+                            {m.completed ? 'SELESAI ✓' : `+$${m.reward}`}
+                          </span>
+                        </div>
+                        <p className="text-slate-400 mt-0.5">{m.description}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal: Fish Inventory */}
       {hud && hud.activeModal === 'inventory' && (
@@ -959,25 +1071,25 @@ export default function App() {
               </button>
             </div>
             <div className="space-y-2.5 text-xs text-slate-300">
-              <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan atau Mengemudi (Gas, Rem, Belok)</p>
+              <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan, Mengemudi, atau Percepat Kereta Wisata</p>
               <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi)</p>
               <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint)</p>
-              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Mobil, Memancing, Jual Ikan, Isi Bensin, Ambil Paket</p>
-              <p><strong className="text-white">F:</strong> Melempar / Menarik Alat Pancing di Danau</p>
-              <p><strong className="text-white">C:</strong> Ganti Sudut Kamera (Third-Person, Jauh, Kap Mobil)</p>
-              <p><strong className="text-white">M:</strong> Buka Peta Kota & Daftar Misi</p>
+              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan, Naik/Turun Kereta di Stasiun, Masuk Rumah/Gedung, Ambil/Antar Order Kurir</p>
+              <p><strong className="text-white">F:</strong> Melempar / Menarik Alat Pancing di Danau atau Pantai</p>
+              <p><strong className="text-white">C:</strong> Ganti Sudut Kamera (Third-Person, Jauh, Kap Mobil / Kabin Kereta)</p>
+              <p><strong className="text-white">M:</strong> Buka Peta Tak Terbatas, Toggle Kurir & Misi</p>
               <p><strong className="text-white">Drag Mouse / Sentuhan Layar:</strong> Memutar Kamera 360 Derajat</p>
             </div>
           </div>
         </div>
       )}
 
-      {/* Modal: Settings & Save Reset */}
+      {/* Modal: Settings, Menu Toggles & Save Reset */}
       {hud && hud.activeModal === 'settings' && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
           <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-md w-full p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h2 className="text-lg font-bold font-display text-white">Pengaturan Permainan</h2>
+              <h2 className="text-lg font-bold font-display text-white">Menu & Pengaturan</h2>
               <button
                 onClick={() => engineRef.current?.toggleModal('none')}
                 className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
@@ -987,6 +1099,35 @@ export default function App() {
             </div>
 
             <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-white/10">
+                <div>
+                  <div className="text-white font-semibold">Toggle Job Kurir / Driver</div>
+                  <div className="text-[11px] text-slate-400">Ambil pekerjaan antar barang lintas kota</div>
+                </div>
+                <button
+                  onClick={() => engineRef.current?.toggleCourierJob()}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                    hud.courierJobActive ? 'bg-emerald-500 text-slate-950' : 'bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  {hud.courierJobActive ? 'Aktif' : 'Nonaktif'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-white/10">
+                <div>
+                  <div className="text-white font-semibold">Toggle Misi Petualangan</div>
+                  <div className="text-[11px] text-slate-400">Aktifkan atau jeda daftar misi kota</div>
+                </div>
+                <button
+                  onClick={() => engineRef.current?.toggleMissions()}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                    hud.missionsActive ? 'bg-amber-400 text-slate-950' : 'bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  {hud.missionsActive ? 'Aktif' : 'Nonaktif'}
+                </button>
+              </div>
               <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-white/10">
                 <span className="text-white font-medium">Efek Suara (Web Audio Synthesizer)</span>
                 <button
@@ -1075,23 +1216,49 @@ export default function App() {
                 Mini Life City: Open World Adventure
               </h1>
               <p className="text-xs md:text-sm text-slate-300 leading-relaxed">
-                Jelajahi kota 3D dengan bebas, kendarai 5 jenis kendaraan, memancing ikan langka di Dermaga Danau Biru, patuhi lampu lalu lintas serta perlintasan kereta api, dan selesaikan 10 misi kota!
+                Jelajahi dunia prosedural tak terbatas dengan kota-kota baru, pedesaan, danau, jalan berliku, terowongan bukit, rumah yang bisa dimasuki, hingga kereta wisata lintas kota!
               </p>
             </div>
 
             <div className="grid grid-cols-3 gap-2 text-left bg-[#090d16] p-3.5 rounded-xl border border-white/10 text-xs">
               <div>
-                <div className="font-bold text-amber-400">Eksplorasi & Mobil</div>
-                <div className="text-slate-400 mt-0.5">WASD / Joystick & Tombol E untuk masuk mobil</div>
+                <div className="font-bold text-amber-400">Dunia Tak Terbatas</div>
+                <div className="text-slate-400 mt-0.5">Jalan berliku, simpang tiga, jembatan danau & terowongan</div>
               </div>
               <div>
-                <div className="font-bold text-sky-400">Danau & Pancing</div>
-                <div className="text-slate-400 mt-0.5">Tangkap 5 jenis ikan & jual di Pasar Ikan</div>
+                <div className="font-bold text-sky-400">Rumah & Gedung</div>
+                <div className="text-slate-400 mt-0.5">Masuki Mall, Hotel, Minimarket, & rumah-rumah warga</div>
               </div>
               <div>
-                <div className="font-bold text-emerald-400">Simulasi Kota</div>
-                <div className="text-slate-400 mt-0.5">Kereta api aktif, jembatan, bengkel & pom bensin</div>
+                <div className="font-bold text-emerald-400">Kereta & Kurir</div>
+                <div className="text-slate-400 mt-0.5">Naik kereta keliling 4 stasiun atau aktifkan job kurir</div>
               </div>
+            </div>
+
+            {/* Quick Mode Toggles right inside Pause/Start Menu */}
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                onClick={() => engineRef.current?.toggleCourierJob()}
+                className={`py-2 px-3 rounded-xl border font-semibold flex items-center justify-between cursor-pointer ${
+                  hud.courierJobActive
+                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
+                    : 'bg-[#090d16] border-white/10 text-slate-300'
+                }`}
+              >
+                <span>Mode Kurir</span>
+                <span>{hud.courierJobActive ? 'ON' : 'OFF'}</span>
+              </button>
+              <button
+                onClick={() => engineRef.current?.toggleMissions()}
+                className={`py-2 px-3 rounded-xl border font-semibold flex items-center justify-between cursor-pointer ${
+                  hud.missionsActive
+                    ? 'bg-amber-400/20 border-amber-400/60 text-amber-300'
+                    : 'bg-[#090d16] border-white/10 text-slate-300'
+                }`}
+              >
+                <span>Mode Misi</span>
+                <span>{hud.missionsActive ? 'ON' : 'OFF'}</span>
+              </button>
             </div>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
