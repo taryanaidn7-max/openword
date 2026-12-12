@@ -57,9 +57,9 @@ export function createBlockyCharacter(
   const eyeMat = getPBRMat('eye', 0x090d16, 0.2, 0.1);
   const capMat = getPBRMat('cap', 0xef4444, 0.5, 0.15);
 
-  // 1. Torso
+  // 1. Torso (y=1.10 places shoe bottoms flush at local y=0.00)
   const torso = new THREE.Group();
-  torso.position.set(0, 1.05, 0);
+  torso.position.set(0, 1.10, 0);
   const torsoMesh = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.85, 0.42), shirtMat);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
@@ -381,23 +381,26 @@ export function createVehicleMesh(
   const darkTrimMat = getPBRMat('trim', 0x1e293b, 0.72, 0.25);
   const chromeMat = getPBRMat('chrome', 0xe2e8f0, 0.15, 0.92);
 
-  // Dark opaque tinted reflective glass for cars so interior/driver is completely hidden
+  // Deep glossy black tinted automotive glass (jet black with mirror clearcoat reflection)
   const tintedCarGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x070d18,
-    roughness: 0.06,
-    metalness: 0.78,
+    color: 0x030508,
+    roughness: 0.04,
+    metalness: 0.08,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
+    clearcoatRoughness: 0.03,
+    reflectivity: 0.95,
     transparent: false,
     opacity: 1.0,
   });
 
   const windShieldMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0f172a,
-    roughness: 0.1,
-    metalness: 0.2,
+    color: 0x05080f,
+    roughness: 0.05,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.9,
   });
 
   const headlightMat = getPBRMat('headlight', 0xfef08a, 0.1, 0.1, 0xfef08a, 1.3);
@@ -674,36 +677,51 @@ export function createVehicleMesh(
     bodyGroup.add(driverDummy);
   } else {
     // ------------------------------------------------------------------
-    // 4-Wheeled Sculpted Cars (Taller, Smooth Beveled Profiles, Opaque Tinted Windows)
-    // "Dan untuk mobil di buat lebih tinggi dan tidak terlalu kotak.
-    //  Saat di kendarai orangnya tidak kelihatan didalam."
+    // 4-Wheeled Sculpted Cars & Commercial Box Truck
     // ------------------------------------------------------------------
     const isSport = type === 'sport';
     const isSuv = type === 'suv';
     const isPickup = type === 'pickup';
+    const isBoxTruck = type === 'boxtruck';
 
-    const chassisWidth = isSuv ? 2.3 : isPickup ? 2.25 : 2.15;
-    const chassisLength = isPickup ? 5.0 : isSuv ? 4.75 : 4.65;
+    const chassisWidth = isBoxTruck ? 2.34 : isSuv ? 2.3 : isPickup ? 2.25 : 2.15;
+    const chassisLength = isBoxTruck ? 5.45 : isPickup ? 5.0 : isSuv ? 4.75 : 4.65;
     halfWidth = chassisWidth / 2;
     halfLength = chassisLength / 2;
 
-    // Define smooth non-boxy side silhouette profiles (z, y) for each vehicle class
-    // All heights noticeably taller and sculpted with sloped windshields and fastback/hatch slopes
     let bodyProfile: [number, number][] = [];
     let glassProfile: [number, number][] = [];
 
-    if (isSport) {
+    if (isBoxTruck) {
+      // Cab-over Delivery Box Truck chassis + front cab (tall cargo container added below)
+      bodyProfile = [
+        [-2.62, 0.48], // 0: rear frame bottom
+        [-2.60, 0.94], // 1: rear frame top
+        [0.82, 0.94],  // 2: behind cab sill
+        [0.86, 2.28],  // 3: cab rear top
+        [1.92, 2.28],  // 4: cab roof front
+        [2.44, 1.46],  // 5: windshield base (4->5 = front windshield)
+        [2.54, 0.96],  // 6: front nose
+        [2.50, 0.48],  // 7: front bumper bottom
+      ];
+      glassProfile = [
+        [0.98, 1.44],
+        [0.98, 2.12],
+        [1.88, 2.14],
+        [2.36, 1.46],
+      ];
+    } else if (isSport) {
       // Sleek taller GT coupe (total height ~1.72m, aerodynamic nose & rear haunches)
       bodyProfile = [
-        [-2.25, 0.42],
-        [-2.22, 1.08],
-        [-1.65, 1.18],
-        [-1.0, 1.64], // sloped rear glass
-        [0.25, 1.66], // curved roofline
-        [0.95, 1.16], // raked windshield
-        [2.08, 0.96], // sculpted hood
-        [2.28, 0.72], // rounded nose
-        [2.24, 0.38],
+        [-2.25, 0.42], // 0
+        [-2.22, 1.08], // 1: rear fascia
+        [-1.65, 1.18], // 2: rear deck / rear glass base
+        [-1.0, 1.64],  // 3: rear roof (2->3 = rear window)
+        [0.25, 1.66],  // 4: front roof
+        [0.95, 1.16],  // 5: windshield base (4->5 = front windshield)
+        [2.08, 0.96],  // 6: hood front
+        [2.28, 0.72],  // 7: rounded nose
+        [2.24, 0.38],  // 8
       ];
       glassProfile = [
         [-1.38, 1.16],
@@ -714,14 +732,14 @@ export function createVehicleMesh(
     } else if (isSuv) {
       // Commanding tall 4x4 SUV (total height ~2.22m, high beltline & sculpted front)
       bodyProfile = [
-        [-2.3, 0.48],
-        [-2.28, 1.25],
-        [-2.02, 2.14], // angled rear hatch
-        [0.45, 2.18],  // tall flat roof
-        [1.15, 1.42],  // upright windshield
-        [2.16, 1.32],  // tall sculpted hood
-        [2.32, 0.95],
-        [2.28, 0.46],
+        [-2.3, 0.48],  // 0
+        [-2.28, 1.25], // 1: rear hatch sill
+        [-2.02, 2.14], // 2: rear roof (1->2 = rear hatch glass)
+        [0.45, 2.18],  // 3: front roof
+        [1.15, 1.42],  // 4: windshield base (3->4 = front windshield)
+        [2.16, 1.32],  // 5: hood front
+        [2.32, 0.95],  // 6
+        [2.28, 0.46],  // 7
       ];
       glassProfile = [
         [-2.08, 1.34],
@@ -732,15 +750,15 @@ export function createVehicleMesh(
     } else if (isPickup) {
       // Tall rugged Crew-Cab Pickup (total height ~2.12m, sculpted cab + side bed walls)
       bodyProfile = [
-        [-2.42, 0.46],
-        [-2.4, 1.32],  // high cargo bed side walls
-        [-0.65, 1.34],
-        [-0.38, 2.08], // tall cab rear
-        [0.65, 2.1],
-        [1.22, 1.4],   // windshield
-        [2.24, 1.3],   // bold truck hood
-        [2.42, 0.92],
-        [2.38, 0.46],
+        [-2.42, 0.46], // 0
+        [-2.4, 1.32],  // 1: high cargo bed side walls
+        [-0.65, 1.34], // 2: cab rear sill
+        [-0.38, 2.08], // 3: cab rear roof (2->3 = rear cab glass)
+        [0.65, 2.1],   // 4: cab front roof
+        [1.22, 1.4],   // 5: windshield base (4->5 = front windshield)
+        [2.24, 1.3],   // 6: hood front
+        [2.42, 0.92],  // 7
+        [2.38, 0.46],  // 8
       ];
       glassProfile = [
         [-0.44, 1.38],
@@ -751,15 +769,15 @@ export function createVehicleMesh(
     } else {
       // Sculpted Modern Fastback Sedan (total height ~1.88m, graceful rounded roofline)
       bodyProfile = [
-        [-2.26, 0.42],
-        [-2.24, 1.12],
-        [-1.78, 1.24],
-        [-1.08, 1.82], // sleek C-pillar slope
-        [0.32, 1.84],  // tall arched roof
-        [1.02, 1.26],  // sloped A-pillar windshield
-        [2.05, 1.12],  // curved hood
-        [2.26, 0.82],  // aerodynamic front fascia
-        [2.22, 0.4],
+        [-2.26, 0.42], // 0
+        [-2.24, 1.12], // 1: trunk back
+        [-1.78, 1.24], // 2: rear window base
+        [-1.08, 1.82], // 3: rear roof (2->3 = rear window)
+        [0.32, 1.84],  // 4: front roof
+        [1.02, 1.26],  // 5: windshield base (4->5 = front windshield)
+        [2.05, 1.12],  // 6: hood front
+        [2.26, 0.82],  // 7
+        [2.22, 0.4],   // 8
       ];
       glassProfile = [
         [-1.48, 1.24],
@@ -775,11 +793,59 @@ export function createVehicleMesh(
     sculptedBody.receiveShadow = true;
     bodyGroup.add(sculptedBody);
 
-    // Opaque Dark Tinted Greenhouse Glass Shell (protrudes slightly laterally & fore/aft cleanly)
-    const glassGeo = createSculptedExtrudedHull(glassProfile, chassisWidth * 0.94, 0.08);
+    // 1. Proud Side Cabin Windows (wider than chassisWidth so left & right windows gleam visibly)
+    const glassGeo = createSculptedExtrudedHull(glassProfile, chassisWidth + 0.08, 0.03);
     const glassShell = new THREE.Mesh(glassGeo, tintedCarGlassMat);
-    glassShell.scale.set(1.03, 1.0, 1.02);
     bodyGroup.add(glassShell);
+
+    // 2. Helper to place crisp sloped glossy-black front windshield & rear window proud of body bevel
+    const addSlopedGlassPane = (
+      p1: [number, number],
+      p2: [number, number],
+      paneWidth: number,
+      lenScale = 0.84
+    ) => {
+      const dz = p2[0] - p1[0];
+      const dy = p2[1] - p1[1];
+      const slopeLen = Math.hypot(dz, dy);
+      if (slopeLen < 0.1) return;
+      const mz = (p1[0] + p2[0]) * 0.5;
+      const my = (p1[1] + p2[1]) * 0.5;
+      const nz = -dy / slopeLen;
+      const ny = dz / slopeLen;
+      const pane = new THREE.Mesh(
+        new THREE.BoxGeometry(paneWidth, 0.06, slopeLen * lenScale),
+        tintedCarGlassMat
+      );
+      pane.position.set(0, my + ny * 0.125, mz + nz * 0.125);
+      pane.rotation.x = Math.atan2(-dy, dz);
+      bodyGroup.add(pane);
+    };
+
+    // Front Windshield & Rear Window mapped to exact sloped pillar segments per body class
+    if (isBoxTruck) {
+      addSlopedGlassPane(bodyProfile[4], bodyProfile[5], chassisWidth * 0.84, 0.82); // Cab-over front windshield
+    } else if (isSuv) {
+      addSlopedGlassPane(bodyProfile[1], bodyProfile[2], chassisWidth * 0.78, 0.78); // SUV rear hatch glass
+      addSlopedGlassPane(bodyProfile[3], bodyProfile[4], chassisWidth * 0.82, 0.84); // SUV front windshield
+    } else if (isPickup) {
+      addSlopedGlassPane(bodyProfile[2], bodyProfile[3], chassisWidth * 0.8, 0.76);  // Pickup rear cab glass
+      addSlopedGlassPane(bodyProfile[4], bodyProfile[5], chassisWidth * 0.82, 0.84); // Pickup front windshield
+    } else {
+      // Sedan & Sport
+      addSlopedGlassPane(bodyProfile[2], bodyProfile[3], chassisWidth * 0.76, 0.78); // Sloped rear glass
+      addSlopedGlassPane(bodyProfile[4], bodyProfile[5], chassisWidth * 0.8, 0.84);  // Sloped front windshield
+    }
+
+    // Sleek dark B-pillar divider between front & rear side windows on Sedan / SUV
+    if (isSuv || (!isPickup && !isSport && !isBoxTruck)) {
+      const bPillar = new THREE.Mesh(
+        new THREE.BoxGeometry(chassisWidth + 0.1, 0.56, 0.14),
+        darkTrimMat
+      );
+      bPillar.position.set(0, isSuv ? 1.72 : 1.5, -0.2);
+      bodyGroup.add(bPillar);
+    }
 
     // Sculpted Front & Rear Bumpers + Lower Rocker Skirts
     const rockerSkirt = new THREE.Mesh(
@@ -790,7 +856,7 @@ export function createVehicleMesh(
     bodyGroup.add(rockerSkirt);
 
     // Front Chrome Grille
-    const grilleY = isSuv || isPickup ? 0.95 : 0.72;
+    const grilleY = isBoxTruck ? 0.98 : isSuv || isPickup ? 0.95 : 0.72;
     const grille = new THREE.Mesh(
       new THREE.BoxGeometry(chassisWidth * 0.56, 0.3, 0.14),
       chromeMat
@@ -799,19 +865,67 @@ export function createVehicleMesh(
     bodyGroup.add(grille);
 
     // Side Rear-View Mirrors
-    const mirrorY = isSuv || isPickup ? 1.38 : isSport ? 1.16 : 1.26;
-    const mirrorZ = isPickup ? 0.85 : 0.72;
+    const mirrorY = isBoxTruck ? 1.66 : isSuv || isPickup ? 1.38 : isSport ? 1.16 : 1.26;
+    const mirrorZ = isBoxTruck ? 2.15 : isPickup ? 0.85 : 0.72;
     for (const side of [-1, 1]) {
       const mirror = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 0.14, 0.16),
-        paintMat
+        new THREE.BoxGeometry(0.24, isBoxTruck ? 0.28 : 0.14, 0.16),
+        isBoxTruck ? darkTrimMat : paintMat
       );
-      mirror.position.set(side * (chassisWidth / 2 + 0.12), mirrorY, mirrorZ);
+      mirror.position.set(side * (chassisWidth / 2 + 0.14), mirrorY, mirrorZ);
       bodyGroup.add(mirror);
     }
 
     // Class-specific exterior details
-    if (isSport) {
+    if (isBoxTruck) {
+      // Insulated aluminum/white Cargo Container Box + ribs + accent stripe + rear roll-up door + roof fairing
+      const boxWhiteMat = getPBRMat('boxCargoWhite', 0xf8fafc, 0.32, 0.18);
+      const boxAccentMat = getPBRMat('boxCargoAccent', 0x2563eb, 0.35, 0.25);
+      const boxShutterMat = getPBRMat('boxShutter', 0x94a3b8, 0.4, 0.55);
+
+      const cargoBox = new THREE.Mesh(new THREE.BoxGeometry(2.48, 1.92, 3.42), boxWhiteMat);
+      cargoBox.position.set(0, 2.02, -0.98);
+      cargoBox.castShadow = true;
+      cargoBox.receiveShadow = true;
+      bodyGroup.add(cargoBox);
+
+      // Colored logistics stripe on both sides
+      for (const sx of [-1.255, 1.255]) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.34, 3.36), boxAccentMat);
+        stripe.position.set(sx, 2.05, -0.98);
+        bodyGroup.add(stripe);
+
+        // Vertical structural ribs along container side
+        for (const rz of [-2.4, -1.65, -0.9, -0.15, 0.55]) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.88, 0.08), boxShutterMat);
+          rib.position.set(sx, 2.02, rz);
+          bodyGroup.add(rib);
+        }
+      }
+
+      // Rear roll-up cargo shutter door + handle bar
+      const shutter = new THREE.Mesh(new THREE.BoxGeometry(2.12, 1.66, 0.06), boxShutterMat);
+      shutter.position.set(0, 1.98, -2.7);
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 0.08), darkTrimMat);
+      latch.position.set(0, 1.28, -2.74);
+      const rearStep = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.14, 0.22), darkTrimMat);
+      rearStep.position.set(0, 0.72, -2.72);
+      bodyGroup.add(shutter, latch, rearStep);
+
+      // Aerodynamic cab roof wind deflector matching container height
+      const fairingGeo = createSculptedExtrudedHull(
+        [
+          [0.78, 2.4],
+          [0.78, 2.94],
+          [1.68, 2.42],
+        ],
+        2.12,
+        0.04
+      );
+      const fairing = new THREE.Mesh(fairingGeo, boxWhiteMat);
+      fairing.castShadow = true;
+      bodyGroup.add(fairing);
+    } else if (isSport) {
       const spoilerWing = new THREE.Mesh(
         new THREE.BoxGeometry(chassisWidth * 0.92, 0.09, 0.38),
         darkTrimMat
@@ -850,7 +964,7 @@ export function createVehicleMesh(
     }
 
     // Headlights & Taillights
-    const lightY = isSuv || isPickup ? 0.96 : isSport ? 0.74 : 0.82;
+    const lightY = isBoxTruck ? 0.86 : isSuv || isPickup ? 0.96 : isSport ? 0.74 : 0.82;
     const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.12), headlightMat);
     hlLeft.position.set(-chassisWidth * 0.34, lightY, chassisLength / 2 - 0.04);
     const hlRight = hlLeft.clone();
@@ -863,16 +977,17 @@ export function createVehicleMesh(
     bodyGroup.add(hlLeft, hlRight, tlLeft, tlRight);
 
     // Larger Wheels + Sculpted Wheel Well Arches
-    const wheelRadius = isSuv ? 0.54 : isPickup ? 0.52 : 0.46;
+    const wheelRadius = isBoxTruck ? 0.54 : isSuv ? 0.54 : isPickup ? 0.52 : 0.46;
     const wheelWidth = isSport ? 0.36 : 0.32;
     const wheelX = chassisWidth / 2 - 0.02;
-    const wheelZ = chassisLength * 0.32;
+    const frontWheelZ = isBoxTruck ? 1.85 : chassisLength * 0.32;
+    const rearWheelZ = isBoxTruck ? -1.78 : -chassisLength * 0.32;
 
     const positions = [
-      { x: -wheelX, z: wheelZ, front: true },
-      { x: wheelX, z: wheelZ, front: true },
-      { x: -wheelX, z: -wheelZ, front: false },
-      { x: wheelX, z: -wheelZ, front: false },
+      { x: -wheelX, z: frontWheelZ, front: true },
+      { x: wheelX, z: frontWheelZ, front: true },
+      { x: -wheelX, z: rearWheelZ, front: false },
+      { x: wheelX, z: rearWheelZ, front: false },
     ];
 
     positions.forEach((pos) => {
@@ -957,7 +1072,23 @@ export function createTrainSet(): TrainInstance {
   const locoRed = getPBRMat('locoRed', 0xdc2626, 0.35, 0.5);
   const locoDark = getPBRMat('locoDark', 0x1e293b, 0.6, 0.6);
   const locoGold = getPBRMat('locoGold', 0xf59e0b, 0.25, 0.8);
-  const windowMat = getPBRMat('trainWin', 0xfef08a, 0.2, 0.1, 0xfef08a, 0.6);
+  const locoGlass = new THREE.MeshPhysicalMaterial({
+    color: 0x05080f,
+    roughness: 0.04,
+    metalness: 0.1,
+    clearcoat: 1.0,
+  });
+  const cabinGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xbae6fd,
+    roughness: 0.05,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  });
+  const interiorLightMat = getPBRMat('trainIntLamp', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.4);
+  const seatMat = getPBRMat('trainSeat', 0x1d4ed8, 0.72, 0.08);
 
   // Locomotive (origin at center, facing +X)
   const loco = new THREE.Group();
@@ -969,56 +1100,103 @@ export function createTrainSet(): TrainInstance {
   const cab = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.8, 3.1), locoRed);
   cab.position.set(-1.6, 2.4, 0);
   cab.castShadow = true;
+  const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.9, 3.16), locoGlass);
+  cabGlass.position.set(1.0, 2.85, 0);
   const stripe = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.3, 3.16), locoGold);
   stripe.position.set(0, 1.5, 0);
   const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 0.9, 12), locoDark);
   chimney.position.set(3.8, 3.4, 0);
   const headlight = new THREE.Mesh(
     new THREE.CylinderGeometry(0.35, 0.35, 0.2, 12),
-    windowMat
+    interiorLightMat
   );
   headlight.rotation.z = Math.PI / 2;
   headlight.position.set(5.2, 2.2, 0);
 
-  loco.add(base, nose, cab, stripe, chimney, headlight);
+  loco.add(base, nose, cab, cabGlass, stripe, chimney, headlight);
   trainGroup.add(loco);
 
   const wagons: THREE.Group[] = [];
   let passengerDummy = new THREE.Group();
 
-  // 2 Articulated Passenger Wagons
+  // 2 Articulated Open-Window Passenger Wagons (with player visibly seated INSIDE wagon 1)
   for (let w = 1; w <= 2; w++) {
     const wagon = new THREE.Group();
     wagon.position.x = -w * 12.2;
+    const wagonPaint = getPBRMat('wagonPaint', w === 1 ? 0x2563eb : 0x059669, 0.42, 0.35);
 
-    const wBase = new THREE.Mesh(new THREE.BoxGeometry(11, 0.5, 3.1), locoDark);
+    const wBase = new THREE.Mesh(new THREE.BoxGeometry(11, 0.45, 3.1), locoDark);
     wBase.position.y = 0.8;
-    const wBody = new THREE.Mesh(
-      new THREE.BoxGeometry(10.8, 2.6, 3.0),
-      getPBRMat('wagonBlue', w === 1 ? 0x2563eb : 0x059669, 0.4, 0.4)
-    );
-    wBody.position.y = 2.35;
-    wBody.castShadow = true;
+    const wFloor = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.08, 2.85), getPBRMat('trainFloor', 0xe2e8f0, 0.4, 0.1));
+    wFloor.position.y = 1.05;
 
-    const wRoof = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.3, 3.12), locoDark);
-    wRoof.position.y = 3.75;
+    // Lower side skirts (up to window sill y=1.95)
+    for (const sz of [-1.42, 1.42]) {
+      const skirt = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.9, 0.18), wagonPaint);
+      skirt.position.set(0, 1.5, sz);
+      skirt.castShadow = true;
+      const topHeader = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.38, 0.18), wagonPaint);
+      topHeader.position.set(0, 3.42, sz);
+      wagon.add(skirt, topHeader);
 
-    for (let i = -3.6; i <= 3.6; i += 1.8) {
-      const winPane = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.85, 3.06), windowMat);
-      winPane.position.set(i, 2.55, 0);
-      wagon.add(winPane);
+      // Clear panoramic cabin glass across the window opening
+      const glassPane = new THREE.Mesh(new THREE.BoxGeometry(10.2, 1.32, 0.06), cabinGlassMat);
+      glassPane.position.set(0, 2.6, sz);
+      wagon.add(glassPane);
     }
 
+    // Front & back end bulkhead walls with clear observation windows
+    for (const ex of [-5.3, 5.3]) {
+      const endLower = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.9, 3.0), wagonPaint);
+      endLower.position.set(ex, 1.5, 0);
+      const endHeader = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.38, 3.0), wagonPaint);
+      endHeader.position.set(ex, 3.42, 0);
+      const endGlass = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.32, 2.2), cabinGlassMat);
+      endGlass.position.set(ex, 2.6, 0);
+      for (const ez of [-1.25, 1.25]) {
+        const endPost = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.35, 0.32), wagonPaint);
+        endPost.position.set(ex, 2.6, ez);
+        wagon.add(endPost);
+      }
+      wagon.add(endLower, endHeader, endGlass);
+    }
+
+    // Structural window pillars along both sides
+    for (const px of [-5.2, -2.6, 0, 2.6, 5.2]) {
+      for (const sz of [-1.42, 1.42]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.35, 0.2), wagonPaint);
+        pillar.position.set(px, 2.6, sz);
+        wagon.add(pillar);
+      }
+    }
+
+    // Interior bench seats + warm ceiling lamp strip
+    for (const sx of [-3.2, 0, 3.2]) {
+      for (const sz of [-0.88, 0.88]) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.42, 0.68), seatMat);
+        seat.position.set(sx, 1.3, sz);
+        const backrest = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.72, 0.68), seatMat);
+        backrest.position.set(sx - 0.66, 1.72, sz);
+        wagon.add(seat, backrest);
+      }
+    }
+    const ceilingLamp = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.08, 0.45), interiorLightMat);
+    ceilingLamp.position.set(0, 3.54, 0);
+
+    const wRoof = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.28, 3.12), locoDark);
+    wRoof.position.y = 3.74;
+    wRoof.castShadow = true;
+
     if (w === 1) {
-      // Panoramic rooftop observation rail + visible seated avatar when player rides
-      passengerDummy = createSeatedRider(0x2563eb, 0xef4444, false, true, 0.2);
+      // Visible seated passenger INSIDE wagon 1 on a window seat!
+      passengerDummy = createSeatedRider(0x2563eb, 0xef4444, false, true, 0.15);
       passengerDummy.rotation.y = Math.PI / 2;
-      passengerDummy.position.set(0, 4.15, 0);
+      passengerDummy.position.set(0.15, 1.62, 0.88);
       passengerDummy.visible = false;
       wagon.add(passengerDummy);
     }
 
-    wagon.add(wBase, wBody, wRoof);
+    wagon.add(wBase, wFloor, ceilingLamp, wRoof);
     trainGroup.add(wagon);
     wagons.push(wagon);
   }

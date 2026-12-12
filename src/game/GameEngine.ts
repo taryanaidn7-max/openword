@@ -295,11 +295,12 @@ export class GameEngine {
 
   private spawnPlayableVehicles() {
     const initialSpawns: { type: VehicleType; x: number; z: number; rot: number; color?: number; isOuter?: boolean }[] = [
-      // Core City 4-Wheeled Cars
+      // Core City 4-Wheeled Cars & Box Truck
       { type: 'sedan', x: -10, z: 12, rot: 0, color: 0x2563eb },
       { type: 'sport', x: 14, z: 46, rot: Math.PI / 2, color: 0xef4444 },
       { type: 'suv', x: 48, z: 16, rot: Math.PI, color: 0x10b981 },
       { type: 'pickup', x: -28, z: -12, rot: -Math.PI / 2, color: 0xf59e0b },
+      { type: 'boxtruck', x: 22, z: -12, rot: -Math.PI / 2, color: 0x0ea5e9 },
 
       // Core City Parked Motorbikes & Scooters
       { type: 'motorbike', x: 9.2, z: 14, rot: -0.35, color: 0x06b6d4 },
@@ -322,6 +323,7 @@ export class GameEngine {
       { type: 'suv', x: -195, z: 12, rot: Math.PI / 2, color: 0x10b981, isOuter: true },
       { type: 'motorbike', x: 245, z: -185, rot: -0.4, color: 0xa855f7, isOuter: true },
       { type: 'pickup', x: -245, z: -195, rot: 0, color: 0xf59e0b, isOuter: true },
+      { type: 'boxtruck', x: 215, z: -105, rot: Math.PI / 2, color: 0x3b82f6, isOuter: true },
 
       // Coastal JetSki
       { type: 'jetski', x: 8, z: 133, rot: Math.PI, color: 0x06b6d4 },
@@ -415,6 +417,7 @@ export class GameEngine {
       { type: 'sedan', lane: -3.2, axis: 'z', pos: -50, dir: 1, color: 0x64748b, minPos: -108, maxPos: 108, speed: 10.5 },
       { type: 'suv', lane: 3.2, axis: 'z', pos: 50, dir: -1, color: 0x0284c7, minPos: -108, maxPos: 108, speed: 10.5 },
       { type: 'pickup', lane: -37.2, axis: 'z', pos: 30, dir: -1, color: 0xd97706, minPos: -108, maxPos: 108, speed: 10.5 },
+      { type: 'boxtruck', lane: 37.2, axis: 'z', pos: -30, dir: 1, color: 0xef4444, minPos: -108, maxPos: 108, speed: 9.2 },
       { type: 'sedan', lane: 3.2, axis: 'x', pos: -55, dir: 1, color: 0x7c3aed, minPos: -108, maxPos: 108, speed: 10.5 },
     ];
 
@@ -487,7 +490,7 @@ export class GameEngine {
     });
 
     // Dynamic Infinite-World Traffic Pool (follows curvy roads anywhere in the infinite map!)
-    const outerTypes: VehicleType[] = ['sedan', 'motorbike', 'suv', 'scooter', 'pickup', 'sport', 'motorbike', 'sedan', 'scooter', 'suv', 'motorbike', 'pickup'];
+    const outerTypes: VehicleType[] = ['sedan', 'motorbike', 'suv', 'boxtruck', 'scooter', 'pickup', 'sport', 'motorbike', 'sedan', 'scooter', 'boxtruck', 'suv', 'motorbike', 'pickup'];
     const outerColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf97316, 0x8b5cf6, 0xeab308, 0x06b6d4, 0xec4899];
 
     outerTypes.forEach((vType, idx) => {
@@ -1439,21 +1442,36 @@ export class GameEngine {
       const trainTarget = w1.position;
       if (this.cameraMode === 'hood') {
         const yaw = w1.rotation.y;
-        _desiredCamPos.set(trainTarget.x + Math.cos(yaw) * 2.5, 4.9, trainTarget.z - Math.sin(yaw) * 2.5);
-        _camTarget.set(trainTarget.x + Math.cos(yaw) * 22, 3.2, trainTarget.z - Math.sin(yaw) * 22);
-        this.camera.position.lerp(_desiredCamPos, Math.min(1, dt * 12));
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        // Inside Wagon 1 near the right panoramic window looking forward along the route
+        const camLx = 0.5;
+        const camLz = 0.88;
+        const lookLx = 22;
+        const lookLz = 3.8;
+        this.camera.position.set(
+          trainTarget.x + camLx * cosY + camLz * sinY,
+          2.55,
+          trainTarget.z - camLx * sinY + camLz * cosY
+        );
+        _camTarget.set(
+          trainTarget.x + lookLx * cosY + lookLz * sinY,
+          2.35,
+          trainTarget.z - lookLx * sinY + lookLz * cosY
+        );
         this.camera.lookAt(_camTarget);
         return;
       }
       const dist = this.cameraMode === 'far_chase' ? 21 : 14.5;
-      _camTarget.set(trainTarget.x, 3.2, trainTarget.z);
+      _camTarget.set(trainTarget.x, 2.35, trainTarget.z);
       const horizDist = dist * Math.cos(this.camPitch);
       const vertDist = dist * Math.sin(this.camPitch);
       _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
-      _desiredCamPos.copy(_camTarget).add(_camOffset);
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _desiredCamPos.x, 10, dt);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, Math.max(2.0, _desiredCamPos.y), 10, dt);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _desiredCamPos.z, 10, dt);
+      this.camera.position.set(
+        _camTarget.x + _camOffset.x,
+        Math.max(1.9, _camTarget.y + _camOffset.y),
+        _camTarget.z + _camOffset.z
+      );
       this.camera.lookAt(_camTarget);
       return;
     }
@@ -1462,14 +1480,17 @@ export class GameEngine {
 
     if (this.activeVehicle && this.cameraMode === 'hood') {
       const heading = this.activeVehicle.group.rotation.y;
+      const isBox = this.activeVehicle.type === 'boxtruck';
+      const hoodForward = isBox ? 2.18 : 0.8;
+      const hoodHeight = isBox ? 1.98 : 1.65;
       _desiredCamPos.set(
-        targetObjPos.x + Math.sin(heading) * 0.8,
-        targetObjPos.y + 1.65,
-        targetObjPos.z + Math.cos(heading) * 0.8
+        targetObjPos.x + Math.sin(heading) * hoodForward,
+        targetObjPos.y + hoodHeight,
+        targetObjPos.z + Math.cos(heading) * hoodForward
       );
       _camTarget.set(
         targetObjPos.x + Math.sin(heading) * 18,
-        targetObjPos.y + 1.4,
+        targetObjPos.y + (isBox ? 1.7 : 1.4),
         targetObjPos.z + Math.cos(heading) * 18
       );
       this.camera.position.lerp(_desiredCamPos, Math.min(1, dt * 16));
@@ -1489,6 +1510,8 @@ export class GameEngine {
     const baseDist = this.activeVehicle
       ? this.cameraMode === 'far_chase'
         ? 13.5
+        : this.activeVehicle.type === 'boxtruck'
+        ? 10.4
         : 9.2
       : this.cameraMode === 'far_chase'
       ? 9.5
@@ -1496,7 +1519,13 @@ export class GameEngine {
     const dist = activeInterior ? 3.5 : baseDist;
     const effectivePitch = activeInterior ? Math.min(this.camPitch, 0.34) : this.camPitch;
 
-    const heightOffset = this.activeVehicle ? 2.1 : activeInterior ? 1.55 : 1.65;
+    const heightOffset = this.activeVehicle
+      ? this.activeVehicle.type === 'boxtruck'
+        ? 2.65
+        : 2.1
+      : activeInterior
+      ? 1.55
+      : 1.65;
     _camTarget.set(targetObjPos.x, targetObjPos.y + heightOffset, targetObjPos.z);
 
     const horizDist = dist * Math.cos(effectivePitch);
@@ -1606,7 +1635,7 @@ export class GameEngine {
     rw.trainZ = locoSample.z;
 
     if (this.inTrain) {
-      this.playerPos.set(w1Sample.x, 4.15, w1Sample.z);
+      this.playerPos.set(w1Sample.x, 1.65, w1Sample.z);
       this.playerYaw = w1Sample.yaw + Math.PI / 2;
       this.hudState.speedKmh = Math.round(trainSpeed * 3.6);
     }

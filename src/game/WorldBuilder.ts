@@ -5,6 +5,7 @@ import {
   ChunkManager,
   InteriorBounds,
   TRAIN_STATIONS,
+  WalkableSurface,
   getWorldGroundHeight,
   sampleRailAtDist,
 } from './ChunkManager';
@@ -59,15 +60,32 @@ export interface WorldContext {
 export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const colliders: ColliderBox[] = [];
   const interiors: InteriorBounds[] = [];
+  const walkables: WalkableSurface[] = [];
   const interactZones: InteractZone[] = [];
   const trafficLights: TrafficLightGroup[] = [];
   const streetLightBulbs: THREE.MeshStandardMaterial[] = [];
 
-  const getGroundHeight = getWorldGroundHeight;
-
-  // 1. Initialize Crash-Bandicoot/GTA-style Chunk Streaming Manager
+  // 1. Initialize Chunk Streaming Manager
   const chunkManager = new ChunkManager(scene);
   chunkManager.update(0, 14);
+
+  const getGroundHeight = (x: number, z: number): number => {
+    let h = getWorldGroundHeight(x, z);
+    for (let i = 0; i < walkables.length; i++) {
+      const w = walkables[i];
+      if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ && w.topY > h) {
+        h = w.topY;
+      }
+    }
+    const activeWalkables = chunkManager.getActiveWalkables();
+    for (let i = 0; i < activeWalkables.length; i++) {
+      const w = activeWalkables[i];
+      if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ && w.topY > h) {
+        h = w.topY;
+      }
+    }
+    return h;
+  };
 
   // 2. Eastern Lake Basin & Animated 3D Water (Positioned safely at X = 108, Z = 20)
   const sandShoreGeo = new THREE.CircleGeometry(42, 36);
@@ -733,8 +751,39 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
   // 7b. Build 4 Grand Train Stations around the Multi-City Railway Loop
   const stationPlatMat = getPBRMat('stPlat', 0xcbd5e1, 0.72, 0.08);
+  const stationStepMat = getPBRMat('stStep', 0x94a3b8, 0.8, 0.06);
   const stationRoofMat = getPBRMat('stRoof', 0x1d4ed8, 0.45, 0.25);
   const stationTrimMat = getPBRMat('stTrim', 0xf59e0b, 0.3, 0.2, 0xf59e0b, 0.6);
+
+  const addRotatedStationCollider = (
+    stX: number,
+    stZ: number,
+    rotY: number,
+    lx: number,
+    lz: number,
+    hw: number,
+    hd: number,
+    tag: string
+  ) => {
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    const corners = [
+      [lx - hw, lz - hd],
+      [lx + hw, lz - hd],
+      [lx - hw, lz + hd],
+      [lx + hw, lz + hd],
+    ];
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [cx, cz] of corners) {
+      const wx = stX + cx * cos + cz * sin;
+      const wz = stZ - cx * sin + cz * cos;
+      if (wx < minX) minX = wx;
+      if (wx > maxX) maxX = wx;
+      if (wz < minZ) minZ = wz;
+      if (wz > maxZ) maxZ = wz;
+    }
+    colliders.push({ minX, maxX, minZ, maxZ, tag });
+  };
 
   TRAIN_STATIONS.forEach((st) => {
     const stGroup = new THREE.Group();
@@ -746,6 +795,14 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     platform.receiveShadow = true;
     platform.castShadow = true;
 
+    // Access stairs along the back city-facing side of platform
+    const step1 = new THREE.Mesh(new THREE.BoxGeometry(20, 0.2, 0.9), stationStepMat);
+    step1.position.set(0, 0.1, -4.45);
+    step1.receiveShadow = true;
+    const step2 = new THREE.Mesh(new THREE.BoxGeometry(20, 0.38, 0.9), stationStepMat);
+    step2.position.set(0, 0.19, -3.55);
+    step2.receiveShadow = true;
+
     const canopy = new THREE.Mesh(new THREE.BoxGeometry(18, 0.35, 5.2), stationRoofMat);
     canopy.position.set(0, 4.4, -0.3);
     canopy.castShadow = true;
@@ -754,22 +811,25 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     signBar.position.set(0, 4.45, 2.2);
 
     const kiosk = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 2.4), getPBRMat('stKiosk', 0x334155, 0.6, 0.2));
-    kiosk.position.set(-5.5, 1.8, -1.4);
+    kiosk.position.set(-5.5, 1.85, -1.4);
     kiosk.castShadow = true;
+    addRotatedStationCollider(st.x, st.z, st.rotY, -5.5, -1.4, 2.2, 1.3, 'station_kiosk');
 
     for (const px of [-7.5, 0, 7.5]) {
       const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.0, 8), poleMat);
-      pillar.position.set(px, 2.4, -1.8);
+      pillar.position.set(px, 2.55, -1.8);
       stGroup.add(pillar);
+      addRotatedStationCollider(st.x, st.z, st.rotY, px, -1.8, 0.32, 0.32, 'station_pillar');
     }
 
     for (const bx of [1.5, 6.0]) {
       const bench = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.48, 0.9), woodMat);
-      bench.position.set(bx, 0.78, -1.2);
+      bench.position.set(bx, 0.79, -1.2);
       stGroup.add(bench);
+      addRotatedStationCollider(st.x, st.z, st.rotY, bx, -1.2, 1.35, 0.52, 'station_bench');
     }
 
-    stGroup.add(platform, canopy, signBar, kiosk);
+    stGroup.add(platform, step1, step2, canopy, signBar, kiosk);
     scene.add(stGroup);
 
     interactZones.push({
@@ -786,7 +846,27 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   train.group.position.set(0, 0.2, 0);
   scene.add(train.group);
 
-  // 8. Core City Buildings (Solid Towers + Walkable Enterable Buildings with 3D Interiors)
+  // 8. Core City Buildings (Architectural Towers, Balconies, Framed Windows, Enterable Landmarks & Houses)
+  const archFrameMat = getPBRMat('archFrame', 0xf8fafc, 0.45, 0.12);
+  const archDarkGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0c192c,
+    roughness: 0.06,
+    metalness: 0.12,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+  });
+  const archBalconyGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x93c5fd,
+    roughness: 0.05,
+    metalness: 0.1,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.45,
+  });
+  const archFenceMat = getPBRMat('archFence', 0x1e293b, 0.5, 0.45);
+  const archLeafMat = getPBRMat('archYardLeaf', 0x16a34a, 0.8, 0.04);
+  const archFlowerMat = getPBRMat('archYardFlower', 0xf43f5e, 0.65, 0.05);
+
   const addBuilding = (
     x: number,
     z: number,
@@ -802,39 +882,101 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(w, h, d),
-      getPBRMat('bldg', color, 0.65, 0.15)
+      getPBRMat('bldg', color, 0.65, 0.12)
     );
     body.position.y = h / 2;
     body.castShadow = true;
     body.receiveShadow = true;
     bGroup.add(body);
 
-    const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(w + 0.6, 0.45, d + 0.6),
-      getPBRMat('roof', roofColor, 0.5, 0.3)
-    );
-    roof.position.y = h + 0.22;
-    roof.castShadow = true;
-    bGroup.add(roof);
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.55, d + 0.35), poleMat);
+    plinth.position.y = 0.275;
+    bGroup.add(plinth);
 
-    const winMat = getPBRMat('bwin', 0xbae6fd, 0.2, 0.6, 0x38bdf8, 0.25);
-    const floors = Math.max(1, Math.floor(h / 3.2));
+    // Individual framed glass windows + balconies on tall buildings, or pitched tiled roof on low shops
+    const floors = Math.max(1, Math.floor(h / 3.3));
+    const cols = Math.max(2, Math.floor((w - 1.6) / 3.1));
     for (let f = 0; f < floors; f++) {
-      const wy = 2.0 + f * 3.0;
-      const winBand = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.12, 1.1, d * 0.78),
-        winMat
+      const wy = 2.0 + f * 3.2;
+      if (wy > h - 1.0) break;
+      for (let c = 0; c < cols; c++) {
+        const wx = -((cols - 1) * 2.8) / 2 + c * 2.8;
+        for (const zSign of [-1, 1]) {
+          const wf = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.65, 0.14), archFrameMat);
+          wf.position.set(wx, wy, zSign * (d / 2 + 0.02));
+          const wg = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.38, 0.18), archDarkGlassMat);
+          wg.position.set(wx, wy, zSign * (d / 2 + 0.04));
+          bGroup.add(wf, wg);
+        }
+      }
+      if (h > 10 && f > 0) {
+        const balcSlab = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.2, 1.4), archFrameMat);
+        balcSlab.position.set(0, wy - 0.95, d / 2 + 0.65);
+        const balcGlass = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.95, 0.08), archBalconyGlassMat);
+        balcGlass.position.set(0, wy - 0.38, d / 2 + 1.3);
+        const balcRail = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.08, 0.12), poleMat);
+        balcRail.position.set(0, wy + 0.12, d / 2 + 1.3);
+        bGroup.add(balcSlab, balcGlass, balcRail);
+      }
+    }
+
+    // Side windows
+    const sideCols = Math.max(2, Math.floor((d - 1.6) / 3.1));
+    for (let f = 0; f < floors; f++) {
+      const wy = 2.0 + f * 3.2;
+      if (wy > h - 1.0) break;
+      for (let c = 0; c < sideCols; c++) {
+        const wz = -((sideCols - 1) * 2.8) / 2 + c * 2.8;
+        for (const xSign of [-1, 1]) {
+          const sf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.65, 1.9), archFrameMat);
+          sf.position.set(xSign * (w / 2 + 0.02), wy, wz);
+          const sg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.38, 1.6), archDarkGlassMat);
+          sg.position.set(xSign * (w / 2 + 0.04), wy, wz);
+          bGroup.add(sf, sg);
+        }
+      }
+    }
+
+    // Entrance canopy + framed glass door on south facade
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.22, 2.0), getPBRMat('roof', roofColor, 0.5, 0.3));
+    canopy.position.set(0, 3.2, d / 2 + 0.95);
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.7, 0.2), archFrameMat);
+    doorFrame.position.set(0, 1.4, d / 2 + 0.04);
+    const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.45, 0.24), archDarkGlassMat);
+    doorGlass.position.set(0, 1.38, d / 2 + 0.06);
+    bGroup.add(canopy, doorFrame, doorGlass);
+
+    if (h < 8) {
+      // Pitched tiled roof on smaller market/shop buildings
+      const shape = new THREE.Shape();
+      shape.moveTo(-w / 2 - 0.8, 0);
+      shape.lineTo(0, 2.4);
+      shape.lineTo(w / 2 + 0.8, 0);
+      shape.closePath();
+      const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: d + 1.4, bevelEnabled: false });
+      roofGeo.translate(0, 0, -(d + 1.4) / 2);
+      const pitched = new THREE.Mesh(roofGeo, getPBRMat('shopTileRoof', roofColor, 0.55, 0.2));
+      pitched.position.y = h;
+      pitched.castShadow = true;
+      bGroup.add(pitched);
+    } else {
+      const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(w + 0.6, 0.55, d + 0.6),
+        getPBRMat('roof', roofColor, 0.5, 0.3)
       );
-      winBand.position.y = wy;
-      bGroup.add(winBand);
+      roof.position.y = h + 0.28;
+      roof.castShadow = true;
+      const penthouse = new THREE.Mesh(new THREE.BoxGeometry(w * 0.45, 2.2, d * 0.45), poleMat);
+      penthouse.position.y = h + 1.4;
+      bGroup.add(roof, penthouse);
     }
 
     if (labelColor !== undefined) {
       const sign = new THREE.Mesh(
-        new THREE.BoxGeometry(w * 0.75, 0.9, d + 0.3),
+        new THREE.BoxGeometry(w * 0.72, 0.85, 0.35),
         getPBRMat('sign', labelColor, 0.3, 0.2, labelColor, 0.6)
       );
-      sign.position.y = Math.min(h - 0.8, 3.8);
+      sign.position.set(0, Math.min(h - 0.6, 3.85), d / 2 + 0.22);
       bGroup.add(sign);
     }
 
@@ -850,8 +992,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   };
 
   /**
-   * Builds a hollow, walkable 3D building with open entrance doorway, polished interior floor,
-   * glowing ceiling lamps, upper tower floors (if tall), and custom interior furnishings.
+   * Builds a hollow, walkable 3D landmark building with raised tiled interior floor,
+   * entrance portico & framed doorway, framed windows, and upper glass balconies (if tall).
    */
   const addEnterableBuilding = (
     name: string,
@@ -873,19 +1015,27 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const wallT = 0.6;
     const lobbyH = Math.min(totalH, 6.2);
     const doorH = 3.8;
+    const floorTopY = 0.18;
 
     const wallMat = getPBRMat('enterWall', wallColor, 0.65, 0.12);
     const innerWallMat = getPBRMat('innerWall', 0xf1f5f9, 0.78, 0.05);
     const floorMat = getPBRMat('enterFloor', floorColor, 0.35, 0.12);
     const ceilingLampMat = getPBRMat('ceilLamp', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.3);
     const signMat = getPBRMat('enterSign', accentColor, 0.3, 0.2, accentColor, 0.75);
-    const glassMat = getPBRMat('enterGlass', 0x7dd3fc, 0.15, 0.4, 0x38bdf8, 0.2);
 
-    // Polished Interior Floor (top surface sits at +0.02m, flush with ground)
-    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w - 0.2, 0.16, d - 0.2), floorMat);
-    floorMesh.position.y = -0.06;
+    // Raised Polished Interior Floor (top surface at +0.18m, registered in walkables)
+    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w - 0.2, 0.24, d - 0.2), floorMat);
+    floorMesh.position.y = floorTopY - 0.12;
     floorMesh.receiveShadow = true;
     bGroup.add(floorMesh);
+
+    walkables.push({
+      minX: x - w / 2 - 0.8,
+      maxX: x + w / 2 + 0.8,
+      minZ: z - d / 2 - 0.8,
+      maxZ: z + d / 2 + 0.8,
+      topY: floorTopY,
+    });
 
     // Lobby Ceiling Slab + Warm Ceiling Light Panels
     const ceilSlab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.35, d), innerWallMat);
@@ -898,11 +1048,19 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       bGroup.add(panel);
     }
 
-    // Helper to build a solid wall or split doorway wall
+    // Helper to build a solid wall with framed windows or split doorway wall with portico
     const buildWall = (side: 'north' | 'south' | 'east' | 'west') => {
       const isNS = side === 'north' || side === 'south';
       const span = isNS ? w : d;
-      const offsetCoord = side === 'north' ? -d / 2 + wallT / 2 : side === 'south' ? d / 2 - wallT / 2 : side === 'west' ? -w / 2 + wallT / 2 : w / 2 - wallT / 2;
+      const offsetCoord =
+        side === 'north'
+          ? -d / 2 + wallT / 2
+          : side === 'south'
+            ? d / 2 - wallT / 2
+            : side === 'west'
+              ? -w / 2 + wallT / 2
+              : w / 2 - wallT / 2;
+      const outDir = side === 'north' || side === 'west' ? -1 : 1;
 
       if (side !== doorSide) {
         const mesh = new THREE.Mesh(
@@ -914,15 +1072,23 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
         mesh.receiveShadow = true;
         bGroup.add(mesh);
 
-        // Exterior window strip
-        const win = new THREE.Mesh(
-          new THREE.BoxGeometry(isNS ? span * 0.72 : wallT + 0.08, 1.5, isNS ? wallT + 0.08 : span * 0.72),
-          glassMat
-        );
-        win.position.set(isNS ? 0 : offsetCoord, lobbyH * 0.52, isNS ? offsetCoord : 0);
-        bGroup.add(win);
+        // Individual Framed Glass Windows along wall
+        const winCount = Math.max(2, Math.floor((span - 2.4) / 4.2));
+        for (let wi = 0; wi < winCount; wi++) {
+          const wPos = -((winCount - 1) * 3.8) / 2 + wi * 3.8;
+          const wf = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? 2.6 : wallT + 0.08, 2.2, isNS ? wallT + 0.08 : 2.6),
+            archFrameMat
+          );
+          wf.position.set(isNS ? wPos : offsetCoord, lobbyH * 0.5, isNS ? offsetCoord : wPos);
+          const wg = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? 2.2 : wallT + 0.14, 1.8, isNS ? wallT + 0.14 : 2.2),
+            archDarkGlassMat
+          );
+          wg.position.set(isNS ? wPos : offsetCoord, lobbyH * 0.5, isNS ? offsetCoord : wPos);
+          bGroup.add(wf, wg);
+        }
 
-        // Collider for solid wall
         if (isNS) {
           colliders.push({
             minX: x - w / 2 - 0.3,
@@ -941,7 +1107,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
           });
         }
       } else {
-        // Doorway wall split into left & right piers + header transom
+        // Doorway wall split into left & right piers + storefront glass + framed doorway + canopy portico
         const pierSpan = (span - doorW) / 2;
         for (const sign of [-1, 1]) {
           const pierCenter = sign * (doorW / 2 + pierSpan / 2);
@@ -952,6 +1118,20 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
           pier.position.set(isNS ? pierCenter : offsetCoord, lobbyH / 2, isNS ? offsetCoord : pierCenter);
           pier.castShadow = true;
           bGroup.add(pier);
+
+          if (pierSpan > 2.4) {
+            const pWinF = new THREE.Mesh(
+              new THREE.BoxGeometry(isNS ? pierSpan * 0.68 : wallT + 0.08, 2.3, isNS ? wallT + 0.08 : pierSpan * 0.68),
+              archFrameMat
+            );
+            pWinF.position.set(isNS ? pierCenter : offsetCoord, 2.4, isNS ? offsetCoord : pierCenter);
+            const pWinG = new THREE.Mesh(
+              new THREE.BoxGeometry(isNS ? pierSpan * 0.56 : wallT + 0.14, 1.9, isNS ? wallT + 0.14 : pierSpan * 0.56),
+              archDarkGlassMat
+            );
+            pWinG.position.set(isNS ? pierCenter : offsetCoord, 2.4, isNS ? offsetCoord : pierCenter);
+            bGroup.add(pWinF, pWinG);
+          }
 
           if (isNS) {
             colliders.push({
@@ -981,13 +1161,36 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
         lintel.position.set(isNS ? 0 : offsetCoord, doorH + lintelH / 2, isNS ? offsetCoord : 0);
         bGroup.add(lintel);
 
+        // Door frame jambs + protruding entrance portico canopy & columns
+        for (const sign of [-1, 1]) {
+          const jamb = new THREE.Mesh(
+            new THREE.BoxGeometry(0.18, doorH, 0.18),
+            archFrameMat
+          );
+          jamb.position.set(
+            isNS ? sign * (doorW / 2 - 0.08) : offsetCoord,
+            doorH / 2 + 0.1,
+            isNS ? offsetCoord : sign * (doorW / 2 - 0.08)
+          );
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, doorH + 0.25, 8), archFrameMat);
+          col.position.set(
+            isNS ? sign * (doorW / 2 + 0.5) : offsetCoord + outDir * 1.4,
+            (doorH + 0.25) / 2,
+            isNS ? offsetCoord + outDir * 1.4 : sign * (doorW / 2 + 0.5)
+          );
+          bGroup.add(jamb, col);
+        }
+
         // Glowing Entrance Canopy Sign above doorway
         const canopySign = new THREE.Mesh(
-          new THREE.BoxGeometry(isNS ? doorW + 2.0 : 1.1, 0.7, isNS ? 1.1 : doorW + 2.0),
+          new THREE.BoxGeometry(isNS ? doorW + 2.4 : 2.1, 0.65, isNS ? 2.1 : doorW + 2.4),
           signMat
         );
-        const outOffset = side === 'north' ? -0.7 : side === 'south' ? 0.7 : side === 'west' ? -0.7 : 0.7;
-        canopySign.position.set(isNS ? 0 : offsetCoord + outOffset, doorH + 0.45, isNS ? offsetCoord + outOffset : 0);
+        canopySign.position.set(
+          isNS ? 0 : offsetCoord + outDir * 0.9,
+          doorH + 0.42,
+          isNS ? offsetCoord + outDir * 0.9 : 0
+        );
         bGroup.add(canopySign);
       }
     };
@@ -997,7 +1200,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     buildWall('east');
     buildWall('west');
 
-    // Upper tower floors above ground lobby (for Mall, Hotel/Apartment)
+    // Upper tower floors above ground lobby with individual framed windows & glass balconies (kaca balkon)
     if (totalH > lobbyH + 1.5) {
       const upperH = totalH - lobbyH;
       const upperBody = new THREE.Mesh(
@@ -1008,26 +1211,72 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       upperBody.castShadow = true;
       bGroup.add(upperBody);
 
-      const upperWinMat = getPBRMat('bwin', 0xbae6fd, 0.2, 0.6, 0x38bdf8, 0.25);
-      const floors = Math.max(1, Math.floor(upperH / 3.0));
+      const floors = Math.max(1, Math.floor(upperH / 3.2));
+      const cols = Math.max(2, Math.floor((w - 2.0) / 3.2));
       for (let f = 0; f < floors; f++) {
-        const wy = lobbyH + 1.6 + f * 2.9;
-        if (wy > totalH - 0.8) break;
-        const winBand = new THREE.Mesh(
-          new THREE.BoxGeometry(w + 0.08, 1.1, d * 0.78),
-          upperWinMat
+        const wy = lobbyH + 1.7 + f * 3.1;
+        if (wy > totalH - 0.9) break;
+        for (let c = 0; c < cols; c++) {
+          const wx = -((cols - 1) * 3.0) / 2 + c * 3.0;
+          for (const zSign of [-1, 1]) {
+            const wf = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.65, 0.14), archFrameMat);
+            wf.position.set(wx, wy, zSign * (d / 2 - 0.04));
+            const wg = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.38, 0.18), archDarkGlassMat);
+            wg.position.set(wx, wy, zSign * (d / 2 - 0.02));
+            bGroup.add(wf, wg);
+          }
+        }
+        for (let c = 0; c < cols; c++) {
+          const wz = -((cols - 1) * 3.0) / 2 + c * 3.0;
+          for (const xSign of [-1, 1]) {
+            const wf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.65, 2.0), archFrameMat);
+            wf.position.set(xSign * (w / 2 - 0.04), wy, wz);
+            const wg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.38, 1.7), archDarkGlassMat);
+            wg.position.set(xSign * (w / 2 - 0.02), wy, wz);
+            bGroup.add(wf, wg);
+          }
+        }
+
+        // Glass Balcony on the doorSide facade for Hotel / Mall
+        const isNS = doorSide === 'north' || doorSide === 'south';
+        const dirSign = doorSide === 'north' || doorSide === 'west' ? -1 : 1;
+        const bSlab = new THREE.Mesh(
+          new THREE.BoxGeometry(isNS ? 6.4 : 1.5, 0.2, isNS ? 1.5 : 6.4),
+          archFrameMat
         );
-        winBand.position.y = wy;
-        bGroup.add(winBand);
+        bSlab.position.set(
+          isNS ? 0 : dirSign * (w / 2 + 0.65),
+          wy - 0.95,
+          isNS ? dirSign * (d / 2 + 0.65) : 0
+        );
+        const bGlass = new THREE.Mesh(
+          new THREE.BoxGeometry(isNS ? 6.3 : 0.08, 0.95, isNS ? 0.08 : 6.3),
+          archBalconyGlassMat
+        );
+        bGlass.position.set(
+          isNS ? 0 : dirSign * (w / 2 + 1.35),
+          wy - 0.38,
+          isNS ? dirSign * (d / 2 + 1.35) : 0
+        );
+        const bRail = new THREE.Mesh(
+          new THREE.BoxGeometry(isNS ? 6.4 : 0.12, 0.08, isNS ? 0.12 : 6.4),
+          poleMat
+        );
+        bRail.position.set(
+          isNS ? 0 : dirSign * (w / 2 + 1.35),
+          wy + 0.12,
+          isNS ? dirSign * (d / 2 + 1.35) : 0
+        );
+        bGroup.add(bSlab, bGlass, bRail);
       }
     }
 
-    // Roof Cap
+    // Roof Parapet + Rooftop Mechanical Trim
     const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(w + 0.7, 0.48, d + 0.7),
+      new THREE.BoxGeometry(w + 0.7, 0.5, d + 0.7),
       getPBRMat('roof', roofColor, 0.5, 0.3)
     );
-    roof.position.y = totalH + 0.24;
+    roof.position.y = totalH + 0.25;
     roof.castShadow = true;
     bGroup.add(roof);
 
@@ -1043,6 +1292,277 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     });
 
     return bGroup;
+  };
+
+  /**
+   * Builds a realistic, enterable suburban home with pitched tiled roof (atap genteng),
+   * raised tiled porch (teras), framed windows, open wooden door leaf, optional 2nd-floor glass
+   * balcony, yard fence with open gate, and front yard ornamental tree & flower planter.
+   */
+  const addEnterableSuburbanHouse = (
+    name: string,
+    x: number,
+    z: number,
+    wallColor: number,
+    roofColor: number,
+    doorSide: 'east' | 'south',
+    hasUpperBalcony: boolean
+  ) => {
+    const w = 10.4;
+    const d = 9.6;
+    const h = 4.6;
+    const wallT = 0.48;
+    const doorW = 3.2;
+    const doorH = 3.2;
+    const floorTopY = 0.18;
+
+    const hGroup = new THREE.Group();
+    hGroup.position.set(x, 0, z);
+    // Build house facing local +Z ('south'), rotate +PI/2 when facing East
+    const rotY = doorSide === 'east' ? Math.PI / 2 : 0;
+    hGroup.rotation.y = rotY;
+
+    const wallMat = getPBRMat('subWall', wallColor, 0.72, 0.08);
+    const floorMat = getPBRMat('subFloor', 0xf8fafc, 0.35, 0.08);
+    const roofMat = getPBRMat('subTileRoof', roofColor, 0.62, 0.12);
+    const ridgeMat = getPBRMat('subRidge', 0x7c2d12, 0.55, 0.15);
+    const ceilLampMat = getPBRMat('ceilLamp', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.3);
+
+    const toWorldAABB = (lx: number, lz: number, hw: number, hd: number) => {
+      const cos = Math.cos(rotY);
+      const sin = Math.sin(rotY);
+      const corners = [
+        [lx - hw, lz - hd],
+        [lx + hw, lz - hd],
+        [lx - hw, lz + hd],
+        [lx + hw, lz + hd],
+      ];
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [cx, cz] of corners) {
+        const wx = x + cx * cos + cz * sin;
+        const wz = z - cx * sin + cz * cos;
+        if (wx < minX) minX = wx;
+        if (wx > maxX) maxX = wx;
+        if (wz < minZ) minZ = wz;
+        if (wz > maxZ) maxZ = wz;
+      }
+      return { minX, maxX, minZ, maxZ };
+    };
+
+    // 1. Raised Interior Tiled Floor + Front Porch Terrace + Front Step
+    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w - 0.15, 0.24, d - 0.15), floorMat);
+    floorMesh.position.set(0, floorTopY - 0.12, 0);
+    floorMesh.receiveShadow = true;
+
+    const porchMesh = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.24, 2.6), floorMat);
+    porchMesh.position.set(0, floorTopY - 0.12, d / 2 + 1.25);
+    porchMesh.receiveShadow = true;
+
+    const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.12, 0.75), sidewalkMat);
+    stepMesh.position.set(0, 0.05, d / 2 + 2.85);
+
+    const ceilMesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.25, d), archFrameMat);
+    ceilMesh.position.set(0, h, 0);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.1, 1.5), ceilLampMat);
+    lamp.position.set(0, h - 0.15, 0);
+    hGroup.add(floorMesh, porchMesh, stepMesh, ceilMesh, lamp);
+
+    // Register Walkable Floor + Porch
+    const walkBox = toWorldAABB(0, 1.35, w / 2, d / 2 + 1.4);
+    walkables.push({ ...walkBox, topY: floorTopY });
+
+    // Porch Canopy & Twin Terrace Pillars
+    const porchCanopy = new THREE.Mesh(new THREE.BoxGeometry(w * 0.76, 0.18, 2.5), roofMat);
+    porchCanopy.position.set(0, 3.45, d / 2 + 1.2);
+    porchCanopy.rotation.x = 0.14;
+    hGroup.add(porchCanopy);
+    for (const px of [-w * 0.34, w * 0.34]) {
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 3.2, 8), archFrameMat);
+      pillar.position.set(px, 1.78, d / 2 + 2.15);
+      hGroup.add(pillar);
+    }
+
+    // 2. Hollow Walls + Framed Open Doorway + Swung-Open Wooden Door Leaf
+    const northWall = new THREE.Mesh(new THREE.BoxGeometry(w, h, wallT), wallMat);
+    northWall.position.set(0, h / 2, -d / 2 + wallT / 2);
+    northWall.castShadow = true;
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, d), wallMat);
+    westWall.position.set(-w / 2 + wallT / 2, h / 2, 0);
+    westWall.castShadow = true;
+    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, d), wallMat);
+    eastWall.position.set(w / 2 - wallT / 2, h / 2, 0);
+    eastWall.castShadow = true;
+
+    const pierSpan = (w - doorW) / 2;
+    const leftPier = new THREE.Mesh(new THREE.BoxGeometry(pierSpan, h, wallT), wallMat);
+    leftPier.position.set(-doorW / 2 - pierSpan / 2, h / 2, d / 2 - wallT / 2);
+    const rightPier = new THREE.Mesh(new THREE.BoxGeometry(pierSpan, h, wallT), wallMat);
+    rightPier.position.set(doorW / 2 + pierSpan / 2, h / 2, d / 2 - wallT / 2);
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.1, h - doorH, wallT), wallMat);
+    lintel.position.set(0, doorH + (h - doorH) / 2, d / 2 - wallT / 2);
+
+    for (const jx of [-doorW / 2 + 0.06, doorW / 2 - 0.06]) {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.16, doorH, wallT + 0.1), woodMat);
+      jamb.position.set(jx, doorH / 2 + 0.08, d / 2 - wallT / 2);
+      hGroup.add(jamb);
+    }
+    const doorHeader = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.2, 0.18, wallT + 0.1), woodMat);
+    doorHeader.position.set(0, doorH + 0.06, d / 2 - wallT / 2);
+    const openDoorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.4, doorH - 0.15, 0.1), woodMat);
+    openDoorLeaf.position.set(-doorW / 2 + 0.18, doorH / 2 + 0.08, d / 2 - wallT - 0.68);
+    openDoorLeaf.rotation.y = Math.PI / 2.2;
+    hGroup.add(northWall, westWall, eastWall, leftPier, rightPier, lintel, doorHeader, openDoorLeaf);
+
+    // 3. Framed Windows (Front Left/Right + East/West Sides)
+    for (const wx of [-doorW / 2 - pierSpan / 2, doorW / 2 + pierSpan / 2]) {
+      const wf = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.55, 0.14), archFrameMat);
+      wf.position.set(wx, 2.25, d / 2 + 0.03);
+      const wg = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.28, 0.18), archDarkGlassMat);
+      wg.position.set(wx, 2.25, d / 2 + 0.05);
+      const ws = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.34), archFrameMat);
+      ws.position.set(wx, 1.45, d / 2 + 0.08);
+      const wm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.32, 0.22), archFrameMat);
+      wm.position.set(wx, 2.25, d / 2 + 0.06);
+      hGroup.add(wf, wg, ws, wm);
+    }
+    for (const sx of [-w / 2 - 0.02, w / 2 + 0.02]) {
+      const swf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.5, 2.2), archFrameMat);
+      swf.position.set(sx, 2.3, 0);
+      const swg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.22, 1.9), archDarkGlassMat);
+      swg.position.set(sx, 2.3, 0);
+      hGroup.add(swf, swg);
+    }
+
+    // 4. Optional 2nd Floor + Glass Balcony Terrace (Kaca Balkon Teras) + Pitched Atap Genteng
+    let roofBaseY = h;
+    if (hasUpperBalcony) {
+      const upperH = 2.9;
+      const upperW = w * 0.74;
+      const upperD = d * 0.65;
+      const upperBody = new THREE.Mesh(new THREE.BoxGeometry(upperW, upperH, upperD), wallMat);
+      upperBody.position.set(0, h + upperH / 2, -d * 0.16);
+      upperBody.castShadow = true;
+
+      const balcSlab = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.4, 0.2, 2.2), archFrameMat);
+      balcSlab.position.set(0, h + 0.14, d * 0.28);
+      const balcGlass = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.3, 0.95, 0.08), archBalconyGlassMat);
+      balcGlass.position.set(0, h + 0.72, d * 0.28 + 1.05);
+      const balcRail = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.4, 0.08, 0.12), poleMat);
+      balcRail.position.set(0, h + 1.22, d * 0.28 + 1.05);
+
+      const uwf = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.55, 0.14), archFrameMat);
+      uwf.position.set(0, h + 1.55, -d * 0.16 + upperD / 2 + 0.03);
+      const uwg = new THREE.Mesh(new THREE.BoxGeometry(1.72, 1.28, 0.18), archDarkGlassMat);
+      uwg.position.set(0, h + 1.55, -d * 0.16 + upperD / 2 + 0.05);
+      hGroup.add(upperBody, balcSlab, balcGlass, balcRail, uwf, uwg);
+      roofBaseY = h + upperH;
+    }
+
+    const roofW = hasUpperBalcony ? w * 0.74 : w;
+    const roofD = hasUpperBalcony ? d * 0.65 : d;
+    const roofZOffset = hasUpperBalcony ? -d * 0.16 : 0;
+    const peakH = 2.65;
+
+    const gableShape = new THREE.Shape();
+    gableShape.moveTo(-roofW / 2 - 0.85, 0);
+    gableShape.lineTo(0, peakH);
+    gableShape.lineTo(roofW / 2 + 0.85, 0);
+    gableShape.lineTo(roofW / 2 + 0.6, -0.25);
+    gableShape.lineTo(0, peakH - 0.35);
+    gableShape.lineTo(-roofW / 2 - 0.6, -0.25);
+    gableShape.closePath();
+
+    const roofShellGeo = new THREE.ExtrudeGeometry(gableShape, { depth: roofD + 1.5, bevelEnabled: false });
+    roofShellGeo.translate(0, 0, -(roofD + 1.5) / 2);
+    const roofMesh = new THREE.Mesh(roofShellGeo, roofMat);
+    roofMesh.position.set(0, roofBaseY, roofZOffset);
+    roofMesh.castShadow = true;
+
+    const gableWallShape = new THREE.Shape();
+    gableWallShape.moveTo(-roofW / 2, 0);
+    gableWallShape.lineTo(0, peakH - 0.32);
+    gableWallShape.lineTo(roofW / 2, 0);
+    gableWallShape.closePath();
+    const gableWallGeo = new THREE.ExtrudeGeometry(gableWallShape, { depth: roofD - 0.1, bevelEnabled: false });
+    gableWallGeo.translate(0, 0, -(roofD - 0.1) / 2);
+    const gableWallMesh = new THREE.Mesh(gableWallGeo, wallMat);
+    gableWallMesh.position.set(0, roofBaseY, roofZOffset);
+
+    const ridgeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, roofD + 1.65), ridgeMat);
+    ridgeMesh.position.set(0, roofBaseY + peakH + 0.05, roofZOffset);
+    hGroup.add(roofMesh, gableWallMesh, ridgeMesh);
+
+    for (const s of [0.35, 0.65]) {
+      const rx = (roofW / 2 + 0.7) * s;
+      const ry = roofBaseY + peakH * (1 - s);
+      for (const side of [-1, 1]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, roofD + 1.52), ridgeMat);
+        rib.position.set(side * rx, ry, roofZOffset);
+        hGroup.add(rib);
+      }
+    }
+
+    // 5. Yard Fence (Pagar Halaman) + Open Front Gate + Front Yard Tree & Flowers
+    const fenceZ = d / 2 + 3.8;
+    const fenceLeftSpan = (w + 1.8 - 4.0) / 2;
+    for (const side of [-1, 1]) {
+      const fCenter = side * (2.0 + fenceLeftSpan / 2);
+      const fw = new THREE.Mesh(new THREE.BoxGeometry(fenceLeftSpan, 0.45, 0.28), archFrameMat);
+      fw.position.set(fCenter, 0.22, fenceZ);
+      const fp = new THREE.Mesh(new THREE.BoxGeometry(fenceLeftSpan, 0.65, 0.1), archFenceMat);
+      fp.position.set(fCenter, 0.75, fenceZ);
+      const gp = new THREE.Mesh(new THREE.BoxGeometry(0.48, 1.45, 0.48), archFrameMat);
+      gp.position.set(side * 2.15, 0.72, fenceZ);
+      const sf = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.95, 3.8), archFrameMat);
+      sf.position.set(side * (w / 2 + 0.85), 0.48, d / 2 + 1.9);
+      hGroup.add(fw, fp, gp, sf);
+    }
+
+    const yardTreeX = -w * 0.36;
+    const yardTreeZ = d / 2 + 2.55;
+    const yTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 1.6, 6), woodMat);
+    yTrunk.position.set(yardTreeX, 0.8, yardTreeZ);
+    const yLeaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.95, 1), archLeafMat);
+    yLeaf.position.set(yardTreeX, 2.05, yardTreeZ);
+    yLeaf.castShadow = true;
+
+    const planter = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.35, 1.1), archFrameMat);
+    planter.position.set(w * 0.34, 0.18, d / 2 + 2.8);
+    const flowers = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 0.75), archFlowerMat);
+    flowers.position.set(w * 0.34, 0.46, d / 2 + 2.8);
+    hGroup.add(yTrunk, yLeaf, planter, flowers);
+
+    // 6. Interior Bed & Table
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.7, 1.6), getPBRMat('houseBed', 0x3b82f6, 0.7, 0.05));
+    bed.position.set(-2.4, floorTopY + 0.35, -2.5);
+    const table = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.85, 1.4), woodMat);
+    table.position.set(2.4, floorTopY + 0.42, -2.2);
+    hGroup.add(bed, table);
+
+    scene.add(hGroup);
+
+    // Register rotated wall, fence, and tree colliders + interior camera bounds
+    const northCol = toWorldAABB(0, -d / 2 + wallT / 2, w / 2 + 0.2, wallT / 2 + 0.2);
+    const westCol = toWorldAABB(-w / 2 + wallT / 2, 0, wallT / 2 + 0.2, d / 2 + 0.2);
+    const eastCol = toWorldAABB(w / 2 - wallT / 2, 0, wallT / 2 + 0.2, d / 2 + 0.2);
+    const frontLCol = toWorldAABB(-doorW / 2 - pierSpan / 2, d / 2 - wallT / 2, pierSpan / 2 + 0.2, wallT / 2 + 0.2);
+    const frontRCol = toWorldAABB(doorW / 2 + pierSpan / 2, d / 2 - wallT / 2, pierSpan / 2 + 0.2, wallT / 2 + 0.2);
+    const fenceLCol = toWorldAABB(-2.0 - fenceLeftSpan / 2, fenceZ, fenceLeftSpan / 2, 0.25);
+    const fenceRCol = toWorldAABB(2.0 + fenceLeftSpan / 2, fenceZ, fenceLeftSpan / 2, 0.25);
+    const treeCol = toWorldAABB(yardTreeX, yardTreeZ, 0.42, 0.42);
+    colliders.push(
+      { ...northCol, tag: 'house_wall' },
+      { ...westCol, tag: 'house_wall' },
+      { ...eastCol, tag: 'house_wall' },
+      { ...frontLCol, tag: 'house_wall' },
+      { ...frontRCol, tag: 'house_wall' },
+      { ...fenceLCol, tag: 'yard_fence' },
+      { ...fenceRCol, tag: 'yard_fence' },
+      { ...treeCol, tag: 'tree' }
+    );
+
+    const innerBox = toWorldAABB(0, 0, w / 2 - wallT, d / 2 - wallT);
+    interiors.push({ ...innerBox, ceilingY: h, name });
   };
 
   // --- 1. MINI LIFE GRAND MALL (Enterable at -20, 20; Door East onto Main Ave) ---
@@ -1065,12 +1585,12 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     new THREE.CylinderGeometry(2.1, 2.3, 0.7, 12),
     getPBRMat('mallStone', 0x64748b, 0.5, 0.2)
   );
-  mallPlanter.position.set(-1, 0.35, 0);
+  mallPlanter.position.set(-1, 0.53, 0);
   const mallWater = new THREE.Mesh(
     new THREE.CylinderGeometry(1.75, 1.75, 0.75, 12),
     getPBRMat('mallWater', 0x0ea5e9, 0.1, 0.2)
   );
-  mallWater.position.set(-1, 0.36, 0);
+  mallWater.position.set(-1, 0.54, 0);
   mallGroup.add(mallPlanter, mallWater);
   colliders.push({ minX: -23.1, maxX: -18.9, minZ: 17.9, maxZ: 22.1, tag: 'interior_prop' });
 
@@ -1079,7 +1599,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       new THREE.BoxGeometry(6.5, 1.3, 2.2),
       getPBRMat('mallKiosk', bz < 0 ? 0xec4899 : 0xf59e0b, 0.4, 0.2)
     );
-    kiosk.position.set(-3.5, 0.65, bz);
+    kiosk.position.set(-3.5, 0.83, bz);
     mallGroup.add(kiosk);
     colliders.push({ minX: -26.8, maxX: -20.2, minZ: 20 + bz - 1.2, maxZ: 20 + bz + 1.2, tag: 'interior_prop' });
   }
@@ -1104,24 +1624,27 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     new THREE.BoxGeometry(10, 0.04, 3.2),
     getPBRMat('carpet', 0xdc2626, 0.85, 0.05)
   );
-  redCarpet.position.set(-2, 0.18, 0);
+  redCarpet.position.set(-2, 0.2, 0);
   const receptionDesk = new THREE.Mesh(
     new THREE.BoxGeometry(2.2, 1.25, 6.2),
     getPBRMat('deskWood', 0x78350f, 0.45, 0.15)
   );
-  receptionDesk.position.set(4.5, 0.65, 0);
+  receptionDesk.position.set(4.5, 0.8, 0);
   const loungeSofa = new THREE.Mesh(
     new THREE.BoxGeometry(4.2, 0.9, 1.8),
     getPBRMat('sofa', 0x334155, 0.75, 0.05)
   );
-  loungeSofa.position.set(-1.5, 0.45, 5.8);
+  loungeSofa.position.set(-1.5, 0.62, 5.8);
   const elevatorFrame = new THREE.Mesh(
     new THREE.BoxGeometry(4.6, 3.4, 0.35),
     getPBRMat('elevGold', 0xd97706, 0.25, 0.75)
   );
-  elevatorFrame.position.set(0, 1.75, -7.8);
+  elevatorFrame.position.set(0, 1.9, -7.8);
   hotelGroup.add(redCarpet, receptionDesk, loungeSofa, elevatorFrame);
-  colliders.push({ minX: 23.3, maxX: 25.7, minZ: -23.2, maxZ: -16.8, tag: 'interior_prop' });
+  colliders.push(
+    { minX: 23.3, maxX: 25.7, minZ: -23.2, maxZ: -16.8, tag: 'interior_prop' },
+    { minX: 16.4, maxX: 20.6, minZ: -15.1, maxZ: -13.3, tag: 'interior_prop' }
+  );
 
   // --- 3. MINIMARKET 24 JAM (Enterable at -24, -22; Door South onto Z=-16.5) ---
   const marketGroup = addEnterableBuilding(
@@ -1138,13 +1661,20 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     'south',
     4.4
   );
-  // Minimarket Interior: Grocery Aisles, Drink Cooler & Cashier Counter
+  // Sloped striped shop awning over storefront
+  const shopAwning = new THREE.Mesh(
+    new THREE.BoxGeometry(12.6, 0.18, 2.0),
+    getPBRMat('shopAwning', 0xef4444, 0.5, 0.1)
+  );
+  shopAwning.position.set(0, 3.9, 6.2);
+  shopAwning.rotation.x = 0.22;
+  marketGroup.add(shopAwning);
   for (const sx of [-3.4, 3.4]) {
     const shelf = new THREE.Mesh(
       new THREE.BoxGeometry(1.3, 2.0, 4.6),
       getPBRMat('shelf', sx < 0 ? 0x3b82f6 : 0xf97316, 0.5, 0.1)
     );
-    shelf.position.set(sx, 1.05, 0.2);
+    shelf.position.set(sx, 1.18, 0.2);
     marketGroup.add(shelf);
     colliders.push({ minX: -24 + sx - 0.7, maxX: -24 + sx + 0.7, minZ: -24.2, maxZ: -19.4, tag: 'interior_prop' });
   }
@@ -1152,7 +1682,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     new THREE.BoxGeometry(8.5, 2.5, 1.1),
     getPBRMat('cooler', 0x38bdf8, 0.25, 0.4, 0x38bdf8, 0.2)
   );
-  cooler.position.set(0, 1.3, -4.1);
+  cooler.position.set(0, 1.42, -4.1);
   marketGroup.add(cooler);
 
   interactZones.push({
@@ -1179,12 +1709,17 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     'north',
     6.4
   );
+  const rollingDoor = new THREE.Mesh(
+    new THREE.BoxGeometry(6.3, 1.1, 0.28),
+    getPBRMat('rollingDoor', 0x94a3b8, 0.4, 0.6)
+  );
+  rollingDoor.position.set(0, 4.3, -5.65);
   const toolBench = new THREE.Mesh(
     new THREE.BoxGeometry(7.5, 1.2, 1.4),
     getPBRMat('toolRed', 0xdc2626, 0.4, 0.4)
   );
-  toolBench.position.set(0, 0.65, 4.5);
-  workshopGroup.add(toolBench);
+  toolBench.position.set(0, 0.78, 4.5);
+  workshopGroup.add(rollingDoor, toolBench);
 
   interactZones.push({
     id: 'zone_workshop',
@@ -1214,7 +1749,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     new THREE.CylinderGeometry(3.2, 3.5, 0.4, 18),
     getPBRMat('podium', 0xf8fafc, 0.25, 0.5, 0xa855f7, 0.25)
   );
-  podium.position.set(0, 0.28, 0.5);
+  podium.position.set(0, 0.38, 0.5);
   showroomGroup.add(podium);
 
   interactZones.push({
@@ -1226,7 +1761,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     radius: 8.0,
   });
 
-  // Downtown Skyscraper (Solid landmark tower at 20, 20)
+  // Downtown Skyscraper (Landmark tower with balconies & framed windows at 20, 20)
   addBuilding(20, 20, 15, 22, 14, 0x6366f1, 0x0f172a);
 
   // Pom Bensin / Gas Station (at -58, -18)
@@ -1241,6 +1776,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 5.2, 10), poleMat);
     pillar.position.set(px, 2.6, -18);
     scene.add(pillar);
+    colliders.push({ minX: px - 0.4, maxX: px + 0.4, minZ: -18.4, maxZ: -17.6, tag: 'gas_pillar' });
   });
   const pumpIsland = new THREE.Mesh(
     new THREE.BoxGeometry(1.4, 2.1, 4.5),
@@ -1248,6 +1784,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   );
   pumpIsland.position.set(-58, 1.05, -18);
   scene.add(pumpIsland);
+  colliders.push({ minX: -58.8, maxX: -57.2, minZ: -20.4, maxZ: -15.6, tag: 'gas_pump' });
 
   interactZones.push({
     id: 'zone_gas',
@@ -1269,41 +1806,24 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     radius: 7.0,
   });
 
-  // Suburban Houses (All Enterable with Cozy Interiors & Open Doorways!)
-  const houseColors = [0xfef08a, 0xfda4af, 0xa7f3d0, 0xbfdbfe, 0xfed7aa];
-  const houseCoords: { x: number; z: number; doorSide: 'east' | 'south' | 'north' }[] = [
-    { x: -65, z: 20, doorSide: 'east' },
-    { x: -65, z: 45, doorSide: 'east' },
-    { x: -65, z: 70, doorSide: 'east' },
-    { x: -20, z: -55, doorSide: 'south' },
-    { x: 20, z: -55, doorSide: 'south' },
+  // Suburban Houses (All Enterable with Pitched Genteng Roofs, Porches, Glass Balconies, Fences & Trees!)
+  const houseConfigs: { x: number; z: number; wall: number; roof: number; doorSide: 'east' | 'south'; balcony: boolean }[] = [
+    { x: -65, z: 20, wall: 0xfef3c7, roof: 0xb91c1c, doorSide: 'east', balcony: true },
+    { x: -65, z: 45, wall: 0xfde2e4, roof: 0xc2410c, doorSide: 'east', balcony: false },
+    { x: -65, z: 70, wall: 0xd1fae5, roof: 0x334155, doorSide: 'east', balcony: true },
+    { x: -20, z: -57, wall: 0xdbeafe, roof: 0x9a3412, doorSide: 'south', balcony: true },
+    { x: 20, z: -57, wall: 0xffedd5, roof: 0xb91c1c, doorSide: 'south', balcony: false },
   ];
-  houseCoords.forEach((hc, idx) => {
-    const hGroup = addEnterableBuilding(
+  houseConfigs.forEach((hc, idx) => {
+    addEnterableSuburbanHouse(
       `Rumah Warga #${idx + 1}`,
       hc.x,
       hc.z,
-      10,
-      4.9,
-      10,
-      houseColors[idx % houseColors.length],
-      0x991b1b,
-      0xf59e0b,
-      0xf1f5f9,
+      hc.wall,
+      hc.roof,
       hc.doorSide,
-      3.4
+      hc.balcony
     );
-    const bed = new THREE.Mesh(
-      new THREE.BoxGeometry(2.5, 0.7, 1.6),
-      getPBRMat('houseBed', 0x3b82f6, 0.7, 0.05)
-    );
-    bed.position.set(-2.4, 0.38, -2.5);
-    const table = new THREE.Mesh(
-      new THREE.BoxGeometry(2.0, 0.85, 1.4),
-      woodMat
-    );
-    table.position.set(2.4, 0.45, -2.2);
-    hGroup.add(bed, table);
   });
 
   // Hidden Secret Golden Monument (-95, -95)
@@ -1319,6 +1839,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   obelisk.castShadow = true;
   monumentGroup.add(ped, obelisk);
   scene.add(monumentGroup);
+  colliders.push({ minX: -97.6, maxX: -92.4, minZ: -97.6, maxZ: -92.4, tag: 'monument' });
 
   interactZones.push({
     id: 'zone_secret',

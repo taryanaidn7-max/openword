@@ -19,6 +19,14 @@ export interface InteriorBounds {
   name: string;
 }
 
+export interface WalkableSurface {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  topY: number;
+}
+
 export interface TrainStationDef {
   id: string;
   name: string;
@@ -72,6 +80,7 @@ interface RailPoint {
   x: number;
   z: number;
   dist: number;
+  yaw: number;
 }
 
 const RAIL_CONTROL_PTS: [number, number][] = [
@@ -96,6 +105,7 @@ const RAIL_CONTROL_PTS: [number, number][] = [
 function buildClosedRailSamples(): { points: RailPoint[]; totalLen: number } {
   const rawPts: THREE.Vector3[] = [];
   const n = RAIL_CONTROL_PTS.length;
+  const steps = 24;
 
   // Keep Core City straightaway [-170..-70] -> [170..-70] exact, curve the outer multi-city loop
   for (let i = 0; i < n; i++) {
@@ -104,7 +114,6 @@ function buildClosedRailSamples(): { points: RailPoint[]; totalLen: number } {
 
     // Straight leg across Kota Utama
     if (i === 0 || i === 1) {
-      const steps = 10;
       for (let s = 0; s < steps; s++) {
         const t = s / steps;
         rawPts.push(new THREE.Vector3(ax + (bx - ax) * t, 0, az + (bz - az) * t));
@@ -117,7 +126,6 @@ function buildClosedRailSamples(): { points: RailPoint[]; totalLen: number } {
     const p1 = [ax, az];
     const p2 = [bx, bz];
     const p3 = RAIL_CONTROL_PTS[(i + 2) % n];
-    const steps = 10;
     for (let s = 0; s < steps; s++) {
       const t = s / steps;
       const t2 = t * t;
@@ -138,15 +146,35 @@ function buildClosedRailSamples(): { points: RailPoint[]; totalLen: number } {
     }
   }
 
+  // Lightly smooth the straight-to-curve junction while keeping Core City crossings fixed at Z=-70
+  const m = rawPts.length;
+  for (let pass = 0; pass < 3; pass++) {
+    const copy = rawPts.map((p) => p.clone());
+    for (let i = 0; i < m; i++) {
+      const cur = copy[i];
+      if (Math.abs(cur.x) < 155 && Math.abs(cur.z + 70) < 1.5) continue;
+      const prev = copy[(i - 1 + m) % m];
+      const next = copy[(i + 1) % m];
+      rawPts[i].set(
+        prev.x * 0.25 + cur.x * 0.5 + next.x * 0.25,
+        0,
+        prev.z * 0.25 + cur.z * 0.5 + next.z * 0.25
+      );
+    }
+  }
+
   const points: RailPoint[] = [];
   let accum = 0;
-  for (let i = 0; i < rawPts.length; i++) {
+  for (let i = 0; i < m; i++) {
     if (i > 0) {
       accum += Math.hypot(rawPts[i].x - rawPts[i - 1].x, rawPts[i].z - rawPts[i - 1].z);
     }
-    points.push({ x: rawPts[i].x, z: rawPts[i].z, dist: accum });
+    const prev = rawPts[(i - 1 + m) % m];
+    const next = rawPts[(i + 1) % m];
+    const yaw = Math.atan2(-(next.z - prev.z), next.x - prev.x);
+    points.push({ x: rawPts[i].x, z: rawPts[i].z, dist: accum, yaw });
   }
-  const closingSeg = Math.hypot(rawPts[0].x - rawPts[rawPts.length - 1].x, rawPts[0].z - rawPts[rawPts.length - 1].z);
+  const closingSeg = Math.hypot(rawPts[0].x - rawPts[m - 1].x, rawPts[0].z - rawPts[m - 1].z);
   const totalLen = accum + closingSeg;
 
   return { points, totalLen };
@@ -210,7 +238,7 @@ export const TRAIN_STATIONS: TrainStationDef[] = [
 
 export function sampleRailAtDist(distInput: number): RailSample {
   const len = RAIL_LOOP_LENGTH;
-  let d = ((distInput % len) + len) % len;
+  const d = ((distInput % len) + len) % len;
   const pts = RAIL_LOOP_POINTS;
   const count = pts.length;
 
@@ -229,8 +257,10 @@ export function sampleRailAtDist(distInput: number): RailSample {
   const t = segLen > 0.0001 ? (d - a.dist) / segLen : 0;
   const x = a.x + (b.x - a.x) * t;
   const z = a.z + (b.z - a.z) * t;
-  // Yaw in Three.js where +X local is train forward
-  const yaw = Math.atan2(-(b.z - a.z), b.x - a.x);
+  let dyaw = b.yaw - a.yaw;
+  while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+  while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+  const yaw = a.yaw + dyaw * t;
   return { x, z, yaw };
 }
 
@@ -639,29 +669,98 @@ export function getTerrainHeight(x: number, z: number): number {
   return hills * flatMask;
 }
 
+function getCoreCityRoadSurfaceHeight(x: number, z: number): number {
+  if (x < -162 || x > 162 || z < -162 || z > 115) return 0;
+
+  // North-South Avenues (X = -105, -40, 0, 40, 105)
+  if (z >= -106.3 && z <= 106.3) {
+    for (const rx of [-105, -40, 0, 40, 105]) {
+      const d = Math.abs(x - rx);
+      if (d <= 6.0) return 0.16;
+      if (d <= 7.3) return 0.14;
+    }
+  }
+  // Lake Bridge approach connector road X = 60
+  if (Math.abs(x - 60) <= 6.8 && ((z >= -81 && z <= -63) || (z >= -16 && z <= 40))) {
+    return Math.abs(x - 60) <= 5.5 ? 0.16 : 0.14;
+  }
+  // East-West Avenues
+  if (x >= -106.3 && x <= 106.3) {
+    for (const rz of [-105, -40, 40, 105]) {
+      const d = Math.abs(z - rz);
+      if (d <= 6.0) return 0.16;
+      if (d <= 7.3) return 0.14;
+    }
+  }
+  if (x >= -106.3 && x <= 80 && Math.abs(z) <= 7.3) {
+    return Math.abs(z) <= 6.0 ? 0.16 : 0.14;
+  }
+  // Tunnel & Outer Connector Stubs
+  if (x >= -160 && x <= -105 && Math.abs(z) <= 7.3) return Math.abs(z) <= 6.0 ? 0.16 : 0.14;
+  if (z >= -160 && z <= -105 && Math.abs(x) <= 7.3) return Math.abs(x) <= 6.0 ? 0.16 : 0.14;
+  if (x >= 105 && x <= 160 && Math.abs(z + 105) <= 7.3) return Math.abs(z + 105) <= 6.0 ? 0.16 : 0.14;
+
+  return 0;
+}
+
 /**
- * Full ground height including bridges, docks, boardwalk, and infinite terrain.
+ * Full ground height including bridges, train stations, docks, boardwalk, roads, and infinite terrain.
  */
 export function getWorldGroundHeight(x: number, z: number): number {
-  // Core Elevated Lake Bridge (X in [53, 67], Z in [-64, -16])
+  // 1. All 4 Grand Train Station Platforms (top at 0.55m) & Back Access Stairs
+  for (const st of TRAIN_STATIONS) {
+    const dx = x - st.x;
+    const dz = z - st.z;
+    if (Math.abs(dx) > 16 || Math.abs(dz) > 16) continue;
+    const cos = Math.cos(st.rotY);
+    const sin = Math.sin(st.rotY);
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    if (Math.abs(lx) <= 11.15 && lz >= -3.15 && lz <= 3.15) {
+      return 0.55;
+    }
+    if (Math.abs(lx) <= 10.2 && lz >= -4.95 && lz < -3.15) {
+      return THREE.MathUtils.clamp((lz + 4.95) / 1.8, 0, 1) * 0.55;
+    }
+  }
+
+  // 2. Core Elevated Lake Bridge (X in [53, 67], Z in [-64, -16])
   if (x >= 53 && x <= 67 && z >= -64 && z <= -16) {
     const maxBridgeHeight = 3.8;
-    if (z < -50) return THREE.MathUtils.clamp((z - -64) / 14, 0, 1) * maxBridgeHeight;
-    if (z <= -30) return maxBridgeHeight;
-    return THREE.MathUtils.clamp((-16 - z) / 14, 0, 1) * maxBridgeHeight;
+    if (z < -50) return THREE.MathUtils.clamp((z - -64) / 14, 0, 1) * maxBridgeHeight + 0.15;
+    if (z <= -30) return maxBridgeHeight + 0.28;
+    return THREE.MathUtils.clamp((-16 - z) / 14, 0, 1) * maxBridgeHeight + 0.15;
   }
-  // Core Eastern Lake Pier
-  if (x >= 65 && x <= 86 && z >= 18 && z <= 26) return 0.45;
-  // Core Beach Boardwalk
-  if (z >= 106 && z <= 118 && x >= -62 && x <= 62) return 0.45;
-  // Core Beach Fishing Pier
-  if (Math.abs(x) <= 3.2 && z >= 114 && z <= 138) return 0.58;
 
-  // Procedural lake wooden piers
+  // 3. Core Eastern Lake Pier (deck at y=0.35, height=0.35 -> top=0.525)
+  if (x >= 67 && x <= 89 && z >= 18.7 && z <= 25.3) return 0.525;
+  // 4. Core Beach Boardwalk (deck at y=0.45, height=0.35 -> top=0.625)
+  if (z >= 108.2 && z <= 115.8 && x >= -82 && x <= 82) return 0.625;
+  // 5. Core Beach Fishing Pier (deck at y=0.55, height=0.38 -> top=0.74)
+  if (Math.abs(x) <= 3.1 && z >= 114 && z <= 138) return 0.74;
+
+  // 6. Procedural Lake Wooden Piers (deck at y=0.35, height=0.35 -> top=0.525)
   const lake = isNearProceduralLake(x, z);
-  if (lake && Math.abs(z - lake.pierZ) <= 2.4 && x >= lake.pierX - 6 && x <= lake.pierX + 10) {
-    return 0.45;
+  if (lake && Math.abs(z - lake.pierZ) <= 2.35 && x >= lake.pierX - 6 && x <= lake.pierX + 10) {
+    return 0.525;
   }
+
+  // 7. Railway Gravel Bed & Ties (top ~0.22m)
+  if (getMinDistToRailLoop(x, z) < 2.2) {
+    return 0.22;
+  }
+
+  // 8. Core City Roads & Sidewalks
+  const coreRoadH = getCoreCityRoadSurfaceHeight(x, z);
+  if (coreRoadH > 0) return coreRoadH;
+
+  // 9. Procedural Curvy Roads, Shoulders & Lake Bridges
+  const { roadDist, bridgeHeight } = getProceduralRoadAndLakeMask(x, z);
+  if (bridgeHeight > 0) {
+    return roadDist < 5.7 ? bridgeHeight + 0.03 : bridgeHeight;
+  }
+  if (roadDist < 5.7) return 0.19;
+  if (roadDist < 7.0) return 0.14;
 
   return getTerrainHeight(x, z);
 }
@@ -730,6 +829,7 @@ interface LoadedChunk {
   group: THREE.Group;
   colliders: ColliderBox[];
   interiors: InteriorBounds[];
+  walkables: WalkableSurface[];
   disposables: THREE.BufferGeometry[];
 }
 
@@ -740,6 +840,7 @@ export class ChunkManager {
   private lastPlayerChunkZ = Number.NaN;
   private activeCollidersCache: ColliderBox[] = [];
   private activeInteriorsCache: InteriorBounds[] = [];
+  private activeWalkablesCache: WalkableSurface[] = [];
 
   // Shared materials
   private terrainMat: THREE.MeshStandardMaterial;
@@ -759,6 +860,11 @@ export class ChunkManager {
   private tunnelConcMat: THREE.MeshStandardMaterial;
   private tunnelLightMat: THREE.MeshStandardMaterial;
   private tunnelStripeMat: THREE.MeshStandardMaterial;
+  private winGlassMat: THREE.MeshPhysicalMaterial;
+  private balconyGlassMat: THREE.MeshPhysicalMaterial;
+  private frameWhiteMat: THREE.MeshStandardMaterial;
+  private fenceDarkMat: THREE.MeshStandardMaterial;
+  private flowerMat: THREE.MeshStandardMaterial;
 
   // Shared geometries
   private trunkGeo: THREE.BufferGeometry;
@@ -800,6 +906,24 @@ export class ChunkManager {
     this.tunnelConcMat = getPBRMat('tunnelConc', 0x334155, 0.7, 0.2);
     this.tunnelLightMat = getPBRMat('tLight', 0xfef08a, 0.2, 0.1, 0xfef08a, 1.4);
     this.tunnelStripeMat = getPBRMat('tunnelStripe', 0xf59e0b, 0.3, 0.1);
+    this.winGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0c192c,
+      roughness: 0.06,
+      metalness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+    });
+    this.balconyGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x93c5fd,
+      roughness: 0.05,
+      metalness: 0.1,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.45,
+    });
+    this.frameWhiteMat = getPBRMat('winFrame', 0xf8fafc, 0.45, 0.12);
+    this.fenceDarkMat = getPBRMat('fenceDark', 0x1e293b, 0.5, 0.45);
+    this.flowerMat = getPBRMat('yardFlower', 0xf43f5e, 0.65, 0.05);
 
     this.trunkGeo = new THREE.CylinderGeometry(0.28, 0.45, 2.7, 7);
     this.canopyGeos = [
@@ -847,15 +971,18 @@ export class ChunkManager {
       }
     }
 
-    // Rebuild cached colliders & enterable room bounds
+    // Rebuild cached colliders, enterable room bounds & walkable porches/floors
     const nextColliders: ColliderBox[] = [];
     const nextInteriors: InteriorBounds[] = [];
+    const nextWalkables: WalkableSurface[] = [];
     for (const chunk of this.loadedChunks.values()) {
       for (const c of chunk.colliders) nextColliders.push(c);
       for (const room of chunk.interiors) nextInteriors.push(room);
+      for (const w of chunk.walkables) nextWalkables.push(w);
     }
     this.activeCollidersCache = nextColliders;
     this.activeInteriorsCache = nextInteriors;
+    this.activeWalkablesCache = nextWalkables;
   }
 
   public getActiveColliders(): ColliderBox[] {
@@ -866,6 +993,10 @@ export class ChunkManager {
     return this.activeInteriorsCache;
   }
 
+  public getActiveWalkables(): WalkableSurface[] {
+    return this.activeWalkablesCache;
+  }
+
   public getLoadedChunkCount(): number {
     return this.loadedChunks.size;
   }
@@ -874,6 +1005,7 @@ export class ChunkManager {
     const group = new THREE.Group();
     const colliders: ColliderBox[] = [];
     const interiors: InteriorBounds[] = [];
+    const walkables: WalkableSurface[] = [];
     const disposables: THREE.BufferGeometry[] = [];
 
     const startX = cx * CHUNK_SIZE;
@@ -1125,18 +1257,18 @@ export class ChunkManager {
       }
     }
 
-    // 5. Enterable Houses, Shops & District Skyscrapers inside Cities & Villages
+    // 5. Realistic Enterable Houses, Shophouses & Balcony Apartments inside Cities & Villages
     if (!isCoreChunk && (cell.biome === 'city' || cell.biome === 'village' || hash2D(cx, cz, 99) > 0.65)) {
       const maxBuildings = cell.biome === 'city' ? 2 : 1;
       for (let b = 0; b < maxBuildings; b++) {
-        const bx = startX + 12 + hash2D(cx, cz, 102 + b * 20) * (CHUNK_SIZE - 24);
-        const bz = startZ + 12 + hash2D(cx, cz, 103 + b * 20) * (CHUNK_SIZE - 24);
-        if (!this.isClearForProp(bx, bz, 9.5)) continue;
-        if (colliders.some((c) => bx > c.minX - 9 && bx < c.maxX + 9 && bz > c.minZ - 9 && bz < c.maxZ + 9)) {
+        const bx = startX + 14 + hash2D(cx, cz, 102 + b * 20) * (CHUNK_SIZE - 28);
+        const bz = startZ + 14 + hash2D(cx, cz, 103 + b * 20) * (CHUNK_SIZE - 28);
+        if (!this.isClearForProp(bx, bz, 11.2)) continue;
+        if (colliders.some((c) => bx > c.minX - 10.5 && bx < c.maxX + 10.5 && bz > c.minZ - 10.5 && bz < c.maxZ + 10.5)) {
           continue;
         }
         const by = getTerrainHeight(bx, bz);
-        if (by < 0 || by > 2.8) continue;
+        if (by < 0 || by > 2.4) continue;
 
         const isEnterableHouse = b === 0 && (cell.biome === 'village' || hash2D(cx, cz, 108) > 0.35);
         if (isEnterableHouse) {
@@ -1144,6 +1276,7 @@ export class ChunkManager {
             group,
             colliders,
             interiors,
+            walkables,
             disposables,
             bx,
             by,
@@ -1152,37 +1285,19 @@ export class ChunkManager {
             hash2D(cx, cz, 107 + b * 20)
           );
         } else {
-          // Tall City Tower / Warehouse
-          const bw = 8.5 + hash2D(cx, cz, 104 + b * 20) * 6;
-          const bd = 8.5 + hash2D(cx, cz, 105 + b * 20) * 6;
-          const bh = cell.biome === 'city' ? 11 + hash2D(cx, cz, 106 + b * 20) * 11 : 5 + hash2D(cx, cz, 106 + b * 20) * 3;
-          const palette = [0x3b82f6, 0x0284c7, 0xe2e8f0, 0xf97316, 0x10b981, 0x6366f1];
-          const bColor = palette[Math.floor(hash2D(cx, cz, 107 + b * 20) * palette.length)];
-
-          const bodyGeo = new THREE.BoxGeometry(bw, bh, bd);
-          const roofGeo = new THREE.BoxGeometry(bw + 0.5, 0.45, bd + 0.5);
-          const winGeo = new THREE.BoxGeometry(bw + 0.12, 1.1, bd * 0.78);
-          disposables.push(bodyGeo, roofGeo, winGeo);
-
-          const body = new THREE.Mesh(bodyGeo, getPBRMat('ruralBldg', bColor, 0.65, 0.12));
-          body.position.set(bx, by + bh / 2, bz);
-          body.castShadow = true;
-          body.receiveShadow = true;
-
-          const roof = new THREE.Mesh(roofGeo, getPBRMat('ruralRoof', 0x1e293b, 0.5, 0.25));
-          roof.position.set(bx, by + bh + 0.22, bz);
-
-          const winBand = new THREE.Mesh(winGeo, getPBRMat('bwin', 0xbae6fd, 0.2, 0.6, 0x38bdf8, 0.25));
-          winBand.position.set(bx, by + bh * 0.55, bz);
-
-          group.add(body, roof, winBand);
-          colliders.push({
-            minX: bx - bw / 2 - 0.4,
-            maxX: bx + bw / 2 + 0.4,
-            minZ: bz - bd / 2 - 0.4,
-            maxZ: bz + bd / 2 + 0.4,
-            tag: 'rural_building',
-          });
+          this.buildDetailedCityTower(
+            group,
+            colliders,
+            disposables,
+            bx,
+            by,
+            bz,
+            cell.biome === 'city',
+            hash2D(cx, cz, 104 + b * 20),
+            hash2D(cx, cz, 105 + b * 20),
+            hash2D(cx, cz, 106 + b * 20),
+            hash2D(cx, cz, 107 + b * 20)
+          );
         }
       }
     }
@@ -1287,17 +1402,169 @@ export class ChunkManager {
       }
     }
 
-    return { key, cx, cz, group, colliders, interiors, disposables };
+    return { key, cx, cz, group, colliders, interiors, walkables, disposables };
   }
 
   /**
-   * Builds a hollow, walkable house or shop in any infinite satellite city or village chunk
-   * with open south entrance, warm indoor ceiling lamp, and cozy furniture.
+   * Builds a multi-story apartment/office tower or commercial shophouse with individual framed
+   * glass windows, projecting glass-railed balconies (kaca balkon), entrance portico, and roof details.
+   */
+  private buildDetailedCityTower(
+    group: THREE.Group,
+    colliders: ColliderBox[],
+    disposables: THREE.BufferGeometry[],
+    x: number,
+    y: number,
+    z: number,
+    isCity: boolean,
+    wSeed: number,
+    dSeed: number,
+    hSeed: number,
+    cSeed: number
+  ) {
+    const bw = 9.0 + wSeed * 5.0;
+    const bd = 8.6 + dSeed * 4.8;
+    const floors = isCity ? 3 + Math.floor(hSeed * 4) : 2;
+    const floorH = 3.2;
+    const bh = floors * floorH + 0.8;
+
+    const palette = [0xf1f5f9, 0xe2e8f0, 0xbae6fd, 0xfde68a, 0xc7d2fe, 0xfecdd3];
+    const accentPalette = [0x2563eb, 0x0284c7, 0xd97706, 0x059669, 0x4f46e5, 0xe11d48];
+    const bodyColor = palette[Math.floor(cSeed * palette.length)];
+    const accentColor = accentPalette[Math.floor(cSeed * accentPalette.length)];
+    const bodyMat = getPBRMat('cityTowerWall', bodyColor, 0.68, 0.1);
+    const accentMat = getPBRMat('cityTowerTrim', accentColor, 0.48, 0.2);
+
+    const bGroup = new THREE.Group();
+    bGroup.position.set(x, y, z);
+
+    // Main building volume
+    const bodyGeo = new THREE.BoxGeometry(bw, bh, bd);
+    const basePlinthGeo = new THREE.BoxGeometry(bw + 0.35, 0.6, bd + 0.35);
+    const parapetGeo = new THREE.BoxGeometry(bw + 0.4, 0.55, bd + 0.4);
+    disposables.push(bodyGeo, basePlinthGeo, parapetGeo);
+
+    const body = new THREE.Mesh(bodyGeo, bodyMat);
+    body.position.y = bh / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+
+    const plinth = new THREE.Mesh(basePlinthGeo, this.poleMat);
+    plinth.position.y = 0.3;
+
+    const roofParapet = new THREE.Mesh(parapetGeo, accentMat);
+    roofParapet.position.y = bh + 0.25;
+    bGroup.add(body, plinth, roofParapet);
+
+    // Rooftop pitched tile crown on smaller 2-story buildings or rooftop penthouse on towers
+    if (!isCity) {
+      const roofShape = new THREE.Shape();
+      roofShape.moveTo(-bw / 2 - 0.8, 0);
+      roofShape.lineTo(0, 2.3);
+      roofShape.lineTo(bw / 2 + 0.8, 0);
+      roofShape.closePath();
+      const pitchedGeo = new THREE.ExtrudeGeometry(roofShape, { depth: bd + 1.4, bevelEnabled: false });
+      pitchedGeo.translate(0, 0, -(bd + 1.4) / 2);
+      disposables.push(pitchedGeo);
+      const pitched = new THREE.Mesh(pitchedGeo, getPBRMat('tileRoof', 0xb91c1c, 0.62, 0.12));
+      pitched.position.y = bh + 0.45;
+      pitched.castShadow = true;
+      bGroup.add(pitched);
+    } else {
+      const pentGeo = new THREE.BoxGeometry(bw * 0.45, 1.8, bd * 0.45);
+      disposables.push(pentGeo);
+      const pent = new THREE.Mesh(pentGeo, this.poleMat);
+      pent.position.y = bh + 1.2;
+      bGroup.add(pent);
+    }
+
+    // Ground floor entrance canopy + double glass lobby door
+    const canopyGeo = new THREE.BoxGeometry(4.2, 0.22, 2.0);
+    const doorFrameGeo = new THREE.BoxGeometry(3.0, 2.6, 0.22);
+    const doorGlassGeo = new THREE.BoxGeometry(2.6, 2.35, 0.26);
+    disposables.push(canopyGeo, doorFrameGeo, doorGlassGeo);
+
+    const canopy = new THREE.Mesh(canopyGeo, accentMat);
+    canopy.position.set(0, 3.1, bd / 2 + 0.9);
+    const dFrame = new THREE.Mesh(doorFrameGeo, this.frameWhiteMat);
+    dFrame.position.set(0, 1.4, bd / 2 + 0.04);
+    const dGlass = new THREE.Mesh(doorGlassGeo, this.winGlassMat);
+    dGlass.position.set(0, 1.38, bd / 2 + 0.06);
+    bGroup.add(canopy, dFrame, dGlass);
+
+    // Individual Framed Windows + Projecting Glass Balconies (Kaca Balkon) across floors
+    const winW = 1.65;
+    const winH = 1.45;
+    const winFrameGeo = new THREE.BoxGeometry(winW + 0.24, winH + 0.24, 0.14);
+    const winPaneGeo = new THREE.BoxGeometry(winW, winH, 0.18);
+    const balcSlabGeo = new THREE.BoxGeometry(3.2, 0.18, 1.25);
+    const balcGlassGeo = new THREE.BoxGeometry(3.12, 0.95, 0.08);
+    const balcRailGeo = new THREE.BoxGeometry(3.22, 0.08, 0.12);
+    disposables.push(winFrameGeo, winPaneGeo, balcSlabGeo, balcGlassGeo, balcRailGeo);
+
+    const cols = Math.max(2, Math.floor((bw - 1.6) / 2.8));
+    for (let f = 1; f < floors; f++) {
+      const fy = f * floorH + 1.4;
+      for (let c = 0; c < cols; c++) {
+        const wx = -((cols - 1) * 2.5) / 2 + c * 2.5;
+        for (const zSign of [-1, 1]) {
+          const wf = new THREE.Mesh(winFrameGeo, this.frameWhiteMat);
+          wf.position.set(wx, fy, zSign * (bd / 2 + 0.02));
+          const wp = new THREE.Mesh(winPaneGeo, this.winGlassMat);
+          wp.position.set(wx, fy, zSign * (bd / 2 + 0.04));
+          bGroup.add(wf, wp);
+        }
+      }
+
+      // Add projecting Glass Balcony on front facade
+      const slab = new THREE.Mesh(balcSlabGeo, this.frameWhiteMat);
+      slab.position.set(0, fy - 0.95, bd / 2 + 0.58);
+      const bGlass = new THREE.Mesh(balcGlassGeo, this.balconyGlassMat);
+      bGlass.position.set(0, fy - 0.38, bd / 2 + 1.15);
+      const bRail = new THREE.Mesh(balcRailGeo, this.poleMat);
+      bRail.position.set(0, fy + 0.12, bd / 2 + 1.15);
+      bGroup.add(slab, bGlass, bRail);
+    }
+
+    // Side windows
+    const sideCols = Math.max(2, Math.floor((bd - 1.6) / 2.9));
+    const sideFrameGeo = new THREE.BoxGeometry(0.14, winH + 0.24, winW + 0.24);
+    const sidePaneGeo = new THREE.BoxGeometry(0.18, winH, winW);
+    disposables.push(sideFrameGeo, sidePaneGeo);
+    for (let f = 1; f < floors; f++) {
+      const fy = f * floorH + 1.4;
+      for (let c = 0; c < sideCols; c++) {
+        const wz = -((sideCols - 1) * 2.6) / 2 + c * 2.6;
+        for (const xSign of [-1, 1]) {
+          const sf = new THREE.Mesh(sideFrameGeo, this.frameWhiteMat);
+          sf.position.set(xSign * (bw / 2 + 0.02), fy, wz);
+          const sp = new THREE.Mesh(sidePaneGeo, this.winGlassMat);
+          sp.position.set(xSign * (bw / 2 + 0.04), fy, wz);
+          bGroup.add(sf, sp);
+        }
+      }
+    }
+
+    group.add(bGroup);
+    colliders.push({
+      minX: x - bw / 2 - 0.45,
+      maxX: x + bw / 2 + 0.45,
+      minZ: z - bd / 2 - 0.45,
+      maxZ: z + bd / 2 + 0.45,
+      tag: 'rural_building',
+    });
+  }
+
+  /**
+   * Builds a realistic, walkable house in any infinite city or village chunk with:
+   * pitched genteng tiled roof, raised front porch, framed doorway & door leaf,
+   * framed windows, optional 2nd-floor glass balcony, yard fence with open gate, and front yard tree.
    */
   private buildEnterableChunkHouse(
     group: THREE.Group,
     colliders: ColliderBox[],
     interiors: InteriorBounds[],
+    walkables: WalkableSurface[],
     disposables: THREE.BufferGeometry[],
     x: number,
     y: number,
@@ -1305,82 +1572,298 @@ export class ChunkManager {
     isCityHouse: boolean,
     colorSeed: number
   ) {
-    const w = 10.5;
-    const d = 9.5;
-    const h = 4.6;
+    const w = 10.6;
+    const d = 9.4;
+    const h = 4.5;
     const wallT = 0.45;
-    const doorW = 3.2;
-    const doorH = 3.2;
+    const doorW = 3.1;
+    const doorH = 3.1;
+    const floorTopOffset = 0.18;
 
-    const palette = [0xfef08a, 0xfda4af, 0xa7f3d0, 0xbfdbfe, 0xfed7aa, 0xe2e8f0];
+    const palette = [0xfef3c7, 0xfde2e4, 0xd1fae5, 0xdbeafe, 0xffedd5, 0xf1f5f9];
+    const roofColors = [0xb91c1c, 0xc2410c, 0x9a3412, 0x334155];
     const wallColor = palette[Math.floor(colorSeed * palette.length)];
+    const roofColor = roofColors[Math.floor(colorSeed * roofColors.length)];
     const wallMat = getPBRMat('chunkWall', wallColor, 0.72, 0.08);
-    const floorMat = getPBRMat('chunkFloor', isCityHouse ? 0xe2e8f0 : 0xd6d3d1, 0.4, 0.08);
-    const roofMat = getPBRMat('chunkRoof', isCityHouse ? 0x334155 : 0x991b1b, 0.55, 0.2);
+    const floorMat = getPBRMat('chunkFloor', isCityHouse ? 0xf8fafc : 0xe7e5e4, 0.36, 0.08);
+    const roofMat = getPBRMat('chunkTileRoof', roofColor, 0.62, 0.12);
+    const ridgeMat = getPBRMat('roofRidge', 0x7c2d12, 0.55, 0.15);
 
-    const floorGeo = new THREE.BoxGeometry(w - 0.2, 0.16, d - 0.2);
+    const hGroup = new THREE.Group();
+    hGroup.position.set(x, y, z);
+
+    // 1. Raised Interior Tiled Floor & Front Porch Terrace (Teras)
+    const floorGeo = new THREE.BoxGeometry(w - 0.15, 0.24, d - 0.15);
+    const porchGeo = new THREE.BoxGeometry(w * 0.85, 0.24, 2.6);
+    const stepGeo = new THREE.BoxGeometry(3.8, 0.12, 0.75);
     const ceilGeo = new THREE.BoxGeometry(w, 0.25, d);
+    const lampGeo = new THREE.BoxGeometry(1.4, 0.1, 1.4);
+    disposables.push(floorGeo, porchGeo, stepGeo, ceilGeo, lampGeo);
+
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.position.set(0, floorTopOffset - 0.12, 0);
+    floorMesh.receiveShadow = true;
+
+    const porchMesh = new THREE.Mesh(porchGeo, floorMat);
+    porchMesh.position.set(0, floorTopOffset - 0.12, d / 2 + 1.25);
+    porchMesh.receiveShadow = true;
+
+    const stepMesh = new THREE.Mesh(stepGeo, this.shoulderMat);
+    stepMesh.position.set(0, 0.05, d / 2 + 2.85);
+
+    const ceilMesh = new THREE.Mesh(ceilGeo, this.frameWhiteMat);
+    ceilMesh.position.set(0, h, 0);
+    const lamp = new THREE.Mesh(lampGeo, this.tunnelLightMat);
+    lamp.position.set(0, h - 0.15, 0);
+    hGroup.add(floorMesh, porchMesh, stepMesh, ceilMesh, lamp);
+
+    // Porch Canopy & Twin Terrace Columns
+    const canopyGeo = new THREE.BoxGeometry(w * 0.76, 0.18, 2.5);
+    const pillarGeo = new THREE.CylinderGeometry(0.14, 0.16, 3.2, 8);
+    disposables.push(canopyGeo, pillarGeo);
+    const porchCanopy = new THREE.Mesh(canopyGeo, roofMat);
+    porchCanopy.position.set(0, 3.45, d / 2 + 1.2);
+    porchCanopy.rotation.x = 0.14;
+    hGroup.add(porchCanopy);
+    for (const px of [-w * 0.34, w * 0.34]) {
+      const pillar = new THREE.Mesh(pillarGeo, this.frameWhiteMat);
+      pillar.position.set(px, 1.78, d / 2 + 2.15);
+      hGroup.add(pillar);
+    }
+
+    // 2. Hollow Walls with Open South Doorway + Framed Door & Swung Open Door Leaf
     const backWallGeo = new THREE.BoxGeometry(w, h, wallT);
     const sideWallGeo = new THREE.BoxGeometry(wallT, h, d);
     const pierSpan = (w - doorW) / 2;
     const pierGeo = new THREE.BoxGeometry(pierSpan, h, wallT);
     const lintelGeo = new THREE.BoxGeometry(doorW + 0.1, h - doorH, wallT);
-    const roofGeo = isCityHouse
-      ? new THREE.BoxGeometry(w + 0.6, 0.5, d + 0.6)
-      : new THREE.ConeGeometry(Math.max(w, d) * 0.78, 2.4, 4);
-    const bedGeo = new THREE.BoxGeometry(2.4, 0.65, 1.5);
-    const tableGeo = new THREE.BoxGeometry(1.8, 0.85, 1.2);
-    const lampGeo = new THREE.BoxGeometry(1.4, 0.1, 1.4);
-
-    disposables.push(floorGeo, ceilGeo, backWallGeo, sideWallGeo, pierGeo, lintelGeo, roofGeo, bedGeo, tableGeo, lampGeo);
-
-    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-    floorMesh.position.set(x, y - 0.05, z);
-    floorMesh.receiveShadow = true;
-
-    const ceilMesh = new THREE.Mesh(ceilGeo, floorMat);
-    ceilMesh.position.set(x, y + h, z);
-
-    const lamp = new THREE.Mesh(lampGeo, this.tunnelLightMat);
-    lamp.position.set(x, y + h - 0.15, z);
+    const jambGeo = new THREE.BoxGeometry(0.16, doorH, wallT + 0.1);
+    const doorHeaderGeo = new THREE.BoxGeometry(doorW + 0.2, 0.18, wallT + 0.1);
+    const doorLeafGeo = new THREE.BoxGeometry(1.35, doorH - 0.15, 0.1);
+    disposables.push(backWallGeo, sideWallGeo, pierGeo, lintelGeo, jambGeo, doorHeaderGeo, doorLeafGeo);
 
     const northWall = new THREE.Mesh(backWallGeo, wallMat);
-    northWall.position.set(x, y + h / 2, z - d / 2 + wallT / 2);
+    northWall.position.set(0, h / 2, -d / 2 + wallT / 2);
     northWall.castShadow = true;
 
     const westWall = new THREE.Mesh(sideWallGeo, wallMat);
-    westWall.position.set(x - w / 2 + wallT / 2, y + h / 2, z);
+    westWall.position.set(-w / 2 + wallT / 2, h / 2, 0);
     westWall.castShadow = true;
 
     const eastWall = new THREE.Mesh(sideWallGeo, wallMat);
-    eastWall.position.set(x + w / 2 - wallT / 2, y + h / 2, z);
+    eastWall.position.set(w / 2 - wallT / 2, h / 2, 0);
     eastWall.castShadow = true;
 
     const leftPier = new THREE.Mesh(pierGeo, wallMat);
-    leftPier.position.set(x - doorW / 2 - pierSpan / 2, y + h / 2, z + d / 2 - wallT / 2);
+    leftPier.position.set(-doorW / 2 - pierSpan / 2, h / 2, d / 2 - wallT / 2);
     const rightPier = new THREE.Mesh(pierGeo, wallMat);
-    rightPier.position.set(x + doorW / 2 + pierSpan / 2, y + h / 2, z + d / 2 - wallT / 2);
+    rightPier.position.set(doorW / 2 + pierSpan / 2, h / 2, d / 2 - wallT / 2);
     const lintel = new THREE.Mesh(lintelGeo, wallMat);
-    lintel.position.set(x, y + doorH + (h - doorH) / 2, z + d / 2 - wallT / 2);
+    lintel.position.set(0, doorH + (h - doorH) / 2, d / 2 - wallT / 2);
 
-    const roof = new THREE.Mesh(roofGeo, roofMat);
-    roof.position.set(x, y + h + (isCityHouse ? 0.35 : 1.2), z);
-    if (!isCityHouse) roof.rotation.y = Math.PI / 4;
+    // Door Frame (Kusen) & Swung Open Wooden Door Leaf
+    for (const jx of [-doorW / 2 + 0.06, doorW / 2 - 0.06]) {
+      const jamb = new THREE.Mesh(jambGeo, this.woodMat);
+      jamb.position.set(jx, doorH / 2 + 0.08, d / 2 - wallT / 2);
+      hGroup.add(jamb);
+    }
+    const doorHeader = new THREE.Mesh(doorHeaderGeo, this.woodMat);
+    doorHeader.position.set(0, doorH + 0.06, d / 2 - wallT / 2);
+    const openDoorLeaf = new THREE.Mesh(doorLeafGeo, this.woodMat);
+    openDoorLeaf.position.set(-doorW / 2 + 0.18, doorH / 2 + 0.08, d / 2 - wallT - 0.65);
+    openDoorLeaf.rotation.y = Math.PI / 2.2;
+    hGroup.add(northWall, westWall, eastWall, leftPier, rightPier, lintel, doorHeader, openDoorLeaf);
 
+    // 3. Framed Windows (Front Left/Right + East/West Side Windows)
+    const winFrameGeo = new THREE.BoxGeometry(1.9, 1.55, 0.14);
+    const winGlassGeo = new THREE.BoxGeometry(1.62, 1.28, 0.18);
+    const winSillGeo = new THREE.BoxGeometry(2.1, 0.14, 0.34);
+    const mullionGeo = new THREE.BoxGeometry(0.1, 1.32, 0.22);
+    disposables.push(winFrameGeo, winGlassGeo, winSillGeo, mullionGeo);
+
+    for (const wx of [-doorW / 2 - pierSpan / 2, doorW / 2 + pierSpan / 2]) {
+      const wf = new THREE.Mesh(winFrameGeo, this.frameWhiteMat);
+      wf.position.set(wx, 2.25, d / 2 + 0.03);
+      const wg = new THREE.Mesh(winGlassGeo, this.winGlassMat);
+      wg.position.set(wx, 2.25, d / 2 + 0.05);
+      const ws = new THREE.Mesh(winSillGeo, this.frameWhiteMat);
+      ws.position.set(wx, 1.45, d / 2 + 0.08);
+      const wm = new THREE.Mesh(mullionGeo, this.frameWhiteMat);
+      wm.position.set(wx, 2.25, d / 2 + 0.06);
+      hGroup.add(wf, wg, ws, wm);
+    }
+
+    const sWinFrameGeo = new THREE.BoxGeometry(0.14, 1.5, 2.1);
+    const sWinGlassGeo = new THREE.BoxGeometry(0.18, 1.22, 1.82);
+    disposables.push(sWinFrameGeo, sWinGlassGeo);
+    for (const sx of [-w / 2 - 0.02, w / 2 + 0.02]) {
+      const swf = new THREE.Mesh(sWinFrameGeo, this.frameWhiteMat);
+      swf.position.set(sx, 2.3, 0);
+      const swg = new THREE.Mesh(sWinGlassGeo, this.winGlassMat);
+      swg.position.set(sx, 2.3, 0);
+      hGroup.add(swf, swg);
+    }
+
+    // 4. Optional 2nd Floor Loft + Glass Balcony Terrace (Kaca Balkon Teras) + Pitched Atap Genteng
+    let roofBaseY = h;
+    if (isCityHouse) {
+      const upperH = 2.9;
+      const upperW = w * 0.72;
+      const upperD = d * 0.65;
+      const upperGeo = new THREE.BoxGeometry(upperW, upperH, upperD);
+      const balcSlabGeo = new THREE.BoxGeometry(upperW + 0.4, 0.2, 2.2);
+      const balcGlassGeo = new THREE.BoxGeometry(upperW + 0.3, 0.95, 0.08);
+      const balcRailGeo = new THREE.BoxGeometry(upperW + 0.4, 0.08, 0.12);
+      disposables.push(upperGeo, balcSlabGeo, balcGlassGeo, balcRailGeo);
+
+      const upperBody = new THREE.Mesh(upperGeo, wallMat);
+      upperBody.position.set(0, h + upperH / 2, -d * 0.16);
+      upperBody.castShadow = true;
+
+      const balcSlab = new THREE.Mesh(balcSlabGeo, this.frameWhiteMat);
+      balcSlab.position.set(0, h + 0.14, d * 0.28);
+      const balcGlass = new THREE.Mesh(balcGlassGeo, this.balconyGlassMat);
+      balcGlass.position.set(0, h + 0.72, d * 0.28 + 1.05);
+      const balcRail = new THREE.Mesh(balcRailGeo, this.poleMat);
+      balcRail.position.set(0, h + 1.22, d * 0.28 + 1.05);
+
+      // Upper floor window
+      const uwf = new THREE.Mesh(winFrameGeo, this.frameWhiteMat);
+      uwf.position.set(0, h + 1.55, -d * 0.16 + upperD / 2 + 0.03);
+      const uwg = new THREE.Mesh(winGlassGeo, this.winGlassMat);
+      uwg.position.set(0, h + 1.55, -d * 0.16 + upperD / 2 + 0.05);
+      hGroup.add(upperBody, balcSlab, balcGlass, balcRail, uwf, uwg);
+      roofBaseY = h + upperH;
+    }
+
+    // Pitched Gable Tiled Roof (Atap Genteng) + Lisplang + Nok
+    const roofW = isCityHouse ? w * 0.72 : w;
+    const roofD = isCityHouse ? d * 0.65 : d;
+    const roofZOffset = isCityHouse ? -d * 0.16 : 0;
+    const peakH = 2.6;
+
+    const gableShape = new THREE.Shape();
+    gableShape.moveTo(-roofW / 2 - 0.85, 0);
+    gableShape.lineTo(0, peakH);
+    gableShape.lineTo(roofW / 2 + 0.85, 0);
+    gableShape.lineTo(roofW / 2 + 0.6, -0.25);
+    gableShape.lineTo(0, peakH - 0.35);
+    gableShape.lineTo(-roofW / 2 - 0.6, -0.25);
+    gableShape.closePath();
+
+    const roofShellGeo = new THREE.ExtrudeGeometry(gableShape, { depth: roofD + 1.5, bevelEnabled: false });
+    roofShellGeo.translate(0, 0, -(roofD + 1.5) / 2);
+
+    const gableWallShape = new THREE.Shape();
+    gableWallShape.moveTo(-roofW / 2, 0);
+    gableWallShape.lineTo(0, peakH - 0.32);
+    gableWallShape.lineTo(roofW / 2, 0);
+    gableWallShape.closePath();
+    const gableWallGeo = new THREE.ExtrudeGeometry(gableWallShape, { depth: roofD - 0.1, bevelEnabled: false });
+    gableWallGeo.translate(0, 0, -(roofD - 0.1) / 2);
+
+    const ridgeGeo = new THREE.BoxGeometry(0.45, 0.35, roofD + 1.65);
+    const ribGeo = new THREE.BoxGeometry(0.18, 0.12, roofD + 1.52);
+    disposables.push(roofShellGeo, gableWallGeo, ridgeGeo, ribGeo);
+
+    const roofMesh = new THREE.Mesh(roofShellGeo, roofMat);
+    roofMesh.position.set(0, roofBaseY, roofZOffset);
+    roofMesh.castShadow = true;
+
+    const gableWallMesh = new THREE.Mesh(gableWallGeo, wallMat);
+    gableWallMesh.position.set(0, roofBaseY, roofZOffset);
+
+    const ridgeMesh = new THREE.Mesh(ridgeGeo, ridgeMat);
+    ridgeMesh.position.set(0, roofBaseY + peakH + 0.05, roofZOffset);
+    hGroup.add(roofMesh, gableWallMesh, ridgeMesh);
+
+    // Tile course ribs on roof slopes (genteng detail)
+    for (const s of [0.35, 0.65]) {
+      const rx = (roofW / 2 + 0.7) * s;
+      const ry = roofBaseY + peakH * (1 - s);
+      for (const side of [-1, 1]) {
+        const rib = new THREE.Mesh(ribGeo, ridgeMat);
+        rib.position.set(side * rx, ry, roofZOffset);
+        hGroup.add(rib);
+      }
+    }
+
+    // 5. Yard Fence (Pagar Halaman) with Wide Open Front Gate + Front Yard Ornamental Tree & Flowers
+    const fenceZ = d / 2 + 3.8;
+    const fenceLeftSpan = (w + 1.8 - 4.0) / 2;
+    const fWallGeo = new THREE.BoxGeometry(fenceLeftSpan, 0.45, 0.28);
+    const fPicketGeo = new THREE.BoxGeometry(fenceLeftSpan, 0.65, 0.1);
+    const sideFenceGeo = new THREE.BoxGeometry(0.24, 0.95, 3.8);
+    const gatePillarGeo = new THREE.BoxGeometry(0.48, 1.45, 0.48);
+    disposables.push(fWallGeo, fPicketGeo, sideFenceGeo, gatePillarGeo);
+
+    for (const side of [-1, 1]) {
+      const fCenter = side * (2.0 + fenceLeftSpan / 2);
+      const fw = new THREE.Mesh(fWallGeo, this.frameWhiteMat);
+      fw.position.set(fCenter, 0.22, fenceZ);
+      const fp = new THREE.Mesh(fPicketGeo, this.fenceDarkMat);
+      fp.position.set(fCenter, 0.75, fenceZ);
+      const gp = new THREE.Mesh(gatePillarGeo, this.frameWhiteMat);
+      gp.position.set(side * 2.15, 0.72, fenceZ);
+      const sf = new THREE.Mesh(sideFenceGeo, this.frameWhiteMat);
+      sf.position.set(side * (w / 2 + 0.85), 0.48, d / 2 + 1.9);
+      hGroup.add(fw, fp, gp, sf);
+    }
+
+    // Ornamental Front Yard Tree + Flower Planter Box (left front yard)
+    const yardTreeX = -w * 0.36;
+    const yardTreeZ = d / 2 + 2.55;
+    const yTrunkGeo = new THREE.CylinderGeometry(0.14, 0.2, 1.6, 6);
+    const yLeafGeo = new THREE.IcosahedronGeometry(0.95, 1);
+    const planterGeo = new THREE.BoxGeometry(1.8, 0.35, 1.1);
+    const flowerGeo = new THREE.BoxGeometry(1.4, 0.35, 0.75);
+    disposables.push(yTrunkGeo, yLeafGeo, planterGeo, flowerGeo);
+
+    const yTrunk = new THREE.Mesh(yTrunkGeo, this.trunkMat);
+    yTrunk.position.set(yardTreeX, 0.8, yardTreeZ);
+    const yLeaf = new THREE.Mesh(yLeafGeo, getPBRMat('yardLeaf', 0x16a34a, 0.8, 0.04));
+    yLeaf.position.set(yardTreeX, 2.05, yardTreeZ);
+    yLeaf.castShadow = true;
+
+    const planter = new THREE.Mesh(planterGeo, this.frameWhiteMat);
+    planter.position.set(w * 0.34, 0.18, d / 2 + 2.8);
+    const flowers = new THREE.Mesh(flowerGeo, this.flowerMat);
+    flowers.position.set(w * 0.34, 0.46, d / 2 + 2.8);
+    hGroup.add(yTrunk, yLeaf, planter, flowers);
+
+    // 6. Interior Furniture (Bed & Table)
+    const bedGeo = new THREE.BoxGeometry(2.4, 0.65, 1.5);
+    const tableGeo = new THREE.BoxGeometry(1.8, 0.85, 1.2);
+    disposables.push(bedGeo, tableGeo);
     const bed = new THREE.Mesh(bedGeo, getPBRMat('bed', 0x3b82f6, 0.7, 0.05));
-    bed.position.set(x - 2.6, y + 0.35, z - 2.5);
+    bed.position.set(-2.6, floorTopOffset + 0.32, -2.5);
     const table = new THREE.Mesh(tableGeo, this.woodMat);
-    table.position.set(x + 2.5, y + 0.45, z - 2.0);
+    table.position.set(2.5, floorTopOffset + 0.42, -2.0);
+    hGroup.add(bed, table);
 
-    group.add(floorMesh, ceilMesh, lamp, northWall, westWall, eastWall, leftPier, rightPier, lintel, roof, bed, table);
+    group.add(hGroup);
 
-    // Hollow wall colliders around open south doorway
+    // Register Walkable Floor + Porch Surface so feet sit flush at y + floorTopOffset
+    walkables.push({
+      minX: x - w / 2,
+      maxX: x + w / 2,
+      minZ: z - d / 2,
+      maxZ: z + d / 2 + 2.7,
+      topY: y + floorTopOffset,
+    });
+
+    // Hollow wall + yard fence colliders around open south doorway & open front gate
     colliders.push(
       { minX: x - w / 2 - 0.2, maxX: x + w / 2 + 0.2, minZ: z - d / 2 - 0.2, maxZ: z - d / 2 + wallT + 0.2, tag: 'house_wall' },
       { minX: x - w / 2 - 0.2, maxX: x - w / 2 + wallT + 0.2, minZ: z - d / 2 - 0.2, maxZ: z + d / 2 + 0.2, tag: 'house_wall' },
       { minX: x + w / 2 - wallT - 0.2, maxX: x + w / 2 + 0.2, minZ: z - d / 2 - 0.2, maxZ: z + d / 2 + 0.2, tag: 'house_wall' },
       { minX: x - w / 2 - 0.2, maxX: x - doorW / 2 + 0.2, minZ: z + d / 2 - wallT - 0.2, maxZ: z + d / 2 + 0.2, tag: 'house_wall' },
-      { minX: x + doorW / 2 - 0.2, maxX: x + w / 2 + 0.2, minZ: z + d / 2 - wallT - 0.2, maxZ: z + d / 2 + 0.2, tag: 'house_wall' }
+      { minX: x + doorW / 2 - 0.2, maxX: x + w / 2 + 0.2, minZ: z + d / 2 - wallT - 0.2, maxZ: z + d / 2 + 0.2, tag: 'house_wall' },
+      // Front yard fences (leaving center 4m gate open)
+      { minX: x - w / 2 - 0.9, maxX: x - 2.0, minZ: z + fenceZ - 0.25, maxZ: z + fenceZ + 0.25, tag: 'yard_fence' },
+      { minX: x + 2.0, maxX: x + w / 2 + 0.9, minZ: z + fenceZ - 0.25, maxZ: z + fenceZ + 0.25, tag: 'yard_fence' },
+      // Front yard ornamental tree
+      { minX: x + yardTreeX - 0.4, maxX: x + yardTreeX + 0.4, minZ: z + yardTreeZ - 0.4, maxZ: z + yardTreeZ + 0.4, tag: 'tree' }
     );
 
     interiors.push({
