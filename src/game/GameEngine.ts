@@ -29,12 +29,15 @@ import {
 } from './AssetBuilder';
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
 import {
+  CABLE_CAR_STATIONS,
   RAIL_LOOP_LENGTH,
   RoadSeg,
   TRAIN_STATIONS,
+  WATER_SURFACE_Y,
   getActiveRoadSegmentsNear,
+  getMonorailLoopLength,
   getWaterSurfaceAndDepth,
-  isNearProceduralLake,
+  sampleCableCarAtDist,
   sampleNearbyRoadPoint,
   sampleRailAtDist,
   updateWaterWaves,
@@ -102,6 +105,10 @@ interface NPCCar {
   segIsTunnel?: boolean;
   loopWaypoints?: [number, number][];
   loopIdx?: number;
+  avoidOffset?: number;
+  avoidDir?: number;
+  stuckTimer?: number;
+  lastSpeed?: number;
 }
 
 const COURIER_NODES: { label: string; x: number; z: number }[] = [
@@ -149,6 +156,8 @@ export class GameEngine {
   private activeVehicle: VehicleInstance | null = null;
   private inTrain = false;
   private trainSpeedBoost = false;
+  private inCableCar = false;
+  private cableCarSpeedBoost = false;
 
   // NPCs
   private pedestrians: NPCPedestrian[] = [];
@@ -212,9 +221,13 @@ export class GameEngine {
       fuel: 100,
       vehicleHealth: 100,
       inVehicle: false,
+      inBoat: false,
       inTrain: false,
       trainStationName: '',
       trainSpeedBoost: false,
+      inCableCar: false,
+      cableCarStationName: '',
+      cableCarSpeedBoost: false,
       activeVehicleName: '',
       isPillion: false,
       cameraMode: 'third_person',
@@ -235,6 +248,7 @@ export class GameEngine {
       hasDeliveryPackage: this.saveData.hasDeliveryPackage,
       playerPos: { x: 0, z: 14, rot: 0 },
       trainPos: { x: 0, z: -70 },
+      cableCarPos: { x: -16, z: -12 },
       trainWarning: false,
       ownedVehicles: this.saveData.ownedVehicles,
       character: { ...this.saveData.character },
@@ -401,16 +415,25 @@ export class GameEngine {
       { type: 'pickup', x: -245, z: -195, rot: 0, color: 0xf59e0b, isOuter: true },
       { type: 'boxtruck', x: 215, z: -105, rot: Math.PI / 2, color: 0x3b82f6, isOuter: true },
 
-      // Coastal JetSki
-      { type: 'jetski', x: 8, z: 133, rot: Math.PI, color: 0x06b6d4 },
+      // Grand Lake (Danau Raya), Eastern Blue Lake & River JetSkis & Fishing Boats — parked right at the water's edge!
+      { type: 'jetski', x: 29.5, z: 127.8, rot: Math.PI, color: 0x06b6d4 },
+      { type: 'boat', x: 42.5, z: 128.0, rot: Math.PI, color: 0x0ea5e9 },
+      { type: 'jetski', x: -29.5, z: 127.8, rot: Math.PI, color: 0xf97316 },
+      { type: 'boat', x: -42.5, z: 128.0, rot: Math.PI, color: 0xef4444 },
+      { type: 'jetski', x: 34.0, z: 342.4, rot: 0, color: 0x22c55e },
+      { type: 'boat', x: 22.0, z: 342.2, rot: 0, color: 0xf59e0b },
+      { type: 'boat', x: 76.5, z: 16.2, rot: 0, color: 0x3b82f6 },
+      { type: 'jetski', x: 77.5, z: 27.8, rot: Math.PI, color: 0x14b8a6 },
+      { type: 'boat', x: 79.0, z: -35.8, rot: Math.PI / 2, color: 0x10b981 },
     ];
 
     initialSpawns.forEach((sp, i) => {
       const v = createVehicleMesh(sp.type, sp.color, String(i), { hasNpcRider: false });
       let px = sp.x;
       let pz = sp.z;
+      const isWaterCraft = sp.type === 'jetski' || sp.type === 'boat';
       const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.35;
-      if (sp.type !== 'jetski' && this.checkCollision(px, pz, checkRad)) {
+      if (!isWaterCraft && this.checkCollision(px, pz, checkRad)) {
         // Nudge parked vehicle cleanly out of any collider so it never overlaps a building
         const dirs = [
           [0, -2.5], [0, 2.5], [2.5, 0], [-2.5, 0],
@@ -424,7 +447,7 @@ export class GameEngine {
           }
         }
       }
-      const y = this.world.getGroundHeight(px, pz);
+      const y = isWaterCraft ? 0.04 : this.world.getGroundHeight(px, pz);
       v.group.position.set(px, y, pz);
       v.group.rotation.y = sp.rot;
       this.scene.add(v.group);
@@ -696,16 +719,17 @@ export class GameEngine {
         startIdx: 2,
         waypoints: [[-43, 43], [-43, 107], [-3, 107], [-3, 43]],
       },
+      // Curb-hugging bicycle lanes (±5.15m right beside sidewalks) so cars & motorbikes pass without traffic jams
       {
         type: 'bicycle',
         color: 0x22c55e,
         shirt: 0x3b82f6,
         helmet: 0xfacc15,
         speed: 6.8,
-        startX: -3.8,
+        startX: -5.15,
         startZ: -12,
         startIdx: 0,
-        waypoints: [[-3.8, 37.8], [37.8, 37.8], [37.8, -37.8], [-3.8, -37.8]],
+        waypoints: [[-5.15, 45.15], [45.15, 45.15], [45.15, -45.15], [-5.15, -45.15]],
       },
       {
         type: 'bicycle',
@@ -713,10 +737,10 @@ export class GameEngine {
         shirt: 0x14b8a6,
         helmet: 0xf8fafc,
         speed: 6.5,
-        startX: 26,
-        startZ: 43.8,
+        startX: 5.15,
+        startZ: -18,
         startIdx: 2,
-        waypoints: [[-43.8, 43.8], [-43.8, -3.8], [43.8, -3.8], [43.8, 43.8]],
+        waypoints: [[-45.15, 5.15], [5.15, 5.15], [5.15, -45.15], [-45.15, -45.15]],
       },
       {
         type: 'bicycle',
@@ -724,10 +748,10 @@ export class GameEngine {
         shirt: 0xf97316,
         helmet: 0x0f172a,
         speed: 7.0,
-        startX: -18,
-        startZ: 102.8,
-        startIdx: 1,
-        waypoints: [[-37.8, 102.8], [37.8, 102.8], [37.8, 43.8], [-37.8, 43.8]],
+        startX: -14,
+        startZ: 99.85,
+        startIdx: 0,
+        waypoints: [[-34.85, 99.85], [-34.85, 45.15], [34.85, 45.15], [34.85, 99.85]],
       },
       {
         type: 'bicycle',
@@ -735,10 +759,10 @@ export class GameEngine {
         shirt: 0x8b5cf6,
         helmet: 0xef4444,
         speed: 6.6,
-        startX: -43.8,
+        startX: -34.85,
         startZ: -64,
-        startIdx: 0,
-        waypoints: [[-43.8, -3.8], [3.8, -3.8], [3.8, -102.8], [-43.8, -102.8]],
+        startIdx: 1,
+        waypoints: [[-34.85, -45.15], [-34.85, -99.85], [34.85, -99.85], [34.85, -45.15]],
       },
     ];
 
@@ -814,8 +838,7 @@ export class GameEngine {
         const duz = uz * dirSign;
         const rx = -duz;
         const rz = dux;
-        const baseLaneOff = cand.isTunnel ? 2.25 : 2.6;
-        const laneOff = isBicycle && !cand.isTunnel ? baseLaneOff + 0.85 : baseLaneOff;
+        const laneOff = isBicycle ? (cand.isTunnel ? 3.55 : 4.75) : cand.isTunnel ? 2.25 : 2.6;
         const cx = cand.mx + rx * laneOff;
         const cz = cand.mz + rz * laneOff;
         if (this.isVehicleSpotClear(cx, cz, 12, v)) {
@@ -859,6 +882,7 @@ export class GameEngine {
     if (v.type === 'bicycle') return { axle: 0.52, radius: 0.62 };
     if (v.type === 'motorbike' || v.type === 'scooter') return { axle: 0.65, radius: 0.78 };
     if (v.type === 'jetski') return { axle: 0.8, radius: 0.85 };
+    if (v.type === 'boat') return { axle: 1.35, radius: 1.05 };
     return { axle: 1.15, radius: 1.32 };
   }
 
@@ -1122,6 +1146,10 @@ export class GameEngine {
         this.showNotification('Turun dari kereta (E) terlebih dahulu untuk membuka Studio Karakter.');
         return;
       }
+      if (this.inCableCar) {
+        this.showNotification('Turun dari kereta gantung (E) terlebih dahulu untuk membuka Studio Karakter.');
+        return;
+      }
       if (this.activeVehicle) {
         this.exitVehicle();
       }
@@ -1304,6 +1332,16 @@ export class GameEngine {
     this.emitHUD();
   }
 
+  public toggleCableCarSpeedBoost() {
+    if (!this.inCableCar) return;
+    this.cableCarSpeedBoost = !this.cableCarSpeedBoost;
+    this.hudState.cableCarSpeedBoost = this.cableCarSpeedBoost;
+    this.showNotification(
+      this.cableCarSpeedBoost ? 'Monorel / KRL Gantung Mode Ekspres!' : 'Monorel / KRL Gantung Mode Reguler.'
+    );
+    this.emitHUD();
+  }
+
   public updateSettings(partial: Partial<SaveData['settings']>) {
     this.saveData.settings = { ...this.saveData.settings, ...partial };
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
@@ -1362,11 +1400,38 @@ export class GameEngine {
 
     const px = this.activeVehicle ? this.activeVehicle.group.position.x : this.playerPos.x;
     const pz = this.activeVehicle ? this.activeVehicle.group.position.z : this.playerPos.z;
+    const isWaterCraft = type === 'jetski' || type === 'boat';
     let spawnX = px + 4.5;
     let spawnZ = pz + 2.5;
-    if (type === 'jetski') {
-      spawnX = THREE.MathUtils.clamp(px, -78, 78);
-      spawnZ = Math.max(131, pz);
+    if (isWaterCraft) {
+      let foundWater = false;
+      for (const rad of [3, 5.5, 9, 14, 22, 34]) {
+        for (let a = 0; a < 16; a++) {
+          const ang = (a / 16) * Math.PI * 2;
+          const tx = px + Math.cos(ang) * rad;
+          const tz = pz + Math.sin(ang) * rad;
+          if (getWaterSurfaceAndDepth(tx, tz).inWater && !this.checkCollision(tx, tz, 1.4)) {
+            spawnX = tx;
+            spawnZ = tz;
+            foundWater = true;
+            break;
+          }
+        }
+        if (foundWater) break;
+      }
+      if (!foundWater) {
+        if (pz > 235) {
+          spawnX = 22.0;
+          spawnZ = 342.2;
+        } else if (px > 55 && pz < 70 && pz > -20) {
+          spawnX = 76.5;
+          spawnZ = 16.2;
+        } else {
+          spawnX = THREE.MathUtils.clamp(px, -85, 85);
+          if (Math.abs(spawnX) < 16) spawnX = 29.5;
+          spawnZ = 127.8;
+        }
+      }
     } else {
       const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
       const offsets: [number, number][] = [
@@ -1387,7 +1452,7 @@ export class GameEngine {
         }
       }
     }
-    v.group.position.set(spawnX, this.world.getGroundHeight(spawnX, spawnZ), spawnZ);
+    v.group.position.set(spawnX, isWaterCraft ? 0.04 : this.world.getGroundHeight(spawnX, spawnZ), spawnZ);
     v.fuel = 100;
     v.health = 100;
 
@@ -1401,9 +1466,13 @@ export class GameEngine {
   public triggerPrimaryInteract() {
     if (!this.hudState.started || this.hudState.paused) return;
 
-    // 0. If currently riding the train, disembark cleanly!
+    // 0. If currently riding the train or skyline cable car, disembark cleanly!
     if (this.inTrain) {
       this.exitTrain();
+      return;
+    }
+    if (this.inCableCar) {
+      this.exitCableCar();
       return;
     }
 
@@ -1535,10 +1604,113 @@ export class GameEngine {
     this.emitHUD();
   }
 
+  private boardCableCar(stationLoopDist?: number, stationName?: string) {
+    this.cancelFishing();
+    if (this.activeVehicle) {
+      this.exitVehicle();
+    }
+    const cc = this.world.cableCar;
+    const loopLen = getMonorailLoopLength();
+    let bestIdx = 0;
+    let bestDelta = Infinity;
+    if (stationLoopDist !== undefined) {
+      cc.trainDists.forEach((d, i) => {
+        const diff = Math.abs(d - stationLoopDist);
+        const wrapDiff = Math.min(diff, loopLen - diff);
+        if (wrapDiff < bestDelta) {
+          bestDelta = wrapDiff;
+          bestIdx = i;
+        }
+      });
+      // Bring nearest suspended KRL train smoothly to the station platform for instant boarding
+      if (bestDelta > 22) {
+        const shift = stationLoopDist - cc.trainDists[bestIdx];
+        for (let i = 0; i < cc.trainDists.length; i++) {
+          cc.trainDists[i] = ((cc.trainDists[i] + shift) % loopLen + loopLen) % loopLen;
+        }
+        cc.dwellTimer = 1.2;
+      }
+    }
+    cc.activeTrainIdx = bestIdx;
+    cc.trains.forEach((tr, idx) => {
+      tr.passengerDummy.visible = idx === bestIdx;
+    });
+
+    this.inCableCar = true;
+    this.cableCarSpeedBoost = false;
+    this.playerRig.root.visible = false;
+    this.hudState.inCableCar = true;
+    this.hudState.cableCarSpeedBoost = false;
+    this.hudState.cableCarStationName = stationName || 'Monorel / KRL Gantung Antar-Kota';
+    soundSystem.playBikeBell();
+    this.showNotification('Naik Monorel / KRL Gantung! Tekan C ganti kamera, W percepat ekspres, E untuk turun.');
+    this.emitHUD();
+  }
+
+  private exitCableCar() {
+    if (!this.inCableCar) return;
+    const cc = this.world.cableCar;
+    this.inCableCar = false;
+    this.cableCarSpeedBoost = false;
+    cc.trains.forEach((tr) => {
+      tr.passengerDummy.visible = false;
+    });
+
+    const nearStation = CABLE_CAR_STATIONS.find(
+      (st) => Math.hypot(cc.leadX - st.x, cc.leadZ - st.z) < 48
+    );
+
+    if (nearStation) {
+      const sp = sampleCableCarAtDist(nearStation.loopDist);
+      const rightX = Math.cos(sp.yaw);
+      const rightZ = -Math.sin(sp.yaw);
+      const landX = nearStation.x + rightX * 5.2;
+      const landZ = nearStation.z + rightZ * 5.2;
+      this.playerPos.set(landX, this.world.getGroundHeight(landX, landZ), landZ);
+    } else {
+      let landX = cc.leadX;
+      let landZ = cc.leadZ;
+      if (getWaterSurfaceAndDepth(landX, landZ).inWater || this.checkCollision(landX, landZ, 0.8)) {
+        for (const r of [5, 10, 16, 24]) {
+          let found = false;
+          for (let a = 0; a < 8; a++) {
+            const ang = (a / 8) * Math.PI * 2;
+            const tx = cc.leadX + Math.cos(ang) * r;
+            const tz = cc.leadZ + Math.sin(ang) * r;
+            if (!getWaterSurfaceAndDepth(tx, tz).inWater && !this.checkCollision(tx, tz, 0.8)) {
+              landX = tx;
+              landZ = tz;
+              found = true;
+              break;
+            }
+          }
+          if (found) break;
+        }
+      }
+      this.playerPos.set(landX, this.world.getGroundHeight(landX, landZ), landZ);
+    }
+
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.visible = true;
+    this.hudState.inCableCar = false;
+    this.hudState.cableCarSpeedBoost = false;
+    this.hudState.speedKmh = 0;
+    this.showNotification(
+      nearStation ? `Turun di ${nearStation.name}` : 'Turun dari Monorel / KRL Gantung.'
+    );
+    this.emitHUD();
+  }
+
   private handleZoneInteraction(zone: InteractZone) {
     if (zone.type === 'train_station') {
       const st = TRAIN_STATIONS.find((s) => `zone_${s.id}` === zone.id);
       this.boardTrain(st?.loopDist, st?.name);
+      return;
+    }
+
+    if (zone.type === 'cable_car_station') {
+      const st = CABLE_CAR_STATIONS.find((s) => `zone_${s.id}` === zone.id);
+      this.boardCableCar(st?.loopDist, st?.name);
       return;
     }
 
@@ -1640,12 +1812,14 @@ export class GameEngine {
       rig.root.position.set(0, isPillion ? 0.49 : 0.47, isPillion ? -0.56 : -0.14);
     } else if (vehicle.type === 'bicycle') {
       rig.root.position.set(0, isPillion ? 0.36 : 0.46, isPillion ? -0.62 : -0.22);
+    } else if (vehicle.type === 'boat') {
+      rig.root.position.set(0, 0.34, 0.02);
     } else {
       // jetski
       rig.root.position.set(0, 0.30, -0.16);
     }
 
-    // Natural seated riding pose (arms gripping handlebars / waist, legs straddling bike)
+    // Natural seated riding pose (arms gripping handlebars / waist / boat helm, legs straddling bike)
     if (isPillion) {
       rig.leftArmPivot.rotation.set(-0.72, 0, 0.08);
       rig.rightArmPivot.rotation.set(-0.72, 0, -0.08);
@@ -1656,6 +1830,11 @@ export class GameEngine {
       rig.rightArmPivot.rotation.set(-1.05, 0, -0.14);
       rig.leftLegPivot.rotation.set(-0.72, 0, 0.16);
       rig.rightLegPivot.rotation.set(-0.72, 0, -0.16);
+    } else if (vehicle.type === 'boat') {
+      rig.leftArmPivot.rotation.set(-0.62, 0, 0.14);
+      rig.rightArmPivot.rotation.set(-0.62, 0, -0.14);
+      rig.leftLegPivot.rotation.set(-0.95, 0, 0.12);
+      rig.rightLegPivot.rotation.set(-0.95, 0, -0.12);
     } else {
       rig.leftArmPivot.rotation.set(-1.14, 0, 0.15);
       rig.rightArmPivot.rotation.set(-1.14, 0, -0.15);
@@ -1702,6 +1881,7 @@ export class GameEngine {
     }
 
     this.hudState.inVehicle = true;
+    this.hudState.inBoat = vehicle.type === 'boat';
     this.hudState.activeVehicleName = vehicle.name;
     this.hudState.fuel = vehicle.type === 'bicycle' ? 100 : Math.round(vehicle.fuel);
     this.hudState.vehicleHealth = Math.round(vehicle.health);
@@ -1712,12 +1892,16 @@ export class GameEngine {
     } else {
       soundSystem.startEngine();
     }
+    if (vehicle.type === 'boat') {
+      this.showNotification('Naik Perahu Mancing! Tekan F atau tombol Pancing kapan saja di atas air.');
+    }
     this.advanceMission('m_drive', 1);
     this.emitHUD();
   }
 
   public exitVehicle() {
     if (!this.activeVehicle) return;
+    this.cancelFishing();
     const v = this.activeVehicle;
     v.speed = 0;
 
@@ -1755,10 +1939,30 @@ export class GameEngine {
     soundSystem.stopEngine();
 
     const angle = v.group.rotation.y;
-    const safeOffsetX = Math.cos(angle) * (v.halfWidth + 1.15);
-    const safeOffsetZ = -Math.sin(angle) * (v.halfWidth + 1.15);
-    const targetX = v.group.position.x + safeOffsetX;
-    const targetZ = v.group.position.z + safeOffsetZ;
+    let targetX = v.group.position.x + Math.cos(angle) * (v.halfWidth + 1.15);
+    let targetZ = v.group.position.z - Math.sin(angle) * (v.halfWidth + 1.15);
+
+    // If disembarking a boat or jetski near a pier or shoreline, step neatly onto dry land/pier
+    if (v.type === 'boat' || v.type === 'jetski') {
+      for (const rad of [2.4, 4.2, 6.0]) {
+        let foundDry = false;
+        for (let a = 0; a < 8; a++) {
+          const ang = angle + (a / 8) * Math.PI * 2;
+          const tx = v.group.position.x + Math.cos(ang) * rad;
+          const tz = v.group.position.z + Math.sin(ang) * rad;
+          const gy = this.world.getGroundHeight(tx, tz);
+          const wInfo = getWaterSurfaceAndDepth(tx, tz);
+          if ((!wInfo.inWater || gy > WATER_SURFACE_Y + 0.25) && !this.checkCollision(tx, tz, 0.55)) {
+            targetX = tx;
+            targetZ = tz;
+            foundDry = true;
+            break;
+          }
+        }
+        if (foundDry) break;
+      }
+    }
+
     const groundY = this.world.getGroundHeight(targetX, targetZ);
 
     this.playerPos.set(targetX, groundY, targetZ);
@@ -1769,15 +1973,83 @@ export class GameEngine {
 
     this.activeVehicle = null;
     this.hudState.inVehicle = false;
+    this.hudState.inBoat = false;
     this.hudState.isPillion = false;
     this.hudState.speedKmh = 0;
     this.emitHUD();
   }
 
+  private findFishingSpot(
+    x: number,
+    z: number
+  ): { bobX: number; bobZ: number; yaw: number; waterY: number; fromBoat: boolean } | null {
+    // 1. Fishing directly while seated aboard a Fishing Boat on any lake or river!
+    if (this.activeVehicle && this.activeVehicle.type === 'boat') {
+      const hdg = this.activeVehicle.group.rotation.y;
+      const castAngles = [hdg - 1.15, hdg + 1.15, hdg, hdg + Math.PI];
+      for (const ang of castAngles) {
+        const bx = x + Math.sin(ang) * 4.8;
+        const bz = z + Math.cos(ang) * 4.8;
+        if (getWaterSurfaceAndDepth(bx, bz).inWater) {
+          return { bobX: bx, bobZ: bz, yaw: ang, waterY: WATER_SURFACE_Y + 0.08, fromBoat: true };
+        }
+      }
+      return {
+        bobX: x + Math.sin(hdg - 1.15) * 3.2,
+        bobZ: z + Math.cos(hdg - 1.15) * 3.2,
+        yaw: hdg - 1.15,
+        waterY: WATER_SURFACE_Y + 0.08,
+        fromBoat: true,
+      };
+    }
+
+    if (this.activeVehicle || this.playerPos.y > 3.2) {
+      return null;
+    }
+
+    // 2. Standing along ANY riverbank, lake shore, pier, or procedural lake!
+    let best: { bobX: number; bobZ: number; yaw: number; score: number } | null = null;
+    for (const rad of [3.4, 5.8, 8.6]) {
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        const tx = x + Math.sin(ang) * rad;
+        const tz = z + Math.cos(ang) * rad;
+        if (getWaterSurfaceAndDepth(tx, tz).inWater) {
+          let angDiff = ang - this.playerYaw;
+          while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+          while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+          const score = rad + Math.abs(angDiff) * 1.4;
+          if (!best || score < best.score) {
+            const castDist = Math.max(4.6, rad + 1.2);
+            const bx = x + Math.sin(ang) * castDist;
+            const bz = z + Math.cos(ang) * castDist;
+            const validCast = getWaterSurfaceAndDepth(bx, bz).inWater;
+            best = {
+              bobX: validCast ? bx : tx,
+              bobZ: validCast ? bz : tz,
+              yaw: ang,
+              score,
+            };
+          }
+        }
+      }
+      if (best) break;
+    }
+
+    if (best) {
+      return { bobX: best.bobX, bobZ: best.bobZ, yaw: best.yaw, waterY: WATER_SURFACE_Y + 0.08, fromBoat: false };
+    }
+    return null;
+  }
+
   public triggerFishingAction() {
     if (!this.hudState.started || this.hudState.paused) return;
-    if (this.activeVehicle || this.inTrain) {
-      this.showNotification('Keluar dari kendaraan terlebih dahulu untuk memancing!');
+    if (this.inTrain || this.inCableCar) {
+      this.showNotification('Turun terlebih dahulu untuk memancing!');
+      return;
+    }
+    if (this.activeVehicle && this.activeVehicle.type !== 'boat') {
+      this.showNotification('Keluar dari kendaraan atau naik Perahu Mancing untuk memancing!');
       return;
     }
 
@@ -1791,40 +2063,25 @@ export class GameEngine {
       return;
     }
 
-    const distToLake = Math.hypot(this.playerPos.x - 92, this.playerPos.z - 20);
-    const onDock = this.playerPos.x >= 64 && this.playerPos.x <= 88 && Math.abs(this.playerPos.z - 22) <= 10;
-    const onBeach = this.playerPos.z >= 115 && this.playerPos.z <= 145 && Math.abs(this.playerPos.x) <= 85;
-    const procLake = isNearProceduralLake(this.playerPos.x, this.playerPos.z);
-
-    if (!onDock && distToLake > 48 && !onBeach && !procLake) {
-      this.showNotification('Berjalanlah ke tepi danau atau pantai selatan untuk memancing!');
+    const actorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+    const spot = this.findFishingSpot(actorPos.x, actorPos.z);
+    if (!spot) {
+      this.showNotification('Berjalanlah ke tepi sungai, danau, dermaga, atau naik Perahu Mancing!');
       return;
     }
 
-    if (onBeach) {
-      this.playerYaw = 0;
-      this.playerRig.root.rotation.y = this.playerYaw;
+    if (spot.fromBoat && this.activeVehicle) {
+      this.activeVehicle.speed = 0;
       this.playerRig.fishingRod.visible = true;
-      this.playerRig.rightArmPivot.rotation.x = -0.85;
-      this.playerRig.bobber.position.set(this.playerPos.x, 0.08, Math.min(143, this.playerPos.z + 6.0));
-      this.playerRig.bobber.visible = true;
-    } else if (procLake) {
-      this.playerYaw = Math.atan2(procLake.x - this.playerPos.x, procLake.z - this.playerPos.z);
-      this.playerRig.root.rotation.y = this.playerYaw;
-      this.playerRig.fishingRod.visible = true;
-      this.playerRig.rightArmPivot.rotation.x = -0.85;
-      const bobX = this.playerPos.x + Math.sin(this.playerYaw) * 6.0;
-      const bobZ = this.playerPos.z + Math.cos(this.playerYaw) * 6.0;
-      this.playerRig.bobber.position.set(bobX, 0.14, bobZ);
+      this.playerRig.rightArmPivot.rotation.set(-0.92, -0.35, -0.18);
+      this.playerRig.bobber.position.set(spot.bobX, spot.waterY, spot.bobZ);
       this.playerRig.bobber.visible = true;
     } else {
-      this.playerYaw = Math.atan2(95 - this.playerPos.x, 22 - this.playerPos.z);
+      this.playerYaw = spot.yaw;
       this.playerRig.root.rotation.y = this.playerYaw;
       this.playerRig.fishingRod.visible = true;
       this.playerRig.rightArmPivot.rotation.x = -0.85;
-      const bobX = this.playerPos.x + Math.sin(this.playerYaw) * 6.5;
-      const bobZ = this.playerPos.z + Math.cos(this.playerYaw) * 6.5;
-      this.playerRig.bobber.position.set(bobX, 0.22, bobZ);
+      this.playerRig.bobber.position.set(spot.bobX, spot.waterY, spot.bobZ);
       this.playerRig.bobber.visible = true;
     }
 
@@ -1859,6 +2116,9 @@ export class GameEngine {
 
     this.playerRig.fishingRod.visible = false;
     this.playerRig.bobber.visible = false;
+    if (this.activeVehicle?.type === 'boat') {
+      this.playerRig.rightArmPivot.rotation.set(-0.62, 0, -0.14);
+    }
     this.hudState.fishingState = 'caught';
     this.hudState.lastCaughtFish = caught;
     this.hudState.inventory = [...this.saveData.inventory];
@@ -1880,6 +2140,9 @@ export class GameEngine {
   private cancelFishing() {
     this.playerRig.fishingRod.visible = false;
     this.playerRig.bobber.visible = false;
+    if (this.activeVehicle?.type === 'boat') {
+      this.playerRig.rightArmPivot.rotation.set(-0.62, 0, -0.14);
+    }
     this.hudState.fishingState = 'idle';
     this.emitHUD();
   }
@@ -2020,7 +2283,8 @@ export class GameEngine {
       }
     }
 
-    if (this.world.railway.isGateClosed && Math.abs(x) < 50) {
+    // Only block closed railway crossing gates at X = -40 and X = 0 (X = 40 now has an elevated overpass bridge!)
+    if (this.world.railway.isGateClosed && Math.abs(x) < 50 && Math.abs(x - 40) > 8.5) {
       if (Math.abs(z - this.world.railway.railZ) < 3.6) {
         return true;
       }
@@ -2182,6 +2446,15 @@ export class GameEngine {
       if (!this.checkCollision(this.playerPos.x, this.playerPos.z + stepZ, 0.55)) {
         this.playerPos.z += stepZ;
       }
+      // Keep pedestrian safely inside Grand Suspension Bridge railings when walking across the deck
+      if (
+        this.playerPos.y > 2.0 &&
+        this.playerPos.z >= 108 &&
+        this.playerPos.z <= 362 &&
+        Math.abs(this.playerPos.x) <= 7.8
+      ) {
+        this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -6.2, 6.2);
+      }
 
       const movedDist = Math.hypot(stepX, stepZ);
       this.distanceWalked += movedDist;
@@ -2248,8 +2521,23 @@ export class GameEngine {
     }
 
     const waterInfo = getWaterSurfaceAndDepth(v.group.position.x, v.group.position.z);
-    const isWaterVehicle = v.type === 'jetski';
-    const isSubmerged = !isWaterVehicle && waterInfo.inWater;
+    const isWaterVehicle = v.type === 'jetski' || v.type === 'boat';
+    const isSubmerged = !isWaterVehicle && waterInfo.inWater && v.group.position.y < WATER_SURFACE_Y + 0.45;
+
+    // If actively fishing from a Fishing Boat, hold steady until the player accelerates away
+    if (v.type === 'boat' && (this.hudState.fishingState === 'waiting' || this.hudState.fishingState === 'biting')) {
+      if (Math.abs(throttle) > 0.25) {
+        this.cancelFishing();
+      } else {
+        v.speed = THREE.MathUtils.damp(v.speed, 0, 5.0, dt);
+        const waterBob = Math.sin(this.elapsedTime * 3.8) * 0.05;
+        v.group.position.y = THREE.MathUtils.damp(v.group.position.y, 0.04 + waterBob, 10, dt);
+        this.playerPos.copy(v.group.position);
+        this.playerYaw = v.group.rotation.y;
+        soundSystem.updateEngine(0, false);
+        return;
+      }
+    }
 
     if (isSubmerged && !this.vehicleWasInWater) {
       soundSystem.playSplash();
@@ -2303,18 +2591,28 @@ export class GameEngine {
     let slidObstacle = false;
 
     if (isWaterVehicle) {
-      if (rawNextZ < 124) {
-        blocked = true;
-        this.showNotification('JetSki hanya dapat melaju di perairan laut pantai!');
-      } else if (rawNextZ > 146.2 || Math.abs(rawNextX) > 91) {
-        blocked = true;
-        this.showNotification('Batas Perairan: Pelampung membatasi area laut pantai!');
-      } else {
+      // JetSkis & Fishing Boats glide freely across Danau Raya (incl. under the 260m bridge!), River, Blue Lake & Procedural Lakes
+      const nextInWater = getWaterSurfaceAndDepth(rawNextX, rawNextZ).inWater;
+      if (nextInWater) {
         const res = this.resolveVehicleWorldMove(currX, currZ, rawNextX, rawNextZ, v.halfWidth, steerInput);
         finalX = res.x;
         finalZ = res.z;
         slidObstacle = res.slid;
         blocked = res.hit && !res.slid;
+      } else {
+        const slideX = getWaterSurfaceAndDepth(rawNextX, currZ).inWater && !this.checkCollision(rawNextX, currZ, v.halfWidth);
+        const slideZ = getWaterSurfaceAndDepth(currX, rawNextZ).inWater && !this.checkCollision(currX, rawNextZ, v.halfWidth);
+        if (slideX) {
+          finalX = rawNextX;
+          finalZ = currZ;
+          slidObstacle = true;
+        } else if (slideZ) {
+          finalX = currX;
+          finalZ = rawNextZ;
+          slidObstacle = true;
+        } else {
+          blocked = true;
+        }
       }
     } else {
       // User can drive freely across terrain, wade through water, AND smoothly slide past trees/obstacles!
@@ -2323,6 +2621,11 @@ export class GameEngine {
       finalZ = res.z;
       slidObstacle = res.slid;
       blocked = res.hit && !res.slid;
+
+      // Guardrail clamp while driving atop the 260m Grand Suspension Bridge deck
+      if (v.group.position.y > 2.0 && finalZ >= 108 && finalZ <= 362 && Math.abs(currX) <= 7.8) {
+        finalX = THREE.MathUtils.clamp(finalX, -5.75, 5.75);
+      }
     }
 
     // Prevent user's vehicle from overlapping ANY other vehicle (parked or NPC)
@@ -2529,6 +2832,33 @@ export class GameEngine {
       return;
     }
 
+    if (this.inCableCar) {
+      const cc = this.world.cableCar;
+      const leadCar = cc.trains[cc.activeTrainIdx].cars[0];
+      const cPos = leadCar.position;
+      if (this.cameraMode === 'hood') {
+        const yaw = leadCar.rotation.y;
+        const fx = Math.sin(yaw);
+        const fz = Math.cos(yaw);
+        this.camera.position.set(cPos.x + fx * 3.8, cPos.y - 2.55, cPos.z + fz * 3.8);
+        _camTarget.set(cPos.x + fx * 38, cPos.y - 5.4, cPos.z + fz * 38);
+        this.camera.lookAt(_camTarget);
+        return;
+      }
+      const dist = this.cameraMode === 'far_chase' ? 28 : 18.5;
+      _camTarget.set(cPos.x, cPos.y - 2.6, cPos.z);
+      const horizDist = dist * Math.cos(this.camPitch);
+      const vertDist = dist * Math.sin(this.camPitch);
+      _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
+      this.camera.position.set(
+        _camTarget.x + _camOffset.x,
+        Math.max(4.5, _camTarget.y + _camOffset.y),
+        _camTarget.z + _camOffset.z
+      );
+      this.camera.lookAt(_camTarget);
+      return;
+    }
+
     const targetObjPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
 
     if (this.activeVehicle && this.cameraMode === 'hood') {
@@ -2717,6 +3047,70 @@ export class GameEngine {
     });
   }
 
+  private updateCableCar(dt: number) {
+    const cc = this.world.cableCar;
+    const loopLen = getMonorailLoopLength();
+    let monoSpeed = this.inCableCar && (this.cableCarSpeedBoost || this.effectiveForward > 0.3) ? 34.0 : 20.5;
+
+    if (cc.dwellTimer > 0) {
+      if (this.inCableCar && this.effectiveForward > 0.4) {
+        cc.dwellTimer = 0;
+      } else {
+        cc.dwellTimer = Math.max(0, cc.dwellTimer - dt);
+        monoSpeed = 0;
+      }
+    }
+
+    if (monoSpeed > 0) {
+      for (let i = 0; i < cc.trainDists.length; i++) {
+        cc.trainDists[i] = (cc.trainDists[i] + monoSpeed * dt) % loopLen;
+      }
+
+      const activeDist = cc.trainDists[cc.activeTrainIdx];
+      for (const st of CABLE_CAR_STATIONS) {
+        const diff = Math.abs(activeDist - st.loopDist);
+        const wrapDiff = Math.min(diff, loopLen - diff);
+        if (wrapDiff < 2.2 && cc.stoppedAtStationId !== st.id) {
+          cc.stoppedAtStationId = st.id;
+          cc.dwellTimer = 3.0;
+          if (this.inCableCar) {
+            this.hudState.cableCarStationName = st.name;
+            soundSystem.playBikeBell();
+            this.showNotification(`Tiba di ${st.name} (Berhenti sejenak · Tekan E untuk Turun)`);
+          }
+          break;
+        } else if (wrapDiff > 18 && cc.stoppedAtStationId === st.id) {
+          cc.stoppedAtStationId = null;
+        }
+      }
+    }
+
+    const carSpacing = 9.35;
+    for (let i = 0; i < cc.trains.length; i++) {
+      const tr = cc.trains[i];
+      const leadDist = cc.trainDists[i];
+
+      for (let c = 0; c < tr.cars.length; c++) {
+        const s = sampleCableCarAtDist(leadDist - c * carSpacing);
+        tr.cars[c].position.set(s.x, s.y, s.z);
+        tr.cars[c].rotation.y = s.yaw;
+        // Subtle aerodynamic sway beneath the overhead box-girder guideway
+        tr.carPivots[c].rotation.z = Math.sin(this.elapsedTime * 1.3 + i * 2.1 + c * 0.4) * 0.018;
+
+        if (i === cc.activeTrainIdx && c === 0) {
+          cc.leadX = s.x;
+          cc.leadY = s.y;
+          cc.leadZ = s.z;
+          if (this.inCableCar) {
+            this.playerPos.set(s.x, s.y - 2.9, s.z);
+            this.playerYaw = s.yaw;
+            this.hudState.speedKmh = Math.round(monoSpeed * 3.6);
+          }
+        }
+      }
+    }
+  }
+
   private updateNPCs(dt: number) {
     // 1. Relocate dynamic infinite-world parked vehicles cleanly on road shoulders (never overlapping other vehicles or water)
     this.outerRelocateTimer += dt;
@@ -2730,8 +3124,9 @@ export class GameEngine {
           if (pt) {
             const rx = -Math.cos(pt.yaw);
             const rz = Math.sin(pt.yaw);
-            const sideX = pt.x + rx * 4.8;
-            const sideZ = pt.z + rz * 4.8;
+            // Park well off the driving lane (6.8m from road centerline) so parked vehicles NEVER block moving traffic
+            const sideX = pt.x + rx * 6.8;
+            const sideZ = pt.z + rz * 6.8;
             const parkRad = Math.max(pv.halfWidth, pv.halfLength * 0.72) + 0.55;
             if (
               !getWaterSurfaceAndDepth(sideX, sideZ).inWater &&
@@ -2838,9 +3233,46 @@ export class GameEngine {
       ped.rig.rightArmPivot.rotation.x = sw * 0.7;
     }
 
-    // 3. NPC Traffic Cars, Motorbikes, Scooters & Cyclists (Strict Road-Lane Following + Anti-Overlap Braking)
+    // 3. NPC Traffic Cars, Motorbikes, Scooters & Cyclists (Head-On Yielding + Overtake Avoidance + Zero Mid-Road Stalls!)
     const mainTL = this.world.trafficLights[0];
     const nearbyRoadSegs = getActiveRoadSegmentsNear(this.playerPos.x, this.playerPos.z);
+
+    // Track current speed of every NPC vehicle so approaching vehicles immediately detect stopped blockers
+    const npcSpeedByVeh = new Map<VehicleInstance, number>();
+    for (let i = 0; i < this.npcCars.length; i++) {
+      const nc = this.npcCars[i];
+      npcSpeedByVeh.set(nc.vehicle, nc.lastSpeed ?? nc.speed);
+    }
+
+    const getOtherSpeed = (other: VehicleInstance): number => {
+      if (other === this.activeVehicle) return Math.abs(other.speed);
+      if (npcSpeedByVeh.has(other)) return npcSpeedByVeh.get(other) ?? 0;
+      return 0; // Parked playable vehicle = stationary
+    };
+
+    const isSideLaneFree = (
+      selfVeh: VehicleInstance,
+      cx: number,
+      cz: number,
+      fwdX: number,
+      fwdZ: number,
+      shiftRight: number
+    ): boolean => {
+      const rx = -fwdZ;
+      const rz = fwdX;
+      const tx = cx + rx * shiftRight + fwdX * 3.2;
+      const tz = cz + rz * shiftRight + fwdZ * 3.2;
+      if (this.checkCollision(tx, tz, selfVeh.halfWidth + 0.25)) return false;
+      for (const other of this.vehicles) {
+        if (other === selfVeh || !other.group.visible) continue;
+        if (Math.hypot(other.group.position.x - tx, other.group.position.z - tz) < 3.4) return false;
+      }
+      for (const nc of this.npcCars) {
+        if (nc.vehicle === selfVeh || nc.vehicle.hasNpcRider || !nc.vehicle.group.visible) continue;
+        if (Math.hypot(nc.vehicle.group.position.x - tx, nc.vehicle.group.position.z - tz) < 3.4) return false;
+      }
+      return true;
+    };
 
     const checkPathClearance = (
       selfVeh: VehicleInstance,
@@ -2851,49 +3283,110 @@ export class GameEngine {
       nextX: number,
       nextZ: number,
       nextYaw: number
-    ): { stop: boolean; factor: number } => {
+    ): {
+      stop: boolean;
+      factor: number;
+      needAvoid: boolean;
+      preferredDodgeDir: number;
+      isHeadOnYield: boolean;
+    } => {
       let factor = 1;
+      let hardStop = false;
+      let needAvoid = false;
+      let preferredDodgeDir = 0;
+      let isHeadOnYield = false;
+      let nearestBlockerAhead = 999;
       const mySpec = this.getVehicleCapsuleSpec(selfVeh);
 
-      const inspectOther = (other: VehicleInstance): boolean => {
-        if (other === selfVeh) return false;
+      const inspectOther = (other: VehicleInstance) => {
+        if (other === selfVeh || !other.group.visible) return;
         const ox = other.group.position.x;
         const oz = other.group.position.z;
         const dx = ox - cx;
         const dz = oz - cz;
         const dist = Math.hypot(dx, dz);
-        if (dist > 14.5) return false;
-
-        // Hard anti-overlap guard before stepping
-        if (this.vehiclesWouldOverlap(nextX, nextZ, nextYaw, selfVeh, ox, oz, other.group.rotation.y, other, 0.35)) {
-          const currDist = dist;
-          const nextDist = Math.hypot(ox - nextX, oz - nextZ);
-          if (nextDist <= currDist + 0.05) {
-            return true;
-          }
-        }
+        if (dist > 17.5) return;
 
         const ahead = dx * fwdX + dz * fwdZ;
-        const side = Math.abs(-dx * fwdZ + dz * fwdX);
+        // signedRight > 0 => other is to our RIGHT; < 0 => other is to our LEFT
+        const signedRight = -dx * fwdZ + dz * fwdX;
+        const side = Math.abs(signedRight);
         const otherSpec = this.getVehicleCapsuleSpec(other);
         const safeGap = mySpec.axle + mySpec.radius + otherSpec.axle + otherSpec.radius;
 
-        if (ahead > 0 && ahead < safeGap + 5.2 && side < mySpec.radius + otherSpec.radius + 0.45) {
-          if (ahead < safeGap + 1.4) return true;
-          factor = Math.min(factor, 0.35);
+        const overtakingBike = selfVeh.type !== 'bicycle' && other.type === 'bicycle';
+        const otherYaw = other.group.rotation.y;
+        const otherFwdX = Math.sin(otherYaw);
+        const otherFwdZ = Math.cos(otherYaw);
+        const fwdDot = fwdX * otherFwdX + fwdZ * otherFwdZ;
+        const isHeadOn = fwdDot < -0.42;
+        const otherSpeed = getOtherSpeed(other);
+        const isStopped = otherSpeed < 1.35;
+
+        // 1. Head-on encounter: strictly ONE vehicle yields & steers aside so neither gets deadlocked!
+        if (isHeadOn && ahead > 0 && ahead < safeGap + 12.5 && side < mySpec.radius + otherSpec.radius + 1.1) {
+          const iMustYield = other === this.activeVehicle || selfVeh.id > other.id;
+          if (iMustYield) {
+            if (ahead < nearestBlockerAhead) {
+              nearestBlockerAhead = ahead;
+              needAvoid = true;
+              isHeadOnYield = true;
+              // Steer away from oncoming vehicle (prefer right side +1 when dead center)
+              preferredDodgeDir = signedRight > 0.35 ? -1 : 1;
+            }
+            factor = Math.min(factor, ahead < safeGap + 2.5 ? 0.55 : 0.78);
+          } else if (ahead < safeGap + 1.2 && side < mySpec.radius + otherSpec.radius + 0.15) {
+            // Non-yielding vehicle only gives a tiny courtesy nudge if already nose-to-nose
+            factor = Math.min(factor, 0.55);
+          }
         }
-        return false;
+
+        // 2. Stopped or very slow vehicle blocking our lane ahead -> immediately swerve around it instead of halting!
+        const sideLimit = overtakingBike
+          ? mySpec.radius + otherSpec.radius - 0.14
+          : mySpec.radius + otherSpec.radius + 0.62;
+        if (!isHeadOn && ahead > 0 && ahead < safeGap + 11.5 && side < sideLimit) {
+          if (isStopped || ahead < safeGap + 4.5) {
+            if (ahead < nearestBlockerAhead) {
+              nearestBlockerAhead = ahead;
+              needAvoid = true;
+              // Prefer overtaking on the left (-1) when obstacle sits in right lane, else dodge opposite side
+              preferredDodgeDir = signedRight >= -0.25 ? -1 : 1;
+            }
+            factor = Math.min(factor, isStopped ? 0.75 : 0.65);
+          } else {
+            factor = Math.min(factor, 0.72);
+          }
+        }
+
+        // 3. Last-resort immediate physical anti-overlap guard (only stops if literally touching on this step)
+        const overlapPad = overtakingBike || needAvoid ? 0.04 : 0.22;
+        if (this.vehiclesWouldOverlap(nextX, nextZ, nextYaw, selfVeh, ox, oz, otherYaw, other, overlapPad)) {
+          const nextDist = Math.hypot(ox - nextX, oz - nextZ);
+          if (nextDist < dist - 0.01) {
+            hardStop = true;
+            if (!needAvoid) {
+              needAvoid = true;
+              preferredDodgeDir = signedRight >= 0 ? -1 : 1;
+            }
+          }
+        }
       };
 
       for (const v of this.vehicles) {
-        if (inspectOther(v)) return { stop: true, factor: 0 };
+        inspectOther(v);
       }
       for (const nc of this.npcCars) {
-        // Motorbikes/scooters/bicycles with NPC riders are already included in this.vehicles
         if (nc.vehicle.hasNpcRider) continue;
-        if (inspectOther(nc.vehicle)) return { stop: true, factor: 0 };
+        inspectOther(nc.vehicle);
       }
-      return { stop: false, factor };
+      return {
+        stop: hardStop,
+        factor: hardStop ? 0 : factor,
+        needAvoid,
+        preferredDodgeDir,
+        isHeadOnYield,
+      };
     };
 
     const assignSegFromPoint = (car: NPCCar, px: number, pz: number, yawHint: number) => {
@@ -2950,8 +3443,7 @@ export class GameEngine {
               const fwd = Math.random() > 0.5;
               const dux = ((s.bx - s.ax) / s.len) * (fwd ? 1 : -1);
               const duz = ((s.bz - s.az) / s.len) * (fwd ? 1 : -1);
-              const baseOff = s.isTunnel ? 2.25 : 2.6;
-              const laneOff = isBicycle && !s.isTunnel ? baseOff + 0.85 : baseOff;
+              const laneOff = isBicycle ? (s.isTunnel ? 3.55 : 4.75) : s.isTunnel ? 2.25 : 2.6;
               const laneX = s.mx - duz * laneOff;
               const laneZ = s.mz + dux * laneOff;
               if (this.isVehicleSpotClear(laneX, laneZ, 12, car.vehicle)) {
@@ -2993,8 +3485,7 @@ export class GameEngine {
           const uz = sdz / sLen;
           const rightX = -uz;
           const rightZ = ux;
-          const baseLaneOff = car.segIsTunnel ? 2.25 : 2.6;
-          const laneOff = isBicycle && !car.segIsTunnel ? baseLaneOff + 0.85 : baseLaneOff;
+          const laneOff = isBicycle ? (car.segIsTunnel ? 3.55 : 4.75) : car.segIsTunnel ? 2.25 : 2.6;
 
           const proj = ((pos.x - sx) * ux + (pos.z - sz) * uz) / sLen;
           const distToEnd = Math.hypot(ex + rightX * laneOff - pos.x, ez + rightZ * laneOff - pos.z);
@@ -3072,25 +3563,30 @@ export class GameEngine {
           const cuz = cdz / cLen;
           const crx = -cuz;
           const crz = cux;
-          const baseActiveOff = car.segIsTunnel ? 2.25 : 2.6;
-          const activeLaneOff = isBicycle && !car.segIsTunnel ? baseActiveOff + 0.85 : baseActiveOff;
+          const baseActiveLaneOff = isBicycle ? (car.segIsTunnel ? 3.55 : 4.75) : car.segIsTunnel ? 2.25 : 2.6;
+          const avoidOff = car.avoidOffset ?? 0;
+          const minRoadLat = car.segIsTunnel ? -3.4 : -4.4;
+          const maxRoadLat = car.segIsTunnel ? 3.6 : 4.9;
+          const activeLaneOff = THREE.MathUtils.clamp(baseActiveLaneOff + avoidOff, minRoadLat, maxRoadLat);
 
           const cProj = THREE.MathUtils.clamp(((pos.x - csx) * cux + (pos.z - csz) * cuz) / cLen, 0, 1);
-          const lookT = Math.min(1, cProj + 4.2 / cLen);
+          const lookT = Math.min(1, cProj + (Math.abs(avoidOff) > 0.3 ? 3.4 : 4.2) / cLen);
           const targetX = csx + cdx * lookT + crx * activeLaneOff;
           const targetZ = csz + cdz * lookT + crz * activeLaneOff;
           car.roadYaw = Math.atan2(targetX - pos.x, targetZ - pos.z);
 
-          // Hard lane corridor clamp so vehicles stay dead-center in tunnel & highway lanes
-          const lateralSigned = (pos.x - csx) * crx + (pos.z - csz) * crz;
-          const maxDrift = car.segIsTunnel ? 1.4 : 2.4;
-          if (Math.abs(lateralSigned - activeLaneOff) > maxDrift && cProj > 0.05 && cProj < 0.95) {
-            const clampedLat = THREE.MathUtils.clamp(lateralSigned, activeLaneOff - 1.1, activeLaneOff + 1.1);
-            const snapX = csx + cdx * cProj + crx * clampedLat;
-            const snapZ = csz + cdz * cProj + crz * clampedLat;
-            if (this.isVehicleSpotClear(snapX, snapZ, 3.2, car.vehicle)) {
-              pos.x = THREE.MathUtils.lerp(pos.x, snapX, Math.min(1, dt * 8));
-              pos.z = THREE.MathUtils.lerp(pos.z, snapZ, Math.min(1, dt * 8));
+          // Hard lane corridor clamp only when NOT actively swerving around an obstacle
+          if (Math.abs(avoidOff) < 0.25) {
+            const lateralSigned = (pos.x - csx) * crx + (pos.z - csz) * crz;
+            const maxDrift = car.segIsTunnel ? 1.4 : 2.4;
+            if (Math.abs(lateralSigned - activeLaneOff) > maxDrift && cProj > 0.05 && cProj < 0.95) {
+              const clampedLat = THREE.MathUtils.clamp(lateralSigned, activeLaneOff - 1.1, activeLaneOff + 1.1);
+              const snapX = csx + cdx * cProj + crx * clampedLat;
+              const snapZ = csz + cdz * cProj + crz * clampedLat;
+              if (this.isVehicleSpotClear(snapX, snapZ, 3.2, car.vehicle)) {
+                pos.x = THREE.MathUtils.lerp(pos.x, snapX, Math.min(1, dt * 8));
+                pos.z = THREE.MathUtils.lerp(pos.z, snapZ, Math.min(1, dt * 8));
+              }
             }
           }
         }
@@ -3099,25 +3595,79 @@ export class GameEngine {
         let diff = targetYaw - car.vehicle.group.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        car.vehicle.group.rotation.y += diff * Math.min(1, dt * 7.0);
+        car.vehicle.group.rotation.y += diff * Math.min(1, dt * 7.8);
 
         const hdg = car.vehicle.group.rotation.y;
         const fwdX = Math.sin(hdg);
         const fwdZ = Math.cos(hdg);
+        const rightVecX = -fwdZ;
+        const rightVecZ = fwdX;
 
+        // Only yield/swerve for player if player is actually in front inside our lane (never freeze for opposite-lane player!)
         let speedFactor = 1;
-        if (!this.activeVehicle && car.vehicle.hasNpcRider && distToPlayer < 9.5) {
-          speedFactor = distToPlayer < 6.0 ? 0 : 0.3;
-        } else if (distToPlayer < 6.5) {
-          speedFactor = 0;
+        let playerBlockingAhead = false;
+        let playerDodgeDir = -1;
+        const pdx = this.playerPos.x - pos.x;
+        const pdz = this.playerPos.z - pos.z;
+        const pAhead = pdx * fwdX + pdz * fwdZ;
+        const pSignedRight = -pdx * fwdZ + pdz * fwdX;
+        const pSide = Math.abs(pSignedRight);
+        if (!this.activeVehicle && car.vehicle.hasNpcRider && distToPlayer < 8.5 && pAhead > -1 && pSide < 3.4) {
+          // Rider gently slows down when player on foot walks right beside them to bonceng
+          speedFactor = distToPlayer < 4.5 ? 0 : 0.35;
+        } else if (!this.activeVehicle && pAhead > 0 && pAhead < 9.5 && pSide < 2.2) {
+          playerBlockingAhead = true;
+          playerDodgeDir = pSignedRight >= 0 ? -1 : 1;
+          speedFactor = 0.72;
         }
 
         const stepDist = car.speed * speedFactor * dt;
         const nextX = pos.x + fwdX * stepDist;
         const nextZ = pos.z + fwdZ * stepDist;
         const clear = checkPathClearance(car.vehicle, pos.x, pos.z, fwdX, fwdZ, nextX, nextZ, hdg);
-        const finalSpeed = clear.stop ? 0 : car.speed * Math.min(speedFactor, clear.factor);
 
+        const wantsAvoid = clear.needAvoid || playerBlockingAhead;
+        if (wantsAvoid) {
+          const prefDir = clear.needAvoid ? clear.preferredDodgeDir : playerDodgeDir;
+          if (!car.avoidDir || (clear.isHeadOnYield && car.avoidDir !== prefDir)) {
+            const candidateDir = prefDir || -1;
+            const probeShift = candidateDir * (car.segIsTunnel ? 2.4 : 3.2);
+            car.avoidDir = isSideLaneFree(car.vehicle, pos.x, pos.z, fwdX, fwdZ, probeShift)
+              ? candidateDir
+              : -candidateDir;
+          }
+          const dodgeMag = car.segIsTunnel ? 2.85 : 3.6;
+          car.avoidOffset = THREE.MathUtils.damp(car.avoidOffset ?? 0, car.avoidDir * dodgeMag, 5.2, dt);
+        } else {
+          car.avoidOffset = THREE.MathUtils.damp(car.avoidOffset ?? 0, 0, 2.2, dt);
+          if (Math.abs(car.avoidOffset) < 0.15) {
+            car.avoidDir = 0;
+          }
+        }
+
+        let finalSpeed = clear.stop ? 0 : car.speed * Math.min(speedFactor, clear.factor);
+
+        // Zero mid-road stalls: if blocked by a stopped obstacle, smoothly slide laterally around it!
+        if (finalSpeed < 0.8 && !( !this.activeVehicle && car.vehicle.hasNpcRider && distToPlayer < 4.5 )) {
+          car.stuckTimer = (car.stuckTimer ?? 0) + dt;
+          const sidestepDir = car.avoidDir || clear.preferredDodgeDir || -1;
+          const latStep = sidestepDir * 3.8 * dt;
+          const sx = pos.x + rightVecX * latStep;
+          const sz = pos.z + rightVecZ * latStep;
+          if (!this.checkCollision(sx, sz, car.vehicle.halfWidth + 0.15)) {
+            pos.x = sx;
+            pos.z = sz;
+          } else if (car.stuckTimer > 0.7) {
+            car.avoidDir = -sidestepDir;
+          }
+          if (car.stuckTimer > 0.45) {
+            finalSpeed = car.speed * 0.58;
+          }
+        } else {
+          car.stuckTimer = Math.max(0, (car.stuckTimer ?? 0) - dt * 2);
+        }
+
+        car.lastSpeed = finalSpeed;
         pos.x += fwdX * finalSpeed * dt;
         pos.z += fwdZ * finalSpeed * dt;
 
@@ -3128,67 +3678,129 @@ export class GameEngine {
         continue;
       }
 
-      // Core City Closed-Loop Circuit Following (smooth intersection turns, zero teleporting!)
+      // Core City Closed-Loop Circuit Following (smooth intersection turns + head-on yield & obstacle swerve!)
       const waypoints = car.loopWaypoints;
       if (waypoints && waypoints.length >= 2) {
         let wpIdx = car.loopIdx ?? 0;
         let wp = waypoints[wpIdx];
+        let prevWp = waypoints[(wpIdx - 1 + waypoints.length) % waypoints.length];
         let toX = wp[0] - pos.x;
         let toZ = wp[1] - pos.z;
         let distToWp = Math.hypot(toX, toZ);
 
-        if (distToWp < 3.4) {
+        if (distToWp < 3.8) {
           wpIdx = (wpIdx + 1) % waypoints.length;
           car.loopIdx = wpIdx;
           wp = waypoints[wpIdx];
+          prevWp = waypoints[(wpIdx - 1 + waypoints.length) % waypoints.length];
           toX = wp[0] - pos.x;
           toZ = wp[1] - pos.z;
           distToWp = Math.hypot(toX, toZ) || 1;
         }
 
-        const desiredYaw = Math.atan2(toX, toZ);
+        const segDx = wp[0] - prevWp[0];
+        const segDz = wp[1] - prevWp[1];
+        const segLen = Math.hypot(segDx, segDz) || 1;
+        const segRightX = -segDz / segLen;
+        const segRightZ = segDx / segLen;
+        const coreAvoid = THREE.MathUtils.clamp(car.avoidOffset ?? 0, -3.2, 2.2);
+
+        const aimX = wp[0] + segRightX * coreAvoid;
+        const aimZ = wp[1] + segRightZ * coreAvoid;
+        const desiredYaw = Math.atan2(aimX - pos.x, aimZ - pos.z);
         let diff = desiredYaw - car.vehicle.group.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        car.vehicle.group.rotation.y += diff * Math.min(1, dt * 7.5);
+        car.vehicle.group.rotation.y += diff * Math.min(1, dt * 8.0);
 
         const hdg = car.vehicle.group.rotation.y;
         const fwdX = Math.sin(hdg);
         const fwdZ = Math.cos(hdg);
+        const rightVecX = -fwdZ;
+        const rightVecZ = fwdX;
         const headingNS = Math.abs(fwdZ) >= Math.abs(fwdX);
         const nsDir = fwdZ >= 0 ? 1 : -1;
         const ewDir = fwdX >= 0 ? 1 : -1;
 
-        let shouldStop = false;
+        let mustObeySignal = false;
         if (mainTL) {
           if (headingNS && Math.abs(pos.x) < 16 && (mainTL.phase === 'EW_GREEN' || mainTL.phase === 'EW_YELLOW')) {
             const stopZ = nsDir === 1 ? -11 : 11;
-            if (Math.abs(pos.z - stopZ) < 3.5) shouldStop = true;
+            if (Math.abs(pos.z - stopZ) < 3.5) mustObeySignal = true;
           } else if (!headingNS && Math.abs(pos.z) < 16 && (mainTL.phase === 'NS_GREEN' || mainTL.phase === 'NS_YELLOW')) {
             const stopX = ewDir === 1 ? -11 : 11;
-            if (Math.abs(pos.x - stopX) < 3.5) shouldStop = true;
+            if (Math.abs(pos.x - stopX) < 3.5) mustObeySignal = true;
           }
         }
 
-        if (this.world.railway.isGateClosed && headingNS && Math.abs(pos.x) < 55) {
+        if (this.world.railway.isGateClosed && headingNS && Math.abs(pos.x) < 55 && Math.abs(pos.x - 40) > 8.5) {
           const stopRailZ = nsDir === 1 ? -78 : -62;
-          if (Math.abs(pos.z - stopRailZ) < 4.5) shouldStop = true;
+          if (Math.abs(pos.z - stopRailZ) < 4.5) mustObeySignal = true;
         }
 
-        let speedFactor = Math.abs(diff) > 0.35 ? 0.62 : 1;
-        if (!this.activeVehicle && car.vehicle.hasNpcRider && distToPlayer < 9.5) {
-          if (distToPlayer < 6.0) shouldStop = true;
-          else speedFactor = Math.min(speedFactor, 0.32);
-        } else if (distToPlayer < 6.5) {
-          shouldStop = true;
+        let speedFactor = Math.abs(diff) > 0.35 ? 0.68 : 1;
+        let playerBlockingAhead = false;
+        let playerDodgeDir = -1;
+        const pdx = this.playerPos.x - pos.x;
+        const pdz = this.playerPos.z - pos.z;
+        const pAhead = pdx * fwdX + pdz * fwdZ;
+        const pSignedRight = -pdx * fwdZ + pdz * fwdX;
+        const pSide = Math.abs(pSignedRight);
+        const boncengStop = !this.activeVehicle && car.vehicle.hasNpcRider && distToPlayer < 4.8 && pAhead > -1 && pSide < 3.2;
+        if (boncengStop) {
+          speedFactor = 0;
+        } else if (!this.activeVehicle && car.vehicle.hasNpcRider && distToPlayer < 8.2 && pAhead > -1 && pSide < 3.2) {
+          speedFactor = Math.min(speedFactor, 0.35);
+        } else if (!this.activeVehicle && pAhead > 0 && pAhead < 9.0 && pSide < 2.1) {
+          playerBlockingAhead = true;
+          playerDodgeDir = pSignedRight >= 0 ? -1 : 1;
+          speedFactor = Math.min(speedFactor, 0.72);
         }
 
-        const candidateSpeed = shouldStop ? 0 : car.speed * speedFactor;
+        const candidateSpeed = mustObeySignal ? 0 : car.speed * speedFactor;
         const nextX = pos.x + fwdX * candidateSpeed * dt;
         const nextZ = pos.z + fwdZ * candidateSpeed * dt;
         const clear = checkPathClearance(car.vehicle, pos.x, pos.z, fwdX, fwdZ, nextX, nextZ, hdg);
-        const currentSpeed = shouldStop || clear.stop ? 0 : car.speed * Math.min(speedFactor, clear.factor);
 
+        if (!mustObeySignal && (clear.needAvoid || playerBlockingAhead)) {
+          const prefDir = clear.needAvoid ? clear.preferredDodgeDir : playerDodgeDir;
+          if (!car.avoidDir || (clear.isHeadOnYield && car.avoidDir !== prefDir)) {
+            const candidateDir = prefDir || -1;
+            car.avoidDir = isSideLaneFree(car.vehicle, pos.x, pos.z, fwdX, fwdZ, candidateDir * 2.8)
+              ? candidateDir
+              : -candidateDir;
+          }
+          car.avoidOffset = THREE.MathUtils.damp(car.avoidOffset ?? 0, car.avoidDir * 2.9, 5.2, dt);
+        } else {
+          car.avoidOffset = THREE.MathUtils.damp(car.avoidOffset ?? 0, 0, 2.4, dt);
+          if (Math.abs(car.avoidOffset) < 0.15) {
+            car.avoidDir = 0;
+          }
+        }
+
+        let currentSpeed = mustObeySignal || boncengStop || clear.stop ? 0 : car.speed * Math.min(speedFactor, clear.factor);
+
+        // Never stall in the middle of a Core City street behind a stopped vehicle — swerve cleanly around!
+        if (!mustObeySignal && !boncengStop && currentSpeed < 0.8) {
+          car.stuckTimer = (car.stuckTimer ?? 0) + dt;
+          const sidestepDir = car.avoidDir || clear.preferredDodgeDir || -1;
+          const latStep = sidestepDir * 3.6 * dt;
+          const sx = pos.x + rightVecX * latStep;
+          const sz = pos.z + rightVecZ * latStep;
+          if (!this.checkCollision(sx, sz, car.vehicle.halfWidth + 0.2)) {
+            pos.x = sx;
+            pos.z = sz;
+          } else if (car.stuckTimer > 0.7) {
+            car.avoidDir = -sidestepDir;
+          }
+          if (car.stuckTimer > 0.45) {
+            currentSpeed = car.speed * 0.58;
+          }
+        } else {
+          car.stuckTimer = Math.max(0, (car.stuckTimer ?? 0) - dt * 2);
+        }
+
+        car.lastSpeed = currentSpeed;
         pos.x += fwdX * currentSpeed * dt;
         pos.z += fwdZ * currentSpeed * dt;
 
@@ -3305,7 +3917,10 @@ export class GameEngine {
       if (Math.hypot(this.playerPos.x - 68, this.playerPos.z - 22) < 14) {
         this.advanceMission('m_lake', 1);
       }
-      if (Math.abs(this.playerPos.x - 60) < 7 && Math.abs(this.playerPos.z - -40) < 12 && this.playerPos.y > 2.5) {
+      if (
+        (Math.abs(this.playerPos.x - 40) < 7 && Math.abs(this.playerPos.z - -70) < 14 && this.playerPos.y > 3.2) ||
+        (Math.abs(this.playerPos.x) < 7 && this.playerPos.z > 140 && this.playerPos.z < 330 && this.playerPos.y > 4.0)
+      ) {
         this.advanceMission('m_bridge', 1);
       }
       if (Math.abs(this.playerPos.z - -70) < 3.5 && Math.abs(this.playerPos.x) < 48) {
@@ -3321,6 +3936,16 @@ export class GameEngine {
     if (this.inTrain) {
       prompt = 'Sedang Naik Kereta Wisata · Tekan E untuk Turun';
       actionType = 'train_ride';
+      this.hudState.nearbyPrompt = prompt;
+      this.hudState.nearbyActionType = actionType;
+      this.hudState.canEnterVehicle = false;
+      this.hudState.canFish = false;
+      return;
+    }
+
+    if (this.inCableCar) {
+      prompt = 'Sedang Naik Monorel / KRL Gantung · Tekan E untuk Turun';
+      actionType = 'cable_car_ride';
       this.hudState.nearbyPrompt = prompt;
       this.hudState.nearbyActionType = actionType;
       this.hudState.canEnterVehicle = false;
@@ -3371,13 +3996,14 @@ export class GameEngine {
           actionType = 'vehicle';
         }
       }
-      const distToLake = Math.hypot(this.playerPos.x - 92, this.playerPos.z - 20);
-      const atBeach = this.playerPos.z >= 115 && this.playerPos.z <= 145 && Math.abs(this.playerPos.x) <= 85;
-      if (distToLake <= 46 || atBeach || isNearProceduralLake(this.playerPos.x, this.playerPos.z)) {
+      if (!canFish && this.findFishingSpot(this.playerPos.x, this.playerPos.z)) {
         canFish = true;
       }
     } else {
       canEnter = true;
+      if (this.activeVehicle.type === 'boat') {
+        canFish = true;
+      }
     }
 
     this.hudState.nearbyPrompt = prompt;
@@ -3444,7 +4070,7 @@ export class GameEngine {
 
       if (this.hudState.started && !this.hudState.paused) {
         this.syncInputFromKeyboard();
-        if (!this.inTrain && this.hudState.activeModal !== 'character') {
+        if (!this.inTrain && !this.inCableCar && this.hudState.activeModal !== 'character') {
           if (this.activeVehicle) {
             this.updateActiveVehicle(dt);
           } else {
@@ -3452,12 +4078,13 @@ export class GameEngine {
           }
         }
 
-        // Infinite Minecraft-style Chunk Streaming around player (or riding train)
+        // Infinite Minecraft-style Chunk Streaming around player (or riding train/cable car)
         this.world.chunkManager.update(this.playerPos.x, this.playerPos.z);
 
         this.updateCamera(dt);
         this.updateTrafficLights(dt);
         this.updateRailway(dt);
+        this.updateCableCar(dt);
         this.updateNPCs(dt);
         this.updateDayNightAndWater(dt, elapsed);
         this.checkLocationMissionsAndPrompts(dt);
@@ -3466,7 +4093,7 @@ export class GameEngine {
         this.hudSyncTimer += dt;
         if (this.hudSyncTimer >= 0.14) {
           this.hudSyncTimer = 0;
-          if (!this.inTrain) {
+          if (!this.inTrain && !this.inCableCar) {
             this.hudState.speedKmh = this.activeVehicle ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6) : 0;
           }
           if (this.activeVehicle) {
@@ -3482,6 +4109,10 @@ export class GameEngine {
             x: Number(this.world.railway.trainX.toFixed(1)),
             z: Number(this.world.railway.trainZ.toFixed(1)),
           };
+          this.hudState.cableCarPos = {
+            x: Number(this.world.cableCar.leadX.toFixed(1)),
+            z: Number(this.world.cableCar.leadZ.toFixed(1)),
+          };
           this.emitHUD();
         }
       } else if (!this.hudState.started) {
@@ -3490,6 +4121,7 @@ export class GameEngine {
         this.updateCamera(dt);
         this.updateTrafficLights(dt);
         this.updateRailway(dt);
+        this.updateCableCar(dt);
         this.updateNPCs(dt);
         this.updateDayNightAndWater(dt, elapsed);
       }

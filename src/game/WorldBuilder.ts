@@ -1,14 +1,29 @@
 import * as THREE from 'three';
 import { ColliderBox, InteractZone } from './types';
-import { getPBRMat, createTrainSet, TrainInstance } from './AssetBuilder';
 import {
+  getPBRMat,
+  createTrainSet,
+  TrainInstance,
+  createSuspendedMonorailSet,
+  SuspendedMonorailTrainInstance,
+} from './AssetBuilder';
+import {
+  CABLE_CAR_TOWERS,
   ChunkManager,
+  GRAND_LAKE_BOUNDS,
   InteriorBounds,
   TRAIN_STATIONS,
   WATER_SURFACE_Y,
   WalkableSurface,
   createWavyWaterMaterial,
+  getGrandBridgeHeight,
+  getMonorailLoopLength,
+  getMonorailSplinePoints,
+  getProceduralRoadAndLakeMask,
+  getTerrainHeight,
+  getWaterSurfaceAndDepth,
   getWorldGroundHeight,
+  sampleCableCarAtDist,
   sampleRailAtDist,
 } from './ChunkManager';
 
@@ -39,12 +54,24 @@ export interface RailwaySystem {
   railZ: number;
 }
 
+export interface CableCarSystem {
+  trains: SuspendedMonorailTrainInstance[];
+  trainDists: number[];
+  activeTrainIdx: number;
+  dwellTimer: number;
+  stoppedAtStationId: string | null;
+  leadX: number;
+  leadY: number;
+  leadZ: number;
+}
+
 export interface WorldContext {
   colliders: ColliderBox[];
   interiors: InteriorBounds[];
   interactZones: InteractZone[];
   trafficLights: TrafficLightGroup[];
   railway: RailwaySystem;
+  cableCar: CableCarSystem;
   waterMesh: THREE.Mesh;
   streetLightBulbs: THREE.MeshStandardMaterial[];
   clouds: THREE.Group;
@@ -165,144 +192,153 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     radius: 9.5,
   });
 
-  // 3b. SOUTHERN COASTAL BEACH, PROMENADE & JETSKI MARINA (Z = 110 to 150)
-  const beachGroup = new THREE.Group();
-
-  // Golden Sand Shoreline sloping smoothly down into shallow ocean floor
-  const beachSandGeo = new THREE.PlaneGeometry(192, 50, 24, 18);
-  beachSandGeo.rotateX(-Math.PI / 2);
-  const bSandPos = beachSandGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < bSandPos.count; i++) {
-    const wz = 136 + bSandPos.getZ(i);
-    const t = Math.max(0, Math.min(1, (wz - 125.5) / 10.5));
-    const smooth = t * t * (3 - 2 * t);
-    bSandPos.setY(i, 0.03 - 0.62 * smooth);
+  // Scenic Wooden Riverfront Fishing Decks along Core River (Z = -40)
+  for (const spot of [
+    { x: 79, z: -33.6, labelZ: -34 },
+    { x: 91, z: -46.4, labelZ: -46 },
+  ]) {
+    const rDeck = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.28, 3.2), woodMat);
+    rDeck.position.set(spot.x, 0.22, spot.z);
+    rDeck.receiveShadow = true;
+    rDeck.castShadow = true;
+    dockGroup.add(rDeck);
+    for (const dx of [-4.6, 0, 4.6]) {
+      const rp = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.0, 6), woodMat);
+      rp.position.set(spot.x + dx, 0.45, spot.z + (spot.z > -40 ? -1.4 : 1.4));
+      dockGroup.add(rp);
+    }
   }
-  beachSandGeo.computeVertexNormals();
-  const beachSandMat = getPBRMat('beachSand', 0xf0c068, 0.9, 0.02);
-  const beachSand = new THREE.Mesh(beachSandGeo, beachSandMat);
-  beachSand.position.set(0, 0, 136);
-  beachSand.receiveShadow = true;
-  beachGroup.add(beachSand);
+  interactZones.push({
+    id: 'zone_river_fishing',
+    label: 'Tepi Sungai Kota - Tekan MEMANCING (F) / (E)',
+    type: 'fishing',
+    x: 79,
+    z: -33.6,
+    radius: 8.5,
+  });
 
-  // Coastal Ocean Water Plane with subdivided animated waves
-  const oceanWaterGeo = new THREE.PlaneGeometry(192, 42, 44, 14);
-  oceanWaterGeo.rotateX(-Math.PI / 2);
-  const oceanWaterMat = createWavyWaterMaterial(0x0284c7, 0.87);
-  const oceanWater = new THREE.Mesh(oceanWaterGeo, oceanWaterMat);
-  oceanWater.position.set(0, WATER_SURFACE_Y, 142);
-  beachGroup.add(oceanWater);
+  // 3b. GRAND CITY-SIZED LAKE (DANAU RAYA: 296m x 220m), LONG SUSPENSION BRIDGE & MARINAS
+  const grandLakeGroup = new THREE.Group();
+  const lakeWidth = GRAND_LAKE_BOUNDS.maxX - GRAND_LAKE_BOUNDS.minX; // 296m
+  const lakeLength = GRAND_LAKE_BOUNDS.maxZ - GRAND_LAKE_BOUNDS.minZ; // 219.5m
+  const lakeCenterZ = (GRAND_LAKE_BOUNDS.minZ + GRAND_LAKE_BOUNDS.maxZ) * 0.5; // 235.25
 
-  // Shore Foam
-  const foamGeo = new THREE.PlaneGeometry(190, 2.2);
+  // Animated Wavy Water Plane spanning the entire city-sized Grand Lake
+  const grandWaterGeo = new THREE.PlaneGeometry(lakeWidth + 8, lakeLength + 6, 48, 36);
+  grandWaterGeo.rotateX(-Math.PI / 2);
+  const oceanWaterMat = createWavyWaterMaterial(0x0284c7, 0.86);
+  const oceanWater = new THREE.Mesh(grandWaterGeo, oceanWaterMat);
+  oceanWater.position.set(0, WATER_SURFACE_Y, lakeCenterZ);
+  grandLakeGroup.add(oceanWater);
+
+  // Subtle Shore Foam Strips along North & South sandy beaches
+  const foamGeo = new THREE.PlaneGeometry(lakeWidth - 10, 2.2);
   foamGeo.rotateX(-Math.PI / 2);
   const foamMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.45,
   });
-  const foamMesh = new THREE.Mesh(foamGeo, foamMat);
-  foamMesh.position.set(0, 0.048, 127.5);
-  beachGroup.add(foamMesh);
+  const northFoam = new THREE.Mesh(foamGeo, foamMat);
+  northFoam.position.set(0, 0.048, GRAND_LAKE_BOUNDS.minZ + 1.8);
+  const southFoam = new THREE.Mesh(foamGeo, foamMat);
+  southFoam.position.set(0, 0.048, GRAND_LAKE_BOUNDS.maxZ - 1.8);
+  grandLakeGroup.add(northFoam, southFoam);
 
-  // Elevated Wooden Boardwalk along shore
+  // Elevated Wooden Boardwalk along North Shore (split neatly left & right of the Grand Bridge at x = 0)
   const boardwalkMat = getPBRMat('boardwalk', 0xb45309, 0.75, 0.05);
-  const boardwalkDeck = new THREE.Mesh(
-    new THREE.BoxGeometry(164, 0.35, 7.5),
-    boardwalkMat
-  );
-  boardwalkDeck.position.set(0, 0.45, 112);
-  boardwalkDeck.receiveShadow = true;
-  beachGroup.add(boardwalkDeck);
-
-  for (let bx = -78; bx <= 78; bx += 6) {
-    const bPost = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.12, 0.15, 1.2, 6),
-      woodMat
-    );
-    bPost.position.set(bx, 1.05, 115.5);
-    beachGroup.add(bPost);
-
-    if (Math.abs(bx) % 18 === 0) {
-      const lantern = new THREE.Mesh(
-        new THREE.BoxGeometry(0.35, 0.45, 0.35),
-        new THREE.MeshStandardMaterial({
-          color: 0xfef08a,
-          emissive: 0xfef08a,
-          emissiveIntensity: 1.2,
-        })
-      );
-      lantern.position.set(bx, 1.8, 115.5);
-      beachGroup.add(lantern);
+  const lanternGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfef08a,
+    emissiveIntensity: 1.2,
+  });
+  for (const side of [-1, 1]) {
+    const bwDeck = new THREE.Mesh(new THREE.BoxGeometry(84, 0.35, 7.5), boardwalkMat);
+    bwDeck.position.set(side * 50, 0.45, 112);
+    bwDeck.receiveShadow = true;
+    grandLakeGroup.add(bwDeck);
+    for (let bx = 12; bx <= 90; bx += 6) {
+      const wx = side * bx;
+      const bPost = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 1.2, 6), woodMat);
+      bPost.position.set(wx, 1.05, 115.5);
+      grandLakeGroup.add(bPost);
+      if (bx % 18 === 0) {
+        const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.45, 0.35), lanternGlowMat);
+        lantern.position.set(wx, 1.8, 115.5);
+        grandLakeGroup.add(lantern);
+      }
     }
   }
 
-  // Beach Fishing Pier extending into ocean at X = 0 (Z = 114 to 138)
-  const beachPier = new THREE.Mesh(
-    new THREE.BoxGeometry(6.2, 0.38, 24),
-    woodMat
-  );
-  beachPier.position.set(0, 0.55, 126);
-  beachPier.castShadow = true;
-  beachPier.receiveShadow = true;
-  beachGroup.add(beachPier);
+  // Helper to build wooden piers (North Fishing Pier, North Marina Pier, South Shore Marina Pier)
+  const buildLakePier = (px: number, zStart: number, zEnd: number) => {
+    const len = Math.abs(zEnd - zStart);
+    const cz = (zStart + zEnd) * 0.5;
+    const pierMesh = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.38, len), woodMat);
+    pierMesh.position.set(px, 0.55, cz);
+    pierMesh.castShadow = true;
+    pierMesh.receiveShadow = true;
+    grandLakeGroup.add(pierMesh);
 
-  for (let pz = 116; pz <= 138; pz += 4.5) {
-    for (const px of [-2.8, 2.8]) {
-      const pierPost = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.2, 0.22, 1.8, 8),
-        woodMat
-      );
-      pierPost.position.set(px, 0.3, pz);
-      pierPost.castShadow = true;
-      beachGroup.add(pierPost);
+    const stepCount = Math.max(3, Math.floor(len / 4.5));
+    for (let i = 0; i <= stepCount; i++) {
+      const pz = THREE.MathUtils.lerp(zStart + 1, zEnd - 1, i / stepCount);
+      for (const ox of [-2.8, 2.8]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 1.8, 7), woodMat);
+        post.position.set(px + ox, 0.3, pz);
+        grandLakeGroup.add(post);
+      }
     }
-  }
+  };
+  buildLakePier(-36, 114, 138); // North Fishing Pier
+  buildLakePier(36, 114, 138);  // North JetSki & Boat Marina Pier
+  buildLakePier(28, 330, 354);  // South Shore Landmass Marina Pier
 
   const pierBench = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.4, 0.8), woodMat);
-  pierBench.position.set(0, 0.9, 137);
-  beachGroup.add(pierBench);
-
+  pierBench.position.set(-36, 0.9, 137);
   const lifeBuoy = new THREE.Mesh(
     new THREE.TorusGeometry(0.45, 0.14, 8, 16),
     new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 })
   );
-  lifeBuoy.position.set(2.8, 1.2, 137);
-  beachGroup.add(lifeBuoy);
+  lifeBuoy.position.set(-33.2, 1.2, 137);
+  grandLakeGroup.add(pierBench, lifeBuoy);
 
-  interactZones.push({
-    id: 'zone_beach_fishing',
-    label: 'Dermaga Pantai Tropis - Tekan MEMANCING / INTERAKSI (E)',
-    type: 'fishing',
-    x: 0,
-    z: 135,
-    radius: 9.0,
-  });
+  interactZones.push(
+    {
+      id: 'zone_beach_fishing',
+      label: 'Dermaga Pancing Danau Raya - Tekan MEMANCING (F) / (E)',
+      type: 'fishing',
+      x: -36,
+      z: 135,
+      radius: 9.5,
+    },
+    {
+      id: 'zone_marina_fishing',
+      label: 'Dermaga Marina Danau Raya - Naik Perahu/JetSki atau Mancing',
+      type: 'fishing',
+      x: 36,
+      z: 135,
+      radius: 9.5,
+    }
+  );
 
-  // Tropical Palm Trees along beach shore
+  // Tropical Palm Trees & Umbrellas along North & South Lake Shores (clear of Bridge X = 0!)
   const palmTrunkGeo = new THREE.CylinderGeometry(0.26, 0.42, 5.5, 6);
   const palmTrunkMat = getPBRMat('palmTrunk', 0x78350f, 0.9, 0.05);
   const palmFrondMat = getPBRMat('palmFrond', 0x16a34a, 0.7, 0.05);
-
   const palmPositions = [
-    { x: -55, z: 122 },
-    { x: -38, z: 124 },
-    { x: -22, z: 121 },
-    { x: 22, z: 121 },
-    { x: 42, z: 123 },
-    { x: 62, z: 122 },
+    { x: -62, z: 121 }, { x: -46, z: 122 }, { x: -20, z: 121 },
+    { x: 20, z: 121 }, { x: 48, z: 122 }, { x: 68, z: 121 },
+    { x: -58, z: 352 }, { x: -24, z: 352 }, { x: 44, z: 352 }, { x: 72, z: 352 },
   ];
-
   palmPositions.forEach((pos, pIdx) => {
     const palm = new THREE.Group();
     palm.position.set(pos.x, 0, pos.z);
-
     const trunk = new THREE.Mesh(palmTrunkGeo, palmTrunkMat);
     trunk.position.set(0, 2.75, 0);
     trunk.rotation.z = pIdx % 2 === 0 ? 0.12 : -0.12;
     trunk.castShadow = true;
     palm.add(trunk);
-
     for (let f = 0; f < 5; f++) {
       const frond = new THREE.Mesh(new THREE.ConeGeometry(1.6, 3.8, 4), palmFrondMat);
       frond.position.set(0, 5.4, 0);
@@ -310,8 +346,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       frond.rotation.z = Math.PI / 3;
       palm.add(frond);
     }
-    beachGroup.add(palm);
-
+    grandLakeGroup.add(palm);
     colliders.push({
       minX: pos.x - 0.6,
       maxX: pos.x + 0.6,
@@ -321,73 +356,197 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     });
   });
 
-  // Beach Umbrellas & Sun Loungers
   const beachWhiteMat = getPBRMat('beachWhite', 0xf8fafc, 0.4, 0.05);
   const umbrellaColors = [0xef4444, 0x0284c7, 0xf59e0b, 0x10b981];
-  const umbrellaPositions = [
-    { x: -30, z: 123 },
-    { x: -14, z: 124 },
-    { x: 14, z: 124 },
-    { x: 32, z: 123 },
-  ];
-
-  umbrellaPositions.forEach((up, uIdx) => {
+  for (const [uIdx, up] of [
+    { x: -52, z: 123 }, { x: -26, z: 123 }, { x: 26, z: 123 }, { x: 54, z: 123 },
+  ].entries()) {
     const umb = new THREE.Group();
     umb.position.set(up.x, 0.05, up.z);
-
     const uPole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.8, 6), beachWhiteMat);
     uPole.position.y = 1.4;
-    umb.add(uPole);
-
     const canopy = new THREE.Mesh(
       new THREE.ConeGeometry(2.1, 1.2, 8),
       getPBRMat(`umb_${uIdx}`, umbrellaColors[uIdx % umbrellaColors.length], 0.6, 0.1)
     );
     canopy.position.y = 2.7;
     canopy.castShadow = true;
-    umb.add(canopy);
-
     const lounger = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.25, 2.1), beachWhiteMat);
     lounger.position.set(0.8, 0.15, 0.2);
-    umb.add(lounger);
-
-    beachGroup.add(umb);
-  });
-
-  // Maritime Safety Buoys along water boundary (Z = 146 & X = +/- 92)
-  const buoyMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.3, metalness: 0.2 });
-  const buoyWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 });
-
-  for (let bx = -90; bx <= 90; bx += 10) {
-    const buoy = new THREE.Group();
-    buoy.position.set(bx, 0.25, 146);
-    const bMesh1 = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.45, 0.6, 8), buoyMat);
-    const bMesh2 = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.25, 8), buoyWhiteMat);
-    bMesh2.position.y = 0.15;
-    buoy.add(bMesh1, bMesh2);
-    beachGroup.add(buoy);
+    umb.add(uPole, canopy, lounger);
+    grandLakeGroup.add(umb);
   }
 
-  for (let bz = 126; bz <= 146; bz += 8) {
-    for (const bx of [-92, 92]) {
-      const buoy = new THREE.Group();
-      buoy.position.set(bx, 0.25, bz);
-      const bMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.45, 0.6, 8), buoyMat);
-      buoy.add(bMesh);
-      beachGroup.add(buoy);
+  // -----------------------------------------------------------------------
+  // 3c. GRAND LONG SUSPENSION BRIDGE (JEMBATAN PANJANG DANAU RAYA: Z = 105 -> 365)
+  // -----------------------------------------------------------------------
+  const bridgeGroup = new THREE.Group();
+  const gbAsphaltMat = getPBRMat('gbAsphalt', 0x1e293b, 0.84, 0.08);
+  const gbSidewalkMat = getPBRMat('gbSidewalk', 0x94a3b8, 0.78, 0.08);
+  const gbTowerMat = getPBRMat('gbTowerRed', 0xdc2626, 0.35, 0.55);
+  const gbCableMat = getPBRMat('gbCableSteel', 0xe2e8f0, 0.28, 0.8);
+  const gbConcMat = getPBRMat('gbConcrete', 0x64748b, 0.85, 0.08);
+  const gbYellowMat = getPBRMat('gbYellow', 0xfacc15, 0.5, 0.05);
+  const gbLampMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfef08a,
+    emissiveIntensity: 0.4,
+  });
+  streetLightBulbs.push(gbLampMat);
+
+  // Build watertight sloped 3D deck ribbon matching getGrandBridgeHeight(0, z)
+  const buildBridgeRibbon = (width: number, thickness: number, yOff: number, xOff: number, mat: THREE.Material) => {
+    const segs = 40;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const pushQuad = (
+      ax: number, ay: number, az: number,
+      bx: number, by: number, bz: number,
+      cx: number, cy: number, cz: number,
+      dx: number, dy: number, dz: number,
+      nx: number, ny: number, nz: number
+    ) => {
+      positions.push(ax, ay, az, bx, by, bz, cx, cy, cz, ax, ay, az, cx, cy, cz, dx, dy, dz);
+      for (let k = 0; k < 6; k++) normals.push(nx, ny, nz);
+    };
+    const hw = width * 0.5;
+    for (let i = 0; i < segs; i++) {
+      const z0 = 105 + (260 * i) / segs;
+      const z1 = 105 + (260 * (i + 1)) / segs;
+      const y0 = getGrandBridgeHeight(0, z0) + yOff;
+      const y1 = getGrandBridgeHeight(0, z1) + yOff;
+      const xl = xOff - hw;
+      const xr = xOff + hw;
+      // Top face
+      pushQuad(xl, y0, z0, xl, y1, z1, xr, y1, z1, xr, y0, z0, 0, 1, 0);
+      if (thickness > 0.01) {
+        // Left & right side faces + underside
+        pushQuad(xl, y0 - thickness, z0, xl, y1 - thickness, z1, xl, y1, z1, xl, y0, z0, -1, 0, 0);
+        pushQuad(xr, y0, z0, xr, y1, z1, xr, y1 - thickness, z1, xr, y0 - thickness, z0, 1, 0, 0);
+        pushQuad(xr, y0 - thickness, z0, xr, y1 - thickness, z1, xl, y1 - thickness, z1, xl, y0 - thickness, z0, 0, -1, 0);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    mesh.castShadow = thickness > 0.2;
+    bridgeGroup.add(mesh);
+  };
+
+  // Main structural concrete girder + asphalt deck + raised sidewalks + guardrails
+  buildBridgeRibbon(14.0, 0.75, -0.02, 0, gbConcMat);
+  buildBridgeRibbon(11.4, 0, 0.01, 0, gbAsphaltMat);
+  buildBridgeRibbon(1.2, 0.2, 0.14, -6.3, gbSidewalkMat);
+  buildBridgeRibbon(1.2, 0.2, 0.14, 6.3, gbSidewalkMat);
+  buildBridgeRibbon(0.26, 0.22, 1.05, -6.82, gbTowerMat);
+  buildBridgeRibbon(0.26, 0.22, 1.05, 6.82, gbTowerMat);
+
+  // Dashed yellow centerline & guardrail posts + streetlamps
+  for (let z = 112; z <= 358; z += 10) {
+    const y = getGrandBridgeHeight(0, z);
+    const yNext = getGrandBridgeHeight(0, z + 4.5);
+    const pitch = -Math.atan2(yNext - y, 4.5);
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 4.2), gbYellowMat);
+    dash.rotation.order = 'YXZ';
+    dash.rotation.x = -Math.PI / 2 + pitch;
+    dash.position.set(0, (y + yNext) * 0.5 + 0.03, z + 2.1);
+    bridgeGroup.add(dash);
+
+    for (const sx of [-6.82, 6.82]) {
+      const rPost = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.05, 0.22), gbTowerMat);
+      rPost.position.set(sx, y + 0.52, z);
+      bridgeGroup.add(rPost);
+    }
+
+    if (z % 20 === 12) {
+      for (const sx of [-6.5, 6.5]) {
+        const lPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 4.2, 6), gbConcMat);
+        lPole.position.set(sx, y + 2.1, z);
+        const lBulb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.35), gbLampMat);
+        lBulb.position.set(sx > 0 ? sx - 0.35 : sx + 0.35, y + 4.2, z);
+        bridgeGroup.add(lPole, lBulb);
+      }
     }
   }
 
-  scene.add(beachGroup);
+  // Concrete Bridge Support Piers (open wide center channel for Jet Skis & Boats underneath!)
+  for (const pz of [148, 185, 235, 285, 322]) {
+    const deckY = getGrandBridgeHeight(0, pz);
+    const pierH = deckY + 1.4;
+    for (const sx of [-6.4, 6.4]) {
+      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.95, pierH, 8), gbConcMat);
+      pier.position.set(sx, deckY - pierH * 0.5 - 0.25, pz);
+      pier.castShadow = true;
+      bridgeGroup.add(pier);
+      colliders.push({
+        minX: sx - 0.95,
+        maxX: sx + 0.95,
+        minZ: pz - 0.95,
+        maxZ: pz + 0.95,
+        tag: 'grand_bridge_pier',
+      });
+    }
+  }
 
-  // Starting Beach Cove Ocean Collider (only covers the cove bay so outer highways explore infinitely south)
-  colliders.push({
-    minX: -96,
-    maxX: 96,
-    minZ: 147,
-    maxZ: 164,
-    tag: 'ocean_boundary_barrier',
-  });
+  // Twin Majestic Suspension Bridge Towers at Z = 185 and Z = 285
+  for (const tz of [185, 285]) {
+    for (const sx of [-6.7, 6.7]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(1.35, 28.5, 1.65), gbTowerMat);
+      leg.position.set(sx, 13.5, tz);
+      leg.castShadow = true;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.7, 1.9), gbCableMat);
+      cap.position.set(sx, 28.0, tz);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 8, 8),
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.2 })
+      );
+      beacon.position.set(sx, 28.65, tz);
+      bridgeGroup.add(leg, cap, beacon);
+    }
+    // Upper & Middle Portal Cross-Beams
+    for (const cy of [15.5, 21.5, 26.8]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(14.2, 1.1, 1.15), gbTowerMat);
+      beam.position.set(0, cy, tz);
+      beam.castShadow = true;
+      bridgeGroup.add(beam);
+    }
+  }
+
+  // Parabolic Main Suspension Cables + Vertical Suspender Rods on both sides
+  for (const sx of [-6.7, 6.7]) {
+    const cablePts = [
+      new THREE.Vector3(sx, 4.2, 126),
+      new THREE.Vector3(sx, 14.5, 156),
+      new THREE.Vector3(sx, 27.9, 185),
+      new THREE.Vector3(sx, 15.8, 210),
+      new THREE.Vector3(sx, 11.4, 235),
+      new THREE.Vector3(sx, 15.8, 260),
+      new THREE.Vector3(sx, 27.9, 285),
+      new THREE.Vector3(sx, 14.5, 314),
+      new THREE.Vector3(sx, 4.2, 344),
+    ];
+    const curve = new THREE.CatmullRomCurve3(cablePts);
+    const cableGeo = new THREE.TubeGeometry(curve, 48, 0.22, 6, false);
+    const cableMesh = new THREE.Mesh(cableGeo, gbCableMat);
+    bridgeGroup.add(cableMesh);
+
+    for (let i = 1; i < 24; i++) {
+      const u = i / 24;
+      const cp = curve.getPoint(u);
+      const dy = getGrandBridgeHeight(0, cp.z);
+      const rodH = cp.y - dy;
+      if (rodH > 1.2) {
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, rodH, 5), gbCableMat);
+        rod.position.set(sx, dy + rodH * 0.5, cp.z);
+        bridgeGroup.add(rod);
+      }
+    }
+  }
+
+  grandLakeGroup.add(bridgeGroup);
+  scene.add(grandLakeGroup);
 
   // 4. Core City Road Network with Markings & Zebra Crossings
   const roadMat = getPBRMat('asphalt', 0x1e293b, 0.85, 0.08);
@@ -439,9 +598,6 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   createRoadSegment(0, -40, 180, 12, false);
   createRoadSegment(0, 0, 160, 12, false);
   createRoadSegment(0, 40, 160, 12, false);
-
-  createRoadSegment(60, -72, 18, 11, true);
-  createRoadSegment(60, 12, 56, 11, true);
 
   // Outer Ring Road around Core City
   createRoadSegment(0, -105, 210, 12, false);
@@ -582,66 +738,79 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     addZebraCrossing(pt.x + 8.5, pt.z, false);
   });
 
-  // 5. Elevated 3D Bridge over the River at (X = 60, Z = -64 to -16)
-  // Ramps slope smoothly UP from ground road (0.16) at Z=-64 & Z=-16 up to centerDeck top (4.05)
-  const bridgeGroup = new THREE.Group();
+  // 5. Relocated Elevated 3D Arch Flyover Bridge over the Railway at (X = 40, Z = -92.5 to -47.5)
+  // Replaces the eastern railway crossing gate so traffic flows smoothly OVER passing trains!
+  const railOverpassGroup = new THREE.Group();
   const railGuardMat = getPBRMat('bridgeRail', 0xf59e0b, 0.4, 0.6);
 
-  const rampDropY = 3.89; // 4.05 - 0.16
-  const rampLen = Math.hypot(14, rampDropY) + 0.35;
-  const rampAngle = Math.atan2(rampDropY, 14);
-  const rampCenterY = 1.865;
+  const deckTopY = 5.25; // Deck box center = 4.95, underside = 4.65 (> train roof 3.88m!)
+  const rampDropY = deckTopY - 0.16; // 5.09m rise across 15m horizontal run
+  const rampRunZ = 15.0;
+  const rampLen = Math.hypot(rampRunZ, rampDropY) + 0.35;
+  const rampAngle = Math.atan2(rampDropY, rampRunZ);
+  const rampCenterY = 0.16 + rampDropY * 0.5 - 0.25;
 
   const northRamp = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, rampLen), roadMat);
-  northRamp.position.set(60, rampCenterY, -57);
+  northRamp.position.set(40, rampCenterY, -85.0);
   northRamp.rotation.x = -rampAngle;
   northRamp.receiveShadow = true;
-  bridgeGroup.add(northRamp);
+  railOverpassGroup.add(northRamp);
 
-  const centerDeck = new THREE.Mesh(new THREE.BoxGeometry(12, 0.6, 20.4), roadMat);
-  centerDeck.position.set(60, 3.75, -40);
+  const centerDeck = new THREE.Mesh(new THREE.BoxGeometry(12, 0.6, 15.6), roadMat);
+  centerDeck.position.set(40, deckTopY - 0.3, -70);
   centerDeck.castShadow = true;
   centerDeck.receiveShadow = true;
-  bridgeGroup.add(centerDeck);
+  railOverpassGroup.add(centerDeck);
 
   const southRamp = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, rampLen), roadMat);
-  southRamp.position.set(60, rampCenterY, -23);
+  southRamp.position.set(40, rampCenterY, -55.0);
   southRamp.rotation.x = rampAngle;
   southRamp.receiveShadow = true;
-  bridgeGroup.add(southRamp);
+  railOverpassGroup.add(southRamp);
 
-  for (const sideX of [53.6, 66.4]) {
+  // Sturdy concrete bridge piers flanking the railway tracks (Z = -77.5 & -62.5 — 100% clear of train!)
+  const pierGeo = new THREE.BoxGeometry(1.35, deckTopY - 0.5, 1.35);
+  for (const px of [34.4, 45.6]) {
+    for (const pz of [-77.5, -62.5]) {
+      const pier = new THREE.Mesh(pierGeo, gbConcMat);
+      pier.position.set(px, (deckTopY - 0.5) * 0.5, pz);
+      pier.castShadow = true;
+      railOverpassGroup.add(pier);
+    }
+  }
+
+  for (const sideX of [33.6, 46.4]) {
     const northRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, rampLen), railGuardMat);
-    northRail.position.set(sideX, rampCenterY + 0.7, -57);
+    northRail.position.set(sideX, rampCenterY + 0.72, -85.0);
     northRail.rotation.x = -rampAngle;
 
-    const centerRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, 20.4), railGuardMat);
-    centerRail.position.set(sideX, 3.75 + 0.7, -40);
+    const centerRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, 15.6), railGuardMat);
+    centerRail.position.set(sideX, deckTopY - 0.3 + 0.72, -70);
 
     const southRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, rampLen), railGuardMat);
-    southRail.position.set(sideX, rampCenterY + 0.7, -23);
+    southRail.position.set(sideX, rampCenterY + 0.72, -55.0);
     southRail.rotation.x = rampAngle;
 
-    bridgeGroup.add(northRail, centerRail, southRail);
+    railOverpassGroup.add(northRail, centerRail, southRail);
 
     const arch = new THREE.Mesh(
-      new THREE.TorusGeometry(9.5, 0.35, 10, 24, Math.PI),
+      new THREE.TorusGeometry(7.8, 0.35, 10, 24, Math.PI),
       railGuardMat
     );
     arch.rotation.y = Math.PI / 2;
-    arch.position.set(sideX, 4.05, -40);
-    bridgeGroup.add(arch);
+    arch.position.set(sideX, deckTopY, -70);
+    railOverpassGroup.add(arch);
 
     colliders.push({
       minX: sideX - 0.5,
       maxX: sideX + 0.5,
-      minZ: -64,
-      maxZ: -16,
+      minZ: -92.5,
+      maxZ: -47.5,
       tag: 'bridge_rail',
     });
   }
 
-  scene.add(bridgeGroup);
+  scene.add(railOverpassGroup);
 
   // 6. Traffic Lights at Major Intersections
   const poleMat = getPBRMat('pole', 0x334155, 0.5, 0.7);
@@ -733,7 +902,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const gateBarMat = getPBRMat('gateRed', 0xef4444, 0.4, 0.2);
   const signalBackMat = getPBRMat('sigBack', 0x0f172a, 0.7, 0.3);
 
-  [-40, 0, 40].forEach((roadX) => {
+  [-40, 0].forEach((roadX) => {
     [
       { gx: roadX - 6.8, gz: railZ + 4.5, dir: 1 },
       { gx: roadX + 6.8, gz: railZ - 4.5, dir: -1 },
@@ -1897,9 +2066,236 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     }
   }
 
-  // Freeze static Core City matrices (huge per-frame CPU savings; skip train, gates, and animated water)
+  // 9b. INTER-CITY SUSPENDED MONORAIL / KRL GANTUNG SYSTEM (5 CITIES, ~2.24 KM ELEVATED BOX-GIRDER!)
+  const monorailStaticGroup = new THREE.Group();
+  const monoSteelMat = getPBRMat('monoViaductSteel', 0x334155, 0.36, 0.72);
+  const monoBeamMat = getPBRMat('monoBeamConcrete', 0x475569, 0.48, 0.42);
+  const monoCyanMat = getPBRMat('monoStationCyan', 0x0284c7, 0.3, 0.34);
+  const monoPlatMat = getPBRMat('monoPlat', 0xe2e8f0, 0.65, 0.12);
+  const monoGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xbae6fd,
+    roughness: 0.09,
+    metalness: 0.16,
+    transparent: true,
+    opacity: 0.4,
+    depthWrite: false,
+  });
+  const monoGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.65,
+  });
+
+  const monoSplinePts = getMonorailSplinePoints();
+  const monoLoopLen = getMonorailLoopLength();
+  const monoVecs = monoSplinePts.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+  const monoCurve = new THREE.CatmullRomCurve3(monoVecs, true, 'catmullrom', 0.25);
+
+  // Single continuous low-poly overhead box-girder guideway beam (4 radial sides = crisp rectangular beam, 1 draw call!)
+  const beamTubeGeo = new THREE.TubeGeometry(monoCurve, 220, 0.68, 4, true);
+  const beamMesh = new THREE.Mesh(beamTubeGeo, monoBeamMat);
+  monorailStaticGroup.add(beamMesh);
+
+  // Thin glowing cyan power-rail trim directly along the top of the box-girder (1 draw call!)
+  const topTrimVecs = monoSplinePts.map((p) => new THREE.Vector3(p.x, p.y + 0.66, p.z));
+  const topTrimCurve = new THREE.CatmullRomCurve3(topTrimVecs, true, 'catmullrom', 0.25);
+  const trimMesh = new THREE.Mesh(new THREE.TubeGeometry(topTrimCurve, 180, 0.14, 4, true), monoGlowMat);
+  monorailStaticGroup.add(trimMesh);
+
+  // Build Cantilevered Inverted-L Viaduct Piers & 5 Full-Scale Elevated KRL Gantung Stations
+  const samplesPerSeg = Math.max(1, Math.round(monoSplinePts.length / CABLE_CAR_TOWERS.length));
+  const nMonoNodes = CABLE_CAR_TOWERS.length;
+
+  for (let i = 0; i < nMonoNodes; i++) {
+    const t = CABLE_CAR_TOWERS[i];
+    const sIdx = (i * samplesPerSeg) % monoSplinePts.length;
+    const sp = monoSplinePts[sIdx];
+    const spNext = monoSplinePts[(sIdx + 1) % monoSplinePts.length];
+    const spPrev = monoSplinePts[(sIdx - 1 + monoSplinePts.length) % monoSplinePts.length];
+    const yaw = Math.atan2(spNext.x - spPrev.x, spNext.z - spPrev.z);
+    const groundY = Math.max(0, getTerrainHeight(sp.x, sp.z));
+    const beamY = sp.y;
+    const colHeight = Math.max(8, beamY - groundY + 1.4);
+
+    // Offset support column 3.6m to the side (+localX) so hanging KRL cars glide cleanly under the cantilever!
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+    const colWorldX = sp.x + rightX * 3.6;
+    const colWorldZ = sp.z + rightZ * 3.6;
+
+    const pierGroup = new THREE.Group();
+    pierGroup.position.set(sp.x, groundY, sp.z);
+    pierGroup.rotation.y = yaw;
+
+    // Inverted-L steel viaduct column + footing + top cantilever arm cradling the box-girder beam
+    const footing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.8, 2.6), gbConcMat);
+    footing.position.set(3.6, 0.2, 0);
+    const column = new THREE.Mesh(new THREE.BoxGeometry(1.15, colHeight, 1.15), monoSteelMat);
+    column.position.set(3.6, colHeight * 0.5 - 0.3, 0);
+    column.castShadow = true;
+    const armBeam = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.95, 1.15), monoSteelMat);
+    armBeam.position.set(1.8, beamY - groundY + 0.65, 0);
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.45, 0.65), monoCyanMat);
+    brace.position.set(2.6, beamY - groundY - 0.35, 0);
+    brace.rotation.z = 0.68;
+    pierGroup.add(footing, column, armBeam, brace);
+
+    // Keep viaduct column solid (placed cleanly off-road!)
+    colliders.push({
+      minX: colWorldX - 1.0,
+      maxX: colWorldX + 1.0,
+      minZ: colWorldZ - 1.0,
+      maxZ: colWorldZ + 1.0,
+      tag: 'monorail_pier',
+    });
+
+    // If this waypoint is a Monorail / KRL Station, build a landmark Elevated KRL Station + Ground Concourse!
+    if (t.isStation && t.stationId && t.stationName) {
+      const platY = beamY - groundY - 4.35; // Flush with hanging KRL doors!
+
+      // 1. Ground-Level Entrance Plaza & Ticket Concourse Hall
+      const plazaPad = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.3, 14.5), monoPlatMat);
+      plazaPad.position.set(4.8, 0.15, 0);
+      plazaPad.receiveShadow = true;
+
+      const concourseRoof = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.42, 13.8), monoCyanMat);
+      concourseRoof.position.set(4.8, 4.1, 0);
+      concourseRoof.castShadow = true;
+
+      const signHeaderFront = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.58, 0.22), monoGlowMat);
+      signHeaderFront.position.set(4.8, 4.45, 6.95);
+      const signHeaderBack = signHeaderFront.clone();
+      signHeaderBack.position.z = -6.95;
+
+      // Tall Glass Elevator & Escalator Core connecting ground hall to elevated KRL platform
+      const shaftH = Math.max(6, platY + 3.2);
+      const glassCore = new THREE.Mesh(new THREE.BoxGeometry(3.4, shaftH, 4.6), monoGlassMat);
+      glassCore.position.set(5.2, shaftH * 0.5, 0);
+      const coreFrame = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.4, 4.75), monoSteelMat);
+      coreFrame.position.set(5.2, shaftH, 0);
+
+      for (const px of [1.2, 8.4]) {
+        for (const pz of [-6.2, 6.2]) {
+          const stCol = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.1, 6), monoSteelMat);
+          stCol.position.set(px, 2.05, pz);
+          pierGroup.add(stCol);
+        }
+      }
+
+      // 2. Elevated 21m Boarding Platform Deck + Arched/Sleek Cyan Canopy Roof alongside the Hanging KRL!
+      const elevPlatform = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.48, 21.5), monoPlatMat);
+      elevPlatform.position.set(3.8, platY, 0);
+      elevPlatform.castShadow = true;
+
+      const safetyStripe = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.5, 21.5), railGuardMat);
+      safetyStripe.position.set(1.78, platY + 0.02, 0);
+
+      const elevCanopy = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.36, 22.0), monoCyanMat);
+      elevCanopy.position.set(3.4, platY + 3.9, 0);
+
+      const canopyGlow = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 21.2), monoGlowMat);
+      canopyGlow.position.set(0.65, platY + 3.9, 0);
+
+      for (const pz of [-8.8, 0, 8.8]) {
+        const canopyPost = new THREE.Mesh(new THREE.BoxGeometry(0.26, 3.9, 0.26), monoSteelMat);
+        canopyPost.position.set(5.4, platY + 1.95, pz);
+        pierGroup.add(canopyPost);
+      }
+
+      pierGroup.add(
+        plazaPad,
+        concourseRoof,
+        signHeaderFront,
+        signHeaderBack,
+        glassCore,
+        coreFrame,
+        elevPlatform,
+        safetyStripe,
+        elevCanopy,
+        canopyGlow
+      );
+
+      const zoneX = sp.x + rightX * 4.8;
+      const zoneZ = sp.z + rightZ * 4.8;
+      interactZones.push({
+        id: `zone_${t.stationId}`,
+        label: `${t.stationName} - Tekan (E) untuk Naik Monorel / KRL Gantung`,
+        type: 'cable_car_station',
+        x: zoneX,
+        z: zoneZ,
+        radius: 11.5,
+      });
+    }
+
+    monorailStaticGroup.add(pierGroup);
+
+    // Add 1 sleek mid-span viaduct pier on long inter-city stretches (> 145m) so the elevated girder looks solidly supported!
+    const nextNode = CABLE_CAR_TOWERS[(i + 1) % nMonoNodes];
+    if (Math.hypot(nextNode.x - t.x, nextNode.z - t.z) > 145) {
+      const midIdx = (sIdx + Math.floor(samplesPerSeg * 0.5)) % monoSplinePts.length;
+      const mp = monoSplinePts[midIdx];
+      const mpNext = monoSplinePts[(midIdx + 1) % monoSplinePts.length];
+      const mpPrev = monoSplinePts[(midIdx - 1 + monoSplinePts.length) % monoSplinePts.length];
+      const midYaw = Math.atan2(mpNext.x - mpPrev.x, mpNext.z - mpPrev.z);
+      const mRightX = Math.cos(midYaw);
+      const mRightZ = -Math.sin(midYaw);
+      let sideSign = 1;
+      const checkColClear = (sign: number) => {
+        const cx = mp.x + mRightX * 3.6 * sign;
+        const cz = mp.z + mRightZ * 3.6 * sign;
+        const mask = getProceduralRoadAndLakeMask(cx, cz);
+        return mask.roadDist > 9.5 && mask.lakeDepth < 0.05 && !getWaterSurfaceAndDepth(cx, cz).inWater;
+      };
+      if (!checkColClear(1)) {
+        if (checkColClear(-1)) {
+          sideSign = -1;
+        } else {
+          sideSign = 0; // Skip pier if span crosses straight over water/road
+        }
+      }
+      if (sideSign !== 0) {
+        const midGroundY = Math.max(0, getTerrainHeight(mp.x, mp.z));
+        const midColH = Math.max(8, mp.y - midGroundY + 1.4);
+
+        const midPier = new THREE.Group();
+        midPier.position.set(mp.x, midGroundY, mp.z);
+        midPier.rotation.y = midYaw;
+
+        const mFoot = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.8, 2.4), gbConcMat);
+        mFoot.position.set(3.6 * sideSign, 0.2, 0);
+        const mCol = new THREE.Mesh(new THREE.BoxGeometry(1.05, midColH, 1.05), monoSteelMat);
+        mCol.position.set(3.6 * sideSign, midColH * 0.5 - 0.3, 0);
+        const mArm = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.9, 1.05), monoSteelMat);
+        mArm.position.set(1.8 * sideSign, mp.y - midGroundY + 0.65, 0);
+        midPier.add(mFoot, mCol, mArm);
+        monorailStaticGroup.add(midPier);
+      }
+    }
+  }
+  scene.add(monorailStaticGroup);
+
+  // Spawn 2 Sleek 3-Car Articulated Suspended Monorail / KRL Gantung Trains on opposite halves of the 2.24km loop!
+  const krlAccents = [0x0284c7, 0x10b981];
+  const monorailTrains: SuspendedMonorailTrainInstance[] = [];
+  const monorailDists: number[] = [];
+  krlAccents.forEach((col, idx) => {
+    const trainSet = createSuspendedMonorailSet(col);
+    const d0 = (idx / krlAccents.length) * monoLoopLen;
+    trainSet.cars.forEach((car, cIdx) => {
+      const sp = sampleCableCarAtDist(d0 - cIdx * 9.35);
+      car.position.set(sp.x, sp.y, sp.z);
+      car.rotation.y = sp.yaw;
+    });
+    scene.add(trainSet.group);
+    monorailTrains.push(trainSet);
+    monorailDists.push(d0);
+  });
+  const initCableSample = sampleCableCarAtDist(0);
+
+  // Freeze static Core City matrices (huge per-frame CPU savings; skip train, monorail KRL, gates, and animated water)
   const dynamicCoreRoots = new Set<THREE.Object3D>([train.group, waterMesh]);
   gateArms.forEach((g) => dynamicCoreRoots.add(g));
+  monorailTrains.forEach((m) => dynamicCoreRoots.add(m.group));
   scene.updateMatrixWorld(true);
   for (const child of scene.children) {
     if (dynamicCoreRoots.has(child) || child instanceof THREE.Light) continue;
@@ -1975,6 +2371,16 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       trainX: initialSample.x,
       trainZ: initialSample.z,
       railZ,
+    },
+    cableCar: {
+      trains: monorailTrains,
+      trainDists: monorailDists,
+      activeTrainIdx: 0,
+      dwellTimer: 0,
+      stoppedAtStationId: null,
+      leadX: initCableSample.x,
+      leadY: initCableSample.y,
+      leadZ: initCableSample.z,
     },
     waterMesh,
     streetLightBulbs,

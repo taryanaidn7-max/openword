@@ -30,6 +30,9 @@ import {
 import { GameEngine } from './game/GameEngine';
 import CharacterCustomizerModal from './components/CharacterCustomizerModal';
 import {
+  CABLE_CAR_LOOP_POINTS,
+  CABLE_CAR_STATIONS,
+  GRAND_LAKE_BOUNDS,
   RAIL_LOOP_POINTS,
   TRAIN_STATIONS,
   getMacroCellCoords,
@@ -309,6 +312,7 @@ export default function App() {
           }
         }
         const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
+        const cableCarPointsStr = CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
 
         return (
           <div className="fixed top-14 right-4 z-20 flex flex-col items-end gap-1.5">
@@ -355,9 +359,32 @@ export default function App() {
                     </g>
                   ))}
 
-                  {/* Core City Landmarks, Beach Bay & Street Grid */}
-                  <rect x={-95} y={118} width={190} height={14} fill="#eab308" opacity={0.85} />
-                  <rect x={-95} y={130} width={190} height={36} fill="#0284c7" opacity={0.9} />
+                  {/* Core City Landmarks, City-Sized Grand Lake (Danau Raya), Long Suspension Bridge & Street Grid */}
+                  <rect
+                    x={GRAND_LAKE_BOUNDS.minX - 6}
+                    y={GRAND_LAKE_BOUNDS.minZ - 9}
+                    width={GRAND_LAKE_BOUNDS.maxX - GRAND_LAKE_BOUNDS.minX + 12}
+                    height={12}
+                    fill="#eab308"
+                    opacity={0.8}
+                  />
+                  <rect
+                    x={GRAND_LAKE_BOUNDS.minX - 6}
+                    y={GRAND_LAKE_BOUNDS.maxZ - 3}
+                    width={GRAND_LAKE_BOUNDS.maxX - GRAND_LAKE_BOUNDS.minX + 12}
+                    height={12}
+                    fill="#eab308"
+                    opacity={0.8}
+                  />
+                  <rect
+                    x={GRAND_LAKE_BOUNDS.minX}
+                    y={GRAND_LAKE_BOUNDS.minZ}
+                    width={GRAND_LAKE_BOUNDS.maxX - GRAND_LAKE_BOUNDS.minX}
+                    height={GRAND_LAKE_BOUNDS.maxZ - GRAND_LAKE_BOUNDS.minZ}
+                    rx={12}
+                    fill="#0284c7"
+                    opacity={0.92}
+                  />
                   <circle cx={108} cy={20} r={36} fill="#0ea5e9" opacity={0.85} />
                   <rect x={60} y={-46} width={70} height={12} fill="#0ea5e9" opacity={0.8} />
 
@@ -365,7 +392,6 @@ export default function App() {
                     <line x1={-40} y1={-105} x2={-40} y2={105} />
                     <line x1={0} y1={-160} x2={0} y2={105} />
                     <line x1={40} y1={-105} x2={40} y2={105} />
-                    <line x1={60} y1={-81} x2={60} y2={40} />
                     <line x1={-105} y1={-40} x2={105} y2={-40} />
                     <line x1={-160} y1={0} x2={105} y2={0} />
                     <line x1={-105} y1={40} x2={105} y2={40} />
@@ -375,6 +401,21 @@ export default function App() {
                     <line x1={-105} y1={105} x2={105} y2={105} />
                     <line x1={105} y1={-105} x2={105} y2={105} />
                   </g>
+
+                  {/* Relocated Railway Overpass Flyover Bridge (X = 40, Z = -92.5 to -47.5) */}
+                  <line x1={40} y1={-92.5} x2={40} y2={-47.5} stroke="#f59e0b" strokeWidth={13} strokeLinecap="round" />
+                  <line x1={40} y1={-92.5} x2={40} y2={-47.5} stroke="#475569" strokeWidth={9} strokeLinecap="round" />
+
+                  {/* 260m Grand Lake Long Suspension Bridge */}
+                  <line x1={0} y1={105} x2={0} y2={365} stroke="#e2e8f0" strokeWidth={11} strokeLinecap="round" />
+                  <line x1={0} y1={105} x2={0} y2={365} stroke="#ef4444" strokeWidth={3} strokeDasharray="8 6" />
+
+                  {/* Inter-City Suspended Monorail / KRL Gantung Loop & 5 Stations */}
+                  <polygon points={cableCarPointsStr} fill="none" stroke="#22d3ee" strokeWidth={4.2} />
+                  {CABLE_CAR_STATIONS.map((st) => (
+                    <rect key={st.id} x={st.x - 6.5} y={st.z - 6.5} width={13} height={13} rx={3} fill="#0284c7" stroke="#f8fafc" strokeWidth={1.8} />
+                  ))}
+                  <circle cx={hud.cableCarPos.x} cy={hud.cableCarPos.z} r={6} fill="#facc15" stroke="#0284c7" strokeWidth={2.2} />
 
                   {/* Grand Closed-Loop Railway & 4 City Stations */}
                   <polygon points={railPointsStr} fill="none" stroke="#f59e0b" strokeWidth={4} strokeDasharray="7 5" />
@@ -427,7 +468,9 @@ export default function App() {
         <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2">
           {hud.fishingState === 'waiting' && (
             <div className="bg-[#090d16]/90 border border-sky-400/40 text-sky-200 px-4 py-2 rounded-xl text-xs md:text-sm font-medium">
-              Menunggu ikan menggigit umpan... Tetap tenang di dermaga.
+              {hud.inBoat
+                ? 'Menunggu ikan menggigit umpan dari atas perahu... Tetap tenang.'
+                : 'Menunggu ikan menggigit umpan... Tetap tenang di tepi air.'}
             </div>
           )}
 
@@ -502,7 +545,34 @@ export default function App() {
                 </>
               )}
 
-              {!hud.inTrain && (hud.canFish || hud.fishingState !== 'idle') && !hud.inVehicle && (
+              {hud.inCableCar && (
+                <>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      engineRef.current?.toggleCableCarSpeedBoost();
+                    }}
+                    className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md ${
+                      hud.cableCarSpeedBoost ? 'bg-cyan-400 text-slate-950' : 'bg-slate-800 text-white border border-white/20'
+                    }`}
+                  >
+                    <Zap className="w-4 h-4" />
+                    <span>{hud.cableCarSpeedBoost ? 'Cepat' : 'Percepat'}</span>
+                  </button>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      engineRef.current?.triggerPrimaryInteract();
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl bg-amber-400 active:bg-amber-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md"
+                  >
+                    <Compass className="w-4 h-4" />
+                    <span>Turun (E)</span>
+                  </button>
+                </>
+              )}
+
+              {!hud.inTrain && !hud.inCableCar && (hud.canFish || hud.fishingState !== 'idle') && (!hud.inVehicle || hud.inBoat) && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -511,11 +581,11 @@ export default function App() {
                   className="px-3.5 py-2.5 rounded-xl bg-sky-500 active:bg-sky-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md"
                 >
                   <Fish className="w-4 h-4" />
-                  <span>{hud.fishingState === 'biting' ? 'TARIK!' : 'Pancing'}</span>
+                  <span>{hud.fishingState === 'biting' ? 'TARIK!' : hud.fishingState === 'waiting' ? 'Batal' : 'Pancing (F)'}</span>
                 </button>
               )}
 
-              {!hud.inTrain && (hud.canEnterVehicle || hud.nearbyPrompt) && (
+              {!hud.inTrain && !hud.inCableCar && (hud.canEnterVehicle || hud.nearbyPrompt) && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -529,7 +599,7 @@ export default function App() {
               )}
             </div>
 
-            {!hud.inTrain && !hud.inVehicle ? (
+            {!hud.inTrain && !hud.inCableCar && !hud.inVehicle ? (
               <div className="flex items-center gap-2">
                 <button
                   onPointerDown={(e) => {
@@ -562,7 +632,7 @@ export default function App() {
                   Lompat
                 </button>
               </div>
-            ) : (
+            ) : hud.inVehicle ? (
               <div className="flex items-center gap-2">
                 <button
                   onPointerDown={(e) => {
@@ -634,7 +704,7 @@ export default function App() {
                   GAS
                 </button>
               </div>
-            )}
+            ) : null}
           </div>
         </>
       )}
@@ -678,6 +748,18 @@ export default function App() {
                     <div className="text-[10px] text-amber-400 font-semibold flex items-center gap-1">
                       <Train className="w-3.5 h-3.5" />
                       <span>Kereta Wisata · {hud.trainStationName || 'Rute Kota'}</span>
+                    </div>
+                    <div className="text-lg font-bold font-mono-num text-white leading-none">
+                      {hud.speedKmh} <span className="text-xs font-normal text-slate-300">KM/H</span>
+                    </div>
+                  </div>
+                </div>
+              ) : hud.inCableCar ? (
+                <div className="flex items-center gap-4 text-xs">
+                  <div>
+                    <div className="text-[10px] text-cyan-400 font-semibold flex items-center gap-1">
+                      <Train className="w-3.5 h-3.5" />
+                      <span>KRL Gantung · {hud.cableCarStationName || 'Monorel Antar-Kota'}</span>
                     </div>
                     <div className="text-lg font-bold font-mono-num text-white leading-none">
                       {hud.speedKmh} <span className="text-xs font-normal text-slate-300">KM/H</span>
@@ -782,6 +864,7 @@ export default function App() {
           }
         }
         const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
+        const cableCarPointsStr = CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const courierTarget =
           hud.courierJobActive && hud.activeCourierJob
             ? hud.activeCourierJob.pickedUp
@@ -839,9 +922,32 @@ export default function App() {
                         </g>
                       ))}
 
-                      {/* Core City Base */}
-                      <rect x={-95} y={118} width={190} height={14} fill="#eab308" opacity={0.85} />
-                      <rect x={-95} y={130} width={190} height={36} fill="#0284c7" opacity={0.9} />
+                      {/* Core City Base, City-Sized Grand Lake (Danau Raya) & Long Suspension Bridge */}
+                      <rect
+                        x={GRAND_LAKE_BOUNDS.minX - 10}
+                        y={GRAND_LAKE_BOUNDS.minZ - 12}
+                        width={GRAND_LAKE_BOUNDS.maxX - GRAND_LAKE_BOUNDS.minX + 20}
+                        height={15}
+                        fill="#eab308"
+                        opacity={0.8}
+                      />
+                      <rect
+                        x={GRAND_LAKE_BOUNDS.minX - 10}
+                        y={GRAND_LAKE_BOUNDS.maxZ - 3}
+                        width={GRAND_LAKE_BOUNDS.maxX - GRAND_LAKE_BOUNDS.minX + 20}
+                        height={15}
+                        fill="#eab308"
+                        opacity={0.8}
+                      />
+                      <rect
+                        x={GRAND_LAKE_BOUNDS.minX}
+                        y={GRAND_LAKE_BOUNDS.minZ}
+                        width={GRAND_LAKE_BOUNDS.maxX - GRAND_LAKE_BOUNDS.minX}
+                        height={GRAND_LAKE_BOUNDS.maxZ - GRAND_LAKE_BOUNDS.minZ}
+                        rx={18}
+                        fill="#0284c7"
+                        opacity={0.92}
+                      />
                       <circle cx={108} cy={20} r={36} fill="#0ea5e9" opacity={0.85} />
                       <rect x={60} y={-46} width={70} height={12} fill="#0ea5e9" opacity={0.8} />
                       <g stroke="#94a3b8" strokeWidth={13} strokeLinecap="round" fill="none">
@@ -856,7 +962,26 @@ export default function App() {
                         <line x1={-105} y1={-105} x2={-105} y2={105} />
                         <line x1={105} y1={-105} x2={105} y2={105} />
                       </g>
+                      {/* Relocated Railway Overpass Bridge (X = 40) */}
+                      <line x1={40} y1={-92.5} x2={40} y2={-47.5} stroke="#f59e0b" strokeWidth={17} strokeLinecap="round" />
+                      <line x1={40} y1={-92.5} x2={40} y2={-47.5} stroke="#64748b" strokeWidth={11} strokeLinecap="round" />
+                      {/* 260m Long Suspension Bridge */}
+                      <line x1={0} y1={105} x2={0} y2={365} stroke="#f8fafc" strokeWidth={15} strokeLinecap="round" />
+                      <line x1={0} y1={105} x2={0} y2={365} stroke="#ef4444" strokeWidth={4} strokeDasharray="14 10" />
                       <text x={0} y={8} textAnchor="middle" fill="#f8fafc" fontSize={28} fontWeight="bold">KOTA UTAMA</text>
+                      <text x={0} y={240} textAnchor="middle" fill="#e0f2fe" fontSize={26} fontWeight="bold">DANAU RAYA</text>
+
+                      {/* Inter-City Suspended Monorail / KRL Gantung Aerial Loop & 5 City Stations */}
+                      <polygon points={cableCarPointsStr} fill="none" stroke="#22d3ee" strokeWidth={8} />
+                      {CABLE_CAR_STATIONS.map((st) => (
+                        <g key={st.id}>
+                          <rect x={st.x - 13} y={st.z - 13} width={26} height={26} rx={5} fill="#0284c7" stroke="#f8fafc" strokeWidth={4} />
+                          <text x={st.x} y={st.z + 32} textAnchor="middle" fill="#67e8f9" fontSize={20} fontWeight="bold">
+                            {st.name.replace('Stasiun KRL Gantung ', 'KRL ')}
+                          </text>
+                        </g>
+                      ))}
+                      <circle cx={hud.cableCarPos.x} cy={hud.cableCarPos.z} r={15} fill="#facc15" stroke="#0284c7" strokeWidth={4.5} />
 
                       {/* Grand Railway Loop & 4 Stations */}
                       <polygon points={railPointsStr} fill="none" stroke="#f59e0b" strokeWidth={8} strokeDasharray="16 10" />
@@ -885,7 +1010,7 @@ export default function App() {
                     </svg>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-2 text-center">
-                    Biru = Kamu ({px}, {pz}) · Merah = Kereta · Kotak Biru = Stasiun
+                    Biru = Kamu ({px}, {pz}) · Merah = Kereta · Cyan = Monorel / KRL Gantung · Danau Raya di Selatan
                   </p>
                 </div>
 
@@ -994,7 +1119,7 @@ export default function App() {
 
             {hud.inventory.length === 0 ? (
               <p className="text-sm text-slate-400 py-6 text-center">
-                Belum ada ikan yang ditangkap. Pergilah ke Dermaga Danau Biru di bagian Timur (X: 75, Z: 22) lalu tekan tombol Memancing!
+                Belum ada ikan yang ditangkap. Pergilah ke tepi sungai, Danau Biru, Danau Raya, atau naik Perahu Mancing lalu tekan tombol Pancing (F)!
               </p>
             ) : (
               <div className="space-y-2 max-h-64 overflow-y-auto">
@@ -1105,9 +1230,9 @@ export default function App() {
               <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan, Mengemudi, atau Percepat Kereta Wisata</p>
               <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi)</p>
               <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint)</p>
-              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan, Naik/Turun Kereta di Stasiun, Masuk Rumah/Gedung, Ambil/Antar Order Kurir</p>
-              <p><strong className="text-white">F:</strong> Melempar / Menarik Alat Pancing di Danau atau Pantai</p>
-              <p><strong className="text-white">C:</strong> Ganti Sudut Kamera (Third-Person, Jauh, Kap Mobil / Kabin Kereta)</p>
+              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan & Perahu, Naik/Turun Kereta & Monorel / KRL Gantung di Stasiun, Masuk Rumah/Gedung</p>
+              <p><strong className="text-white">F:</strong> Memancing di sepanjang Sungai, Danau Biru, Danau Raya, atau langsung dari atas Perahu Mancing</p>
+              <p><strong className="text-white">C:</strong> Ganti Sudut Kamera (Third-Person, Jauh, Kap Mobil / Panorama Kabin)</p>
               <p><strong className="text-white">M:</strong> Buka Peta Tak Terbatas, Toggle Kurir & Misi</p>
               <p><strong className="text-white">Drag Mouse / Sentuhan Layar:</strong> Memutar Kamera 360 Derajat</p>
             </div>

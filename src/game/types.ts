@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type VehicleType = 'sedan' | 'sport' | 'suv' | 'pickup' | 'boxtruck' | 'motorbike' | 'scooter' | 'bicycle' | 'jetski';
+export type VehicleType = 'sedan' | 'sport' | 'suv' | 'pickup' | 'boxtruck' | 'motorbike' | 'scooter' | 'bicycle' | 'jetski' | 'boat';
 
 export interface VehicleSpec {
   id: string;
@@ -192,6 +192,7 @@ export interface InteractZone {
     | 'delivery_dropoff'
     | 'secret_spot'
     | 'train_station'
+    | 'cable_car_station'
     | 'courier_pickup'
     | 'courier_dropoff';
   x: number;
@@ -220,9 +221,13 @@ export interface GameHUDState {
   fuel: number;
   vehicleHealth: number;
   inVehicle: boolean;
+  inBoat: boolean;
   inTrain: boolean;
   trainStationName: string;
   trainSpeedBoost: boolean;
+  inCableCar: boolean;
+  cableCarStationName: string;
+  cableCarSpeedBoost: boolean;
   isPillion: boolean;
   activeVehicleName: string;
   cameraMode: CameraMode;
@@ -243,6 +248,7 @@ export interface GameHUDState {
   hasDeliveryPackage: boolean;
   playerPos: { x: number; z: number; rot: number };
   trainPos: { x: number; z: number };
+  cableCarPos: { x: number; z: number };
   trainWarning: boolean;
   ownedVehicles: VehicleType[];
   character: CharacterAppearance;
@@ -341,6 +347,17 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 4.0,
     color: 0x06b6d4,
     price: 220,
+    isWaterVehicle: true,
+  },
+  boat: {
+    id: 'boat',
+    name: 'Bahari Perahu Mancing',
+    type: 'boat',
+    maxSpeed: 56,
+    acceleration: 34,
+    handling: 3.4,
+    color: 0xf8fafc,
+    price: 0,
     isWaterVehicle: true,
   },
 };

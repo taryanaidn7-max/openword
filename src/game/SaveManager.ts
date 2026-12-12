@@ -5,7 +5,7 @@ const STORAGE_KEY = 'mini_life_city_save_v1';
 export const DEFAULT_SAVE_DATA: SaveData = {
   money: 200,
   inventory: [],
-  ownedVehicles: ['sedan', 'pickup', 'bicycle'],
+  ownedVehicles: ['sedan', 'pickup', 'bicycle', 'boat'],
   completedMissions: [],
   currentMissionIndex: 0,
   totalFishCaught: 0,
@@ -27,7 +27,7 @@ export function loadGameData(): SaveData {
     if (!raw) return structuredClone(DEFAULT_SAVE_DATA);
     const parsed = JSON.parse(raw);
     const mergedOwned: VehicleType[] = Array.isArray(parsed.ownedVehicles)
-      ? Array.from(new Set([...parsed.ownedVehicles, 'bicycle']))
+      ? Array.from(new Set([...parsed.ownedVehicles, 'bicycle', 'boat']))
       : [...DEFAULT_SAVE_DATA.ownedVehicles];
     return {
       ...structuredClone(DEFAULT_SAVE_DATA),

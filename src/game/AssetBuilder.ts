@@ -1885,7 +1885,12 @@ export function createVehicleMesh(
   const paintColor = customColor ?? spec.color;
   const hasNpcRider = options?.hasNpcRider ?? false;
   const isNpcTraffic = options?.isNpcTraffic ?? false;
-  const hasOpenCabin = type === 'motorbike' || type === 'scooter' || type === 'bicycle' || type === 'jetski';
+  const hasOpenCabin =
+    type === 'motorbike' ||
+    type === 'scooter' ||
+    type === 'bicycle' ||
+    type === 'jetski' ||
+    type === 'boat';
 
   const group = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -2328,6 +2333,140 @@ export function createVehicleMesh(
 
     driverDummy = createSeatedRider(0x2563eb, 0xef4444, false, true, 0.4);
     driverDummy.position.set(0, 0.92, -0.05);
+    driverDummy.visible = false;
+    bodyGroup.add(driverDummy);
+  } else if (type === 'boat') {
+    // ------------------------------------------------------------------
+    // Composite Fishing Boat (Perahu Mancing Bahari) — spacious open cockpit
+    // ------------------------------------------------------------------
+    halfWidth = 1.05;
+    halfLength = 2.15;
+
+    const hullMat = new THREE.MeshPhysicalMaterial({
+      color: paintColor,
+      roughness: 0.24,
+      metalness: 0.12,
+      clearcoat: 0.75,
+    });
+    const stripeMat = getPBRMat('boatStripe', 0x0284c7, 0.3, 0.25);
+    const teakMat = getPBRMat('boatTeak', 0xb45309, 0.75, 0.06);
+    const motorMat = getPBRMat('boatMotor', 0x1e293b, 0.32, 0.65);
+    const buoyRedMat = getPBRMat('boatBuoyRed', 0xef4444, 0.45, 0.1);
+    const lanternGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xfacc15,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+
+    // Lower hull keel + upturned bow
+    const lowerHullGeo = createSculptedExtrudedHull(
+      [
+        [-1.95, 0.08],
+        [-2.02, 0.56],
+        [1.15, 0.62],
+        [2.08, 0.88],
+        [2.28, 0.66],
+        [1.52, 0.12],
+      ],
+      1.86,
+      0.08
+    );
+    const lowerHull = new THREE.Mesh(lowerHullGeo, hullMat);
+    lowerHull.castShadow = true;
+    lowerHull.receiveShadow = true;
+
+    // Waterline accent stripe along hull flanks
+    const stripeLeft = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 3.6), stripeMat);
+    stripeLeft.position.set(-0.98, 0.52, 0.0);
+    const stripeRight = stripeLeft.clone();
+    stripeRight.position.x = 0.98;
+
+    // Raised wooden gunwale rails + open cockpit floor
+    const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.1, 3.35), teakMat);
+    floorDeck.position.set(0, 0.42, -0.1);
+    floorDeck.receiveShadow = true;
+
+    for (const sx of [-0.9, 0.9]) {
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 3.45), hullMat);
+      sideWall.position.set(sx, 0.74, -0.05);
+      sideWall.castShadow = true;
+      const gunwale = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 3.55), teakMat);
+      gunwale.position.set(sx, 0.96, -0.05);
+      bodyGroup.add(sideWall, gunwale);
+    }
+
+    // Stern transom & wooden foredeck triangle
+    const transom = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.46, 0.16), hullMat);
+    transom.position.set(0, 0.72, -1.82);
+    const foredeck = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.12, 0.92), teakMat);
+    foredeck.position.set(0, 0.9, 1.56);
+
+    // 3 Wooden Fishing Benches (bow, midship, stern)
+    for (const bz of [-1.05, 0.05, 0.95]) {
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.09, 0.42), teakMat);
+      bench.position.set(0, 0.68, bz);
+      bench.castShadow = true;
+      bodyGroup.add(bench);
+    }
+
+    // Bow brass fishing lantern + chrome mooring cleat
+    const lanternPost = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 8), chromeMat);
+    lanternPost.position.set(0, 1.14, 1.88);
+    const lanternLamp = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), lanternGlowMat);
+    lanternLamp.position.set(0, 1.38, 1.88);
+    const cleat = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.07), chromeMat);
+    cleat.position.set(0, 0.99, 1.64);
+
+    // Life preserver ring mounted on port gunwale + rod holder tubes at stern
+    const lifeRing = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.075, 8, 16), buoyRedMat);
+    lifeRing.rotation.y = Math.PI / 2;
+    lifeRing.position.set(-1.02, 0.78, -0.45);
+    for (const sx of [-0.72, 0.72]) {
+      const rodTube = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.34, 8), chromeMat);
+      rodTube.position.set(sx, 1.06, -1.62);
+      rodTube.rotation.x = -0.35;
+      bodyGroup.add(rodTube);
+    }
+
+    // Rear Outboard Motor + tiller handle + spinning propeller
+    const motorCowling = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.42, 0.48), motorMat);
+    motorCowling.position.set(0, 1.16, -2.02);
+    motorCowling.castShadow = true;
+    const motorShaft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.78, 0.16), chromeMat);
+    motorShaft.position.set(0, 0.62, -2.04);
+    const tiller = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.68, 8), darkTrimMat);
+    tiller.rotation.x = Math.PI / 2 - 0.15;
+    tiller.position.set(0.18, 1.02, -1.62);
+
+    const propPivot = new THREE.Group();
+    propPivot.position.set(0, 0.28, -2.14);
+    for (let b = 0; b < 3; b++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.025), chromeMat);
+      blade.rotation.z = (b * Math.PI * 2) / 3;
+      propPivot.add(blade);
+    }
+    wheels.push(propPivot);
+
+    bodyGroup.add(
+      lowerHull,
+      stripeLeft,
+      stripeRight,
+      floorDeck,
+      transom,
+      foredeck,
+      lanternPost,
+      lanternLamp,
+      cleat,
+      lifeRing,
+      motorCowling,
+      motorShaft,
+      tiller,
+      propPivot
+    );
+
+    driverDummy = createSeatedRider(0x2563eb, 0xef4444, false, true, 0.25);
+    driverDummy.position.set(0, 0.76, -0.05);
     driverDummy.visible = false;
     bodyGroup.add(driverDummy);
   } else {
@@ -2858,3 +2997,181 @@ export function createTrainSet(): TrainInstance {
 
   return { group: trainGroup, loco, wagons, passengerDummy };
 }
+
+export interface SuspendedMonorailTrainInstance {
+  group: THREE.Group;
+  cars: THREE.Group[];
+  carPivots: THREE.Group[];
+  passengerDummy: THREE.Group;
+}
+
+/**
+ * Builds a sleek 3-car Articulated Suspended Monorail / KRL Gantung (Chiba/Schwebebahn style).
+ * Each car's origin sits at y = 0 directly on the overhead steel box-girder guideway beam so the
+ * heavy roof bogies grip the beam and the streamlined commuter carriages hang cleanly below.
+ */
+export function createSuspendedMonorailSet(accentColor: number): SuspendedMonorailTrainInstance {
+  const group = new THREE.Group();
+  const cars: THREE.Group[] = [];
+  const carPivots: THREE.Group[] = [];
+
+  const bodyWhiteMat = getPBRMat('krlBodyWhite', 0xf8fafc, 0.25, 0.18);
+  const accentMat = getPBRMat(`krlAccent_${accentColor.toString(16)}`, accentColor, 0.28, 0.3);
+  const darkNavyMat = getPBRMat('krlNavy', 0x0f172a, 0.42, 0.48);
+  const steelBogieMat = getPBRMat('krlBogieSteel', 0x334155, 0.35, 0.8);
+  const silverDoorMat = getPBRMat('krlDoorSilver', 0xcbd5e1, 0.28, 0.58);
+  const seatMat = getPBRMat('krlSeat', 0x0284c7, 0.72, 0.08);
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x7dd3fc,
+    roughness: 0.08,
+    metalness: 0.2,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+  const headLightMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xfef9c3,
+    emissiveIntensity: 2.2,
+  });
+  const tailLightMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xef4444,
+    emissiveIntensity: 2.0,
+  });
+  const ledDestMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.8,
+  });
+  const interiorLampMat = new THREE.MeshStandardMaterial({
+    color: 0xfef9c3,
+    emissive: 0xfef08a,
+    emissiveIntensity: 1.35,
+  });
+
+  // Shared geometries across all 3 cars to keep draw & memory overhead ultra-low
+  const bogieFrameGeo = new THREE.BoxGeometry(1.42, 0.62, 1.85);
+  const hangerArmGeo = new THREE.BoxGeometry(0.46, 1.25, 0.62);
+  const roofMountGeo = new THREE.BoxGeometry(1.35, 0.22, 1.9);
+  const gangwayGeo = new THREE.BoxGeometry(1.72, 2.15, 0.72);
+  const doorGeo = new THREE.BoxGeometry(2.62, 1.88, 1.26);
+  const benchGeo = new THREE.BoxGeometry(0.48, 0.16, 6.2);
+
+  let passengerDummy: THREE.Group | null = null;
+
+  for (let c = 0; c < 3; c++) {
+    const isLead = c === 0;
+    const isTail = c === 2;
+    const carLen = isLead || isTail ? 8.8 : 8.5;
+
+    const carRoot = new THREE.Group();
+    const carPivot = new THREE.Group();
+    carRoot.add(carPivot);
+
+    // 1. Twin Overhead Steel Bogie Clamps & Heavy Hanger Arms gripping the guideway beam at y = 0
+    for (const bz of [-2.45, 2.45]) {
+      const bogie = new THREE.Mesh(bogieFrameGeo, steelBogieMat);
+      bogie.position.set(0, 0.05, bz);
+      const arm = new THREE.Mesh(hangerArmGeo, darkNavyMat);
+      arm.position.set(0, -0.82, bz);
+      const mount = new THREE.Mesh(roofMountGeo, steelBogieMat);
+      mount.position.set(0, -1.46, bz);
+      carPivot.add(bogie, arm, mount);
+    }
+
+    // 2. Car Roof, Lower White Commuter Shell, Navy Skirt & Vibrant Livery Stripe (y = -1.55 to -4.22)
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.26, carLen), darkNavyMat);
+    roof.position.set(0, -1.68, 0);
+    roof.castShadow = true;
+
+    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.96, carLen), bodyWhiteMat);
+    lowerBody.position.set(0, -3.52, 0);
+    lowerBody.castShadow = true;
+
+    const accentStripe = new THREE.Mesh(new THREE.BoxGeometry(2.64, 0.34, carLen + 0.04), accentMat);
+    accentStripe.position.set(0, -3.26, 0);
+
+    const underSkirt = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.3, carLen - 0.3), darkNavyMat);
+    underSkirt.position.set(0, -4.12, 0);
+
+    // 3. Panoramic Commuter Window Band + Corner Pillars + Twin Sliding Doors
+    const windowBand = new THREE.Mesh(new THREE.BoxGeometry(2.48, 1.18, carLen - 0.45), glassMat);
+    windowBand.position.set(0, -2.44, 0);
+
+    const upperHeader = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.2, carLen), bodyWhiteMat);
+    upperHeader.position.set(0, -1.86, 0);
+
+    for (const dz of [-2.1, 2.1]) {
+      const doorFrame = new THREE.Mesh(doorGeo, silverDoorMat);
+      doorFrame.position.set(0, -2.88, dz);
+      carPivot.add(doorFrame);
+    }
+
+    // Interior bench seats & glowing ceiling strip (visible through panoramic windows!)
+    for (const sx of [-0.94, 0.94]) {
+      const bench = new THREE.Mesh(benchGeo, seatMat);
+      bench.position.set(sx, -3.26, 0);
+      carPivot.add(bench);
+    }
+    const ceilingLamp = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.08, carLen - 1.4), interiorLampMat);
+    ceilingLamp.position.set(0, -1.86, 0);
+
+    carPivot.add(roof, lowerBody, accentStripe, underSkirt, windowBand, upperHeader, ceilingLamp);
+
+    // 4. Aerodynamic Front / Rear Cab Nose with Sloped Windshield, LED Destination Board & Lights
+    if (isLead || isTail) {
+      const dir = isLead ? 1 : -1;
+      const noseZ = dir * (carLen * 0.5 + 0.38);
+
+      const noseLower = new THREE.Mesh(new THREE.BoxGeometry(2.42, 1.05, 0.95), bodyWhiteMat);
+      noseLower.position.set(0, -3.48, noseZ);
+      noseLower.castShadow = true;
+
+      const noseStripe = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.34, 0.98), accentMat);
+      noseStripe.position.set(0, -3.26, noseZ);
+
+      const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.28, 1.24, 0.72), darkNavyMat);
+      windshield.position.set(0, -2.44, dir * (carLen * 0.5 + 0.16));
+      windshield.rotation.x = dir * 0.24;
+
+      const destSign = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.24, 0.14), ledDestMat);
+      destSign.position.set(0, -1.92, dir * (carLen * 0.5 + 0.32));
+
+      const lightMat = isLead ? headLightMat : tailLightMat;
+      for (const lx of [-0.78, 0.78]) {
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.2, 0.14), lightMat);
+        lamp.position.set(lx, -3.55, dir * (carLen * 0.5 + 0.84));
+        carPivot.add(lamp);
+      }
+
+      carPivot.add(noseLower, noseStripe, windshield, destSign);
+    }
+
+    // 5. Articulated Rubber Gangway Bellows linking Lead <-> Middle <-> Tail cars
+    if (!isLead) {
+      const frontBellows = new THREE.Mesh(gangwayGeo, darkNavyMat);
+      frontBellows.position.set(0, -2.86, carLen * 0.5 + 0.32);
+      carPivot.add(frontBellows);
+    }
+    if (!isTail) {
+      const rearBellows = new THREE.Mesh(gangwayGeo, darkNavyMat);
+      rearBellows.position.set(0, -2.86, -(carLen * 0.5 + 0.32));
+      carPivot.add(rearBellows);
+    }
+
+    if (isLead) {
+      passengerDummy = createSeatedRider(0x2563eb, 0x06b6d4, false, true, 0.12);
+      passengerDummy.position.set(0, -3.22, 1.4);
+      passengerDummy.visible = false;
+      carPivot.add(passengerDummy);
+    }
+
+    group.add(carRoot);
+    cars.push(carRoot);
+    carPivots.push(carPivot);
+  }
+
+  return { group, cars, carPivots, passengerDummy: passengerDummy! };
+}
+

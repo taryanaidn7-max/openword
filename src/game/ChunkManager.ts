@@ -453,6 +453,247 @@ function getMinDistToRailLoop(x: number, z: number): number {
 }
 
 // =========================================================================
+// INTER-CITY SUSPENDED MONORAIL / KRL GANTUNG LOOP (5 CITIES, ~2.24 KM!)
+// =========================================================================
+export interface CableCarTowerDef {
+  x: number;
+  z: number;
+  height: number;
+  isStation?: boolean;
+  stationId?: string;
+  stationName?: string;
+}
+
+export interface CableCarStationDef {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  towerHeight: number;
+  loopDist: number;
+}
+
+export interface CableCarSample {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export const CABLE_CAR_TOWERS: CableCarTowerDef[] = [
+  // 1. Core City Central Station (off-road in central civic park)
+  { x: -12, z: -13, height: 17.0, isStation: true, stationId: 'cc_central', stationName: 'Stasiun KRL Gantung Pusat Kota' },
+  { x: -76, z: -15, height: 17.5 },
+  { x: -192, z: -18, height: 19.5 },
+  // 2. Outer Western City (Kota Barat downtown plaza, hub = -320, 0)
+  { x: -320, z: -14, height: 17.5, isStation: true, stationId: 'cc_west_city', stationName: 'Stasiun KRL Gantung Kota Barat' },
+  { x: -296, z: 152, height: 22.0 },
+  { x: -168, z: 358, height: 18.5 },
+  // 3. South Landmass across Grand Lake (Danau Selatan, hub = 0, 420)
+  { x: -24, z: 384, height: 17.5, isStation: true, stationId: 'cc_south_lake', stationName: 'Stasiun KRL Gantung Danau Selatan' },
+  { x: 168, z: 358, height: 18.5 },
+  { x: 296, z: 152, height: 22.0 },
+  // 4. Outer Eastern City (Kota Timur downtown plaza, hub = 320, -20)
+  { x: 320, z: -6, height: 17.5, isStation: true, stationId: 'cc_east_city', stationName: 'Stasiun KRL Gantung Kota Timur' },
+  { x: 232, z: -178, height: 22.0 },
+  { x: 128, z: -296, height: 20.0 },
+  // 5. Outer Northern City (Kota Utara downtown plaza, hub = 0, -320)
+  { x: 14, z: -320, height: 17.5, isStation: true, stationId: 'cc_north_city', stationName: 'Stasiun KRL Gantung Kota Utara' },
+  { x: -24, z: -182, height: 19.5 },
+  { x: -22, z: -88, height: 17.5 },
+];
+
+// Smooth dense closed spline (~210 pts) for overhead steel monorail box-girder & articulated KRL cars
+const MONORAIL_SAMPLES_PER_SEG = 14;
+interface MonorailSplinePt {
+  x: number;
+  y: number;
+  z: number;
+  cumDist: number;
+}
+
+let cachedMonorailSpline: MonorailSplinePt[] | null = null;
+let cachedMonorailLoopLen = 1;
+let cachedStationLoopDists: Map<string, number> | null = null;
+
+function ensureMonorailSpline(): MonorailSplinePt[] {
+  if (cachedMonorailSpline) return cachedMonorailSpline;
+
+  const ctrlPts = CABLE_CAR_TOWERS.map((t) => {
+    const groundY = Math.max(0, getTerrainHeight(t.x, t.z));
+    const beamY = Math.max(t.height, groundY + 13.0);
+    return new THREE.Vector3(t.x, beamY, t.z);
+  });
+  const curve = new THREE.CatmullRomCurve3(ctrlPts, true, 'catmullrom', 0.35);
+  const totalSamples = CABLE_CAR_TOWERS.length * MONORAIL_SAMPLES_PER_SEG;
+  const rawPts: { x: number; y: number; z: number }[] = [];
+
+  for (let i = 0; i < totalSamples; i++) {
+    const p = curve.getPoint(i / totalSamples);
+    const groundY = Math.max(0, getTerrainHeight(p.x, p.z));
+    rawPts.push({
+      x: p.x,
+      y: Math.max(p.y, groundY + 12.0),
+      z: p.z,
+    });
+  }
+
+  // Two-pass vertical smoothing so the elevated box-girder glides gently over hills
+  for (let pass = 0; pass < 2; pass++) {
+    const copyY = rawPts.map((p) => p.y);
+    for (let i = 0; i < totalSamples; i++) {
+      const prevY = copyY[(i - 1 + totalSamples) % totalSamples];
+      const nextY = copyY[(i + 1) % totalSamples];
+      rawPts[i].y = Math.max(rawPts[i].y, prevY * 0.25 + copyY[i] * 0.5 + nextY * 0.25);
+    }
+  }
+
+  const pts: MonorailSplinePt[] = [];
+  let acc = 0;
+  for (let i = 0; i < totalSamples; i++) {
+    if (i > 0) {
+      acc += Math.hypot(rawPts[i].x - rawPts[i - 1].x, rawPts[i].z - rawPts[i - 1].z);
+    }
+    pts.push({ x: rawPts[i].x, y: rawPts[i].y, z: rawPts[i].z, cumDist: acc });
+  }
+  acc += Math.hypot(rawPts[0].x - rawPts[totalSamples - 1].x, rawPts[0].z - rawPts[totalSamples - 1].z);
+  cachedMonorailLoopLen = Math.max(1, acc);
+  cachedMonorailSpline = pts;
+
+  cachedStationLoopDists = new Map<string, number>();
+  CABLE_CAR_TOWERS.forEach((t, idx) => {
+    if (t.isStation && t.stationId) {
+      const sampleIdx = idx * MONORAIL_SAMPLES_PER_SEG;
+      cachedStationLoopDists!.set(t.stationId, pts[sampleIdx].cumDist);
+    }
+  });
+
+  // Update station loopDist values in-place so consumers have exact spline distances
+  for (const st of CABLE_CAR_STATIONS) {
+    const d = cachedStationLoopDists.get(st.id);
+    if (d !== undefined) st.loopDist = d;
+  }
+
+  return pts;
+}
+
+export function getMonorailSplinePoints(): { x: number; y: number; z: number }[] {
+  return ensureMonorailSpline();
+}
+
+export function getMonorailLoopLength(): number {
+  ensureMonorailSpline();
+  return cachedMonorailLoopLen;
+}
+
+// Coarse polygon for fast SVG minimap & world map rendering (4 points per segment = 60 smooth vertices)
+export const CABLE_CAR_LOOP_POINTS: { x: number; z: number }[] = (() => {
+  const ctrl = CABLE_CAR_TOWERS.map((t) => new THREE.Vector3(t.x, 0, t.z));
+  const c = new THREE.CatmullRomCurve3(ctrl, true, 'catmullrom', 0.35);
+  const res: { x: number; z: number }[] = [];
+  const count = CABLE_CAR_TOWERS.length * 4;
+  for (let i = 0; i < count; i++) {
+    const p = c.getPoint(i / count);
+    res.push({ x: p.x, z: p.z });
+  }
+  return res;
+})();
+
+export const CABLE_CAR_LOOP_LENGTH: number = (() => {
+  let acc = 0;
+  const n = CABLE_CAR_LOOP_POINTS.length;
+  for (let i = 0; i < n; i++) {
+    const a = CABLE_CAR_LOOP_POINTS[i];
+    const b = CABLE_CAR_LOOP_POINTS[(i + 1) % n];
+    acc += Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  return acc;
+})();
+
+export const CABLE_CAR_STATIONS: CableCarStationDef[] = CABLE_CAR_TOWERS
+  .map((t, idx) =>
+    t.isStation && t.stationId && t.stationName
+      ? {
+          id: t.stationId,
+          name: t.stationName,
+          x: t.x,
+          z: t.z,
+          towerHeight: t.height,
+          loopDist: (idx / CABLE_CAR_TOWERS.length) * CABLE_CAR_LOOP_LENGTH,
+        }
+      : null
+  )
+  .filter((s): s is CableCarStationDef => s !== null);
+
+export function sampleCableCarAtDist(dist: number): CableCarSample {
+  const pts = ensureMonorailSpline();
+  const totalLen = cachedMonorailLoopLen;
+  const n = pts.length;
+  const wrapped = ((dist % totalLen) + totalLen) % totalLen;
+
+  // Binary search along monotonic cumDist
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (pts[mid].cumDist <= wrapped) lo = mid;
+    else hi = mid - 1;
+  }
+
+  const a = pts[lo];
+  const b = pts[(lo + 1) % n];
+  const nextDist = lo === n - 1 ? totalLen : b.cumDist;
+  const segLen = Math.max(0.001, nextDist - a.cumDist);
+  const t = THREE.MathUtils.clamp((wrapped - a.cumDist) / segLen, 0, 1);
+
+  return {
+    x: THREE.MathUtils.lerp(a.x, b.x, t),
+    y: THREE.MathUtils.lerp(a.y, b.y, t),
+    z: THREE.MathUtils.lerp(a.z, b.z, t),
+    yaw: Math.atan2(b.x - a.x, b.z - a.z),
+  };
+}
+
+// =========================================================================
+// GRAND CITY-SIZED LAKE (DANAU RAYA), LONG SUSPENSION BRIDGE & RAIL OVERPASS
+// =========================================================================
+export const GRAND_LAKE_BOUNDS = {
+  minX: -148,
+  maxX: 148,
+  minZ: 125.5,
+  maxZ: 345,
+};
+
+export function getGrandBridgeHeight(x: number, z: number): number {
+  if (Math.abs(x) > 7.1 || z < 105 || z > 365) return 0;
+  const deckMax = 7.4;
+  if (z < 152) {
+    const t = smoothstep(105, 152, z);
+    return THREE.MathUtils.lerp(0.16, deckMax, t);
+  }
+  if (z <= 318) return deckMax;
+  const t = smoothstep(318, 365, z);
+  return THREE.MathUtils.lerp(deckMax, 0.16, t);
+}
+
+/**
+ * Relocated Elevated Arch Flyover Bridge replacing the eastern railway crossing gate at X = 40, Z = -70.
+ * Deck sits at y = 5.25m (underside 4.65m) so the passenger train (roof 3.88m) passes cleanly beneath!
+ */
+export function getRailwayOverpassHeight(x: number, z: number): number {
+  if (x < 33.4 || x > 46.6 || z < -92.5 || z > -47.5) return 0;
+  const deckTop = 5.25;
+  const rampRise = deckTop - 0.16;
+  if (z < -77.5) {
+    return 0.16 + THREE.MathUtils.clamp((z - -92.5) / 15.0, 0, 1) * rampRise;
+  }
+  if (z <= -62.5) {
+    return deckTop;
+  }
+  return 0.16 + THREE.MathUtils.clamp((-47.5 - z) / 15.0, 0, 1) * rampRise;
+}
+
+// =========================================================================
 // INFINITE PROCEDURAL MACRO-CELLS, CURVY ROADS, T-JUNCTIONS & BIOMES
 // =========================================================================
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -475,6 +716,8 @@ export function getMacroCellCoords(x: number, z: number): { mx: number; mz: numb
 
 export function getMacroBiome(mx: number, mz: number): MacroBiome {
   if (mx === 0 && mz === 0) return 'core';
+  if (mx === 0 && mz === 1) return 'village'; // South Landmass across Grand Lake!
+  if (mx === 0 && mz === 2) return 'city';    // Bustling South City connected beyond the Long Bridge!
   // Force major bustling cities at all 3 outer Train Station hubs AND right beyond main tunnels!
   if (
     (mx === 1 && mz === -1) ||
@@ -495,7 +738,8 @@ export function getMacroBiome(mx: number, mz: number): MacroBiome {
 
 function hasHorizontalEdge(mx: number, mz: number): boolean {
   // Top edge of cell (mx, mz) at z = mz * 320 - 160
-  if (mx === 0 && mz === 1) return false; // Keep Southern Beach cove open
+  if (mx === 0 && mz === 1) return false; // Spanned by the Grand Long Suspension Bridge instead of flat procedural road!
+  if (mx === 0 && mz === 2) return true;  // South Landmass connects straight into South City!
   if (mx === 0 && mz === 0) return true;  // North Tunnel exit
   return mz % 2 === 0 || hash2D(mx, mz, 501) > 0.34;
 }
@@ -503,6 +747,7 @@ function hasHorizontalEdge(mx: number, mz: number): boolean {
 function hasVerticalEdge(mx: number, mz: number): boolean {
   // Left edge of cell (mx, mz) at x = mx * 320 - 160
   if ((mx === 0 || mx === 1) && mz === 0) return true; // Core West Tunnel & East exit
+  if ((mx === 0 || mx === 1) && mz === 1) return false; // Keep Grand Lake east/west peninsulas intact without submerged roads
   return mx % 2 === 0 || hash2D(mx, mz, 601) > 0.34;
 }
 
@@ -510,6 +755,7 @@ function getHorizontalPort(mx: number, mz: number): { x: number; z: number } {
   const edgeZ = mz * CELL_SIZE - CELL_SIZE / 2;
   if (mx === 0 && mz === 0) return { x: 0, z: edgeZ }; // North tunnel alignment
   if (mx === 0 && mz === -1) return { x: 0, z: edgeZ };
+  if (mx === 0 && mz === 2) return { x: 0, z: edgeZ }; // South Bridge highway alignment
   const centerX = mx * CELL_SIZE;
   const offset = (hash2D(mx, mz, 22) - 0.5) * 140;
   return { x: centerX + offset, z: edgeZ };
@@ -566,6 +812,10 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
   } else if (mx === 1 && mz === 0) {
     hubX = 320;
     hubZ = -20;
+  } else if (mx === 0 && mz === 1) {
+    // South Landmass town sits cleanly on the dry southern shore across Grand Lake!
+    hubX = 0;
+    hubZ = 420;
   }
 
   if (biome === 'lake') {
@@ -707,7 +957,19 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
     });
 
     // In 'village' cells, add a cozy side street loop around the village center
-    if (biome === 'village') {
+    if (mx === 0 && mz === 1) {
+      // Connect South Bridge landing (0, 365) smoothly into South Landmass village & lakeside boulevard
+      pushSeg(0, 362, 0, 392);
+      pushSeg(0, 392, 0, 420);
+      pushSeg(-88, 378, -44, 378);
+      pushSeg(-44, 378, 0, 378);
+      pushSeg(0, 378, 44, 378);
+      pushSeg(44, 378, 88, 378);
+      pushSeg(-52, 420, 0, 420);
+      pushSeg(0, 420, 52, 420);
+      pushSeg(-52, 378, -52, 420);
+      pushSeg(52, 378, 52, 420);
+    } else if (biome === 'village') {
       const r = 32;
       const corners: [number, number][] = [
         [hubX - r, hubZ - r],
@@ -803,7 +1065,7 @@ export function sampleNearbyRoadPoint(
     const startIdx = Math.abs(seedInt + mx * 13 + mz * 29) % len;
     for (let i = 0; i < len; i++) {
       const seg = cell.roadSegs[(startIdx + i * 5) % len];
-      if (!seg || seg.isTunnel) continue;
+      if (!seg || seg.isTunnel || seg.isTunnelPortal) continue;
       if (urbanOnly && Math.hypot(seg.mx - cell.hubX, seg.mz - cell.hubZ) > maxHubRadius) continue;
       if (getProceduralLakeLiftAt(seg.mx, seg.mz).lakeDepth > 0.05) continue;
       const d = Math.hypot(seg.mx - x, seg.mz - z);
@@ -890,7 +1152,7 @@ function getNearestRoadInfo(x: number, z: number): {
   };
 }
 
-function getProceduralRoadAndLakeMask(x: number, z: number): {
+export function getProceduralRoadAndLakeMask(x: number, z: number): {
   roadDist: number;
   lakeDepth: number;
   biome: MacroBiome;
@@ -951,17 +1213,22 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
   bedY: number;
   depth: number;
 } {
-  // Elevated piers, bridges, boardwalk and paved crossing avenues sit DRY above water
-  if (x >= 53 && x <= 67 && z >= -64 && z <= -16) {
-    return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0, depth: 0 };
-  }
+  // Elevated piers, boardwalk and paved crossing avenues sit DRY above water
   if (x >= 67 && x <= 89 && z >= 18.7 && z <= 25.3) {
     return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.525, depth: 0 };
   }
-  if (z >= 108.2 && z <= 115.8 && Math.abs(x) <= 82) {
+  if (z >= 108.2 && z <= 115.8 && Math.abs(x) <= 95 && Math.abs(x) > 7.5) {
     return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.625, depth: 0 };
   }
-  if (Math.abs(x) <= 3.1 && z >= 114 && z <= 138) {
+  // North Grand Lake Fishing Pier (x = -36) & JetSki/Boat Marina Pier (x = 36)
+  if (Math.abs(x + 36) <= 3.1 && z >= 114 && z <= 138) {
+    return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.74, depth: 0 };
+  }
+  if (Math.abs(x - 36) <= 3.1 && z >= 114 && z <= 138) {
+    return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.74, depth: 0 };
+  }
+  // South Shore Marina Dock (x = 28, z in [330, 354])
+  if (Math.abs(x - 28) <= 3.1 && z >= 330 && z <= 354) {
     return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.74, depth: 0 };
   }
 
@@ -989,9 +1256,19 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
     };
   }
 
-  // 3. Core Southern Coastal Beach Cove Water (|x| <= 96, z in [125.5, 163])
-  if (Math.abs(x) <= 96 && z >= 125.5 && z <= 163) {
-    const bedY = 0.02 - 0.60 * smoothstep(125.5, 136, z);
+  // 3. GRAND CITY-SIZED LAKE (Danau Raya: 296m x 220m separating North Core City & South Landmass!)
+  if (
+    x >= GRAND_LAKE_BOUNDS.minX &&
+    x <= GRAND_LAKE_BOUNDS.maxX &&
+    z >= GRAND_LAKE_BOUNDS.minZ &&
+    z <= GRAND_LAKE_BOUNDS.maxZ
+  ) {
+    const northEdge = smoothstep(GRAND_LAKE_BOUNDS.minZ, GRAND_LAKE_BOUNDS.minZ + 10.5, z);
+    const southEdge = smoothstep(GRAND_LAKE_BOUNDS.maxZ, GRAND_LAKE_BOUNDS.maxZ - 10.5, z);
+    const westEdge = smoothstep(GRAND_LAKE_BOUNDS.minX, GRAND_LAKE_BOUNDS.minX + 12.0, x);
+    const eastEdge = smoothstep(GRAND_LAKE_BOUNDS.maxX, GRAND_LAKE_BOUNDS.maxX - 12.0, x);
+    const basinFactor = northEdge * southEdge * westEdge * eastEdge;
+    const bedY = 0.02 - 0.72 * basinFactor;
     return {
       inWater: bedY < WATER_SURFACE_Y - 0.04,
       waterSurfaceY: WATER_SURFACE_Y,
@@ -1023,25 +1300,40 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
  * Smooth continuous non-blocky terrain height across the infinite procedural world.
  */
 export function getTerrainHeight(x: number, z: number): number {
-  // Core City & Southern Beach Bay (X in [-160..160], Z in [-160..160])
-  if (x >= -160 && x <= 160 && z >= -160 && z <= 160) {
-    if (z > 108) {
-      if (z <= 118 && Math.abs(x) <= 62) return 0.45; // Boardwalk
-      if (z >= 118 && z <= 125.5 && Math.abs(x) <= 105) {
-        const t = smoothstep(118, 125.5, z);
-        const startH = Math.abs(x) <= 62 ? 0.45 : 0.15;
-        return THREE.MathUtils.lerp(startH, 0.02, t);
-      }
-      if (z > 125.5 && z <= 163 && Math.abs(x) <= 96) {
-        return 0.02 - 0.60 * smoothstep(125.5, 136, z);
-      }
-      if (Math.abs(x) <= 105) return 0.15 * smoothstep(108, 118, z);
+  // Grand City-Sized Lake Basin & Smooth Sandy Shores (X in [-160..160], Z in [115..365])
+  if (x >= -160 && x <= 160 && z >= 115 && z <= 368) {
+    if (
+      x >= GRAND_LAKE_BOUNDS.minX &&
+      x <= GRAND_LAKE_BOUNDS.maxX &&
+      z >= GRAND_LAKE_BOUNDS.minZ &&
+      z <= GRAND_LAKE_BOUNDS.maxZ
+    ) {
+      const northEdge = smoothstep(GRAND_LAKE_BOUNDS.minZ, GRAND_LAKE_BOUNDS.minZ + 10.5, z);
+      const southEdge = smoothstep(GRAND_LAKE_BOUNDS.maxZ, GRAND_LAKE_BOUNDS.maxZ - 10.5, z);
+      const westEdge = smoothstep(GRAND_LAKE_BOUNDS.minX, GRAND_LAKE_BOUNDS.minX + 12.0, x);
+      const eastEdge = smoothstep(GRAND_LAKE_BOUNDS.maxX, GRAND_LAKE_BOUNDS.maxX - 12.0, x);
+      return 0.02 - 0.72 * northEdge * southEdge * westEdge * eastEdge;
     }
+    // Flat dry sandy shore perimeter around the Grand Lake + South Landmass landing apron
+    if (z <= 125.5 && Math.abs(x) <= 154) {
+      if (z <= 118 && Math.abs(x) <= 92 && Math.abs(x) > 8) return 0.45;
+      return 0.04;
+    }
+    return 0.02;
+  }
+
+  // Keep South Shore Village town apron flat for clean houses & roads across the Long Bridge
+  if (x >= -125 && x <= 125 && z > 368 && z <= 455) {
+    return 0;
+  }
+
+  // Core City Basin (X in [-160..160], Z in [-160..115])
+  if (x >= -160 && x <= 160 && z >= -160 && z <= 115) {
     const lakeWater = getWaterSurfaceAndDepth(x, z);
     if (lakeWater.inWater) {
       return lakeWater.bedY;
     }
-    if (x >= -124 && x <= 156 && z >= -122 && z <= 112) {
+    if (x >= -124 && x <= 156 && z >= -122 && z <= 115) {
       return 0;
     }
   }
@@ -1104,10 +1396,6 @@ function getCoreCityRoadSurfaceHeight(x: number, z: number): number {
       if (d <= 7.3) return 0.14;
     }
   }
-  // Lake Bridge approach connector road X = 60
-  if (Math.abs(x - 60) <= 6.8 && ((z >= -81 && z <= -63) || (z >= -16 && z <= 40))) {
-    return Math.abs(x - 60) <= 5.5 ? 0.16 : 0.14;
-  }
   // East-West Avenues
   if (x >= -106.3 && x <= 106.3) {
     for (const rz of [-105, -40, 40, 105]) {
@@ -1148,20 +1436,22 @@ export function getWorldGroundHeight(x: number, z: number): number {
     }
   }
 
-  // 2. Core Elevated Lake Bridge (X in [53, 67], Z in [-64, -16]) matching fixed ramp slopes
-  if (x >= 53 && x <= 67 && z >= -64 && z <= -16) {
-    const rampTopSpan = 3.89; // 0.16 road -> 4.05 deck
-    if (z < -50) return 0.16 + THREE.MathUtils.clamp((z - -64) / 14, 0, 1) * rampTopSpan;
-    if (z <= -30) return 4.05;
-    return 0.16 + THREE.MathUtils.clamp((-16 - z) / 14, 0, 1) * rampTopSpan;
-  }
+  // 2. Relocated Elevated Railway Overpass Bridge (X = 40, Z in [-92.5, -47.5]) replacing eastern rail crossing gate
+  const railOverpassH = getRailwayOverpassHeight(x, z);
+  if (railOverpassH > 0) return railOverpassH;
+
+  // 2b. Grand Long Suspension Bridge across Danau Raya (X in [-7.1, 7.1], Z in [105, 365])
+  const grandBridgeH = getGrandBridgeHeight(x, z);
+  if (grandBridgeH > 0) return grandBridgeH;
 
   // 3. Core Eastern Lake Pier (deck at y=0.35, height=0.35 -> top=0.525)
   if (x >= 67 && x <= 89 && z >= 18.7 && z <= 25.3) return 0.525;
-  // 4. Core Beach Boardwalk (deck at y=0.45, height=0.35 -> top=0.625)
-  if (z >= 108.2 && z <= 115.8 && x >= -82 && x <= 82) return 0.625;
-  // 5. Core Beach Fishing Pier (deck at y=0.55, height=0.38 -> top=0.74)
-  if (Math.abs(x) <= 3.1 && z >= 114 && z <= 138) return 0.74;
+  // 4. Core Waterfront Boardwalk (split cleanly on left/right of the Grand Bridge at x = 0)
+  if (z >= 108.2 && z <= 115.8 && Math.abs(x) <= 95 && Math.abs(x) > 7.5) return 0.625;
+  // 5. North Fishing Pier (x = -36), North Marina Pier (x = 36), & South Shore Marina Pier (x = 28)
+  if (Math.abs(x + 36) <= 3.1 && z >= 114 && z <= 138) return 0.74;
+  if (Math.abs(x - 36) <= 3.1 && z >= 114 && z <= 138) return 0.74;
+  if (Math.abs(x - 28) <= 3.1 && z >= 330 && z <= 354) return 0.74;
 
   // 6. Procedural Lake Wooden Piers (deck at y=0.35, height=0.35 -> top=0.525)
   const lake = isNearProceduralLake(x, z);
@@ -1565,7 +1855,7 @@ export class ChunkManager {
       const wy = getTerrainHeight(wx, wz);
       posAttr.setY(i, wy);
 
-      if (wy < -0.15 || (wz > 113 && wz < 160 && Math.abs(wx) < 110)) {
+      if (wy < -0.12 || (wz > 113 && wz < 356 && Math.abs(wx) < 158)) {
         tmpCol.copy(colSand);
       } else if (wy > 10.5) {
         tmpCol.lerpColors(colHighland, colRock, smoothstep(10.5, 17, wy));
@@ -2812,12 +3102,16 @@ export class ChunkManager {
   }
 
   private isClearForProp(tx: number, tz: number, margin: number): boolean {
-    // Keep Core City center clear
-    if (tx > -135 && tx < 165 && tz > -135 && tz < 155) return false;
+    // Keep Core City center AND the entire Grand Lake (Danau Raya) + Long Bridge approaches clear
+    if (tx > -158 && tx < 165 && tz > -135 && tz < 366) return false;
     // Keep Grand Railway Loop & Stations clear
     if (getMinDistToRailLoop(tx, tz) < 12 + margin) return false;
     for (const st of TRAIN_STATIONS) {
       if (Math.hypot(tx - st.x, tz - st.z) < 22) return false;
+    }
+    // Keep Inter-City Suspended Monorail / KRL Gantung stations & viaduct piers clear
+    for (const t of CABLE_CAR_TOWERS) {
+      if (Math.hypot(tx - t.x, tz - t.z) < (t.isStation ? 18 : 6.5)) return false;
     }
     // Keep curvy procedural roads & lakes clear
     const { roadDist, lakeDepth } = getProceduralRoadAndLakeMask(tx, tz);
