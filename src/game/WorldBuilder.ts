@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ColliderBox, InteractZone } from './types';
+import { ColliderBox, ElevatorDef, InteractZone } from './types';
 import {
   getPBRMat,
   createTrainSet,
@@ -9,6 +9,8 @@ import {
   createFurnishedBed,
   createAmusementParkRides,
   AmusementParkAnimRefs,
+  createEnterableSkyscraper,
+  createRetailShopGroup,
 } from './AssetBuilder';
 import {
   CABLE_CAR_TOWERS,
@@ -19,10 +21,13 @@ import {
   WATER_SURFACE_Y,
   WalkableSurface,
   createWavyWaterMaterial,
+  evaluateWalkableSurfaceY,
+  getCoreEastRiverBridgeHeight,
   getGrandBridgeHeight,
   getMonorailLoopLength,
   getMonorailSplinePoints,
   getProceduralRoadAndLakeMask,
+  getRailBridgeY,
   getTerrainHeight,
   getWaterSurfaceAndDepth,
   getWorldGroundHeight,
@@ -72,6 +77,7 @@ export interface WorldContext {
   colliders: ColliderBox[];
   interiors: InteriorBounds[];
   interactZones: InteractZone[];
+  elevators: ElevatorDef[];
   trafficLights: TrafficLightGroup[];
   railway: RailwaySystem;
   cableCar: CableCarSystem;
@@ -80,9 +86,12 @@ export interface WorldContext {
   streetLightBulbs: THREE.MeshStandardMaterial[];
   clouds: THREE.Group;
   chunkManager: ChunkManager;
-  getGroundHeight: (x: number, z: number) => number;
+  getGroundHeight: (x: number, z: number, refY?: number) => number;
   getAllActiveColliders: () => ColliderBox[];
   getAllActiveInteriors: () => InteriorBounds[];
+  getAllActiveInteractZones: () => InteractZone[];
+  getAllActiveElevators: () => ElevatorDef[];
+  getAllActiveAmusementParks: () => AmusementParkAnimRefs[];
 }
 
 /**
@@ -95,6 +104,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const interiors: InteriorBounds[] = [];
   const walkables: WalkableSurface[] = [];
   const interactZones: InteractZone[] = [];
+  const elevators: ElevatorDef[] = [];
   const trafficLights: TrafficLightGroup[] = [];
   const streetLightBulbs: THREE.MeshStandardMaterial[] = [];
 
@@ -102,19 +112,26 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const chunkManager = new ChunkManager(scene);
   chunkManager.update(0, 14);
 
-  const getGroundHeight = (x: number, z: number): number => {
+  const getGroundHeight = (x: number, z: number, refY?: number): number => {
     let h = getWorldGroundHeight(x, z);
+    const maxStepY = refY !== undefined ? refY + 1.35 : Infinity;
     for (let i = 0; i < walkables.length; i++) {
       const w = walkables[i];
-      if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ && w.topY > h) {
-        h = w.topY;
+      if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) {
+        const sy = evaluateWalkableSurfaceY(w, x, z);
+        if (sy <= maxStepY && sy > h) {
+          h = sy;
+        }
       }
     }
     const activeWalkables = chunkManager.getActiveWalkables();
     for (let i = 0; i < activeWalkables.length; i++) {
       const w = activeWalkables[i];
-      if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ && w.topY > h) {
-        h = w.topY;
+      if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) {
+        const sy = evaluateWalkableSurfaceY(w, x, z);
+        if (sy <= maxStepY && sy > h) {
+          h = sy;
+        }
       }
     }
     return h;
@@ -139,36 +156,15 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   sandShore.receiveShadow = true;
   scene.add(sandShore);
 
-  // River Channel flowing under the Bridge at (x=60, z=-40)
-  const riverSandGeo = new THREE.PlaneGeometry(106, 15, 32, 8);
-  riverSandGeo.rotateX(-Math.PI / 2);
-  const rSandPos = riverSandGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < rSandPos.count; i++) {
-    const rz = Math.abs(rSandPos.getZ(i));
-    const t = Math.max(0, Math.min(1, (6.0 - rz) / 3.8));
-    const smooth = t * t * (3 - 2 * t);
-    rSandPos.setY(i, 0.02 - 0.56 * smooth);
-  }
-  riverSandGeo.computeVertexNormals();
-  const riverSand = new THREE.Mesh(riverSandGeo, sandMat);
-  riverSand.position.set(76, 0, -40);
-  scene.add(riverSand);
-
-  const riverWaterGeo = new THREE.PlaneGeometry(105, 11.6, 32, 8);
-  riverWaterGeo.rotateX(-Math.PI / 2);
+  // Main Lake Water (Danau Biru at X = 108, Z = 20; connects seamlessly into the Inter-City River to the East!)
   const waterMat = createWavyWaterMaterial(0x0ea5e9, 0.84);
-  const riverWater = new THREE.Mesh(riverWaterGeo, waterMat);
-  riverWater.position.set(76, WATER_SURFACE_Y, -40);
-  scene.add(riverWater);
-
-  // Main Lake Water (subdivided concentric rings for smooth shader waves)
   const lakeGeo = new THREE.RingGeometry(0.01, 36, 28, 10);
   lakeGeo.rotateX(-Math.PI / 2);
   const waterMesh = new THREE.Mesh(lakeGeo, waterMat);
   waterMesh.position.set(108, WATER_SURFACE_Y, 20);
   scene.add(waterMesh);
 
-  // 3. Wooden Fishing Pier / Dock at (78, 22)
+  // 3. Wooden Fishing Pier / Dock at Danau Biru (78, 22) & Inter-City River Dock (132, -26)
   const dockGroup = new THREE.Group();
   const woodMat = getPBRMat('wood', 0x92400e, 0.8, 0.05);
   const deck = new THREE.Mesh(new THREE.BoxGeometry(22, 0.35, 6.5), woodMat);
@@ -185,41 +181,46 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       dockGroup.add(post);
     }
   }
+
+  // Scenic Wooden Riverfront Fishing & Boat Boarding Deck along the new Inter-City River (X = 132.5, Z = -26)
+  const rDeck = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.32, 11.5), woodMat);
+  rDeck.position.set(132.5, 0.26, -26);
+  rDeck.receiveShadow = true;
+  rDeck.castShadow = true;
+  dockGroup.add(rDeck);
+  for (const dz of [-4.8, 0, 4.8]) {
+    const rp = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 1.15, 6), woodMat);
+    rp.position.set(135.1, 0.45, -26 + dz);
+    dockGroup.add(rp);
+  }
+  walkables.push({
+    minX: 129.4,
+    maxX: 135.6,
+    minZ: -31.8,
+    maxZ: -20.2,
+    topY: 0.42,
+  });
+
   scene.add(dockGroup);
 
-  interactZones.push({
-    id: 'zone_fishing_dock',
-    label: 'Dermaga Danau Biru - Tekan MEMANCING / INTERAKSI (E)',
-    type: 'fishing',
-    x: 78,
-    z: 22,
-    radius: 9.5,
-  });
-
-  // Scenic Wooden Riverfront Fishing Decks along Core River (Z = -40)
-  for (const spot of [
-    { x: 79, z: -33.6, labelZ: -34 },
-    { x: 91, z: -46.4, labelZ: -46 },
-  ]) {
-    const rDeck = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.28, 3.2), woodMat);
-    rDeck.position.set(spot.x, 0.22, spot.z);
-    rDeck.receiveShadow = true;
-    rDeck.castShadow = true;
-    dockGroup.add(rDeck);
-    for (const dx of [-4.6, 0, 4.6]) {
-      const rp = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.0, 6), woodMat);
-      rp.position.set(spot.x + dx, 0.45, spot.z + (spot.z > -40 ? -1.4 : 1.4));
-      dockGroup.add(rp);
+  interactZones.push(
+    {
+      id: 'zone_fishing_dock',
+      label: 'Dermaga Danau Biru - Tekan MEMANCING (F) / (E)',
+      type: 'fishing',
+      x: 78,
+      z: 22,
+      radius: 9.5,
+    },
+    {
+      id: 'zone_river_fishing',
+      label: 'Dermaga Sungai Lintas Kota - Tekan MEMANCING (F) / Naik Perahu',
+      type: 'fishing',
+      x: 132.5,
+      z: -26,
+      radius: 9.0,
     }
-  }
-  interactZones.push({
-    id: 'zone_river_fishing',
-    label: 'Tepi Sungai Kota - Tekan MEMANCING (F) / (E)',
-    type: 'fishing',
-    x: 79,
-    z: -33.6,
-    radius: 8.5,
-  });
+  );
 
   // 3b. GRAND CITY-SIZED LAKE (DANAU RAYA: 296m x 220m), LONG SUSPENSION BRIDGE & MARINAS
   const grandLakeGroup = new THREE.Group();
@@ -742,8 +743,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     addZebraCrossing(pt.x + 8.5, pt.z, false);
   });
 
-  // 5. Relocated Elevated 3D Arch Flyover Bridge over the Railway at (X = 40, Z = -92.5 to -47.5)
-  // Replaces the eastern railway crossing gate so traffic flows smoothly OVER passing trains!
+  // 5. Elevated 3D Arch Flyover Bridge over Railway at X = 0 (Z = -92.5 to -47.5, straight with North Tunnel!)
   const railOverpassGroup = new THREE.Group();
   const railGuardMat = getPBRMat('bridgeRail', 0xf59e0b, 0.4, 0.6);
 
@@ -755,26 +755,26 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const rampCenterY = 0.16 + rampDropY * 0.5 - 0.25;
 
   const northRamp = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, rampLen), roadMat);
-  northRamp.position.set(40, rampCenterY, -85.0);
+  northRamp.position.set(0, rampCenterY, -85.0);
   northRamp.rotation.x = -rampAngle;
   northRamp.receiveShadow = true;
   railOverpassGroup.add(northRamp);
 
   const centerDeck = new THREE.Mesh(new THREE.BoxGeometry(12, 0.6, 15.6), roadMat);
-  centerDeck.position.set(40, deckTopY - 0.3, -70);
+  centerDeck.position.set(0, deckTopY - 0.3, -70);
   centerDeck.castShadow = true;
   centerDeck.receiveShadow = true;
   railOverpassGroup.add(centerDeck);
 
   const southRamp = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, rampLen), roadMat);
-  southRamp.position.set(40, rampCenterY, -55.0);
+  southRamp.position.set(0, rampCenterY, -55.0);
   southRamp.rotation.x = rampAngle;
   southRamp.receiveShadow = true;
   railOverpassGroup.add(southRamp);
 
   // Sturdy concrete bridge piers flanking the railway tracks (Z = -77.5 & -62.5 — 100% clear of train!)
   const pierGeo = new THREE.BoxGeometry(1.35, deckTopY - 0.5, 1.35);
-  for (const px of [34.4, 45.6]) {
+  for (const px of [-5.6, 5.6]) {
     for (const pz of [-77.5, -62.5]) {
       const pier = new THREE.Mesh(pierGeo, gbConcMat);
       pier.position.set(px, (deckTopY - 0.5) * 0.5, pz);
@@ -783,7 +783,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     }
   }
 
-  for (const sideX of [33.6, 46.4]) {
+  for (const sideX of [-6.4, 6.4]) {
     const northRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, rampLen), railGuardMat);
     northRail.position.set(sideX, rampCenterY + 0.72, -85.0);
     northRail.rotation.x = -rampAngle;
@@ -810,11 +810,78 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       maxX: sideX + 0.5,
       minZ: -92.5,
       maxZ: -47.5,
+      minY: 0,
+      maxY: deckTopY + 1.5,
       tag: 'bridge_rail',
     });
   }
 
   scene.add(railOverpassGroup);
+
+  // 5b. High Boat-Clearance River Bridge on Core East Connector (Z = -105, X = 110..161.5, Deck Y = 4.64m!)
+  const eastRiverBridgeGroup = new THREE.Group();
+  const buildEastRiverRibbon = (widthZ: number, thickness: number, yOff: number, zOff: number, mat: THREE.Material) => {
+    const segs = 18;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const pushQuad = (
+      ax: number, ay: number, az: number,
+      bx: number, by: number, bz: number,
+      cx: number, cy: number, cz: number,
+      dx: number, dy: number, dz: number,
+      nx: number, ny: number, nz: number
+    ) => {
+      positions.push(ax, ay, az, bx, by, bz, cx, cy, cz, ax, ay, az, cx, cy, cz, dx, dy, dz);
+      for (let k = 0; k < 6; k++) normals.push(nx, ny, nz);
+    };
+    const hw = widthZ * 0.5;
+    for (let i = 0; i < segs; i++) {
+      const x0 = 110 + (51.5 * i) / segs;
+      const x1 = 110 + (51.5 * (i + 1)) / segs;
+      const y0 = getCoreEastRiverBridgeHeight(x0, -105) + yOff;
+      const y1 = getCoreEastRiverBridgeHeight(x1, -105) + yOff;
+      const zn = -105 + zOff - hw;
+      const zs = -105 + zOff + hw;
+      pushQuad(x0, y0, zn, x0, y0, zs, x1, y1, zs, x1, y1, zn, 0, 1, 0);
+      if (thickness > 0.01) {
+        pushQuad(x0, y0 - thickness, zn, x1, y1 - thickness, zn, x1, y1, zn, x0, y0, zn, 0, 0, -1);
+        pushQuad(x0, y0, zs, x1, y1, zs, x1, y1 - thickness, zs, x0, y0 - thickness, zs, 0, 0, 1);
+        pushQuad(x1, y1 - thickness, zn, x1, y1 - thickness, zs, x0, y0 - thickness, zs, x0, y0 - thickness, zn, 0, -1, 0);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    eastRiverBridgeGroup.add(mesh);
+  };
+  buildEastRiverRibbon(13.8, 0.48, -0.02, 0, gbConcMat);
+  buildEastRiverRibbon(11.4, 0, 0.02, 0, roadMat);
+  buildEastRiverRibbon(0.32, 0.92, 0.95, -6.55, railGuardMat);
+  buildEastRiverRibbon(0.32, 0.92, 0.95, 6.55, railGuardMat);
+
+  // Bank support piers safely outside the navigable river channel (X = 131 & X = 160 -> >26m open boat channel!)
+  for (const px of [131.5, 160.0]) {
+    for (const pz of [-110.5, -99.5]) {
+      const ePier = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.85, 5.2, 8), gbConcMat);
+      ePier.position.set(px, 2.0, pz);
+      eastRiverBridgeGroup.add(ePier);
+    }
+  }
+  // Elevated guardrails (minY = 3.2m so boats passing underneath NEVER collide!)
+  for (const sideZ of [-111.55, -98.45]) {
+    colliders.push({
+      minX: 112,
+      maxX: 161,
+      minZ: sideZ - 0.35,
+      maxZ: sideZ + 0.35,
+      minY: 3.2,
+      maxY: 6.2,
+      tag: 'bridge_rail',
+    });
+  }
+  scene.add(eastRiverBridgeGroup);
 
   // 6. Traffic Lights at Major Intersections
   const poleMat = getPBRMat('pole', 0x334155, 0.5, 0.7);
@@ -870,28 +937,28 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     });
   });
 
-  // 7. Core City Railway Track, Crossing Gates & 4 Multi-City Train Stations
+  // 7. Core City Railway Track (with Elevated Steel Bridge over Inter-City River at X = 146!) & Crossing Gates
   const railZ = -70;
   const railGroup = new THREE.Group();
-  const gravelBed = new THREE.Mesh(
-    new THREE.BoxGeometry(344, 0.18, 4.4),
-    getPBRMat('gravel', 0x475569, 0.95, 0.05)
-  );
-  gravelBed.position.set(0, 0.09, railZ);
+  const gravelMat = getPBRMat('gravel', 0x475569, 0.95, 0.05);
+  const railSteelMat = getPBRMat('railSteel', 0xcbd5e1, 0.3, 0.85);
+
+  // Flat western & central straightaway (-172 to +120, length = 292, center = -26)
+  const gravelBed = new THREE.Mesh(new THREE.BoxGeometry(292, 0.18, 4.4), gravelMat);
+  gravelBed.position.set(-26, 0.09, railZ);
   railGroup.add(gravelBed);
 
-  const railSteelMat = getPBRMat('railSteel', 0xcbd5e1, 0.3, 0.85);
-  const railBar1 = new THREE.Mesh(new THREE.BoxGeometry(344, 0.14, 0.14), railSteelMat);
-  railBar1.position.set(0, 0.24, railZ - 0.9);
+  const railBar1 = new THREE.Mesh(new THREE.BoxGeometry(292, 0.14, 0.14), railSteelMat);
+  railBar1.position.set(-26, 0.24, railZ - 0.9);
   const railBar2 = railBar1.clone();
   railBar2.position.z = railZ + 0.9;
   railGroup.add(railBar1, railBar2);
 
-  // Wooden sleepers via InstancedMesh along core straightaway
+  // Wooden sleepers along flat straightaway (-170 to +118)
   const sleeperGeo = new THREE.BoxGeometry(0.45, 0.12, 2.8);
-  const sleeperMesh = new THREE.InstancedMesh(sleeperGeo, woodMat, 138);
+  const sleeperMesh = new THREE.InstancedMesh(sleeperGeo, woodMat, 116);
   const dummy = new THREE.Object3D();
-  for (let i = 0; i < 138; i++) {
+  for (let i = 0; i < 116; i++) {
     dummy.position.set(-170 + i * 2.5, 0.17, railZ);
     dummy.updateMatrix();
     sleeperMesh.setMatrixAt(i, dummy.matrix);
@@ -899,6 +966,38 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   sleeperMesh.instanceMatrix.needsUpdate = true;
   sleeperMesh.computeBoundingSphere();
   railGroup.add(sleeperMesh);
+
+  // Elevated Steel Railway Bridge across Inter-City River (X = 120..172, deck ~4.35m for boats underneath!)
+  const rBridgeSegs = 16;
+  for (let i = 0; i < rBridgeSegs; i++) {
+    const x0 = 120 + (52 * i) / rBridgeSegs;
+    const x1 = 120 + (52 * (i + 1)) / rBridgeSegs;
+    const xm = (x0 + x1) * 0.5;
+    const y0 = getRailBridgeY(x0, railZ);
+    const y1 = getRailBridgeY(x1, railZ);
+    const ym = (y0 + y1) * 0.5;
+    const len = Math.hypot(x1 - x0, y1 - y0) + 0.22;
+    const tiltZ = Math.atan2(y1 - y0, x1 - x0);
+
+    const rbGrp = new THREE.Group();
+    rbGrp.position.set(xm, ym, railZ);
+    rbGrp.rotation.z = tiltZ;
+
+    const rDeckSlab = new THREE.Mesh(new THREE.BoxGeometry(len, ym > 0.25 ? 0.44 : 0.18, 4.4), ym > 0.25 ? gbConcMat : gravelMat);
+    rDeckSlab.position.y = ym > 0.25 ? -0.1 : 0.09;
+    const rLeft = new THREE.Mesh(new THREE.BoxGeometry(len, 0.14, 0.14), railSteelMat);
+    rLeft.position.set(0, 0.24, -0.9);
+    const rRight = rLeft.clone();
+    rRight.position.z = 0.9;
+    rbGrp.add(rDeckSlab, rLeft, rRight);
+    railGroup.add(rbGrp);
+  }
+  // Bank piers for the Railway River Bridge (cleanly outside the center river boat channel!)
+  for (const rpx of [131.5, 160.5]) {
+    const rPier = new THREE.Mesh(new THREE.BoxGeometry(1.3, 4.8, 4.2), gbConcMat);
+    rPier.position.set(rpx, 1.9, railZ);
+    railGroup.add(rPier);
+  }
   scene.add(railGroup);
 
   const gateArms: THREE.Group[] = [];
@@ -906,7 +1005,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const gateBarMat = getPBRMat('gateRed', 0xef4444, 0.4, 0.2);
   const signalBackMat = getPBRMat('sigBack', 0x0f172a, 0.7, 0.3);
 
-  [-40, 0].forEach((roadX) => {
+  // Railway level crossing gates at X = -40 and X = 40 (X = 0 uses the elevated arch flyover!)
+  [-40, 40].forEach((roadX) => {
     [
       { gx: roadX - 6.8, gz: railZ + 4.5, dir: 1 },
       { gx: roadX + 6.8, gz: railZ - 4.5, dir: -1 },
@@ -1546,7 +1646,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       return { minX, maxX, minZ, maxZ };
     };
 
-    // 1. Raised Interior Tiled Floor + Front Porch Terrace + Front Step
+    // 1. Raised Interior Tiled Floor, Front Porch Terrace, Split Ceiling & Walkable Wooden Staircase
     const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w - 0.15, 0.24, d - 0.15), floorMat);
     floorMesh.position.set(0, floorTopY - 0.12, 0);
     floorMesh.receiveShadow = true;
@@ -1558,15 +1658,53 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.12, 0.75), sidewalkMat);
     stepMesh.position.set(0, 0.05, d / 2 + 2.85);
 
-    const ceilMesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.25, d), archFrameMat);
-    ceilMesh.position.set(0, h, 0);
+    // Split ceiling leaving open stairwell on East side (localX: +2.1 .. +4.8, localZ: -2.6 .. +3.2)
+    const ceilLeft = new THREE.Mesh(new THREE.BoxGeometry(w - 2.9, 0.25, d), archFrameMat);
+    ceilLeft.position.set(-1.45, h, 0);
+    const ceilBack = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.25, 2.4), archFrameMat);
+    ceilBack.position.set(w / 2 - 1.45, h, -d / 2 + 1.2);
     const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.1, 1.5), ceilLampMat);
-    lamp.position.set(0, h - 0.15, 0);
-    hGroup.add(floorMesh, porchMesh, stepMesh, ceilMesh, lamp);
+    lamp.position.set(-1.0, h - 0.15, 0);
+    hGroup.add(floorMesh, porchMesh, stepMesh, ceilLeft, ceilBack, lamp);
 
-    // Register Walkable Floor + Porch
+    // Walkable Wooden Staircase (Tangga Dalam) climbing from localZ=+2.6 to localZ=-2.2!
+    const floor2TopY = h + 0.14;
+    for (let st = 0; st < 10; st++) {
+      const t = (st + 0.5) / 10;
+      const sy = floorTopY + t * (floor2TopY - floorTopY);
+      const sz = 2.6 - t * 4.8;
+      const step = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.22, 0.56), woodMat);
+      step.position.set(3.4, sy - 0.11, sz);
+      hGroup.add(step);
+    }
+    const stairRail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 5.4), woodMat);
+    stairRail.position.set(2.5, (floorTopY + floor2TopY) * 0.5 + 0.45, 0.2);
+    stairRail.rotation.x = Math.atan2(floor2TopY - floorTopY, 4.8);
+    hGroup.add(stairRail);
+
+    // Register Walkable Floor 1 + Porch, Floor 2 / Loft, and Staircase Ramp
     const walkBox = toWorldAABB(0, 1.35, w / 2, d / 2 + 1.4);
-    walkables.push({ ...walkBox, topY: floorTopY });
+    walkables.push(
+      { ...walkBox, topY: floorTopY },
+      { ...toWorldAABB(-1.45, 0, (w - 2.9) * 0.5, d / 2 - 0.2), topY: floor2TopY },
+      { ...toWorldAABB(w / 2 - 1.45, -d / 2 + 1.35, 1.45, 1.35), topY: floor2TopY }
+    );
+    const stairBox = toWorldAABB(3.4, 0.2, 1.0, 2.45);
+    const stairAxis: 'x' | 'z' = doorSide === 'east' ? 'x' : 'z';
+    const cosS = Math.cos(rotY);
+    const sinS = Math.sin(rotY);
+    const sStartX = x + 3.4 * cosS + 2.6 * sinS;
+    const sStartZ = z - 3.4 * sinS + 2.6 * cosS;
+    const sEndX = x + 3.4 * cosS + -2.2 * sinS;
+    const sEndZ = z - 3.4 * sinS + -2.2 * cosS;
+    const ascAlongAxis = stairAxis === 'x' ? sEndX > sStartX : sEndZ > sStartZ;
+    walkables.push({
+      ...stairBox,
+      topY: floor2TopY,
+      rampAxis: stairAxis,
+      rampStartY: ascAlongAxis ? floorTopY : floor2TopY,
+      rampEndY: ascAlongAxis ? floor2TopY : floorTopY,
+    });
 
     // Porch Canopy & Twin Terrace Pillars
     const porchCanopy = new THREE.Mesh(new THREE.BoxGeometry(w * 0.76, 0.18, 2.5), roofMat);
@@ -1630,34 +1768,24 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       hGroup.add(swf, swg);
     }
 
-    // 4. Optional 2nd Floor + Glass Balcony Terrace (Kaca Balkon Teras) + Pitched Atap Genteng
-    let roofBaseY = h;
-    if (hasUpperBalcony) {
-      const upperH = 2.9;
-      const upperW = w * 0.74;
-      const upperD = d * 0.65;
-      const upperBody = new THREE.Mesh(new THREE.BoxGeometry(upperW, upperH, upperD), wallMat);
-      upperBody.position.set(0, h + upperH / 2, -d * 0.16);
-      upperBody.castShadow = true;
+    // 4. Walkable Hollow 2nd Floor / Loft Bedroom with Glass Balcony Terrace + Pitched Atap Genteng
+    const upperH = hasUpperBalcony ? 3.2 : 2.85;
+    const uBack = new THREE.Mesh(new THREE.BoxGeometry(w, upperH, wallT), wallMat);
+    uBack.position.set(0, h + upperH / 2, -d / 2 + wallT / 2);
+    const uWest = new THREE.Mesh(new THREE.BoxGeometry(wallT, upperH, d), wallMat);
+    uWest.position.set(-w / 2 + wallT / 2, h + upperH / 2, 0);
+    const uEast = new THREE.Mesh(new THREE.BoxGeometry(wallT, upperH, d), wallMat);
+    uEast.position.set(w / 2 - wallT / 2, h + upperH / 2, 0);
+    const balcGlass = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 1.05, 0.1), archBalconyGlassMat);
+    balcGlass.position.set(0, h + 0.65, d / 2 - 0.2);
+    const balcRail = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 0.08, 0.14), poleMat);
+    balcRail.position.set(0, h + 1.2, d / 2 - 0.2);
+    hGroup.add(uBack, uWest, uEast, balcGlass, balcRail);
 
-      const balcSlab = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.4, 0.2, 2.2), archFrameMat);
-      balcSlab.position.set(0, h + 0.14, d * 0.28);
-      const balcGlass = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.3, 0.95, 0.08), archBalconyGlassMat);
-      balcGlass.position.set(0, h + 0.72, d * 0.28 + 1.05);
-      const balcRail = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.4, 0.08, 0.12), poleMat);
-      balcRail.position.set(0, h + 1.22, d * 0.28 + 1.05);
-
-      const uwf = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.55, 0.14), archFrameMat);
-      uwf.position.set(0, h + 1.55, -d * 0.16 + upperD / 2 + 0.03);
-      const uwg = new THREE.Mesh(new THREE.BoxGeometry(1.72, 1.28, 0.18), archDarkGlassMat);
-      uwg.position.set(0, h + 1.55, -d * 0.16 + upperD / 2 + 0.05);
-      hGroup.add(upperBody, balcSlab, balcGlass, balcRail, uwf, uwg);
-      roofBaseY = h + upperH;
-    }
-
-    const roofW = hasUpperBalcony ? w * 0.74 : w;
-    const roofD = hasUpperBalcony ? d * 0.65 : d;
-    const roofZOffset = hasUpperBalcony ? -d * 0.16 : 0;
+    const roofBaseY = h + upperH;
+    const roofW = w;
+    const roofD = d;
+    const roofZOffset = 0;
     const peakH = 2.65;
 
     const gableShape = new THREE.Shape();
@@ -1729,52 +1857,75 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     flowers.position.set(w * 0.34, 0.46, d / 2 + 2.8);
     hGroup.add(yTrunk, yLeaf, planter, flowers);
 
-    // 6. Usable Detailed Interior Bed (Skip Night -> Morning!) & Table
+    // 6. Usable Detailed Interior Beds on BOTH Floor 1 & Floor 2/Loft + Table!
     const duvetPalette = [0x3b82f6, 0xec4899, 0x10b981, 0xf59e0b, 0x8b5cf6];
     const duvetColor = duvetPalette[Math.abs(Math.round(x + z)) % duvetPalette.length];
-    const bed = createFurnishedBed(duvetColor);
-    bed.position.set(-2.4, floorTopY, -2.5);
-    const table = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.85, 1.4), woodMat);
-    table.position.set(2.4, floorTopY + 0.42, -2.2);
-    hGroup.add(bed, table);
+    const duvetColor2 = duvetPalette[(Math.abs(Math.round(x + z)) + 2) % duvetPalette.length];
+    const bed1 = createFurnishedBed(duvetColor);
+    bed1.position.set(-2.4, floorTopY, -2.5);
+    const bed2 = createFurnishedBed(duvetColor2);
+    bed2.position.set(-2.2, floor2TopY, -2.2);
+    const table = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.85, 1.2), woodMat);
+    table.position.set(-2.4, floorTopY + 0.42, 1.6);
+    hGroup.add(bed1, bed2, table);
 
     scene.add(hGroup);
 
-    // Register rotated wall, fence, and tree colliders + interior camera bounds
+    // Register rotated wall, upper balcony, fence, and tree colliders + interior camera bounds
+    const maxWallY = h + upperH;
     const northCol = toWorldAABB(0, -d / 2 + wallT / 2, w / 2 + 0.2, wallT / 2 + 0.2);
     const westCol = toWorldAABB(-w / 2 + wallT / 2, 0, wallT / 2 + 0.2, d / 2 + 0.2);
     const eastCol = toWorldAABB(w / 2 - wallT / 2, 0, wallT / 2 + 0.2, d / 2 + 0.2);
     const frontLCol = toWorldAABB(-doorW / 2 - pierSpan / 2, d / 2 - wallT / 2, pierSpan / 2 + 0.2, wallT / 2 + 0.2);
     const frontRCol = toWorldAABB(doorW / 2 + pierSpan / 2, d / 2 - wallT / 2, pierSpan / 2 + 0.2, wallT / 2 + 0.2);
+    const upperFrontRailCol = toWorldAABB(0, d / 2 - wallT / 2, doorW / 2 + 0.1, wallT / 2 + 0.2);
     const fenceLCol = toWorldAABB(-2.0 - fenceLeftSpan / 2, fenceZ, fenceLeftSpan / 2, 0.25);
     const fenceRCol = toWorldAABB(2.0 + fenceLeftSpan / 2, fenceZ, fenceLeftSpan / 2, 0.25);
     const treeCol = toWorldAABB(yardTreeX, yardTreeZ, 0.42, 0.42);
     colliders.push(
-      { ...northCol, tag: 'house_wall' },
-      { ...westCol, tag: 'house_wall' },
-      { ...eastCol, tag: 'house_wall' },
-      { ...frontLCol, tag: 'house_wall' },
-      { ...frontRCol, tag: 'house_wall' },
-      { ...fenceLCol, tag: 'yard_fence' },
-      { ...fenceRCol, tag: 'yard_fence' },
-      { ...treeCol, tag: 'tree' }
+      { ...northCol, minY: 0, maxY: maxWallY, tag: 'house_wall' },
+      { ...westCol, minY: 0, maxY: maxWallY, tag: 'house_wall' },
+      { ...eastCol, minY: 0, maxY: maxWallY, tag: 'house_wall' },
+      { ...frontLCol, minY: 0, maxY: maxWallY, tag: 'house_wall' },
+      { ...frontRCol, minY: 0, maxY: maxWallY, tag: 'house_wall' },
+      { ...upperFrontRailCol, minY: h - 0.3, maxY: maxWallY, tag: 'house_wall' },
+      { ...fenceLCol, minY: 0, maxY: 2.2, tag: 'yard_fence' },
+      { ...fenceRCol, minY: 0, maxY: 2.2, tag: 'yard_fence' },
+      { ...treeCol, minY: 0, maxY: 3.5, tag: 'tree' }
     );
 
     const cosB = Math.cos(rotY);
     const sinB = Math.sin(rotY);
-    const bedWorldX = x + -2.4 * cosB + -2.5 * sinB;
-    const bedWorldZ = z - -2.4 * sinB + -2.5 * cosB;
+    const bed1WorldX = x + -2.4 * cosB + -2.5 * sinB;
+    const bed1WorldZ = z - -2.4 * sinB + -2.5 * cosB;
+    const bed2WorldX = x + -2.2 * cosB + -2.2 * sinB;
+    const bed2WorldZ = z - -2.2 * sinB + -2.2 * cosB;
 
     const innerBox = toWorldAABB(0, 0, w / 2 - wallT, d / 2 - wallT);
-    interiors.push({ ...innerBox, ceilingY: h, name, bedX: bedWorldX, bedZ: bedWorldZ });
-    interactZones.push({
-      id: `zone_bed_${Math.round(x)}_${Math.round(z)}`,
-      label: `Tempat Tidur (${name}) - Tekan (E) untuk Tidur Malam -> Pagi`,
-      type: 'bed',
-      x: bedWorldX,
-      z: bedWorldZ,
-      radius: 3.8,
-    });
+    interiors.push(
+      { ...innerBox, floorY: 0, ceilingY: h, name: `${name} Lt.1`, bedX: bed1WorldX, bedY: floorTopY, bedZ: bed1WorldZ },
+      { ...innerBox, floorY: h, ceilingY: h + upperH, name: `${name} Lt.2`, bedX: bed2WorldX, bedY: floor2TopY, bedZ: bed2WorldZ }
+    );
+    interactZones.push(
+      {
+        id: `zone_bed_${Math.round(x)}_${Math.round(z)}_f1`,
+        label: `Tempat Tidur (${name} Lt.1) - Tekan (E) untuk Tidur Malam -> Pagi`,
+        type: 'bed',
+        x: bed1WorldX,
+        y: floorTopY,
+        z: bed1WorldZ,
+        radius: 3.8,
+      },
+      {
+        id: `zone_bed_${Math.round(x)}_${Math.round(z)}_f2`,
+        label: `Tempat Tidur (${name} Lt.2) - Tekan (E) untuk Tidur Malam -> Pagi`,
+        type: 'bed',
+        x: bed2WorldX,
+        y: floor2TopY,
+        z: bed2WorldZ,
+        radius: 3.8,
+      }
+    );
   };
 
   // --- 1. MINI LIFE GRAND MALL (Enterable at -20, 20; Door East onto Main Ave) ---
@@ -1813,63 +1964,68 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     );
     kiosk.position.set(-3.5, 0.83, bz);
     mallGroup.add(kiosk);
-    colliders.push({ minX: -26.8, maxX: -20.2, minZ: 20 + bz - 1.2, maxZ: 20 + bz + 1.2, tag: 'interior_prop' });
+    colliders.push({ minX: -26.8, maxX: -20.2, minZ: 20 + bz - 1.2, maxZ: 20 + bz + 1.2, minY: 0, maxY: 2.2, tag: 'interior_prop' });
   }
-
-  // --- 2. SKYLINE HOTEL & APARTEMEN (Enterable at 20, -20; Door West onto Main Ave) ---
-  const hotelGroup = addEnterableBuilding(
-    'Skyline Hotel & Apartemen',
-    20,
-    -20,
-    18,
-    20,
-    18,
-    0x0284c7,
-    0x0f172a,
-    0xf59e0b,
-    0xf8fafc,
-    'west',
-    4.8
-  );
-  // Hotel Lobby Interior: Red Carpet, Reception Counter, Sofa Lounge, Twin Elevator Doors
-  const redCarpet = new THREE.Mesh(
-    new THREE.BoxGeometry(10, 0.04, 3.2),
-    getPBRMat('carpet', 0xdc2626, 0.85, 0.05)
-  );
-  redCarpet.position.set(-2, 0.2, 0);
-  const receptionDesk = new THREE.Mesh(
-    new THREE.BoxGeometry(2.2, 1.25, 6.2),
-    getPBRMat('deskWood', 0x78350f, 0.45, 0.15)
-  );
-  receptionDesk.position.set(4.5, 0.8, 0);
-  const loungeSofa = new THREE.Mesh(
-    new THREE.BoxGeometry(4.2, 0.9, 1.8),
-    getPBRMat('sofa', 0x334155, 0.75, 0.05)
-  );
-  loungeSofa.position.set(-1.5, 0.62, 5.8);
-  const elevatorFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(4.6, 3.4, 0.35),
-    getPBRMat('elevGold', 0xd97706, 0.25, 0.75)
-  );
-  elevatorFrame.position.set(0, 1.9, -7.8);
-
-  // VIP Guest Suite Bed inside Skyline Hotel lobby wing (usable at night to skip to morning!)
-  const hotelSuiteBed = createFurnishedBed(0xdc2626);
-  hotelSuiteBed.position.set(4.5, 0.18, -5.6);
-  hotelSuiteBed.rotation.y = Math.PI / 2;
-  hotelGroup.add(redCarpet, receptionDesk, loungeSofa, elevatorFrame, hotelSuiteBed);
+  // Mall Panoramic Rooftop Deck + Working Lift (Lobby <-> Atap Mall 15m!)
+  const mallGoldMat = getPBRMat('mallElevGold', 0xd97706, 0.25, 0.78);
+  const mallLiftPanel = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.2, 0.45), mallGoldMat);
+  mallLiftPanel.position.set(-7.6, 1.78, 0);
+  mallLiftPanel.rotation.y = Math.PI / 2;
+  const mallRoofPent = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.4, 4.2), getPBRMat('mallRoofPent', 0x1e293b, 0.4, 0.4));
+  mallRoofPent.position.set(-6.5, 17.2, 0);
+  const mallRoofRailN = new THREE.Mesh(new THREE.BoxGeometry(18, 1.15, 0.14), archBalconyGlassMat);
+  mallRoofRailN.position.set(0, 16.08, -8.8);
+  const mallRoofRailS = mallRoofRailN.clone();
+  mallRoofRailS.position.z = 8.8;
+  const mallRoofRailW = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.15, 18), archBalconyGlassMat);
+  mallRoofRailW.position.set(-8.8, 16.08, 0);
+  const mallRoofRailE = mallRoofRailW.clone();
+  mallRoofRailE.position.x = 8.8;
+  mallGroup.add(mallLiftPanel, mallRoofPent, mallRoofRailN, mallRoofRailS, mallRoofRailW, mallRoofRailE);
+  walkables.push({ minX: -29, maxX: -11, minZ: 11, maxZ: 29, topY: 15.52 });
   colliders.push(
-    { minX: 23.3, maxX: 25.7, minZ: -23.2, maxZ: -16.8, tag: 'interior_prop' },
-    { minX: 16.4, maxX: 20.6, minZ: -15.1, maxZ: -13.3, tag: 'interior_prop' }
+    { minX: -29.2, maxX: -10.8, minZ: 10.7, maxZ: 11.4, minY: 14.8, maxY: 17.5, tag: 'building_wall' },
+    { minX: -29.2, maxX: -10.8, minZ: 28.6, maxZ: 29.3, minY: 14.8, maxY: 17.5, tag: 'building_wall' },
+    { minX: -29.3, maxX: -28.6, minZ: 10.8, maxZ: 29.2, minY: 14.8, maxY: 17.5, tag: 'building_wall' },
+    { minX: -11.4, maxX: -10.7, minZ: 10.8, maxZ: 29.2, minY: 14.8, maxY: 17.5, tag: 'building_wall' }
   );
-  interactZones.push({
-    id: 'zone_bed_hotel',
-    label: 'Kasur VIP Skyline Hotel - Tekan (E) untuk Tidur Malam -> Pagi',
-    type: 'bed',
-    x: 24.5,
-    z: -25.6,
-    radius: 4.2,
+  const mallElevator: ElevatorDef = {
+    id: 'elev_grand_mall',
+    buildingName: 'Mini Life Grand Mall',
+    x: -26.5,
+    z: 20,
+    floors: [
+      { floorNumber: 1, label: 'Lantai 1 · Atrium Mall', y: 0.18, spawnX: -25.4, spawnZ: 20 },
+      { floorNumber: 2, label: 'Atap Mall (Rooftop 15m · Panorama 360°)', y: 15.52, spawnX: -22.5, spawnZ: 20, isRooftop: true },
+    ],
+  };
+  elevators.push(mallElevator);
+  interactZones.push(
+    { id: 'zone_elev_mall_0', label: 'Lift Grand Mall (Lt.1) - Tekan (E) ke Atap Mall', type: 'elevator', elevatorId: mallElevator.id, x: -26.5, y: 0.18, z: 20, radius: 4.8 },
+    { id: 'zone_elev_mall_1', label: 'Lift Grand Mall (Atap) - Tekan (E) Turun ke Lobi', type: 'elevator', elevatorId: mallElevator.id, x: -23.5, y: 15.52, z: 20, radius: 5.0 }
+  );
+
+  // --- 2. SKYLINE HOTEL & APARTEMEN (Tall 5-Floor Enterable Skyscraper + Working Lift + Beds + Rooftop Panorama!) ---
+  const hotelRes = createEnterableSkyscraper({
+    id: 'core_hotel',
+    name: 'Skyline Hotel & Apartemen',
+    x: 20,
+    y: 0,
+    z: -20,
+    rotY: -Math.PI / 2,
+    width: 18,
+    depth: 18,
+    numFloors: 5,
+    floorHeight: 4.6,
+    bodyColor: 0x0284c7,
+    accentColor: 0xf59e0b,
   });
+  scene.add(hotelRes.group);
+  for (const c of hotelRes.colliders) colliders.push(c);
+  for (const w of hotelRes.walkables) walkables.push(w);
+  for (const room of hotelRes.interiors) interiors.push(room);
+  for (const z of hotelRes.interactZones) interactZones.push(z);
+  elevators.push(hotelRes.elevator);
 
   // --- 3. MINIMARKET 24 JAM (Enterable at -24, -22; Door South onto Z=-16.5) ---
   const marketGroup = addEnterableBuilding(
@@ -1986,8 +2142,27 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     radius: 8.0,
   });
 
-  // Downtown Skyscraper (Landmark tower with balconies & framed windows at 20, 20)
-  addBuilding(20, 20, 15, 22, 14, 0x6366f1, 0x0f172a);
+  // --- 6. MENARA SKYLINE PUSAT (Tall 6-Floor Enterable Skyscraper + Lift + Beds + 28m Rooftop Panorama!) ---
+  const skylineTowerRes = createEnterableSkyscraper({
+    id: 'core_skyline_tower',
+    name: 'Menara Skyline Pusat',
+    x: 20,
+    y: 0,
+    z: 20,
+    rotY: -Math.PI / 2,
+    width: 16,
+    depth: 16,
+    numFloors: 6,
+    floorHeight: 4.6,
+    bodyColor: 0x4f46e5,
+    accentColor: 0x38bdf8,
+  });
+  scene.add(skylineTowerRes.group);
+  for (const c of skylineTowerRes.colliders) colliders.push(c);
+  for (const w of skylineTowerRes.walkables) walkables.push(w);
+  for (const room of skylineTowerRes.interiors) interiors.push(room);
+  for (const z of skylineTowerRes.interactZones) interactZones.push(z);
+  elevators.push(skylineTowerRes.elevator);
 
   // Pom Bensin / Gas Station (at -58, -18)
   const gasCanopy = new THREE.Mesh(
@@ -2032,7 +2207,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   });
 
   // =========================================================================
-  // 8b. INTERACTIVE RETAIL SHOPS & ICE CREAM PARLOR (Bisa Beli Makanan/Jajanan!)
+  // 8b. INTERACTIVE RETAIL SHOPS WITH FRONT ILLUSTRATED ETALASE SHOWCASE ARTWORK!
   // =========================================================================
   const addRetailShop = (
     shopId: string,
@@ -2045,139 +2220,14 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     accentColor: number,
     propKind: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir'
   ) => {
-    const shopGroup = new THREE.Group();
+    const shopGroup = createRetailShopGroup(shopId, title, wallColor, awningColor, accentColor, propKind);
     shopGroup.position.set(x, 0, z);
     const rotY = facing === 'west' ? -Math.PI / 2 : Math.PI / 2;
     shopGroup.rotation.y = rotY;
-
-    const w = 9.2;
-    const h = 4.6;
-    const d = 7.4;
-
-    const wallMat = getPBRMat(`rShopW_${shopId}`, wallColor, 0.65, 0.08);
-    const awnMat = getPBRMat(`rShopA_${shopId}`, awningColor, 0.5, 0.08);
-    const accMat = getPBRMat(`rShopAcc_${shopId}`, accentColor, 0.35, 0.15, accentColor, 0.35);
-
-    const basePad = new THREE.Mesh(new THREE.BoxGeometry(w + 1.2, 0.22, d + 2.4), sidewalkMat);
-    basePad.position.set(0, 0.11, 0.6);
-    basePad.receiveShadow = true;
-
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
-    body.position.y = h / 2 + 0.18;
-    body.castShadow = true;
-    body.receiveShadow = true;
-
-    const roofParapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.55, d + 0.5), awnMat);
-    roofParapet.position.y = h + 0.42;
-
-    // Large glowing display showcase window & service counter on front (+Z)
-    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.2, 0.18), archFrameMat);
-    winFrame.position.set(0, 2.1, d / 2 + 0.04);
-    const winGlass = new THREE.Mesh(
-      new THREE.BoxGeometry(5.9, 1.85, 0.22),
-      getPBRMat(`rShopGlow_${shopId}`, 0xfef9c3, 0.15, 0.1, 0xfef3c7, 0.45)
-    );
-    winGlass.position.set(0, 2.1, d / 2 + 0.06);
-
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.05, 0.9), woodMat);
-    counter.position.set(0, 0.72, d / 2 + 0.48);
-
-    // Striped Shop Awning Canopy
-    for (let s = -3; s <= 3; s++) {
-      const stripeMat = Math.abs(s) % 2 === 0 ? awnMat : archFrameMat;
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.16, 2.1), stripeMat);
-      stripe.position.set(s * 1.18, 3.65, d / 2 + 0.85);
-      stripe.rotation.x = 0.24;
-      stripe.castShadow = true;
-      shopGroup.add(stripe);
-    }
-
-    // Outdoor Cafe / Ice Cream Umbrella Table in front
-    const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.9, 6), poleMat);
-    tableLeg.position.set(-2.6, 0.65, d / 2 + 1.85);
-    const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.1, 10), archFrameMat);
-    tableTop.position.set(-2.6, 1.1, d / 2 + 1.85);
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.78, 0.28), accMat);
-    signBoard.position.set(0, h + 0.45, d / 2 + 0.24);
-
-    shopGroup.add(basePad, body, roofParapet, winFrame, winGlass, counter, tableLeg, tableTop, signBoard);
-
-    // Signature Giant 3D Rooftop Prop so every shop is immediately recognizable from afar!
-    const roofY = h + 0.72;
-    if (propKind === 'ice_cream') {
-      const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(0.78, 2.1, 10),
-        getPBRMat('icCone', 0xd97706, 0.75, 0.04)
-      );
-      cone.rotation.x = Math.PI;
-      cone.position.set(0, roofY + 1.15, 0.6);
-      const scoop1 = new THREE.Mesh(
-        new THREE.SphereGeometry(0.84, 12, 10),
-        getPBRMat('icPink', 0xf472b6, 0.35, 0.05)
-      );
-      scoop1.position.set(0, roofY + 2.35, 0.6);
-      const scoop2 = new THREE.Mesh(
-        new THREE.SphereGeometry(0.68, 12, 10),
-        getPBRMat('icVanilla', 0xfef3c7, 0.35, 0.05)
-      );
-      scoop2.position.set(0.28, roofY + 3.15, 0.6);
-      const cherry = new THREE.Mesh(
-        new THREE.SphereGeometry(0.24, 8, 8),
-        getPBRMat('icCherry', 0xef4444, 0.2, 0.1)
-      );
-      cherry.position.set(0.28, roofY + 3.85, 0.6);
-      shopGroup.add(cone, scoop1, scoop2, cherry);
-    } else if (propKind === 'coffee') {
-      const cup = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.95, 0.72, 1.75, 12),
-        getPBRMat('cfCup', 0xfffbeb, 0.3, 0.08)
-      );
-      cup.position.set(0, roofY + 0.95, 0.6);
-      const coffeeTop = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.84, 0.84, 0.08, 12),
-        getPBRMat('cfBrew', 0x451a03, 0.2, 0.1)
-      );
-      coffeeTop.position.set(0, roofY + 1.82, 0.6);
-      const handle = new THREE.Mesh(
-        new THREE.TorusGeometry(0.45, 0.14, 8, 12),
-        getPBRMat('cfCupH', 0xfffbeb, 0.3, 0.08)
-      );
-      handle.position.set(0.95, roofY + 1.0, 0.6);
-      shopGroup.add(cup, coffeeTop, handle);
-    } else if (propKind === 'bakso') {
-      const bowl = new THREE.Mesh(
-        new THREE.SphereGeometry(1.15, 12, 8, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55),
-        getPBRMat('bkBowl', 0xf8fafc, 0.3, 0.1)
-      );
-      bowl.position.set(0, roofY + 1.35, 0.6);
-      const broth = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.06, 1.06, 0.12, 12),
-        getPBRMat('bkBroth', 0xd97706, 0.2, 0.1)
-      );
-      broth.position.set(0, roofY + 1.48, 0.6);
-      const meatballMat = getPBRMat('bkBall', 0x78350f, 0.75, 0.05);
-      for (const [bx, bz] of [[-0.36, 0.5], [0.36, 0.45], [0, 0.92]]) {
-        const mb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), meatballMat);
-        mb.position.set(bx, roofY + 1.68, bz);
-        shopGroup.add(mb);
-      }
-      shopGroup.add(bowl, broth);
-    } else {
-      const giftBox = new THREE.Mesh(
-        new THREE.BoxGeometry(1.85, 1.65, 1.85),
-        getPBRMat('giftBox', 0x8b5cf6, 0.4, 0.1)
-      );
-      giftBox.position.set(0, roofY + 0.88, 0.6);
-      const rib1 = new THREE.Mesh(new THREE.BoxGeometry(1.94, 1.72, 0.34), accMat);
-      rib1.position.set(0, roofY + 0.88, 0.6);
-      const rib2 = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.72, 1.94), accMat);
-      rib2.position.set(0, roofY + 0.88, 0.6);
-      shopGroup.add(giftBox, rib1, rib2);
-    }
-
     scene.add(shopGroup);
 
-    // Since rotated +/-90 deg, width/depth swap in world space
+    const w = 9.2;
+    const d = 7.4;
     colliders.push({
       minX: x - d / 2 - 0.5,
       maxX: x + d / 2 + 0.5,
@@ -2589,12 +2639,49 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     return cachedMergedInteriors;
   };
 
+  let cachedChunkZonesRef: InteractZone[] | null = null;
+  let cachedMergedZones: InteractZone[] = interactZones;
+  const getAllActiveInteractZones = (): InteractZone[] => {
+    const active = chunkManager.getActiveInteractZones();
+    if (active.length === 0) return interactZones;
+    if (active !== cachedChunkZonesRef) {
+      cachedChunkZonesRef = active;
+      cachedMergedZones = interactZones.concat(active);
+    }
+    return cachedMergedZones;
+  };
+
+  let cachedChunkElevRef: ElevatorDef[] | null = null;
+  let cachedMergedElevs: ElevatorDef[] = elevators;
+  const getAllActiveElevators = (): ElevatorDef[] => {
+    const active = chunkManager.getActiveElevators();
+    if (active.length === 0) return elevators;
+    if (active !== cachedChunkElevRef) {
+      cachedChunkElevRef = active;
+      cachedMergedElevs = elevators.concat(active);
+    }
+    return cachedMergedElevs;
+  };
+
+  let cachedChunkParksRef: AmusementParkAnimRefs[] | null = null;
+  let cachedMergedParks: AmusementParkAnimRefs[] = [amusementParkRes.anim];
+  const getAllActiveAmusementParks = (): AmusementParkAnimRefs[] => {
+    const active = chunkManager.getActiveAmusementParks();
+    if (active.length === 0) return [amusementParkRes.anim];
+    if (active !== cachedChunkParksRef) {
+      cachedChunkParksRef = active;
+      cachedMergedParks = [amusementParkRes.anim, ...active];
+    }
+    return cachedMergedParks;
+  };
+
   const initialSample = sampleRailAtDist(0);
 
   return {
     colliders,
     interiors,
     interactZones,
+    elevators,
     trafficLights,
     railway: {
       train,
@@ -2626,5 +2713,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     getGroundHeight,
     getAllActiveColliders,
     getAllActiveInteriors,
+    getAllActiveInteractZones,
+    getAllActiveElevators,
+    getAllActiveAmusementParks,
   };
 }

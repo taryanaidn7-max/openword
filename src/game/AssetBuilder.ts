@@ -3,9 +3,13 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import {
   BackGraphicId,
   CharacterAppearance,
+  ColliderBox,
   DEFAULT_CHARACTER_APPEARANCE,
+  ElevatorDef,
+  ElevatorFloorDef,
   FaceEmojiId,
   HairStyleId,
+  InteractZone,
   PantsStyleId,
   ShirtPatternId,
   ShoeStyleId,
@@ -3763,5 +3767,696 @@ export function createAmusementParkRides(originX: number, originZ: number): {
     },
   };
 }
+
+// =========================================================================
+// STOREFRONT DISPLAY SHOWCASE (ETALASE GAMBAR BARANG MENEMPEL DI DEPAN KEDAI)
+// =========================================================================
+const shopShowcaseMatCache = new Map<string, THREE.MeshStandardMaterial>();
+const shopSignMatCache = new Map<string, THREE.MeshStandardMaterial>();
+
+export function getShopDisplayWindowMaterial(shopId: string): THREE.MeshStandardMaterial {
+  const existing = shopShowcaseMatCache.get(shopId);
+  if (existing) return existing;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    // Cozy warm glass showcase backdrop tailored per shop theme
+    const themes: Record<
+      string,
+      {
+        bgTop: string;
+        bgBot: string;
+        shelf: string;
+        bannerBg: string;
+        bannerText: string;
+        items: { icon: string; name: string; price: string; badge: string }[];
+      }
+    > = {
+      ice_cream: {
+        bgTop: '#fdf2f8',
+        bgBot: '#fce7f3',
+        shelf: '#f472b6',
+        bannerBg: '#db2777',
+        bannerText: 'ETALASE ES KRIM & GELATO',
+        items: [
+          { icon: '🍦', name: 'Cone Cokelat', price: '$8', badge: '#be185d' },
+          { icon: '🍨', name: 'Sundae Berry', price: '$12', badge: '#db2777' },
+          { icon: '🍧', name: 'Gelato Matcha', price: '$15', badge: '#059669' },
+          { icon: '🧇', name: 'Waffle Es', price: '$18', badge: '#d97706' },
+        ],
+      },
+      cafe_bakery: {
+        bgTop: '#fffbeb',
+        bgBot: '#fef3c7',
+        shelf: '#b45309',
+        bannerBg: '#92400e',
+        bannerText: 'KOPI HANGAT & ROTI BAKERY',
+        items: [
+          { icon: '🧋', name: 'Kopi Aren', price: '$10', badge: '#78350f' },
+          { icon: '🥐', name: 'Croissant', price: '$12', badge: '#d97706' },
+          { icon: '🍩', name: 'Donat Glaze', price: '$9', badge: '#db2777' },
+          { icon: '🍰', name: 'Kue Tart', price: '$16', badge: '#e11d48' },
+        ],
+      },
+      bakso_noodle: {
+        bgTop: '#fff7ed',
+        bgBot: '#ffedd5',
+        shelf: '#c2410c',
+        bannerBg: '#dc2626',
+        bannerText: 'MENU BAKSO, MIE & SATE',
+        items: [
+          { icon: '🍜', name: 'Bakso Urat', price: '$14', badge: '#b91c1c' },
+          { icon: '🍝', name: 'Mie Ayam', price: '$12', badge: '#ea580c' },
+          { icon: '🧋', name: 'Es Teh Jumbo', price: '$6', badge: '#0284c7' },
+          { icon: '🍢', name: 'Sate Ayam', price: '$15', badge: '#a16207' },
+        ],
+      },
+      souvenir_snack: {
+        bgTop: '#f5f3ff',
+        bgBot: '#ede9fe',
+        shelf: '#7c3aed',
+        bannerBg: '#6d28d9',
+        bannerText: 'JAJANAN & SUVENIR WAHANA',
+        items: [
+          { icon: '🍭', name: 'Permen Kapas', price: '$8', badge: '#ec4899' },
+          { icon: '🍿', name: 'Popcorn', price: '$10', badge: '#d97706' },
+          { icon: '⚡', name: 'Turbo Drink', price: '$14', badge: '#0284c7' },
+          { icon: '🧸', name: 'Boneka Kota', price: '$25', badge: '#7c3aed' },
+        ],
+      },
+    };
+
+    const t = themes[shopId] || themes.ice_cream;
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, t.bgTop);
+    grad.addColorStop(1, t.bgBot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Top banner strip inside showcase
+    ctx.fillStyle = t.bannerBg;
+    ctx.fillRect(0, 0, 512, 42);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(t.bannerText, 256, 22);
+
+    // Display shelf divider line + counter ledge
+    ctx.fillStyle = t.shelf;
+    ctx.fillRect(14, 182, 484, 14);
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.fillRect(14, 196, 484, 6);
+
+    // Draw 4 bright product showcase cards sitting on the glass etalase shelf
+    const colW = 118;
+    const startX = 20;
+    t.items.forEach((item, idx) => {
+      const cx = startX + idx * colW + colW * 0.5;
+      // Soft illuminated pedestal card behind item
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      ctx.beginPath();
+      ctx.roundRect(startX + idx * colW + 6, 54, colW - 12, 124, 12);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(15,23,42,0.12)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Big crisp illustrated product graphic
+      ctx.font = '56px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.icon, cx, 106);
+
+      // Item name label on pedestal
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 14px system-ui, sans-serif';
+      ctx.fillText(item.name, cx, 158);
+
+      // Price badge below shelf
+      ctx.fillStyle = item.badge;
+      ctx.beginPath();
+      ctx.roundRect(cx - 34, 208, 68, 32, 8);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 18px system-ui, sans-serif';
+      ctx.fillText(item.price, cx, 225);
+    });
+
+    // Diagonal glass reflection shine across the etalase window
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath();
+    ctx.moveTo(45, 42);
+    ctx.lineTo(115, 42);
+    ctx.lineTo(50, 256);
+    ctx.lineTo(-20, 256);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(315, 42);
+    ctx.lineTo(355, 42);
+    ctx.lineTo(290, 256);
+    ctx.lineTo(250, 256);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: 0xffffff,
+    emissiveMap: tex,
+    emissiveIntensity: 0.42,
+    roughness: 0.16,
+    metalness: 0.08,
+  });
+  shopShowcaseMatCache.set(shopId, mat);
+  return mat;
+}
+
+export function getShopSignMaterial(shopId: string, title: string, accentHex: string): THREE.MeshStandardMaterial {
+  const key = `${shopId}_${title}`;
+  const existing = shopSignMatCache.get(key);
+  if (existing) return existing;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(0, 0, 512, 96);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(6, 6, 500, 84);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 30px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title.toUpperCase(), 256, 48);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: 0xffffff,
+    emissiveMap: tex,
+    emissiveIntensity: 0.35,
+    roughness: 0.3,
+    metalness: 0.1,
+  });
+  shopSignMatCache.set(key, mat);
+  return mat;
+}
+
+export function createRetailShopGroup(
+  shopId: string,
+  title: string,
+  wallColor: number,
+  awningColor: number,
+  accentColor: number,
+  propKind: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir'
+): THREE.Group {
+  const shopGroup = new THREE.Group();
+  const w = 9.2;
+  const h = 4.6;
+  const d = 7.4;
+
+  const wallMat = getPBRMat(`rShopW_${shopId}`, wallColor, 0.65, 0.08);
+  const awnMat = getPBRMat(`rShopA_${shopId}`, awningColor, 0.5, 0.08);
+  const accMat = getPBRMat(`rShopAcc_${shopId}`, accentColor, 0.35, 0.15, accentColor, 0.35);
+  const frameMat = getPBRMat('shopFrameWhite', 0xf8fafc, 0.45, 0.08);
+  const woodMat = getPBRMat('shopCounterWood', 0x92400e, 0.72, 0.06);
+  const padMat = getPBRMat('shopBasePad', 0xcbd5e1, 0.8, 0.05);
+  const poleMat = getPBRMat('shopPoleDark', 0x334155, 0.5, 0.65);
+
+  const basePad = new THREE.Mesh(new THREE.BoxGeometry(w + 1.2, 0.22, d + 2.4), padMat);
+  basePad.position.set(0, 0.11, 0.6);
+  basePad.receiveShadow = true;
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+  body.position.y = h / 2 + 0.18;
+  body.castShadow = true;
+  body.receiveShadow = true;
+
+  const roofParapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.55, d + 0.5), awnMat);
+  roofParapet.position.y = h + 0.42;
+
+  // Front-mounted Illustrated Display Showcase Window (Etalase Gambar Barang!)
+  const winFrame = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.75, 0.22), frameMat);
+  winFrame.position.set(0, 2.25, d / 2 + 0.06);
+  const showcasePlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.75, 2.45),
+    getShopDisplayWindowMaterial(shopId)
+  );
+  showcasePlane.position.set(0, 2.25, d / 2 + 0.185);
+
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.85, 0.85), woodMat);
+  counter.position.set(0, 0.52, d / 2 + 0.48);
+
+  // Striped Shop Awning Canopy
+  for (let s = -3; s <= 3; s++) {
+    const stripeMat = Math.abs(s) % 2 === 0 ? awnMat : frameMat;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.16, 2.1), stripeMat);
+    stripe.position.set(s * 1.18, 3.88, d / 2 + 0.88);
+    stripe.rotation.x = 0.24;
+    stripe.castShadow = true;
+    shopGroup.add(stripe);
+  }
+
+  // Printed Shop Name Signboard on Roof Parapet
+  const accentHex = `#${accentColor.toString(16).padStart(6, '0')}`;
+  const signBack = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.05, 0.26), awnMat);
+  signBack.position.set(0, h + 0.58, d / 2 + 0.24);
+  const signFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.95, 0.92),
+    getShopSignMaterial(shopId, title, accentHex)
+  );
+  signFace.position.set(0, h + 0.58, d / 2 + 0.385);
+
+  // Outdoor Cafe / Ice Cream Table in front
+  const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.9, 6), poleMat);
+  tableLeg.position.set(-2.9, 0.65, d / 2 + 1.85);
+  const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.1, 10), frameMat);
+  tableTop.position.set(-2.9, 1.1, d / 2 + 1.85);
+
+  shopGroup.add(basePad, body, roofParapet, winFrame, showcasePlane, counter, signBack, signFace, tableLeg, tableTop);
+
+  // Giant 3D Rooftop Prop
+  const roofY = h + 0.72;
+  if (propKind === 'ice_cream') {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.78, 2.1, 10), getPBRMat('icCone', 0xd97706, 0.75, 0.04));
+    cone.rotation.x = Math.PI;
+    cone.position.set(0, roofY + 1.15, 0.6);
+    const scoop1 = new THREE.Mesh(new THREE.SphereGeometry(0.84, 12, 10), getPBRMat('icPink', 0xf472b6, 0.35, 0.05));
+    scoop1.position.set(0, roofY + 2.35, 0.6);
+    const scoop2 = new THREE.Mesh(new THREE.SphereGeometry(0.68, 12, 10), getPBRMat('icVanilla', 0xfef3c7, 0.35, 0.05));
+    scoop2.position.set(0.28, roofY + 3.15, 0.6);
+    const cherry = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), getPBRMat('icCherry', 0xef4444, 0.2, 0.1));
+    cherry.position.set(0.28, roofY + 3.85, 0.6);
+    shopGroup.add(cone, scoop1, scoop2, cherry);
+  } else if (propKind === 'coffee') {
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.72, 1.75, 12), getPBRMat('cfCup', 0xfffbeb, 0.3, 0.08));
+    cup.position.set(0, roofY + 0.95, 0.6);
+    const coffeeTop = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.84, 0.08, 12), getPBRMat('cfBrew', 0x451a03, 0.2, 0.1));
+    coffeeTop.position.set(0, roofY + 1.82, 0.6);
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.14, 8, 12), getPBRMat('cfCupH', 0xfffbeb, 0.3, 0.08));
+    handle.position.set(0.95, roofY + 1.0, 0.6);
+    shopGroup.add(cup, coffeeTop, handle);
+  } else if (propKind === 'bakso') {
+    const bowl = new THREE.Mesh(
+      new THREE.SphereGeometry(1.15, 12, 8, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55),
+      getPBRMat('bkBowl', 0xf8fafc, 0.3, 0.1)
+    );
+    bowl.position.set(0, roofY + 1.35, 0.6);
+    const broth = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.06, 0.12, 12), getPBRMat('bkBroth', 0xd97706, 0.2, 0.1));
+    broth.position.set(0, roofY + 1.48, 0.6);
+    const meatballMat = getPBRMat('bkBall', 0x78350f, 0.75, 0.05);
+    for (const [bx, bz] of [[-0.36, 0.5], [0.36, 0.45], [0, 0.92]]) {
+      const mb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), meatballMat);
+      mb.position.set(bx, roofY + 1.68, bz);
+      shopGroup.add(mb);
+    }
+    shopGroup.add(bowl, broth);
+  } else {
+    const giftBox = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.65, 1.85), getPBRMat('giftBox', 0x8b5cf6, 0.4, 0.1));
+    giftBox.position.set(0, roofY + 0.88, 0.6);
+    const rib1 = new THREE.Mesh(new THREE.BoxGeometry(1.94, 1.72, 0.34), accMat);
+    rib1.position.set(0, roofY + 0.88, 0.6);
+    const rib2 = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.72, 1.94), accMat);
+    rib2.position.set(0, roofY + 0.88, 0.6);
+    shopGroup.add(giftBox, rib1, rib2);
+  }
+
+  return shopGroup;
+}
+
+// =========================================================================
+// ENTERABLE TALL SKYSCRAPER WITH WORKING LIFT, BEDS & ROOFTOP PANORAMA DECK
+// =========================================================================
+export interface SkyscraperBuildResult {
+  group: THREE.Group;
+  colliders: ColliderBox[];
+  walkables: { minX: number; maxX: number; minZ: number; maxZ: number; topY: number }[];
+  interiors: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    floorY: number;
+    ceilingY: number;
+    name: string;
+    bedX?: number;
+    bedY?: number;
+    bedZ?: number;
+  }[];
+  interactZones: InteractZone[];
+  elevator: ElevatorDef;
+}
+
+export function createEnterableSkyscraper(opts: {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  width?: number;
+  depth?: number;
+  numFloors?: number;
+  floorHeight?: number;
+  bodyColor: number;
+  accentColor: number;
+  glassColor?: number;
+}): SkyscraperBuildResult {
+  const {
+    id,
+    name,
+    x,
+    y,
+    z,
+    rotY,
+    width = 16,
+    depth = 16,
+    numFloors = 5,
+    floorHeight = 4.6,
+    bodyColor,
+    accentColor,
+    glassColor = 0x38bdf8,
+  } = opts;
+
+  const group = new THREE.Group();
+  group.position.set(x, y, z);
+  group.rotation.y = rotY;
+
+  const colliders: ColliderBox[] = [];
+  const walkables: { minX: number; maxX: number; minZ: number; maxZ: number; topY: number }[] = [];
+  const interiors: SkyscraperBuildResult['interiors'] = [];
+  const interactZones: InteractZone[] = [];
+
+  const totalH = numFloors * floorHeight;
+  const wallT = 0.55;
+  const doorW = 4.8;
+  const doorH = 3.5;
+
+  const bodyMat = getPBRMat(`skyBody_${id}`, bodyColor, 0.45, 0.2);
+  const accMat = getPBRMat(`skyAcc_${id}`, accentColor, 0.3, 0.45);
+  const floorMat = getPBRMat('skyFloorMarble', 0xf1f5f9, 0.3, 0.1);
+  const darkMat = getPBRMat('skyDarkSteel', 0x1e293b, 0.4, 0.65);
+  const goldMat = getPBRMat('skyLiftGold', 0xd97706, 0.25, 0.78);
+  const liftGlowMat = getPBRMat('skyLiftGlow', 0x38bdf8, 0.2, 0.2, 0x38bdf8, 1.3);
+  const lampMat = getPBRMat('skyCeilLamp', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.1);
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: glassColor,
+    roughness: 0.12,
+    metalness: 0.35,
+    transparent: true,
+    opacity: 0.52,
+  });
+
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+  const toWorldPt = (lx: number, lz: number) => ({
+    x: x + lx * cosR + lz * sinR,
+    z: z - lx * sinR + lz * cosR,
+  });
+  const toWorldBox = (lMinX: number, lMaxX: number, lMinZ: number, lMaxZ: number) => {
+    const corners: [number, number][] = [
+      [lMinX, lMinZ],
+      [lMaxX, lMinZ],
+      [lMinX, lMaxZ],
+      [lMaxX, lMaxZ],
+    ];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [cx, cz] of corners) {
+      const wp = toWorldPt(cx, cz);
+      if (wp.x < minX) minX = wp.x;
+      if (wp.x > maxX) maxX = wp.x;
+      if (wp.z < minZ) minZ = wp.z;
+      if (wp.z > maxZ) maxZ = wp.z;
+    }
+    return { minX, maxX, minZ, maxZ };
+  };
+
+  // Exterior corner structural columns spanning full height
+  for (const sx of [-width / 2 + 0.45, width / 2 - 0.45]) {
+    for (const sz of [-depth / 2 + 0.45, depth / 2 - 0.45]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.95, totalH + 0.5, 0.95), accMat);
+      col.position.set(sx, totalH * 0.5, sz);
+      col.castShadow = true;
+      group.add(col);
+    }
+  }
+
+  // Ground floor entrance canopy on front (+Z)
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(doorW + 2.6, 0.35, 2.8), accMat);
+  canopy.position.set(0, doorH + 0.35, depth / 2 + 1.3);
+  group.add(canopy);
+
+  // Build every interior floor (Floor 1 = Lobby, Floors 2..N = Panoramic Suites with Beds!)
+  const duvetColors = [0x2563eb, 0xdc2626, 0x059669, 0x9333ea, 0xd97706];
+  const elevatorFloors: ElevatorFloorDef[] = [];
+  const liftLocalX = 0;
+  const liftLocalZ = -depth / 2 + 1.15;
+  const liftSpawnWorld = toWorldPt(0, -depth / 2 + 3.0);
+  const liftPanelWorld = toWorldPt(liftLocalX, liftLocalZ + 0.8);
+
+  for (let f = 0; f < numFloors; f++) {
+    const fBaseY = f * floorHeight;
+    const fTopY = fBaseY + 0.22;
+
+    // Floor slab
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(width, 0.26, depth), floorMat);
+    slab.position.set(0, fBaseY + 0.09, 0);
+    slab.receiveShadow = true;
+    group.add(slab);
+
+    // Exterior horizontal architectural trim band
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(width + 0.45, 0.38, depth + 0.45), accMat);
+    trim.position.set(0, fBaseY + floorHeight - 0.06, 0);
+    group.add(trim);
+
+    // Ceiling light strip
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.1, 1.4), lampMat);
+    lamp.position.set(0, fBaseY + floorHeight - 0.28, 0.6);
+    group.add(lamp);
+
+    // Back wall (-Z)
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(width, floorHeight, wallT), bodyMat);
+    backWall.position.set(0, fBaseY + floorHeight * 0.5, -depth / 2 + wallT * 0.5);
+    group.add(backWall);
+
+    // Side & Front walls: Floor 1 has wide open front doorway; Upper floors have wide panoramic glass windows!
+    if (f === 0) {
+      const sideGeo = new THREE.BoxGeometry(wallT, floorHeight, depth);
+      const wWall = new THREE.Mesh(sideGeo, bodyMat);
+      wWall.position.set(-width / 2 + wallT * 0.5, floorHeight * 0.5, 0);
+      const eWall = new THREE.Mesh(sideGeo, bodyMat);
+      eWall.position.set(width / 2 - wallT * 0.5, floorHeight * 0.5, 0);
+
+      const pierW = (width - doorW) * 0.5;
+      const pierGeo = new THREE.BoxGeometry(pierW, floorHeight, wallT);
+      const lPier = new THREE.Mesh(pierGeo, bodyMat);
+      lPier.position.set(-doorW * 0.5 - pierW * 0.5, floorHeight * 0.5, depth / 2 - wallT * 0.5);
+      const rPier = new THREE.Mesh(pierGeo, bodyMat);
+      rPier.position.set(doorW * 0.5 + pierW * 0.5, floorHeight * 0.5, depth / 2 - wallT * 0.5);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.2, floorHeight - doorH, wallT), bodyMat);
+      lintel.position.set(0, doorH + (floorHeight - doorH) * 0.5, depth / 2 - wallT * 0.5);
+
+      // Lobby reception desk + red welcome carpet
+      const carpet = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.04, depth * 0.55), getPBRMat('skyCarpet', 0xdc2626, 0.85, 0.05));
+      carpet.position.set(0, fTopY + 0.02, 1.5);
+      const desk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.15, 4.6), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
+      desk.position.set(width / 2 - 2.6, fTopY + 0.58, 0.8);
+      group.add(wWall, eWall, lPier, rPier, lintel, carpet, desk);
+    } else {
+      // Upper floors: low solid spandrel sill + large transparent panoramic glass walls on West, East & Front (+Z)
+      const sillH = 1.05;
+      const glassH = floorHeight - sillH - 0.35;
+      const frontSill = new THREE.Mesh(new THREE.BoxGeometry(width, sillH, wallT), bodyMat);
+      frontSill.position.set(0, fBaseY + sillH * 0.5, depth / 2 - wallT * 0.5);
+      const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(width - 1.4, glassH, 0.14), glassMat);
+      frontGlass.position.set(0, fBaseY + sillH + glassH * 0.5, depth / 2 - wallT * 0.5);
+
+      for (const side of [-1, 1]) {
+        const sSill = new THREE.Mesh(new THREE.BoxGeometry(wallT, sillH, depth), bodyMat);
+        sSill.position.set(side * (width / 2 - wallT * 0.5), fBaseY + sillH * 0.5, 0);
+        const sGlass = new THREE.Mesh(new THREE.BoxGeometry(0.14, glassH, depth - 1.4), glassMat);
+        sGlass.position.set(side * (width / 2 - wallT * 0.5), fBaseY + sillH + glassH * 0.5, 0);
+        group.add(sSill, sGlass);
+      }
+      group.add(frontSill, frontGlass);
+    }
+
+    // Glowing Elevator Doors & Call Indicator on EVERY Floor!
+    const elevFrame = new THREE.Mesh(new THREE.BoxGeometry(3.6, 3.2, 0.42), goldMat);
+    elevFrame.position.set(liftLocalX, fTopY + 1.6, liftLocalZ);
+    const elevDoors = new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.85, 0.48), darkMat);
+    elevDoors.position.set(liftLocalX, fTopY + 1.42, liftLocalZ);
+    const elevGlow = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.24, 0.54), liftGlowMat);
+    elevGlow.position.set(liftLocalX, fTopY + 3.02, liftLocalZ);
+    group.add(elevFrame, elevDoors, elevGlow);
+
+    // Furnished Cozy Bed on EVERY Floor (Lobby VIP wing & Upper Residential/Hotel Suites!)
+    const bedLocalX = -width / 2 + 3.2;
+    const bedLocalZ = f === 0 ? -depth / 2 + 3.4 : 1.6;
+    const bed = createFurnishedBed(duvetColors[f % duvetColors.length]);
+    bed.position.set(bedLocalX, fTopY, bedLocalZ);
+    group.add(bed);
+
+    const bedWorld = toWorldPt(bedLocalX, bedLocalZ);
+    interactZones.push({
+      id: `zone_bed_${id}_f${f + 1}`,
+      label: `Kasur ${name} Lt.${f + 1} - Tekan (E) untuk Tidur Malam -> Pagi`,
+      type: 'bed',
+      x: bedWorld.x,
+      y: y + fTopY,
+      z: bedWorld.z,
+      radius: 4.0,
+    });
+
+    // Walkable interior slab for this floor
+    walkables.push({
+      ...toWorldBox(-width / 2 + 0.3, width / 2 - 0.3, -depth / 2 + 0.3, depth / 2 - 0.3),
+      topY: y + fTopY,
+    });
+
+    // Interior camera bounds for this floor
+    interiors.push({
+      ...toWorldBox(-width / 2 + wallT, width / 2 - wallT, -depth / 2 + wallT, depth / 2 - wallT),
+      floorY: y + fBaseY,
+      ceilingY: y + fBaseY + floorHeight - 0.1,
+      name: `${name} Lt.${f + 1}`,
+      bedX: bedWorld.x,
+      bedY: y + fTopY,
+      bedZ: bedWorld.z,
+    });
+
+    elevatorFloors.push({
+      floorNumber: f + 1,
+      label: f === 0 ? 'Lantai 1 · Lobi Utama' : `Lantai ${f + 1} · Kamar & Panorama`,
+      y: y + fTopY,
+      spawnX: liftSpawnWorld.x,
+      spawnZ: liftSpawnWorld.z,
+    });
+  }
+
+  // Open-Air Scenic Rooftop Observation Deck (Atap Gedung!)
+  const roofTopY = totalH + 0.24;
+  const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(width + 0.5, 0.34, depth + 0.5), floorMat);
+  roofSlab.position.set(0, totalH + 0.07, 0);
+  roofSlab.receiveShadow = true;
+  group.add(roofSlab);
+
+  // Rooftop Elevator Penthouse + Glowing Lift Door on Roof!
+  const penthouse = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.8, 3.2), accMat);
+  penthouse.position.set(0, roofTopY + 1.9, -depth / 2 + 1.8);
+  penthouse.castShadow = true;
+  const roofLiftFrame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.0, 0.35), goldMat);
+  roofLiftFrame.position.set(0, roofTopY + 1.5, -depth / 2 + 3.45);
+  const roofLiftDoors = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.7, 0.42), darkMat);
+  roofLiftDoors.position.set(0, roofTopY + 1.35, -depth / 2 + 3.45);
+  const roofLiftGlow = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.24, 0.48), liftGlowMat);
+  roofLiftGlow.position.set(0, roofTopY + 2.86, -depth / 2 + 3.45);
+  group.add(penthouse, roofLiftFrame, roofLiftDoors, roofLiftGlow);
+
+  // Rooftop Helipad Circle + Spire Antenna + Perimeter Glass Safety Railings (so player can view 360° safely!)
+  const heliRing = new THREE.Mesh(
+    new THREE.RingGeometry(2.6, 3.1, 24),
+    getPBRMat('skyHeliYellow', 0xfacc15, 0.5, 0.1)
+  );
+  heliRing.rotation.x = -Math.PI / 2;
+  heliRing.position.set(0, roofTopY + 0.03, 1.4);
+  group.add(heliRing);
+
+  const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.25, 7.5, 8), darkMat);
+  spire.position.set(0, roofTopY + 7.2, -depth / 2 + 1.8);
+  const beacon = new THREE.Mesh(
+    new THREE.SphereGeometry(0.32, 8, 8),
+    getPBRMat('skyBeaconRed', 0xef4444, 0.2, 0.2, 0xef4444, 2.0)
+  );
+  beacon.position.set(0, roofTopY + 11.1, -depth / 2 + 1.8);
+  group.add(spire, beacon);
+
+  // Glass safety railings around all 4 edges of the rooftop observation deck
+  const railH = 1.2;
+  const railFront = new THREE.Mesh(new THREE.BoxGeometry(width, railH, 0.12), glassMat);
+  railFront.position.set(0, roofTopY + railH * 0.5, depth / 2 - 0.15);
+  const railBack = new THREE.Mesh(new THREE.BoxGeometry(width, railH, 0.12), glassMat);
+  railBack.position.set(0, roofTopY + railH * 0.5, -depth / 2 + 0.15);
+  const railLeft = new THREE.Mesh(new THREE.BoxGeometry(0.12, railH, depth), glassMat);
+  railLeft.position.set(-width / 2 + 0.15, roofTopY + railH * 0.5, 0);
+  const railRight = new THREE.Mesh(new THREE.BoxGeometry(0.12, railH, depth), glassMat);
+  railRight.position.set(width / 2 - 0.15, roofTopY + railH * 0.5, 0);
+  group.add(railFront, railBack, railLeft, railRight);
+
+  // Rooftop walkable slab
+  walkables.push({
+    ...toWorldBox(-width / 2, width / 2, -depth / 2, depth / 2),
+    topY: y + roofTopY,
+  });
+
+  const roofSpawnWorld = toWorldPt(0, -depth / 2 + 5.2);
+  elevatorFloors.push({
+    floorNumber: numFloors + 1,
+    label: `Atap Gedung (Rooftop ${Math.round(totalH)}m · Panorama 360°)`,
+    y: y + roofTopY,
+    spawnX: roofSpawnWorld.x,
+    spawnZ: roofSpawnWorld.z,
+    isRooftop: true,
+  });
+
+  // Perimeter wall colliders (Floor 1 has open front doorway; Floors 2..N + Rooftop enclose all 4 edges safely!)
+  // Back, West, East full height up to roof railing
+  colliders.push(
+    { ...toWorldBox(-width / 2 - 0.2, width / 2 + 0.2, -depth / 2 - 0.2, -depth / 2 + wallT + 0.2), minY: y, maxY: y + roofTopY + 1.5, tag: 'building_wall' },
+    { ...toWorldBox(-width / 2 - 0.2, -width / 2 + wallT + 0.2, -depth / 2 - 0.2, depth / 2 + 0.2), minY: y, maxY: y + roofTopY + 1.5, tag: 'building_wall' },
+    { ...toWorldBox(width / 2 - wallT - 0.2, width / 2 + 0.2, -depth / 2 - 0.2, depth / 2 + 0.2), minY: y, maxY: y + roofTopY + 1.5, tag: 'building_wall' },
+    // Front wall left & right piers (full height)
+    { ...toWorldBox(-width / 2 - 0.2, -doorW / 2 + 0.2, depth / 2 - wallT - 0.2, depth / 2 + 0.2), minY: y, maxY: y + roofTopY + 1.5, tag: 'building_wall' },
+    { ...toWorldBox(doorW / 2 - 0.2, width / 2 + 0.2, depth / 2 - wallT - 0.2, depth / 2 + 0.2), minY: y, maxY: y + roofTopY + 1.5, tag: 'building_wall' },
+    // Upper front wall & rooftop glass railing across doorway span (starts at Floor 2 so Ground Floor doorway stays open!)
+    { ...toWorldBox(-doorW / 2 - 0.1, doorW / 2 + 0.1, depth / 2 - wallT - 0.2, depth / 2 + 0.2), minY: y + floorHeight - 0.5, maxY: y + roofTopY + 1.5, tag: 'building_wall' }
+  );
+
+  // Elevator interaction zones on EVERY floor & rooftop
+  const elevator: ElevatorDef = {
+    id: `elev_${id}`,
+    buildingName: name,
+    x: liftPanelWorld.x,
+    z: liftPanelWorld.z,
+    floors: elevatorFloors,
+  };
+
+  elevatorFloors.forEach((fl, idx) => {
+    const zPos = fl.isRooftop ? roofSpawnWorld : liftPanelWorld;
+    interactZones.push({
+      id: `zone_elev_${id}_${idx}`,
+      label: `Lift ${name} (${fl.isRooftop ? 'Atap' : `Lt.${fl.floorNumber}`}) - Tekan (E) Pilih Lantai / Atap`,
+      type: 'elevator',
+      elevatorId: elevator.id,
+      x: zPos.x,
+      y: fl.y,
+      z: zPos.z,
+      radius: 4.8,
+    });
+  });
+
+  return { group, colliders, walkables, interiors, interactZones, elevator };
+}
+
+
 
 

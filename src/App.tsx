@@ -29,6 +29,8 @@ import {
   Moon,
   Store,
   Sparkles,
+  Building2,
+  Eye,
 } from 'lucide-react';
 import { GameEngine } from './game/GameEngine';
 import CharacterCustomizerModal from './components/CharacterCustomizerModal';
@@ -38,11 +40,41 @@ import {
   GRAND_LAKE_BOUNDS,
   RAIL_LOOP_POINTS,
   TRAIN_STATIONS,
+  getEastRiverCenterZ,
+  getInterCityRiverCenterX,
   getMacroCellCoords,
   getMacroCellData,
 } from './game/ChunkManager';
 import { GameHUDState, SHOP_CATALOG, VEHICLE_SPECS, VehicleType } from './game/types';
 import { loadGameData } from './game/SaveManager';
+
+function buildRiverPolylines(centerX: number, centerZ: number, halfSpan: number) {
+  const minZ = Math.floor((centerZ - halfSpan - 40) / 24) * 24;
+  const maxZ = Math.ceil((centerZ + halfSpan + 40) / 24) * 24;
+  const northPts: string[] = [];
+  const southPts: string[] = [];
+  for (let z = minZ; z <= maxZ; z += 24) {
+    if (z <= 136) {
+      northPts.push(`${getInterCityRiverCenterX(z).toFixed(0)},${z}`);
+    }
+    if (z >= 336) {
+      southPts.push(`${getInterCityRiverCenterX(z).toFixed(0)},${z}`);
+    }
+  }
+  const minX = Math.max(134, Math.floor((centerX - halfSpan - 40) / 24) * 24);
+  const maxX = Math.ceil((centerX + halfSpan + 40) / 24) * 24;
+  const eastPts: string[] = [];
+  if (maxX >= 134) {
+    for (let x = minX; x <= maxX; x += 24) {
+      eastPts.push(`${x},${getEastRiverCenterZ(x).toFixed(0)}`);
+    }
+  }
+  return {
+    northRiver: northPts.join(' '),
+    southRiver: southPts.join(' '),
+    eastRiver: eastPts.join(' '),
+  };
+}
 
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
@@ -324,6 +356,7 @@ export default function App() {
         }
         const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const cableCarPointsStr = CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
+        const miniRivers = buildRiverPolylines(px, pz, 145);
 
         return (
           <div className="fixed top-14 right-4 z-20 flex flex-col items-end gap-1.5">
@@ -396,8 +429,13 @@ export default function App() {
                     fill="#0284c7"
                     opacity={0.92}
                   />
-                  <circle cx={108} cy={20} r={36} fill="#0ea5e9" opacity={0.85} />
-                  <rect x={60} y={-46} width={70} height={12} fill="#0ea5e9" opacity={0.8} />
+                  {/* Dedicated Inter-City Navigable River (Sungai Lintas Kota) */}
+                  <g fill="none" stroke="#0ea5e9" strokeWidth={20} strokeLinecap="round" strokeLinejoin="round" opacity={0.88}>
+                    {miniRivers.northRiver && <polyline points={miniRivers.northRiver} />}
+                    {miniRivers.southRiver && <polyline points={miniRivers.southRiver} />}
+                    {miniRivers.eastRiver && <polyline points={miniRivers.eastRiver} />}
+                  </g>
+                  <circle cx={108} cy={20} r={36} fill="#0ea5e9" opacity={0.88} />
 
                   <g stroke="#64748b" strokeWidth={11} strokeLinecap="round" fill="none">
                     <line x1={-40} y1={-105} x2={-40} y2={105} />
@@ -413,9 +451,13 @@ export default function App() {
                     <line x1={105} y1={-105} x2={105} y2={105} />
                   </g>
 
-                  {/* Relocated Railway Overpass Flyover Bridge (X = 40, Z = -92.5 to -47.5) */}
-                  <line x1={40} y1={-92.5} x2={40} y2={-47.5} stroke="#f59e0b" strokeWidth={13} strokeLinecap="round" />
-                  <line x1={40} y1={-92.5} x2={40} y2={-47.5} stroke="#475569" strokeWidth={9} strokeLinecap="round" />
+                  {/* Tunnel-Aligned Railway Overpass Flyover Bridge (X = 0, Z = -92.5 to -47.5) */}
+                  <line x1={0} y1={-92.5} x2={0} y2={-47.5} stroke="#f59e0b" strokeWidth={13} strokeLinecap="round" />
+                  <line x1={0} y1={-92.5} x2={0} y2={-47.5} stroke="#475569" strokeWidth={9} strokeLinecap="round" />
+
+                  {/* High Boat-Clearance East River Bridge (Z = -105, X = 112 to 161) */}
+                  <line x1={112} y1={-105} x2={161} y2={-105} stroke="#cbd5e1" strokeWidth={12} strokeLinecap="round" />
+                  <line x1={112} y1={-105} x2={161} y2={-105} stroke="#475569" strokeWidth={8} strokeLinecap="round" />
 
                   {/* 260m Grand Lake Long Suspension Bridge */}
                   <line x1={0} y1={105} x2={0} y2={365} stroke="#e2e8f0" strokeWidth={11} strokeLinecap="round" />
@@ -906,6 +948,7 @@ export default function App() {
         }
         const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const cableCarPointsStr = CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
+        const worldRivers = buildRiverPolylines(px, pz, 560);
         const courierTarget =
           hud.courierJobActive && hud.activeCourierJob
             ? hud.activeCourierJob.pickedUp
@@ -989,8 +1032,13 @@ export default function App() {
                         fill="#0284c7"
                         opacity={0.92}
                       />
-                      <circle cx={108} cy={20} r={36} fill="#0ea5e9" opacity={0.85} />
-                      <rect x={60} y={-46} width={70} height={12} fill="#0ea5e9" opacity={0.8} />
+                      {/* Dedicated Inter-City Navigable River (Sungai Lintas Kota) */}
+                      <g fill="none" stroke="#0ea5e9" strokeWidth={24} strokeLinecap="round" strokeLinejoin="round" opacity={0.88}>
+                        {worldRivers.northRiver && <polyline points={worldRivers.northRiver} />}
+                        {worldRivers.southRiver && <polyline points={worldRivers.southRiver} />}
+                        {worldRivers.eastRiver && <polyline points={worldRivers.eastRiver} />}
+                      </g>
+                      <circle cx={108} cy={20} r={36} fill="#0ea5e9" opacity={0.88} />
                       <g stroke="#94a3b8" strokeWidth={13} strokeLinecap="round" fill="none">
                         <line x1={-40} y1={-105} x2={-40} y2={105} />
                         <line x1={0} y1={-160} x2={0} y2={105} />
@@ -1003,9 +1051,12 @@ export default function App() {
                         <line x1={-105} y1={-105} x2={-105} y2={105} />
                         <line x1={105} y1={-105} x2={105} y2={105} />
                       </g>
-                      {/* Relocated Railway Overpass Bridge (X = 40) */}
-                      <line x1={40} y1={-92.5} x2={40} y2={-47.5} stroke="#f59e0b" strokeWidth={17} strokeLinecap="round" />
-                      <line x1={40} y1={-92.5} x2={40} y2={-47.5} stroke="#64748b" strokeWidth={11} strokeLinecap="round" />
+                      {/* Tunnel-Aligned Railway Overpass Bridge (X = 0) */}
+                      <line x1={0} y1={-92.5} x2={0} y2={-47.5} stroke="#f59e0b" strokeWidth={17} strokeLinecap="round" />
+                      <line x1={0} y1={-92.5} x2={0} y2={-47.5} stroke="#64748b" strokeWidth={11} strokeLinecap="round" />
+                      {/* High Boat-Clearance East River Bridge */}
+                      <line x1={112} y1={-105} x2={161} y2={-105} stroke="#e2e8f0" strokeWidth={16} strokeLinecap="round" />
+                      <line x1={112} y1={-105} x2={161} y2={-105} stroke="#64748b" strokeWidth={10} strokeLinecap="round" />
                       {/* 260m Long Suspension Bridge */}
                       <line x1={0} y1={105} x2={0} y2={365} stroke="#f8fafc" strokeWidth={15} strokeLinecap="round" />
                       <line x1={0} y1={105} x2={0} y2={365} stroke="#ef4444" strokeWidth={4} strokeDasharray="14 10" />
@@ -1324,6 +1375,83 @@ export default function App() {
         );
       })()}
 
+      {/* Modal: Skyscraper Elevator Floor Picker (Lantai 1 -> Atap Panorama 360°) */}
+      {hud && hud.activeModal === 'elevator' && hud.activeElevator && (() => {
+        const elev = hud.activeElevator;
+        const floorsTopDown = elev.floors.map((fl, idx) => ({ fl, idx })).reverse();
+        return (
+          <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
+            <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0">
+                    <Building2 className="w-5 h-5 text-sky-400" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold font-display text-white">Lift · {elev.buildingName}</h2>
+                    <p className="text-xs text-slate-400">Pilih lantai tujuan atau naik ke Atap Gedung Panorama</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => engineRef.current?.toggleModal('none')}
+                  className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-0.5">
+                {floorsTopDown.map(({ fl, idx }) => {
+                  const isCurrent = idx === hud.activeElevatorFloorIdx;
+                  return (
+                    <button
+                      key={idx}
+                      onClick={() => engineRef.current?.selectElevatorFloor(idx)}
+                      className={`w-full px-4 py-3 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        fl.isRooftop
+                          ? isCurrent
+                            ? 'bg-amber-400/25 border-amber-400 text-amber-200'
+                            : 'bg-sky-950/60 hover:bg-sky-900/70 border-sky-400/50 text-white'
+                          : isCurrent
+                          ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                          : 'bg-[#090d16] hover:bg-slate-800 border-white/10 text-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={`w-8 h-8 rounded-lg font-mono-num font-bold text-xs flex items-center justify-center shrink-0 ${
+                            fl.isRooftop
+                              ? 'bg-amber-400 text-slate-950'
+                              : isCurrent
+                              ? 'bg-emerald-400 text-slate-950'
+                              : 'bg-slate-800 text-slate-200'
+                          }`}
+                        >
+                          {fl.isRooftop ? <Eye className="w-4 h-4" /> : `L${idx + 1}`}
+                        </span>
+                        <div>
+                          <div className="font-bold text-sm leading-tight">{fl.label}</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            {fl.isRooftop
+                              ? 'Dek Observasi Terbuka · Pemandangan Kota 360°'
+                              : idx === 0
+                              ? 'Akses Lobi & Jalan Utama'
+                              : 'Ruang Kamar & Tempat Tidur'}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-semibold shrink-0">
+                        {isCurrent ? 'Di Sini' : 'Naik →'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Full-Body 3D Character Studio */}
       {hud && hud.activeModal === 'character' && (
         <CharacterCustomizerModal
@@ -1351,11 +1479,11 @@ export default function App() {
               </button>
             </div>
             <div className="space-y-2.5 text-xs text-slate-300">
-              <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan, Mengemudi, atau Percepat Kereta Wisata</p>
+              <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan (termasuk naik tangga dalam rumah), Mengemudi, atau Percepat Kereta Wisata</p>
               <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi)</p>
               <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint)</p>
-              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan & Perahu, Naik/Turun Kereta, KRL Gantung & Bianglala, Belanja di Kedai/Kafe, atau Tidur di Tempat Tidur saat malam hari agar langsung pagi</p>
-              <p><strong className="text-white">F:</strong> Memancing di sepanjang Sungai, Danau Biru, Danau Raya, atau langsung dari atas Perahu Mancing</p>
+              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan & Perahu, Naik/Turun Kereta, KRL Gantung & Bianglala, Naik Lift Gedung ke tiap lantai & Atap Panorama, Belanja di Kedai/Kafe, atau Tidur di Tempat Tidur (Lantai 1/2/Gedung) saat malam hari</p>
+              <p><strong className="text-white">F:</strong> Memancing di sepanjang Sungai Lintas Kota, Danau Biru, Danau Raya, atau langsung dari atas Perahu Mancing</p>
               <p><strong className="text-white">C:</strong> Ganti Sudut Kamera (Third-Person, Jauh, Kap Mobil / Panorama Kabin)</p>
               <p><strong className="text-white">M:</strong> Buka Peta Tak Terbatas, Toggle Kurir & Misi</p>
               <p><strong className="text-white">Drag Mouse / Sentuhan Layar:</strong> Memutar Kamera 360 Derajat</p>

@@ -256,8 +256,26 @@ export interface ColliderBox {
   maxX: number;
   minZ: number;
   maxZ: number;
+  minY?: number;
   maxY?: number;
   tag?: string;
+}
+
+export interface ElevatorFloorDef {
+  floorNumber: number;
+  label: string;
+  y: number;
+  spawnX: number;
+  spawnZ: number;
+  isRooftop?: boolean;
+}
+
+export interface ElevatorDef {
+  id: string;
+  buildingName: string;
+  x: number;
+  z: number;
+  floors: ElevatorFloorDef[];
 }
 
 export interface InteractZone {
@@ -278,9 +296,12 @@ export interface InteractZone {
     | 'courier_dropoff'
     | 'retail_shop'
     | 'bed'
-    | 'ferris_wheel';
+    | 'ferris_wheel'
+    | 'elevator';
   shopId?: string;
+  elevatorId?: string;
   x: number;
+  y?: number;
   z: number;
   radius: number;
 }
@@ -316,6 +337,8 @@ export interface GameHUDState {
   inFerrisWheel: boolean;
   sleepingOverlay: boolean;
   activeRetailShopId: string | null;
+  activeElevator: ElevatorDef | null;
+  activeElevatorFloorIdx: number;
   speedBoostTimer: number;
   isPillion: boolean;
   activeVehicleName: string;
@@ -341,7 +364,7 @@ export interface GameHUDState {
   trainWarning: boolean;
   ownedVehicles: VehicleType[];
   character: CharacterAppearance;
-  activeModal: 'none' | 'map' | 'inventory' | 'shop' | 'retail_shop' | 'settings' | 'controls' | 'character';
+  activeModal: 'none' | 'map' | 'inventory' | 'shop' | 'retail_shop' | 'elevator' | 'settings' | 'controls' | 'character';
   dockCollapsed: boolean;
   webglError: string | null;
 }

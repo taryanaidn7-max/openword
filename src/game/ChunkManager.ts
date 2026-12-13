@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ColliderBox } from './types';
-import { getPBRMat } from './AssetBuilder';
+import { ColliderBox, ElevatorDef, InteractZone } from './types';
+import {
+  AmusementParkAnimRefs,
+  createAmusementParkRides,
+  createEnterableSkyscraper,
+  createRetailShopGroup,
+  getPBRMat,
+} from './AssetBuilder';
 
 export const CHUNK_SIZE = 64;
 export const CHUNK_LOAD_RADIUS = 3; // 7x7 chunks = 448m x 448m active window
@@ -123,9 +129,11 @@ export interface InteriorBounds {
   maxX: number;
   minZ: number;
   maxZ: number;
+  floorY?: number;
   ceilingY: number;
   name: string;
   bedX?: number;
+  bedY?: number;
   bedZ?: number;
 }
 
@@ -135,6 +143,20 @@ export interface WalkableSurface {
   minZ: number;
   maxZ: number;
   topY: number;
+  rampAxis?: 'x' | 'z';
+  rampStartY?: number;
+  rampEndY?: number;
+}
+
+export function evaluateWalkableSurfaceY(w: WalkableSurface, x: number, z: number): number {
+  if (!w.rampAxis || w.rampStartY === undefined || w.rampEndY === undefined) {
+    return w.topY;
+  }
+  const t =
+    w.rampAxis === 'x'
+      ? THREE.MathUtils.clamp((x - w.minX) / Math.max(0.01, w.maxX - w.minX), 0, 1)
+      : THREE.MathUtils.clamp((z - w.minZ) / Math.max(0.01, w.maxZ - w.minZ), 0, 1);
+  return THREE.MathUtils.lerp(w.rampStartY, w.rampEndY, t);
 }
 
 export interface TrainStationDef {
@@ -313,10 +335,10 @@ export const TRAIN_STATIONS: TrainStationDef[] = [
     id: 'st_core',
     name: 'Stasiun Kota Utama',
     cityName: 'Kota Utama',
-    x: 18,
+    x: 20,
     z: -77,
     rotY: 0,
-    loopDist: findClosestRailDist(18, -70),
+    loopDist: findClosestRailDist(20, -70),
   },
   {
     id: 'st_east',
@@ -706,11 +728,11 @@ export function getGrandBridgeHeight(x: number, z: number): number {
 }
 
 /**
- * Relocated Elevated Arch Flyover Bridge replacing the eastern railway crossing gate at X = 40, Z = -70.
- * Deck sits at y = 5.25m (underside 4.65m) so the passenger train (roof 3.88m) passes cleanly beneath!
+ * Elevated Arch Flyover Bridge relocated onto Main North Ave (X = 0, Z in [-92.5, -47.5]),
+ * aligned straight with the Northern Mountain Tunnel so traffic flows cleanly OVER passing trains!
  */
 export function getRailwayOverpassHeight(x: number, z: number): number {
-  if (x < 33.4 || x > 46.6 || z < -92.5 || z > -47.5) return 0;
+  if (Math.abs(x) > 6.6 || z < -92.5 || z > -47.5) return 0;
   const deckTop = 5.25;
   const rampRise = deckTop - 0.16;
   if (z < -77.5) {
@@ -720,6 +742,91 @@ export function getRailwayOverpassHeight(x: number, z: number): number {
     return deckTop;
   }
   return 0.16 + THREE.MathUtils.clamp((-47.5 - z) / 15.0, 0, 1) * rampRise;
+}
+
+// =========================================================================
+// DEDICATED INTER-CITY NAVIGABLE RIVER ("SUNGAI LINTAS KOTA") & BOAT BRIDGES
+// Zero overlap with Core City streets; links Danau Raya <-> Danau Biru <-> Outer Cities!
+// =========================================================================
+export const INTER_CITY_RIVER_HALF_WIDTH = 10.2;
+
+export function getInterCityRiverCenterX(z: number): number {
+  // Inside Core City east corridor: runs cleanly at X = 146 (41m east of X=105 East Ring Road),
+  // gently curving into Danau Biru (X=142 at Z=20) and Danau Raya (X=132 at Z=128)
+  if (z >= -135 && z <= 132) {
+    if (z >= 20) {
+      const t = smoothstep(20, 132, z);
+      return THREE.MathUtils.lerp(141, 130, t);
+    }
+    const t = smoothstep(-50, 20, z);
+    return THREE.MathUtils.lerp(146, 141, t);
+  }
+  if (z < -135) {
+    const dz = -135 - z;
+    return 146 + Math.sin(dz * 0.0044) * 58 + Math.sin(dz * 0.0017) * 26;
+  }
+  // Continuing south out of Danau Raya (z > 342) toward southern cities
+  const dz = z - 342;
+  return 126 + Math.sin(dz * 0.0045) * 54;
+}
+
+export function getEastRiverCenterZ(x: number): number {
+  // Branches straight East out of Danau Biru (X >= 134) toward Kota Timur & endless eastern cities!
+  const dx = Math.max(0, x - 134);
+  return 20 + Math.sin(dx * 0.0048) * 44;
+}
+
+/**
+ * Returns 0 on dry land, smoothly ramping to 1 in the center of the navigable inter-city river channel.
+ */
+export function getInterCityRiverDepth(x: number, z: number): number {
+  let depth = 0;
+
+  // 1. North-South Main Inter-City River (skips middle of Danau Raya Z in [132..340] where Grand Lake owns the water)
+  if (z <= 136 || z >= 338) {
+    const rx = getInterCityRiverCenterX(z);
+    const dx = Math.abs(x - rx);
+    if (dx < INTER_CITY_RIVER_HALF_WIDTH + 9) {
+      depth = Math.max(depth, smoothstep(INTER_CITY_RIVER_HALF_WIDTH + 8, INTER_CITY_RIVER_HALF_WIDTH - 2.5, dx));
+    }
+  }
+
+  // 2. East Inter-City River Branch flowing from Danau Biru (X >= 134) to Kota Timur & beyond
+  if (x >= 132) {
+    const rz = getEastRiverCenterZ(x);
+    const dz = Math.abs(z - rz);
+    if (dz < INTER_CITY_RIVER_HALF_WIDTH + 9) {
+      const eastFade = smoothstep(132, 146, x);
+      const dEast = smoothstep(INTER_CITY_RIVER_HALF_WIDTH + 8, INTER_CITY_RIVER_HALF_WIDTH - 2.5, dz) * eastFade;
+      if (dEast > depth) depth = dEast;
+    }
+  }
+
+  return depth;
+}
+
+/**
+ * High Boat-Clearance Bridge carrying Core East Connector Road (Z = -105) over the Inter-City River at X = 146.
+ * Deck top = 4.65m (underside ~4.2m > water surface 0.04m -> >4.1m clearance for boats & jetskis!).
+ */
+export function getCoreEastRiverBridgeHeight(x: number, z: number): number {
+  if (Math.abs(z + 105) > 7.2 || x < 110 || x > 161.5) return 0;
+  const deckTop = 4.64;
+  const rampRise = deckTop - 0.16;
+  if (x < 130) {
+    return 0.16 + smoothstep(110, 130, x) * rampRise;
+  }
+  return deckTop;
+}
+
+/**
+ * Smooth elevated steel railway bridge lift wherever the railway loop crosses the Inter-City River,
+ * allowing boats & jetskis to glide cleanly underneath passing trains!
+ */
+export function getRailBridgeY(x: number, z: number): number {
+  const rd = getInterCityRiverDepth(x, z);
+  if (rd <= 0.005) return 0;
+  return 4.35 * smoothstep(0.005, 0.36, rd);
 }
 
 // =========================================================================
@@ -1121,7 +1228,7 @@ export function isNearProceduralLake(x: number, z: number): LakeDef | null {
   return null;
 }
 
-function getProceduralLakeLiftAt(x: number, z: number): { lakeDepth: number; bridgeLift: number } {
+function getProceduralLakeLiftAt(x: number, z: number): { lakeDepth: number; riverDepth: number; bridgeLift: number } {
   const { mx, mz } = getMacroCellCoords(x, z);
   let lakeDepth = 0;
   for (let dz = -1; dz <= 1; dz++) {
@@ -1135,8 +1242,12 @@ function getProceduralLakeLiftAt(x: number, z: number): { lakeDepth: number; bri
       }
     }
   }
-  const bridgeLift = lakeDepth > 0.05 ? 1.45 * smoothstep(0.05, 0.72, lakeDepth) : 0;
-  return { lakeDepth, bridgeLift };
+  const riverDepth = getInterCityRiverDepth(x, z);
+  const lakeLift = lakeDepth > 0.05 ? 2.85 * smoothstep(0.05, 0.65, lakeDepth) : 0;
+  // River bridges rise to +4.45m so boats & jetskis can sail effortlessly underneath!
+  const riverLift = riverDepth > 0.01 ? 4.45 * smoothstep(0.01, 0.34, riverDepth) : 0;
+  const bridgeLift = Math.max(lakeLift, riverLift);
+  return { lakeDepth, riverDepth, bridgeLift };
 }
 
 function getNearestRoadInfo(x: number, z: number): {
@@ -1230,10 +1341,14 @@ export function getProceduralRoadAndLakeMask(x: number, z: number): {
   }
 
   const roadDist = Math.sqrt(minDistSq);
-  // Smooth continuous bridge lift above standard road surface (0 on land -> +1.45m gently over lake)
-  const bridgeHeight = roadDist < 8.5 && lakeDepth > 0.05 ? 1.45 * smoothstep(0.05, 0.72, lakeDepth) : 0;
+  const riverDepth = getInterCityRiverDepth(x, z);
+  const combinedWater = Math.max(lakeDepth, riverDepth);
+  // Smooth continuous boat-clearance bridge lift above standard road surface
+  const lakeLift = roadDist < 8.5 && lakeDepth > 0.05 ? 2.85 * smoothstep(0.05, 0.65, lakeDepth) : 0;
+  const riverLift = roadDist < 8.5 && riverDepth > 0.01 ? 4.45 * smoothstep(0.01, 0.34, riverDepth) : 0;
+  const bridgeHeight = Math.max(lakeLift, riverLift);
 
-  return { roadDist, lakeDepth, biome: cell.biome, bridgeHeight };
+  return { roadDist, lakeDepth: combinedWater, biome: cell.biome, bridgeHeight };
 }
 
 export function getWaterSurfaceAndDepth(x: number, z: number): {
@@ -1273,10 +1388,10 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
     };
   }
 
-  // 2. Core River Channel under Bridge (x in [24, 129], z around -40, outside road x=40, x=105, bridge)
-  if (x >= 24 && x <= 129 && Math.abs(z + 40) < 5.8 && Math.abs(x - 40) > 6.5 && Math.abs(x - 105) > 6.5) {
-    const edgeFactor = smoothstep(5.8, 2.2, Math.abs(z + 40));
-    const bedY = 0.02 - 0.54 * edgeFactor;
+  // 2. Dedicated Inter-City Navigable River ("Sungai Lintas Kota") — remains navigable RIGHT UNDER high bridges!
+  const riverDepth = getInterCityRiverDepth(x, z);
+  if (riverDepth > 0.14) {
+    const bedY = 0.02 - 0.7 * riverDepth;
     return {
       inWater: bedY < WATER_SURFACE_Y - 0.04,
       waterSurfaceY: WATER_SURFACE_Y,
@@ -1306,13 +1421,13 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
     };
   }
 
-  // 4. Procedural Infinite Lakes (outside wooden piers & elevated bridges)
+  // 4. Procedural Infinite Lakes (outside wooden piers)
   const lake = isNearProceduralLake(x, z);
   if (lake && Math.abs(z - lake.pierZ) <= 2.35 && x >= lake.pierX - 6 && x <= lake.pierX + 10) {
     return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.525, depth: 0 };
   }
   const { roadDist, lakeDepth, bridgeHeight } = getProceduralRoadAndLakeMask(x, z);
-  if (bridgeHeight <= 0 && lakeDepth > 0.14 && roadDist > 10.5) {
+  if (lakeDepth > 0.14 && (bridgeHeight > 1.8 || roadDist > 10.5)) {
     const bedY = -0.58 * lakeDepth;
     return {
       inWater: bedY < WATER_SURFACE_Y - 0.04,
@@ -1367,7 +1482,13 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // Keep Grand Closed Railway Loop flat at y = 0 so train tracks & stations sit flush
+  // Carve dedicated Inter-City Navigable River channel cleanly across ALL biomes & under bridges
+  const riverDepthHere = getInterCityRiverDepth(x, z);
+  if (riverDepthHere > 0.04) {
+    return 0.02 - 0.72 * riverDepthHere;
+  }
+
+  // Keep Grand Closed Railway Loop flat at y = 0 (outside river crossings) so tracks & stations sit flush
   const railDist = getMinDistToRailLoop(x, z);
   if (railDist < 12) return 0;
 
@@ -1465,9 +1586,13 @@ export function getWorldGroundHeight(x: number, z: number): number {
     }
   }
 
-  // 2. Relocated Elevated Railway Overpass Bridge (X = 40, Z in [-92.5, -47.5]) replacing eastern rail crossing gate
+  // 2. Relocated Elevated Railway Overpass Bridge (X = 0, Z in [-92.5, -47.5]) straight with North Tunnel
   const railOverpassH = getRailwayOverpassHeight(x, z);
   if (railOverpassH > 0) return railOverpassH;
+
+  // 2a. High Boat-Clearance Bridge over Inter-City River on Core East Connector (Z = -105, X in [114, 178])
+  const eastRiverBridgeH = getCoreEastRiverBridgeHeight(x, z);
+  if (eastRiverBridgeH > 0) return eastRiverBridgeH;
 
   // 2b. Grand Long Suspension Bridge across Danau Raya (X in [-7.1, 7.1], Z in [105, 365])
   const grandBridgeH = getGrandBridgeHeight(x, z);
@@ -1488,9 +1613,9 @@ export function getWorldGroundHeight(x: number, z: number): number {
     return 0.525;
   }
 
-  // 7. Railway Gravel Bed & Ties (top ~0.22m)
+  // 7. Railway Gravel Bed & Elevated River Railway Bridge
   if (getMinDistToRailLoop(x, z) < 2.2) {
-    return 0.22;
+    return 0.22 + getRailBridgeY(x, z);
   }
 
   // 8. Core City Roads & Sidewalks
@@ -1659,6 +1784,9 @@ interface LoadedChunk {
   colliders: ColliderBox[];
   interiors: InteriorBounds[];
   walkables: WalkableSurface[];
+  interactZones: InteractZone[];
+  elevators: ElevatorDef[];
+  amusementParks: AmusementParkAnimRefs[];
   disposables: THREE.BufferGeometry[];
 }
 
@@ -1670,6 +1798,9 @@ export class ChunkManager {
   private activeCollidersCache: ColliderBox[] = [];
   private activeInteriorsCache: InteriorBounds[] = [];
   private activeWalkablesCache: WalkableSurface[] = [];
+  private activeInteractZonesCache: InteractZone[] = [];
+  private activeElevatorsCache: ElevatorDef[] = [];
+  private activeAmusementParksCache: AmusementParkAnimRefs[] = [];
   private isMobile: boolean;
   private loadRadius: number;
   private unloadRadius: number;
@@ -1819,18 +1950,27 @@ export class ChunkManager {
 
     if (!changed) return;
 
-    // Rebuild cached colliders, enterable room bounds & walkable porches/floors
+    // Rebuild cached colliders, enterable room bounds, walkable surfaces, interactZones, elevators & parks
     const nextColliders: ColliderBox[] = [];
     const nextInteriors: InteriorBounds[] = [];
     const nextWalkables: WalkableSurface[] = [];
+    const nextInteractZones: InteractZone[] = [];
+    const nextElevators: ElevatorDef[] = [];
+    const nextParks: AmusementParkAnimRefs[] = [];
     for (const chunk of this.loadedChunks.values()) {
       for (const c of chunk.colliders) nextColliders.push(c);
       for (const room of chunk.interiors) nextInteriors.push(room);
       for (const w of chunk.walkables) nextWalkables.push(w);
+      for (const z of chunk.interactZones) nextInteractZones.push(z);
+      for (const el of chunk.elevators) nextElevators.push(el);
+      for (const pk of chunk.amusementParks) nextParks.push(pk);
     }
     this.activeCollidersCache = nextColliders;
     this.activeInteriorsCache = nextInteriors;
     this.activeWalkablesCache = nextWalkables;
+    this.activeInteractZonesCache = nextInteractZones;
+    this.activeElevatorsCache = nextElevators;
+    this.activeAmusementParksCache = nextParks;
   }
 
   public getActiveColliders(): ColliderBox[] {
@@ -1845,6 +1985,18 @@ export class ChunkManager {
     return this.activeWalkablesCache;
   }
 
+  public getActiveInteractZones(): InteractZone[] {
+    return this.activeInteractZonesCache;
+  }
+
+  public getActiveElevators(): ElevatorDef[] {
+    return this.activeElevatorsCache;
+  }
+
+  public getActiveAmusementParks(): AmusementParkAnimRefs[] {
+    return this.activeAmusementParksCache;
+  }
+
   public getLoadedChunkCount(): number {
     return this.loadedChunks.size;
   }
@@ -1854,6 +2006,10 @@ export class ChunkManager {
     const colliders: ColliderBox[] = [];
     const interiors: InteriorBounds[] = [];
     const walkables: WalkableSurface[] = [];
+    const interactZones: InteractZone[] = [];
+    const elevators: ElevatorDef[] = [];
+    const amusementParks: AmusementParkAnimRefs[] = [];
+    const dynamicRoots = new Set<THREE.Object3D>();
     const disposables: THREE.BufferGeometry[] = [];
 
     const startX = cx * CHUNK_SIZE;
@@ -1953,6 +2109,135 @@ export class ChunkManager {
       }
     }
 
+    // 2b. Render Dedicated Inter-City Navigable River Water Ribbons & Riverside Fishing Decks
+    const addRiverStrip = (ax: number, az: number, bx: number, bz: number, halfW: number) => {
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 1) return;
+      const dx = (bx - ax) / len;
+      const dz = (bz - az) / len;
+      const rx = -dz;
+      const rz = dx;
+      const a0x = ax - dx * 0.8;
+      const a0z = az - dz * 0.8;
+      const b0x = bx + dx * 0.8;
+      const b0z = bz + dz * 0.8;
+      const segs = 4;
+      const wSegs = 4;
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const cxP = a0x + (b0x - a0x) * t;
+        const czP = a0z + (b0z - a0z) * t;
+        for (let j = 0; j <= wSegs; j++) {
+          const s = (j / wSegs) * 2 - 1;
+          positions.push(cxP + rx * s * halfW, WATER_SURFACE_Y - 0.004, czP + rz * s * halfW);
+          uvs.push(j / wSegs, t);
+        }
+      }
+      const stride = wSegs + 1;
+      for (let i = 0; i < segs; i++) {
+        for (let j = 0; j < wSegs; j++) {
+          const v0 = i * stride + j;
+          const v1 = v0 + 1;
+          const v2 = (i + 1) * stride + j;
+          const v3 = v2 + 1;
+          indices.push(v0, v2, v1, v1, v2, v3);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      disposables.push(geo);
+      group.add(new THREE.Mesh(geo, this.waterLakeMat));
+    };
+
+    // North-South Navigable River Channel (skipping middle of Danau Raya where Grand Lake renders water)
+    const riverStep = 16;
+    for (let z0 = startZ; z0 < endZ; z0 += riverStep) {
+      const z1 = z0 + riverStep;
+      const zm = (z0 + z1) * 0.5;
+      if (zm > 130 && zm < 342) continue;
+      const x0 = getInterCityRiverCenterX(z0);
+      const x1 = getInterCityRiverCenterX(z1);
+      const xm = (x0 + x1) * 0.5;
+      if (xm < startX || xm >= endX) continue;
+      addRiverStrip(x0, z0, x1, z1, INTER_CITY_RIVER_HALF_WIDTH + 3.8);
+
+      // Periodic wooden riverside fishing deck on West bank (keep away from roads & rail!)
+      if (Math.abs(Math.round(zm)) % 128 < riverStep) {
+        const deckX = xm - (INTER_CITY_RIVER_HALF_WIDTH + 3.2);
+        const mask = getProceduralRoadAndLakeMask(deckX, zm);
+        if (mask.roadDist > 14 && Math.abs(zm + 105) > 16 && Math.abs(zm + 70) > 14 && getMinDistToRailLoop(deckX, zm) > 12) {
+          const deckGeo = new THREE.BoxGeometry(5.2, 0.3, 9.5);
+          disposables.push(deckGeo);
+          const dMesh = new THREE.Mesh(deckGeo, this.woodMat);
+          dMesh.position.set(deckX, 0.24, zm);
+          dMesh.receiveShadow = true;
+          group.add(dMesh);
+          walkables.push({
+            minX: deckX - 2.6,
+            maxX: deckX + 2.6,
+            minZ: zm - 4.75,
+            maxZ: zm + 4.75,
+            topY: 0.39,
+          });
+          interactZones.push({
+            id: `zone_river_ns_${cx}_${cz}_${Math.round(zm)}`,
+            label: 'Dermaga Sungai Lintas Kota - Tekan MEMANCING (F) / (E)',
+            type: 'fishing',
+            x: deckX,
+            z: zm,
+            radius: 8.5,
+          });
+        }
+      }
+    }
+
+    // East Inter-City River Branch (X >= 134 toward Kota Timur & beyond)
+    if (endX >= 134) {
+      for (let x0 = Math.max(startX, 134); x0 < endX; x0 += riverStep) {
+        const x1 = x0 + riverStep;
+        const xm = (x0 + x1) * 0.5;
+        const z0 = getEastRiverCenterZ(x0);
+        const z1 = getEastRiverCenterZ(x1);
+        const zm = (z0 + z1) * 0.5;
+        if (zm < startZ || zm >= endZ) continue;
+        addRiverStrip(x0, z0, x1, z1, INTER_CITY_RIVER_HALF_WIDTH + 3.8);
+
+        if (xm > 190 && Math.abs(Math.round(xm)) % 144 < riverStep) {
+          const deckZ = zm + (INTER_CITY_RIVER_HALF_WIDTH + 3.2);
+          const mask = getProceduralRoadAndLakeMask(xm, deckZ);
+          if (mask.roadDist > 14 && getMinDistToRailLoop(xm, deckZ) > 12) {
+            const deckGeo = new THREE.BoxGeometry(9.5, 0.3, 5.2);
+            disposables.push(deckGeo);
+            const dMesh = new THREE.Mesh(deckGeo, this.woodMat);
+            dMesh.position.set(xm, 0.24, deckZ);
+            dMesh.receiveShadow = true;
+            group.add(dMesh);
+            walkables.push({
+              minX: xm - 4.75,
+              maxX: xm + 4.75,
+              minZ: deckZ - 2.6,
+              maxZ: deckZ + 2.6,
+              topY: 0.39,
+            });
+            interactZones.push({
+              id: `zone_river_ew_${cx}_${cz}_${Math.round(xm)}`,
+              label: 'Dermaga Sungai Timur - Tekan MEMANCING (F) / (E)',
+              type: 'fishing',
+              x: xm,
+              z: deckZ,
+              radius: 8.5,
+            });
+          }
+        }
+      }
+    }
+
     // 3. Render Continuous Winding Curvy Roads, Sloped Lake Bridges, Joint Discs & Mountain Tunnels
     const nearbySegs: RoadSeg[] = [];
     for (let dz = -1; dz <= 1; dz++) {
@@ -2021,8 +2306,8 @@ export class ChunkManager {
 
       group.add(swDisc, rDisc);
 
-      // Grounded bridge pier underneath elevated over-water junctions & spans
-      if (bridgeLift > 0.45) {
+      // Grounded bridge pier underneath elevated over-water junctions (skip center navigable river channel so boats glide freely!)
+      if (bridgeLift > 0.45 && getInterCityRiverDepth(vx, vz) < 0.22) {
         const pierH = bridgeLift + 1.25;
         const pierGeo = new THREE.CylinderGeometry(0.62, 0.78, pierH, 8);
         disposables.push(pierGeo);
@@ -2267,9 +2552,8 @@ export class ChunkManager {
     };
     addStub(-147.5, 0, 27, 11.4);
     addStub(0, -147.5, 11.4, 27);
-    addStub(132.5, -105, 57, 11.4);
 
-    // 4. Grand Closed-Loop Railway Tracks streamed cleanly per chunk
+    // 4. Grand Closed-Loop Railway Tracks streamed cleanly per chunk (with High Boat-Clearance River Bridges!)
     if (endX >= -340 && startX <= 340 && endZ >= -560 && startZ <= -55) {
       const pts = RAIL_LOOP_POINTS;
       const n = pts.length;
@@ -2279,33 +2563,195 @@ export class ChunkManager {
         const midX = (a.x + b.x) * 0.5;
         const midZ = (a.z + b.z) * 0.5;
         if (midX < startX || midX >= endX || midZ < startZ || midZ >= endZ) continue;
-        // Core City straightaway [-170..170, -70] is already rendered in WorldBuilder with gates
+        // Core City straightaway [-170..170, -70] is already rendered in WorldBuilder with gates & river bridge
         if (Math.abs(midZ + 70) < 2 && Math.abs(midX) < 172) continue;
 
         const segLen = Math.hypot(b.x - a.x, b.z - a.z) + 0.5;
         const angle = Math.atan2(b.x - a.x, b.z - a.z);
+        const yA = getRailBridgeY(a.x, a.z);
+        const yB = getRailBridgeY(b.x, b.z);
+        const yM = (yA + yB) * 0.5;
+        const pitch = -Math.atan2(yB - yA, Math.max(0.5, segLen));
 
-        const bedGeo = new THREE.BoxGeometry(4.4, 0.18, segLen);
+        const bedGeo = new THREE.BoxGeometry(4.4, yM > 0.25 ? 0.42 : 0.18, segLen);
         const railGeo = new THREE.BoxGeometry(0.14, 0.14, segLen);
         const tieGeo = new THREE.BoxGeometry(2.8, 0.12, 0.45);
         disposables.push(bedGeo, railGeo, tieGeo);
 
-        const bed = new THREE.Mesh(bedGeo, this.railBedMat);
-        bed.position.set(midX, 0.09, midZ);
-        bed.rotation.y = angle;
+        const segGrp = new THREE.Group();
+        segGrp.position.set(midX, yM, midZ);
+        segGrp.rotation.order = 'YXZ';
+        segGrp.rotation.y = angle;
+        segGrp.rotation.x = pitch;
+
+        const bed = new THREE.Mesh(bedGeo, yM > 0.25 ? this.tunnelConcMat : this.railBedMat);
+        bed.position.set(0, yM > 0.25 ? -0.1 : 0.09, 0);
+        segGrp.add(bed);
 
         for (const side of [-0.9, 0.9]) {
           const rBar = new THREE.Mesh(railGeo, this.railSteelMat);
-          rBar.position.set(midX + Math.cos(angle) * side, 0.24, midZ - Math.sin(angle) * side);
-          rBar.rotation.y = angle;
-          group.add(rBar);
+          rBar.position.set(side, 0.24, 0);
+          segGrp.add(rBar);
         }
 
         const tie = new THREE.Mesh(tieGeo, this.woodMat);
-        tie.position.set(midX, 0.17, midZ);
-        tie.rotation.y = angle;
+        tie.position.set(0, 0.17, 0);
+        segGrp.add(tie);
+        group.add(segGrp);
 
-        group.add(bed, tie);
+        // Bridge piers on dry riverbanks (never blocking center navigable river channel!)
+        if (yM > 0.6 && getInterCityRiverDepth(midX, midZ) < 0.28) {
+          const rPierGeo = new THREE.BoxGeometry(3.6, yM + 0.8, 1.1);
+          disposables.push(rPierGeo);
+          const rPier = new THREE.Mesh(rPierGeo, this.tunnelConcMat);
+          rPier.position.set(midX, (yM - 0.8) * 0.5, midZ);
+          rPier.rotation.y = angle;
+          group.add(rPier);
+        }
+      }
+    }
+
+    // 4b. Guaranteed City Landmarks in EVERY Procedural 'city' Macro Cell:
+    //     1) Tall Enterable Skyscraper with Working Lift + Beds + Rooftop Panorama Deck
+    //     2) City Amusement Park (Bianglala, Komidi Putar, Ayunan, Kora-Kora)
+    //     3) Two Interactive Retail Shops with Front Etalase Showcase Artwork!
+    if (!isCoreChunk && cell.biome === 'city') {
+      const cityLabel =
+        mx === 0 && mz === -1
+          ? 'Kota Utara'
+          : mx === 1 && mz === 0
+            ? 'Kota Timur'
+            : mx === -1 && mz === 0
+              ? 'Kota Barat'
+              : mx === 0 && mz === 2
+                ? 'Kota Selatan'
+                : `Kota Sektor (${mx},${mz})`;
+
+      const blockSlots = [
+        { ox: 28, oz: -28 }, // NE block of city grid
+        { ox: -28, oz: 28 }, // SW block of city grid
+        { ox: 28, oz: 28 },  // SE block of city grid
+        { ox: -28, oz: -28 }, // NW block of city grid
+      ];
+
+      const isDryCityBlock = (bx: number, bz: number, pad = 12): boolean => {
+        if (getInterCityRiverDepth(bx, bz) > 0.01) return false;
+        if (getInterCityRiverDepth(bx + pad, bz) > 0.01 || getInterCityRiverDepth(bx - pad, bz) > 0.01) return false;
+        if (getInterCityRiverDepth(bx, bz + pad) > 0.01 || getInterCityRiverDepth(bx, bz - pad) > 0.01) return false;
+        if (getMinDistToRailLoop(bx, bz) < 16) return false;
+        return getTerrainHeight(bx, bz) >= -0.02 && getTerrainHeight(bx, bz) <= 0.55;
+      };
+
+      const drySlots = blockSlots
+        .map((s) => ({ x: cell.hubX + s.ox, z: cell.hubZ + s.oz }))
+        .filter((p) => isDryCityBlock(p.x, p.z, 13));
+
+      const skySlot = drySlots[0] ?? { x: cell.hubX + 28, z: cell.hubZ - 28 };
+      const parkSlot = drySlots[1] ?? { x: cell.hubX - 28, z: cell.hubZ + 28 };
+      const shopSlot = drySlots[2] ?? { x: cell.hubX + 28, z: cell.hubZ + 28 };
+
+      // 1) Tall Enterable Skyscraper (owned by chunk containing skySlot)
+      if (skySlot.x >= startX && skySlot.x < endX && skySlot.z >= startZ && skySlot.z < endZ) {
+        const skyPalette = [0x0284c7, 0x4f46e5, 0x0f766e, 0x7c3aed, 0x1d4ed8];
+        const accPalette = [0xf59e0b, 0x38bdf8, 0x10b981, 0xf43f5e, 0x22d3ee];
+        const pIdx = Math.floor(hash2D(mx, mz, 901) * skyPalette.length);
+        const skyRes = createEnterableSkyscraper({
+          id: `city_${mx}_${mz}`,
+          name: `Menara ${cityLabel}`,
+          x: skySlot.x,
+          y: Math.max(0, getTerrainHeight(skySlot.x, skySlot.z)),
+          z: skySlot.z,
+          rotY: 0,
+          width: 16,
+          depth: 16,
+          numFloors: 5,
+          floorHeight: 4.6,
+          bodyColor: skyPalette[pIdx],
+          accentColor: accPalette[pIdx],
+        });
+        group.add(skyRes.group);
+        for (const c of skyRes.colliders) colliders.push(c);
+        for (const w of skyRes.walkables) walkables.push(w);
+        for (const room of skyRes.interiors) interiors.push(room);
+        for (const z of skyRes.interactZones) interactZones.push(z);
+        elevators.push(skyRes.elevator);
+      }
+
+      // 2) City Amusement Park (owned by chunk containing parkSlot, kept dynamic for live ride animation!)
+      if (parkSlot.x >= startX && parkSlot.x < endX && parkSlot.z >= startZ && parkSlot.z < endZ) {
+        const py = Math.max(0, getTerrainHeight(parkSlot.x, parkSlot.z));
+        const plazaGeo = new THREE.BoxGeometry(36, 0.24, 30);
+        disposables.push(plazaGeo);
+        const plaza = new THREE.Mesh(plazaGeo, getPBRMat('parkPlazaTile', 0xfde68a, 0.72, 0.05));
+        plaza.position.set(parkSlot.x, py + 0.12, parkSlot.z + 1.0);
+        plaza.receiveShadow = true;
+        group.add(plaza);
+
+        const parkRes = createAmusementParkRides(parkSlot.x, parkSlot.z);
+        parkRes.group.position.y = py;
+        group.add(parkRes.group);
+        dynamicRoots.add(parkRes.group);
+        amusementParks.push(parkRes.anim);
+
+        // Reserve full park plaza footprint from random procedural buildings + solid ride base colliders
+        colliders.push(
+          { minX: parkSlot.x + 7.5, maxX: parkSlot.x + 14.5, minZ: parkSlot.z - 7.0, maxZ: parkSlot.z - 1.5, tag: 'ride_ferris' },
+          { minX: parkSlot.x - 15.5, maxX: parkSlot.x - 6.5, minZ: parkSlot.z - 9.5, maxZ: parkSlot.z - 0.5, tag: 'ride_carousel' },
+          { minX: parkSlot.x - 2.5, maxX: parkSlot.x + 4.5, minZ: parkSlot.z + 7.2, maxZ: parkSlot.z + 12.8, tag: 'ride_kora' }
+        );
+        interactZones.push({
+          id: `zone_ferris_${mx}_${mz}`,
+          label: `Bianglala ${cityLabel} - Tekan (E) untuk Naik Wahana`,
+          type: 'ferris_wheel',
+          x: parkSlot.x + 11,
+          y: py,
+          z: parkSlot.z + 3.5,
+          radius: 8.5,
+        });
+      }
+
+      // 3) Two Interactive Etalase Retail Shops (owned by chunk containing shopSlot)
+      if (shopSlot.x >= startX && shopSlot.x < endX && shopSlot.z >= startZ && shopSlot.z < endZ) {
+        const shopDefs: {
+          shopId: string;
+          title: string;
+          wall: number;
+          awning: number;
+          accent: number;
+          prop: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir';
+        }[] = [
+          { shopId: 'ice_cream', title: 'Kedai Es Krim Gelato', wall: 0xfce7f3, awning: 0xec4899, accent: 0xf472b6, prop: 'ice_cream' },
+          { shopId: 'cafe_bakery', title: 'Kafe Kopi & Bakery', wall: 0xfef3c7, awning: 0x92400e, accent: 0xf59e0b, prop: 'coffee' },
+          { shopId: 'bakso_noodle', title: 'Warung Bakso & Mie', wall: 0xffedd5, awning: 0xdc2626, accent: 0xf97316, prop: 'bakso' },
+          { shopId: 'souvenir_snack', title: 'Toko Suvenir & Jajanan', wall: 0xede9fe, awning: 0x7c3aed, accent: 0x22d3ee, prop: 'souvenir' },
+        ];
+        const basePick = Math.floor(hash2D(mx, mz, 933) * shopDefs.length);
+        for (let si = 0; si < 2; si++) {
+          const def = shopDefs[(basePick + si) % shopDefs.length];
+          const sx = shopSlot.x + (si === 0 ? -7.5 : 7.5);
+          const sz = shopSlot.z - 2.0;
+          const sy = Math.max(0, getTerrainHeight(sx, sz));
+          const shopMesh = createRetailShopGroup(def.shopId, def.title, def.wall, def.awning, def.accent, def.prop);
+          shopMesh.position.set(sx, sy, sz);
+          group.add(shopMesh);
+          colliders.push({
+            minX: sx - 5.1,
+            maxX: sx + 5.1,
+            minZ: sz - 4.2,
+            maxZ: sz + 4.2,
+            tag: 'retail_shop',
+          });
+          interactZones.push({
+            id: `zone_shop_${mx}_${mz}_${def.shopId}`,
+            label: `${def.title} (${cityLabel}) - Tekan (E) untuk Belanja`,
+            type: 'retail_shop',
+            shopId: def.shopId,
+            x: sx,
+            y: sy,
+            z: sz + 6.0,
+            radius: 7.5,
+          });
+        }
       }
     }
 
@@ -2396,6 +2842,7 @@ export class ChunkManager {
             colliders,
             interiors,
             walkables,
+            interactZones,
             disposables,
             bx,
             by,
@@ -2524,17 +2971,21 @@ export class ChunkManager {
       }
     }
 
-    // Batch all static chunk meshes by material into merged draw calls (huge mobile & desktop FPS boost!)
-    this.mergeChunkStaticMeshes(group, disposables);
+    // Batch all static chunk meshes by material into merged draw calls (keep dynamicRoots unmerged!)
+    this.mergeChunkStaticMeshes(group, disposables, dynamicRoots);
 
-    return { key, cx, cz, group, colliders, interiors, walkables, disposables };
+    return { key, cx, cz, group, colliders, interiors, walkables, interactZones, elevators, amusementParks, disposables };
   }
 
   /**
    * Collapses hundreds of static meshes inside a chunk (buildings, windows, balconies, roads,
    * rails, tunnels, fences, rocks) into one merged BufferGeometry per shared material.
    */
-  private mergeChunkStaticMeshes(group: THREE.Group, disposables: THREE.BufferGeometry[]) {
+  private mergeChunkStaticMeshes(
+    group: THREE.Group,
+    disposables: THREE.BufferGeometry[],
+    dynamicRoots?: Set<THREE.Object3D>
+  ) {
     group.updateMatrixWorld(true);
 
     interface Bucket {
@@ -2549,6 +3000,10 @@ export class ChunkManager {
     const keptGeos = new Set<THREE.BufferGeometry>();
 
     const collect = (obj: THREE.Object3D) => {
+      if (dynamicRoots && dynamicRoots.has(obj)) {
+        keptChildren.push(obj);
+        return;
+      }
       if (obj instanceof THREE.InstancedMesh) {
         keptChildren.push(obj);
         return;
@@ -2603,8 +3058,10 @@ export class ChunkManager {
 
     group.clear();
     for (const k of keptChildren) {
-      k.updateMatrix();
-      k.matrixAutoUpdate = false;
+      if (!dynamicRoots || !dynamicRoots.has(k)) {
+        k.updateMatrix();
+        k.matrixAutoUpdate = false;
+      }
       group.add(k);
     }
 
@@ -2798,6 +3255,7 @@ export class ChunkManager {
     colliders: ColliderBox[],
     interiors: InteriorBounds[],
     walkables: WalkableSurface[],
+    interactZones: InteractZone[],
     disposables: THREE.BufferGeometry[],
     x: number,
     y: number,
@@ -2827,13 +3285,15 @@ export class ChunkManager {
     hGroup.position.set(x, y, z);
     hGroup.rotation.y = rotY;
 
-    // 1. Raised Interior Tiled Floor & Front Porch Terrace (Teras)
+    // 1. Raised Interior Tiled Floor, Front Porch Terrace & Split Ceiling with Walkable Stairwell Opening
     const floorGeo = new THREE.BoxGeometry(w - 0.15, 0.24, d - 0.15);
     const porchGeo = new THREE.BoxGeometry(w * 0.85, 0.24, 2.6);
     const stepGeo = new THREE.BoxGeometry(3.8, 0.12, 0.75);
-    const ceilGeo = new THREE.BoxGeometry(w, 0.25, d);
+    // Split ceiling slab leaves an open stairwell along East side (localX: +2.1 .. +4.8, localZ: -2.6 .. +3.2)
+    const ceilLeftGeo = new THREE.BoxGeometry(w - 2.9, 0.25, d);
+    const ceilBackGeo = new THREE.BoxGeometry(2.9, 0.25, 2.4);
     const lampGeo = new THREE.BoxGeometry(1.4, 0.1, 1.4);
-    disposables.push(floorGeo, porchGeo, stepGeo, ceilGeo, lampGeo);
+    disposables.push(floorGeo, porchGeo, stepGeo, ceilLeftGeo, ceilBackGeo, lampGeo);
 
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.position.set(0, floorTopOffset - 0.12, 0);
@@ -2846,11 +3306,31 @@ export class ChunkManager {
     const stepMesh = new THREE.Mesh(stepGeo, this.shoulderMat);
     stepMesh.position.set(0, 0.05, d / 2 + 2.85);
 
-    const ceilMesh = new THREE.Mesh(ceilGeo, this.frameWhiteMat);
-    ceilMesh.position.set(0, h, 0);
+    const ceilLeft = new THREE.Mesh(ceilLeftGeo, this.frameWhiteMat);
+    ceilLeft.position.set(-1.45, h, 0);
+    const ceilBack = new THREE.Mesh(ceilBackGeo, this.frameWhiteMat);
+    ceilBack.position.set(w / 2 - 1.45, h, -d / 2 + 1.2);
     const lamp = new THREE.Mesh(lampGeo, this.tunnelLightMat);
-    lamp.position.set(0, h - 0.15, 0);
-    hGroup.add(floorMesh, porchMesh, stepMesh, ceilMesh, lamp);
+    lamp.position.set(-1.0, h - 0.15, 0);
+    hGroup.add(floorMesh, porchMesh, stepMesh, ceilLeft, ceilBack, lamp);
+
+    // Interior Wooden Staircase (Tangga Dalam) along East wall climbing from localZ=+2.6 to localZ=-2.2!
+    const stairSteps = 10;
+    const stairStepGeo = new THREE.BoxGeometry(1.75, 0.22, 0.56);
+    const stairRailGeo = new THREE.BoxGeometry(0.1, 0.9, 5.4);
+    disposables.push(stairStepGeo, stairRailGeo);
+    for (let st = 0; st < stairSteps; st++) {
+      const t = (st + 0.5) / stairSteps;
+      const sy = floorTopOffset + t * (h + 0.12 - floorTopOffset);
+      const sz = 2.6 - t * 4.8;
+      const step = new THREE.Mesh(stairStepGeo, this.woodMat);
+      step.position.set(3.45, sy - 0.11, sz);
+      hGroup.add(step);
+    }
+    const stairRail = new THREE.Mesh(stairRailGeo, this.woodMat);
+    stairRail.position.set(2.55, (floorTopOffset + h) * 0.5 + 0.45, 0.2);
+    stairRail.rotation.x = Math.atan2(h - floorTopOffset, 4.8);
+    hGroup.add(stairRail);
 
     // Porch Canopy & Twin Terrace Columns
     const canopyGeo = new THREE.BoxGeometry(w * 0.76, 0.18, 2.5);
@@ -2939,42 +3419,33 @@ export class ChunkManager {
       hGroup.add(swf, swg);
     }
 
-    // 4. Optional 2nd Floor Loft + Glass Balcony Terrace (Kaca Balkon Teras) + Pitched Atap Genteng
-    let roofBaseY = h;
-    if (isCityHouse) {
-      const upperH = 2.9;
-      const upperW = w * 0.72;
-      const upperD = d * 0.65;
-      const upperGeo = new THREE.BoxGeometry(upperW, upperH, upperD);
-      const balcSlabGeo = new THREE.BoxGeometry(upperW + 0.4, 0.2, 2.2);
-      const balcGlassGeo = new THREE.BoxGeometry(upperW + 0.3, 0.95, 0.08);
-      const balcRailGeo = new THREE.BoxGeometry(upperW + 0.4, 0.08, 0.12);
-      disposables.push(upperGeo, balcSlabGeo, balcGlassGeo, balcRailGeo);
+    // 4. Walkable Hollow 2nd Floor / Loft Bedroom (with Glass Balcony Terrace!) + Pitched Atap Genteng
+    const upperH = isCityHouse ? 3.2 : 2.8;
+    const upperWallMat = wallMat;
+    const uBackGeo = new THREE.BoxGeometry(w, upperH, wallT);
+    const uSideGeo = new THREE.BoxGeometry(wallT, upperH, d);
+    const uFrontRailGeo = new THREE.BoxGeometry(w - 0.6, 1.05, 0.1);
+    const uFrontBarGeo = new THREE.BoxGeometry(w - 0.4, 0.08, 0.14);
+    disposables.push(uBackGeo, uSideGeo, uFrontRailGeo, uFrontBarGeo);
 
-      const upperBody = new THREE.Mesh(upperGeo, wallMat);
-      upperBody.position.set(0, h + upperH / 2, -d * 0.16);
-      upperBody.castShadow = true;
+    const uBack = new THREE.Mesh(uBackGeo, upperWallMat);
+    uBack.position.set(0, h + upperH / 2, -d / 2 + wallT / 2);
+    const uWest = new THREE.Mesh(uSideGeo, upperWallMat);
+    uWest.position.set(-w / 2 + wallT / 2, h + upperH / 2, 0);
+    const uEast = new THREE.Mesh(uSideGeo, upperWallMat);
+    uEast.position.set(w / 2 - wallT / 2, h + upperH / 2, 0);
+    const uBalcGlass = new THREE.Mesh(uFrontRailGeo, this.balconyGlassMat);
+    uBalcGlass.position.set(0, h + 0.65, d / 2 - 0.2);
+    const uBalcRail = new THREE.Mesh(uFrontBarGeo, this.poleMat);
+    uBalcRail.position.set(0, h + 1.2, d / 2 - 0.2);
+    hGroup.add(uBack, uWest, uEast, uBalcGlass, uBalcRail);
 
-      const balcSlab = new THREE.Mesh(balcSlabGeo, this.frameWhiteMat);
-      balcSlab.position.set(0, h + 0.14, d * 0.28);
-      const balcGlass = new THREE.Mesh(balcGlassGeo, this.balconyGlassMat);
-      balcGlass.position.set(0, h + 0.72, d * 0.28 + 1.05);
-      const balcRail = new THREE.Mesh(balcRailGeo, this.poleMat);
-      balcRail.position.set(0, h + 1.22, d * 0.28 + 1.05);
-
-      // Upper floor window
-      const uwf = new THREE.Mesh(winFrameGeo, this.frameWhiteMat);
-      uwf.position.set(0, h + 1.55, -d * 0.16 + upperD / 2 + 0.03);
-      const uwg = new THREE.Mesh(winGlassGeo, this.winGlassMat);
-      uwg.position.set(0, h + 1.55, -d * 0.16 + upperD / 2 + 0.05);
-      hGroup.add(upperBody, balcSlab, balcGlass, balcRail, uwf, uwg);
-      roofBaseY = h + upperH;
-    }
+    const roofBaseY = h + upperH;
 
     // Pitched Gable Tiled Roof (Atap Genteng) + Lisplang + Nok
-    const roofW = isCityHouse ? w * 0.72 : w;
-    const roofD = isCityHouse ? d * 0.65 : d;
-    const roofZOffset = isCityHouse ? -d * 0.16 : 0;
+    const roofW = w;
+    const roofD = d;
+    const roofZOffset = 0;
     const peakH = 2.6;
 
     const gableShape = new THREE.Shape();
@@ -3066,9 +3537,12 @@ export class ChunkManager {
     flowers.position.set(w * 0.34, 0.46, d / 2 + 2.8);
     hGroup.add(yTrunk, yLeaf, planter, flowers);
 
-    // 6. Interior Furniture (Usable Detailed Bed with Headboard, Mattress, Pillow, Blanket & Table)
+    // 6. Usable Detailed Beds on BOTH Floor 1 AND Floor 2/Loft + Table!
     const bedLocalX = -2.6;
     const bedLocalZ = -2.5;
+    const bed2LocalX = -2.2;
+    const bed2LocalZ = -2.2;
+    const floor2TopOffset = h + 0.14;
     const bedFrameGeo = new THREE.BoxGeometry(2.5, 0.34, 1.68);
     const bedHeadGeo = new THREE.BoxGeometry(0.18, 0.96, 1.72);
     const mattressGeo = new THREE.BoxGeometry(2.36, 0.24, 1.54);
@@ -3079,19 +3553,28 @@ export class ChunkManager {
 
     const duvetPalette = [0x3b82f6, 0xec4899, 0x10b981, 0xf59e0b, 0x8b5cf6];
     const duvetColor = duvetPalette[Math.floor(colorSeed * duvetPalette.length)];
-    const bedFrame = new THREE.Mesh(bedFrameGeo, this.woodMat);
-    bedFrame.position.set(bedLocalX, floorTopOffset + 0.2, bedLocalZ);
-    const bedHead = new THREE.Mesh(bedHeadGeo, this.woodMat);
-    bedHead.position.set(bedLocalX - 1.18, floorTopOffset + 0.56, bedLocalZ);
-    const mattress = new THREE.Mesh(mattressGeo, this.frameWhiteMat);
-    mattress.position.set(bedLocalX, floorTopOffset + 0.44, bedLocalZ);
-    const duvet = new THREE.Mesh(duvetGeo, getPBRMat('chunkBedDuvet', duvetColor, 0.78, 0.04));
-    duvet.position.set(bedLocalX + 0.32, floorTopOffset + 0.54, bedLocalZ);
-    const pillow = new THREE.Mesh(pillowGeo, this.frameWhiteMat);
-    pillow.position.set(bedLocalX - 0.82, floorTopOffset + 0.6, bedLocalZ);
+    const duvetColor2 = duvetPalette[(Math.floor(colorSeed * duvetPalette.length) + 2) % duvetPalette.length];
+
+    const addLocalBed = (bxL: number, byL: number, bzL: number, col: number) => {
+      const bf = new THREE.Mesh(bedFrameGeo, this.woodMat);
+      bf.position.set(bxL, byL + 0.2, bzL);
+      const bh = new THREE.Mesh(bedHeadGeo, this.woodMat);
+      bh.position.set(bxL - 1.18, byL + 0.56, bzL);
+      const bm = new THREE.Mesh(mattressGeo, this.frameWhiteMat);
+      bm.position.set(bxL, byL + 0.44, bzL);
+      const bd = new THREE.Mesh(duvetGeo, getPBRMat('chunkBedDuvet', col, 0.78, 0.04));
+      bd.position.set(bxL + 0.32, byL + 0.54, bzL);
+      const bp = new THREE.Mesh(pillowGeo, this.frameWhiteMat);
+      bp.position.set(bxL - 0.82, byL + 0.6, bzL);
+      hGroup.add(bf, bh, bm, bd, bp);
+    };
+
+    addLocalBed(bedLocalX, floorTopOffset, bedLocalZ, duvetColor);
+    addLocalBed(bed2LocalX, floor2TopOffset, bed2LocalZ, duvetColor2);
+
     const table = new THREE.Mesh(tableGeo, this.woodMat);
-    table.position.set(2.5, floorTopOffset + 0.42, -2.0);
-    hGroup.add(bedFrame, bedHead, mattress, duvet, pillow, table);
+    table.position.set(-2.4, floorTopOffset + 0.42, 1.6);
+    hGroup.add(table);
 
     group.add(hGroup);
 
@@ -3120,35 +3603,101 @@ export class ChunkManager {
       return { minX, maxX, minZ, maxZ };
     };
 
-    // Register Walkable Floor + Porch Surface so feet sit flush at y + floorTopOffset
-    walkables.push({
-      ...toWorldBox(-w / 2, w / 2, -d / 2, d / 2 + 2.7),
-      topY: y + floorTopOffset,
-    });
-
-    // Hollow wall + yard fence colliders around open road-facing doorway & open front gate
-    colliders.push(
-      { ...toWorldBox(-w / 2 - 0.2, w / 2 + 0.2, -d / 2 - 0.2, -d / 2 + wallT + 0.2), tag: 'house_wall' },
-      { ...toWorldBox(-w / 2 - 0.2, -w / 2 + wallT + 0.2, -d / 2 - 0.2, d / 2 + 0.2), tag: 'house_wall' },
-      { ...toWorldBox(w / 2 - wallT - 0.2, w / 2 + 0.2, -d / 2 - 0.2, d / 2 + 0.2), tag: 'house_wall' },
-      { ...toWorldBox(-w / 2 - 0.2, -doorW / 2 + 0.2, d / 2 - wallT - 0.2, d / 2 + 0.2), tag: 'house_wall' },
-      { ...toWorldBox(doorW / 2 - 0.2, w / 2 + 0.2, d / 2 - wallT - 0.2, d / 2 + 0.2), tag: 'house_wall' },
-      // Front yard fences (leaving center 4m gate open)
-      { ...toWorldBox(-w / 2 - 0.9, -2.0, fenceZ - 0.25, fenceZ + 0.25), tag: 'yard_fence' },
-      { ...toWorldBox(2.0, w / 2 + 0.9, fenceZ - 0.25, fenceZ + 0.25), tag: 'yard_fence' },
-      // Front yard ornamental tree
-      { ...toWorldBox(yardTreeX - 0.4, yardTreeX + 0.4, yardTreeZ - 0.4, yardTreeZ + 0.4), tag: 'tree' }
+    // Register Walkable Floor 1 + Porch, Walkable Interior Stair Ramp, and Walkable Floor 2 / Loft!
+    walkables.push(
+      {
+        ...toWorldBox(-w / 2, w / 2, -d / 2, d / 2 + 2.7),
+        topY: y + floorTopOffset,
+      },
+      {
+        ...toWorldBox(-w / 2 + 0.2, 2.2, -d / 2 + 0.2, d / 2 - 0.2),
+        topY: y + floor2TopOffset,
+      },
+      {
+        ...toWorldBox(2.2, w / 2 - 0.2, -d / 2 + 0.2, -2.1),
+        topY: y + floor2TopOffset,
+      }
     );
 
-    const bedWorldX = x + bedLocalX * cosR + bedLocalZ * sinR;
-    const bedWorldZ = z - bedLocalX * sinR + bedLocalZ * cosR;
-    interiors.push({
-      ...toWorldBox(-w / 2 + wallT, w / 2 - wallT, -d / 2 + wallT, d / 2 - wallT),
-      ceilingY: y + h,
-      name: isCityHouse ? 'Rumah Kota' : 'Rumah Pedesaan',
-      bedX: bedWorldX,
-      bedZ: bedWorldZ,
+    // Stair Ramp Walkable aligned with cardinal house rotation (climbs from localZ=+2.6 -> localZ=-2.2)
+    const stairBox = toWorldBox(2.45, w / 2 - 0.35, -2.2, 2.6);
+    const stairAxis: 'x' | 'z' = Math.abs(sinR) > 0.5 ? 'x' : 'z';
+    const pStartX = x + 3.45 * cosR + 2.6 * sinR;
+    const pStartZ = z - 3.45 * sinR + 2.6 * cosR;
+    const pEndX = x + 3.45 * cosR + -2.2 * sinR;
+    const pEndZ = z - 3.45 * sinR + -2.2 * cosR;
+    const ascAlongAxis = stairAxis === 'x' ? pEndX > pStartX : pEndZ > pStartZ;
+    walkables.push({
+      ...stairBox,
+      topY: y + floor2TopOffset,
+      rampAxis: stairAxis,
+      rampStartY: ascAlongAxis ? y + floorTopOffset : y + floor2TopOffset,
+      rampEndY: ascAlongAxis ? y + floor2TopOffset : y + floorTopOffset,
     });
+
+    // Hollow wall + yard fence colliders (Upper Floor front glass balustrade protects Floor 2!)
+    const maxWallY = y + h + upperH;
+    colliders.push(
+      { ...toWorldBox(-w / 2 - 0.2, w / 2 + 0.2, -d / 2 - 0.2, -d / 2 + wallT + 0.2), minY: y, maxY: maxWallY, tag: 'house_wall' },
+      { ...toWorldBox(-w / 2 - 0.2, -w / 2 + wallT + 0.2, -d / 2 - 0.2, d / 2 + 0.2), minY: y, maxY: maxWallY, tag: 'house_wall' },
+      { ...toWorldBox(w / 2 - wallT - 0.2, w / 2 + 0.2, -d / 2 - 0.2, d / 2 + 0.2), minY: y, maxY: maxWallY, tag: 'house_wall' },
+      { ...toWorldBox(-w / 2 - 0.2, -doorW / 2 + 0.2, d / 2 - wallT - 0.2, d / 2 + 0.2), minY: y, maxY: maxWallY, tag: 'house_wall' },
+      { ...toWorldBox(doorW / 2 - 0.2, w / 2 + 0.2, d / 2 - wallT - 0.2, d / 2 + 0.2), minY: y, maxY: maxWallY, tag: 'house_wall' },
+      // Floor 2 front balcony railing across doorway span (starts at h - 0.3 so Floor 1 doorway stays open!)
+      { ...toWorldBox(-doorW / 2 - 0.1, doorW / 2 + 0.1, d / 2 - wallT - 0.2, d / 2 + 0.2), minY: y + h - 0.3, maxY: maxWallY, tag: 'house_wall' },
+      // Front yard fences & tree (ground floor only)
+      { ...toWorldBox(-w / 2 - 0.9, -2.0, fenceZ - 0.25, fenceZ + 0.25), minY: y, maxY: y + 2.2, tag: 'yard_fence' },
+      { ...toWorldBox(2.0, w / 2 + 0.9, fenceZ - 0.25, fenceZ + 0.25), minY: y, maxY: y + 2.2, tag: 'yard_fence' },
+      { ...toWorldBox(yardTreeX - 0.4, yardTreeX + 0.4, yardTreeZ - 0.4, yardTreeZ + 0.4), minY: y, maxY: y + 3.5, tag: 'tree' }
+    );
+
+    const bed1WorldX = x + bedLocalX * cosR + bedLocalZ * sinR;
+    const bed1WorldZ = z - bedLocalX * sinR + bedLocalZ * cosR;
+    const bed2WorldX = x + bed2LocalX * cosR + bed2LocalZ * sinR;
+    const bed2WorldZ = z - bed2LocalX * sinR + bed2LocalZ * cosR;
+    const houseLabel = isCityHouse ? 'Rumah Kota' : 'Rumah Pedesaan';
+
+    interiors.push(
+      {
+        ...toWorldBox(-w / 2 + wallT, w / 2 - wallT, -d / 2 + wallT, d / 2 - wallT),
+        floorY: y,
+        ceilingY: y + h,
+        name: `${houseLabel} Lt.1`,
+        bedX: bed1WorldX,
+        bedY: y + floorTopOffset,
+        bedZ: bed1WorldZ,
+      },
+      {
+        ...toWorldBox(-w / 2 + wallT, w / 2 - wallT, -d / 2 + wallT, d / 2 - wallT),
+        floorY: y + h,
+        ceilingY: y + h + upperH,
+        name: `${houseLabel} Lt.2`,
+        bedX: bed2WorldX,
+        bedY: y + floor2TopOffset,
+        bedZ: bed2WorldZ,
+      }
+    );
+
+    interactZones.push(
+      {
+        id: `zone_bed_ch_${Math.round(x)}_${Math.round(z)}_f1`,
+        label: `Tempat Tidur ${houseLabel} Lt.1 - Tekan (E) untuk Tidur Malam -> Pagi`,
+        type: 'bed',
+        x: bed1WorldX,
+        y: y + floorTopOffset,
+        z: bed1WorldZ,
+        radius: 3.8,
+      },
+      {
+        id: `zone_bed_ch_${Math.round(x)}_${Math.round(z)}_f2`,
+        label: `Tempat Tidur ${houseLabel} Lt.2 - Tekan (E) untuk Tidur Malam -> Pagi`,
+        type: 'bed',
+        x: bed2WorldX,
+        y: y + floor2TopOffset,
+        z: bed2WorldZ,
+        radius: 3.8,
+      }
+    );
   }
 
   private isClearForProp(tx: number, tz: number, margin: number): boolean {

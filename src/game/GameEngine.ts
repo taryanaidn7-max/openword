@@ -22,6 +22,7 @@ import {
   VEHICLE_SPECS,
 } from './types';
 import {
+  AmusementParkAnimRefs,
   BirdInstance,
   CharacterRig,
   createBirdMesh,
@@ -41,6 +42,7 @@ import {
   WATER_SURFACE_Y,
   getActiveRoadSegmentsNear,
   getMonorailLoopLength,
+  getRailBridgeY,
   getWaterSurfaceAndDepth,
   sampleCableCarAtDist,
   sampleNearbyRoadPoint,
@@ -164,6 +166,7 @@ export class GameEngine {
   private inCableCar = false;
   private cableCarSpeedBoost = false;
   private inFerrisWheel = false;
+  private activeFerrisPark: AmusementParkAnimRefs | null = null;
   private sleepTimer = 0;
   private speedBoostTimer = 0;
   private emergencySirenCooldown = 0;
@@ -267,6 +270,8 @@ export class GameEngine {
       inFerrisWheel: false,
       sleepingOverlay: false,
       activeRetailShopId: null,
+      activeElevator: null,
+      activeElevatorFloorIdx: 0,
       speedBoostTimer: 0,
       activeVehicleName: '',
       isPillion: false,
@@ -464,7 +469,10 @@ export class GameEngine {
       { type: 'boat', x: 22.0, z: 342.2, rot: 0, color: 0xf59e0b },
       { type: 'boat', x: 76.5, z: 16.2, rot: 0, color: 0x3b82f6 },
       { type: 'jetski', x: 77.5, z: 27.8, rot: Math.PI, color: 0x14b8a6 },
-      { type: 'boat', x: 79.0, z: -35.8, rot: Math.PI / 2, color: 0x10b981 },
+      // Dedicated Inter-City River ("Sungai Lintas Kota") Boats & JetSki
+      { type: 'boat', x: 138.0, z: -26.0, rot: 0, color: 0x10b981 },
+      { type: 'jetski', x: 141.5, z: -32.0, rot: Math.PI, color: 0x22d3ee },
+      { type: 'boat', x: 255.0, z: 22.0, rot: Math.PI / 2, color: 0x0ea5e9 },
     ];
 
     initialSpawns.forEach((sp, i) => {
@@ -1107,7 +1115,11 @@ export class GameEngine {
     } else if (e.code === 'KeyH') {
       this.toggleDockCollapse();
     } else if (e.code === 'Escape') {
-      this.togglePause();
+      if (this.hudState.activeModal !== 'none') {
+        this.toggleModal('none');
+      } else {
+        this.togglePause();
+      }
     }
   };
 
@@ -1300,8 +1312,31 @@ export class GameEngine {
     }
     if (nextModal === 'none') {
       this.hudState.activeRetailShopId = null;
+      this.hudState.activeElevator = null;
     }
     this.hudState.activeModal = nextModal;
+    this.emitHUD();
+  }
+
+  public selectElevatorFloor(floorIndex: number) {
+    const elev = this.hudState.activeElevator;
+    if (!elev || !elev.floors.length) return;
+    const idx = THREE.MathUtils.clamp(floorIndex, 0, elev.floors.length - 1);
+    const fl = elev.floors[idx];
+    this.cancelFishing();
+    this.playerPos.set(fl.spawnX, fl.y, fl.spawnZ);
+    this.playerVelY = 0;
+    this.isGrounded = true;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.hudState.activeElevatorFloorIdx = idx;
+    this.hudState.activeElevator = null;
+    this.hudState.activeModal = 'none';
+    soundSystem.playBikeBell();
+    this.showNotification(
+      fl.isRooftop
+        ? `Tiba di ${fl.label} (${elev.buildingName})! Putar kamera 360° menikmati pemandangan kota.`
+        : `Tiba di ${fl.label} (${elev.buildingName}).`
+    );
     this.emitHUD();
   }
 
@@ -1725,12 +1760,13 @@ export class GameEngine {
     }
   }
 
-  private findNearbyBed(px: number, pz: number): { name: string; x: number; z: number } | null {
+  private findNearbyBed(px: number, pz: number, py = this.playerPos.y): { name: string; x: number; z: number } | null {
     const interiors = this.world.getAllActiveInteriors();
     for (let i = 0; i < interiors.length; i++) {
       const room = interiors[i];
       if (room.bedX !== undefined && room.bedZ !== undefined) {
-        if (Math.hypot(px - room.bedX, pz - room.bedZ) <= 3.8) {
+        const bedY = room.bedY ?? room.floorY ?? 0;
+        if (Math.abs(py - bedY) <= 2.4 && Math.hypot(px - room.bedX, pz - room.bedZ) <= 3.8) {
           return { name: room.name, x: room.bedX, z: room.bedZ };
         }
       }
@@ -1752,11 +1788,23 @@ export class GameEngine {
     this.emitHUD();
   }
 
-  private boardFerrisWheel() {
+  private boardFerrisWheel(refX = this.playerPos.x, refZ = this.playerPos.z) {
     this.cancelFishing();
     if (this.activeVehicle) {
       this.exitVehicle();
     }
+    const parks = this.world.getAllActiveAmusementParks();
+    let bestPark: AmusementParkAnimRefs = this.world.amusementPark;
+    let bestDist = Infinity;
+    for (let i = 0; i < parks.length; i++) {
+      const p = parks[i];
+      const d = Math.hypot(p.ferrisCenterWorld.x - refX, p.ferrisCenterWorld.z - refZ);
+      if (d < bestDist) {
+        bestDist = d;
+        bestPark = p;
+      }
+    }
+    this.activeFerrisPark = bestPark;
     this.inFerrisWheel = true;
     this.playerRig.root.visible = false;
     this.hudState.inFerrisWheel = true;
@@ -1768,7 +1816,9 @@ export class GameEngine {
   private exitFerrisWheel() {
     if (!this.inFerrisWheel) return;
     this.inFerrisWheel = false;
-    const center = this.world.amusementPark.ferrisCenterWorld;
+    const ridePark = this.activeFerrisPark ?? this.world.amusementPark;
+    const center = ridePark.ferrisCenterWorld;
+    this.activeFerrisPark = null;
     const landX = center.x;
     const landZ = center.z + 7.5;
     this.playerPos.set(landX, this.world.getGroundHeight(landX, landZ), landZ);
@@ -2030,8 +2080,25 @@ export class GameEngine {
       this.emitHUD();
     } else if (zone.type === 'bed') {
       this.trySleepInBed();
+    } else if (zone.type === 'elevator' && zone.elevatorId) {
+      const elev = this.world.getAllActiveElevators().find((e) => e.id === zone.elevatorId);
+      if (elev) {
+        let bestIdx = 0;
+        let bestDiff = Infinity;
+        elev.floors.forEach((f, idx) => {
+          const diff = Math.abs(f.y - this.playerPos.y);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestIdx = idx;
+          }
+        });
+        this.hudState.activeElevator = elev;
+        this.hudState.activeElevatorFloorIdx = bestIdx;
+        this.hudState.activeModal = 'elevator';
+        this.emitHUD();
+      }
     } else if (zone.type === 'ferris_wheel') {
-      this.boardFerrisWheel();
+      this.boardFerrisWheel(zone.x, zone.z);
     } else if (zone.type === 'secret_spot') {
       this.advanceMission('m_secret', 1);
       this.showNotification('Selamat! Kamu menemukan Monumen Emas Rahasia!');
@@ -2428,15 +2495,29 @@ export class GameEngine {
     return best;
   }
 
-  private findNearestZone(x: number, z: number): InteractZone | null {
-    for (const zItem of this.world.interactZones) {
+  private findNearestZone(x: number, z: number, y = this.playerPos.y): InteractZone | null {
+    const zones = this.world.getAllActiveInteractZones();
+    let best: InteractZone | null = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < zones.length; i++) {
+      const zItem = zones[i];
+      if (zItem.y !== undefined && Math.abs(zItem.y - y) > 2.6) continue;
       const d = Math.hypot(zItem.x - x, zItem.z - z);
-      if (d <= zItem.radius) return zItem;
+      if (d <= zItem.radius && d < bestDist) {
+        bestDist = d;
+        best = zItem;
+      }
     }
-    return null;
+    return best;
   }
 
-  private checkCollision(x: number, z: number, radius: number, escapeOrigin?: { x: number; z: number }): boolean {
+  private checkCollision(
+    x: number,
+    z: number,
+    radius: number,
+    escapeOrigin?: { x: number; z: number },
+    currentY?: number
+  ): boolean {
     // One-way interior escape for trapped vehicles:
     // - Outside moving INWARD -> walls are 100% solid (cannot penetrate into buildings)
     // - Inside a house/building (or wedged in a wall) moving OUTWARD -> can pass cleanly out through the wall!
@@ -2445,6 +2526,12 @@ export class GameEngine {
       const interiors = this.world.getAllActiveInteriors();
       for (let r = 0; r < interiors.length; r++) {
         const room = interiors[r];
+        if (
+          currentY !== undefined &&
+          (currentY < (room.floorY ?? 0) - 0.6 || currentY > room.ceilingY + 0.3)
+        ) {
+          continue;
+        }
         if (
           escapeOrigin.x >= room.minX - 0.85 &&
           escapeOrigin.x <= room.maxX + 0.85 &&
@@ -2464,6 +2551,10 @@ export class GameEngine {
     const activeColliders = this.world.getAllActiveColliders();
     for (let i = 0; i < activeColliders.length; i++) {
       const box = activeColliders[i];
+      if (currentY !== undefined) {
+        if (box.minY !== undefined && currentY + 1.85 <= box.minY + 0.08) continue;
+        if (box.maxY !== undefined && currentY >= box.maxY - 0.12) continue;
+      }
       if (
         x + radius > box.minX &&
         x - radius < box.maxX &&
@@ -2524,8 +2615,13 @@ export class GameEngine {
       }
     }
 
-    // Only block closed railway crossing gates at X = -40 and X = 0 (X = 40 now has an elevated overpass bridge!)
-    if (this.world.railway.isGateClosed && Math.abs(x) < 50 && Math.abs(x - 40) > 8.5) {
+    // Only block closed railway crossing gates at X = -40 and X = 40 (X = 0 is the tunnel-aligned elevated overpass bridge!)
+    if (
+      this.world.railway.isGateClosed &&
+      Math.abs(x) < 50 &&
+      Math.abs(x) > 8.5 &&
+      (currentY === undefined || currentY < 2.2)
+    ) {
       if (Math.abs(z - this.world.railway.railZ) < 3.6) {
         return true;
       }
@@ -2547,10 +2643,11 @@ export class GameEngine {
     nextX: number,
     nextZ: number,
     radius: number,
-    steerInput: number
+    steerInput: number,
+    currentY?: number
   ): { x: number; z: number; hit: boolean; slid: boolean } {
     const escapeOrigin = { x: currX, z: currZ };
-    if (!this.checkCollision(nextX, nextZ, radius, escapeOrigin)) {
+    if (!this.checkCollision(nextX, nextZ, radius, escapeOrigin, currentY)) {
       return { x: nextX, z: nextZ, hit: false, slid: false };
     }
 
@@ -2561,6 +2658,10 @@ export class GameEngine {
 
     for (let i = 0; i < activeColliders.length; i++) {
       const box = activeColliders[i];
+      if (currentY !== undefined) {
+        if (box.minY !== undefined && currentY + 1.85 <= box.minY + 0.08) continue;
+        if (box.maxY !== undefined && currentY >= box.maxY - 0.12) continue;
+      }
       if (
         rx + radius <= box.minX ||
         rx - radius >= box.maxX ||
@@ -2601,13 +2702,13 @@ export class GameEngine {
       }
     }
 
-    if (touchedRound && !this.checkCollision(rx, rz, radius, escapeOrigin)) {
+    if (touchedRound && !this.checkCollision(rx, rz, radius, escapeOrigin, currentY)) {
       return { x: rx, z: rz, hit: true, slid: true };
     }
 
     // Wall/building axis slide fallback: try sliding along X alone or Z alone
-    const canSlideX = !this.checkCollision(nextX, currZ, radius, escapeOrigin);
-    const canSlideZ = !this.checkCollision(currX, nextZ, radius, escapeOrigin);
+    const canSlideX = !this.checkCollision(nextX, currZ, radius, escapeOrigin, currentY);
+    const canSlideZ = !this.checkCollision(currX, nextZ, radius, escapeOrigin, currentY);
     if (canSlideX && canSlideZ) {
       const dxAbs = Math.abs(nextX - currX);
       const dzAbs = Math.abs(nextZ - currZ);
@@ -2655,7 +2756,6 @@ export class GameEngine {
       }
     }
 
-    const groundY = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z);
     const waterInfo = getWaterSurfaceAndDepth(this.playerPos.x, this.playerPos.z);
     const inWaterNow = waterInfo.inWater && this.playerPos.y <= waterInfo.waterSurfaceY + 0.08;
 
@@ -2682,10 +2782,10 @@ export class GameEngine {
       const stepX = _moveDir.x * moveSpeed * dt;
       const stepZ = _moveDir.z * moveSpeed * dt;
 
-      if (!this.checkCollision(this.playerPos.x + stepX, this.playerPos.z, 0.55)) {
+      if (!this.checkCollision(this.playerPos.x + stepX, this.playerPos.z, 0.52, undefined, this.playerPos.y)) {
         this.playerPos.x += stepX;
       }
-      if (!this.checkCollision(this.playerPos.x, this.playerPos.z + stepZ, 0.55)) {
+      if (!this.checkCollision(this.playerPos.x, this.playerPos.z + stepZ, 0.52, undefined, this.playerPos.y)) {
         this.playerPos.z += stepZ;
       }
       // Keep pedestrian safely inside Grand Suspension Bridge railings when walking across the deck
@@ -2728,20 +2828,26 @@ export class GameEngine {
       this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, 0, 10, dt);
     }
 
-    const updatedGroundY = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z);
+    const updatedGroundY = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z, this.playerPos.y);
     if (this.effectiveJump && this.isGrounded) {
       this.playerVelY = inWaterNow ? 7.4 : 8.2;
       this.isGrounded = false;
       soundSystem.playJump();
     }
 
-    this.playerVelY -= (inWaterNow ? 15.0 : 21.0) * dt;
-    this.playerPos.y += this.playerVelY * dt;
-
-    if (this.playerPos.y <= updatedGroundY) {
+    // Smooth step-up when walking up interior house stairs
+    if (this.isGrounded && updatedGroundY > this.playerPos.y && updatedGroundY - this.playerPos.y <= 0.85) {
       this.playerPos.y = updatedGroundY;
       this.playerVelY = 0;
-      this.isGrounded = true;
+    } else {
+      this.playerVelY -= (inWaterNow ? 15.0 : 21.0) * dt;
+      this.playerPos.y += this.playerVelY * dt;
+
+      if (this.playerPos.y <= updatedGroundY) {
+        this.playerPos.y = updatedGroundY;
+        this.playerVelY = 0;
+        this.isGrounded = true;
+      }
     }
 
     this.playerRig.root.position.copy(this.playerPos);
@@ -2832,18 +2938,19 @@ export class GameEngine {
     let blocked = false;
     let slidObstacle = false;
 
+    const vehY = isWaterVehicle ? 0.04 : v.group.position.y;
     if (isWaterVehicle) {
-      // JetSkis & Fishing Boats glide freely across Danau Raya (incl. under the 260m bridge!), River, Blue Lake & Procedural Lakes
+      // JetSkis & Fishing Boats glide freely across Danau Raya, Sungai Lintas Kota, Danau Biru & under boat-clearance bridges!
       const nextInWater = getWaterSurfaceAndDepth(rawNextX, rawNextZ).inWater;
       if (nextInWater) {
-        const res = this.resolveVehicleWorldMove(currX, currZ, rawNextX, rawNextZ, v.halfWidth, steerInput);
+        const res = this.resolveVehicleWorldMove(currX, currZ, rawNextX, rawNextZ, v.halfWidth, steerInput, vehY);
         finalX = res.x;
         finalZ = res.z;
         slidObstacle = res.slid;
         blocked = res.hit && !res.slid;
       } else {
-        const slideX = getWaterSurfaceAndDepth(rawNextX, currZ).inWater && !this.checkCollision(rawNextX, currZ, v.halfWidth);
-        const slideZ = getWaterSurfaceAndDepth(currX, rawNextZ).inWater && !this.checkCollision(currX, rawNextZ, v.halfWidth);
+        const slideX = getWaterSurfaceAndDepth(rawNextX, currZ).inWater && !this.checkCollision(rawNextX, currZ, v.halfWidth, undefined, vehY);
+        const slideZ = getWaterSurfaceAndDepth(currX, rawNextZ).inWater && !this.checkCollision(currX, rawNextZ, v.halfWidth, undefined, vehY);
         if (slideX) {
           finalX = rawNextX;
           finalZ = currZ;
@@ -2858,7 +2965,7 @@ export class GameEngine {
       }
     } else {
       // User can drive freely across terrain, wade through water, AND smoothly slide past trees/obstacles!
-      const res = this.resolveVehicleWorldMove(currX, currZ, rawNextX, rawNextZ, v.halfWidth, steerInput);
+      const res = this.resolveVehicleWorldMove(currX, currZ, rawNextX, rawNextZ, v.halfWidth, steerInput, vehY);
       finalX = res.x;
       finalZ = res.z;
       slidObstacle = res.slid;
@@ -2915,10 +3022,10 @@ export class GameEngine {
     };
 
     if (!blocked && overlapsOtherVehicle(finalX, finalZ)) {
-      if (!overlapsOtherVehicle(finalX, currZ) && !this.checkCollision(finalX, currZ, v.halfWidth)) {
+      if (!overlapsOtherVehicle(finalX, currZ) && !this.checkCollision(finalX, currZ, v.halfWidth, undefined, vehY)) {
         finalZ = currZ;
         slidObstacle = true;
-      } else if (!overlapsOtherVehicle(currX, finalZ) && !this.checkCollision(currX, finalZ, v.halfWidth)) {
+      } else if (!overlapsOtherVehicle(currX, finalZ) && !this.checkCollision(currX, finalZ, v.halfWidth, undefined, vehY)) {
         finalX = currX;
         slidObstacle = true;
       } else {
@@ -2949,7 +3056,7 @@ export class GameEngine {
       }
     }
 
-    let groundY = this.world.getGroundHeight(v.group.position.x, v.group.position.z);
+    let groundY = this.world.getGroundHeight(v.group.position.x, v.group.position.z, v.group.position.y);
     if (isWaterVehicle) {
       const waterBob = Math.sin(this.elapsedTime * 4.5) * 0.055 + Math.min(0.08, Math.abs(v.speed) * 0.003);
       groundY = 0.04 + waterBob;
@@ -2963,11 +3070,13 @@ export class GameEngine {
       const sampleDist = 1.4;
       const aheadY = this.world.getGroundHeight(
         v.group.position.x + Math.sin(heading) * sampleDist,
-        v.group.position.z + Math.cos(heading) * sampleDist
+        v.group.position.z + Math.cos(heading) * sampleDist,
+        v.group.position.y
       );
       const behindY = this.world.getGroundHeight(
         v.group.position.x - Math.sin(heading) * sampleDist,
-        v.group.position.z - Math.cos(heading) * sampleDist
+        v.group.position.z - Math.cos(heading) * sampleDist,
+        v.group.position.y
       );
       slopePitch = THREE.MathUtils.clamp(-Math.atan2(aheadY - behindY, sampleDist * 2), -0.45, 0.45);
     }
@@ -3049,25 +3158,25 @@ export class GameEngine {
         const lookLz = 3.8;
         this.camera.position.set(
           trainTarget.x + camLx * cosY + camLz * sinY,
-          2.55,
+          trainTarget.y + 2.55,
           trainTarget.z - camLx * sinY + camLz * cosY
         );
         _camTarget.set(
           trainTarget.x + lookLx * cosY + lookLz * sinY,
-          2.35,
+          trainTarget.y + 2.35,
           trainTarget.z - lookLx * sinY + lookLz * cosY
         );
         this.camera.lookAt(_camTarget);
         return;
       }
       const dist = this.cameraMode === 'far_chase' ? 21 : 14.5;
-      _camTarget.set(trainTarget.x, 2.35, trainTarget.z);
+      _camTarget.set(trainTarget.x, trainTarget.y + 2.35, trainTarget.z);
       const horizDist = dist * Math.cos(this.camPitch);
       const vertDist = dist * Math.sin(this.camPitch);
       _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
       this.camera.position.set(
         _camTarget.x + _camOffset.x,
-        Math.max(1.9, _camTarget.y + _camOffset.y),
+        Math.max(trainTarget.y + 1.9, _camTarget.y + _camOffset.y),
         _camTarget.z + _camOffset.z
       );
       this.camera.lookAt(_camTarget);
@@ -3144,7 +3253,9 @@ export class GameEngine {
         targetObjPos.x >= room.minX &&
         targetObjPos.x <= room.maxX &&
         targetObjPos.z >= room.minZ &&
-        targetObjPos.z <= room.maxZ
+        targetObjPos.z <= room.maxZ &&
+        targetObjPos.y >= (room.floorY ?? 0) - 0.5 &&
+        targetObjPos.y < room.ceilingY - 0.1
     );
 
     const baseDist = this.activeVehicle
@@ -3184,7 +3295,7 @@ export class GameEngine {
       _desiredCamPos.z = THREE.MathUtils.clamp(_desiredCamPos.z, activeInterior.minZ + 0.55, activeInterior.maxZ - 0.55);
       _desiredCamPos.y = THREE.MathUtils.clamp(_desiredCamPos.y, targetObjPos.y + 1.0, activeInterior.ceilingY - 0.45);
     } else {
-      const minGroundAtCam = this.world.getGroundHeight(_desiredCamPos.x, _desiredCamPos.z) + 0.85;
+      const minGroundAtCam = this.world.getGroundHeight(_desiredCamPos.x, _desiredCamPos.z, targetObjPos.y) + 0.85;
       if (_desiredCamPos.y < minGroundAtCam) {
         _desiredCamPos.y = minGroundAtCam;
       }
@@ -3257,25 +3368,28 @@ export class GameEngine {
       }
     }
 
-    // Position articulated locomotive + 2 passenger wagons smoothly along closed loop
+    // Position articulated locomotive + 2 passenger wagons smoothly along closed loop (including river boat bridges!)
     const locoSample = sampleRailAtDist(rw.trainDist);
     const w1Sample = sampleRailAtDist(rw.trainDist - 12.2);
     const w2Sample = sampleRailAtDist(rw.trainDist - 24.4);
+    const locoY = getRailBridgeY(locoSample.x, locoSample.z);
+    const w1Y = getRailBridgeY(w1Sample.x, w1Sample.z);
+    const w2Y = getRailBridgeY(w2Sample.x, w2Sample.z);
 
-    rw.train.loco.position.set(locoSample.x, 0, locoSample.z);
+    rw.train.loco.position.set(locoSample.x, locoY, locoSample.z);
     rw.train.loco.rotation.y = locoSample.yaw;
 
-    rw.train.wagons[0].position.set(w1Sample.x, 0, w1Sample.z);
+    rw.train.wagons[0].position.set(w1Sample.x, w1Y, w1Sample.z);
     rw.train.wagons[0].rotation.y = w1Sample.yaw;
 
-    rw.train.wagons[1].position.set(w2Sample.x, 0, w2Sample.z);
+    rw.train.wagons[1].position.set(w2Sample.x, w2Y, w2Sample.z);
     rw.train.wagons[1].rotation.y = w2Sample.yaw;
 
     rw.trainX = locoSample.x;
     rw.trainZ = locoSample.z;
 
     if (this.inTrain) {
-      this.playerPos.set(w1Sample.x, 1.65, w1Sample.z);
+      this.playerPos.set(w1Sample.x, w1Y + 1.65, w1Sample.z);
       this.playerYaw = w1Sample.yaw + Math.PI / 2;
       this.hudState.speedKmh = Math.round(trainSpeed * 3.6);
     }
@@ -4096,31 +4210,37 @@ export class GameEngine {
   }
 
   private updateWildlifeAndRides(dt: number, elapsed: number) {
-    // 1. Animate Taman Wahana Rekreasi Rides (Bianglala, Komidi Putar, Ayunan & Kapal Kora-Kora)
-    const ap = this.world.amusementPark;
-    ap.ferrisWheelHub.rotation.z += dt * 0.24;
-    const hubAngle = ap.ferrisWheelHub.rotation.z;
-    for (let i = 0; i < ap.ferrisCabins.length; i++) {
-      ap.ferrisCabins[i].rotation.z = -hubAngle;
+    // 1. Animate ALL Active Taman Wahana Rekreasi Rides (Core City + every procedural outer city!)
+    const parks = this.world.getAllActiveAmusementParks();
+    for (let p = 0; p < parks.length; p++) {
+      const ap = parks[p];
+      ap.ferrisWheelHub.rotation.z += dt * 0.24;
+      const hubAngle = ap.ferrisWheelHub.rotation.z;
+      for (let i = 0; i < ap.ferrisCabins.length; i++) {
+        ap.ferrisCabins[i].rotation.z = -hubAngle;
+      }
+
+      ap.carouselDeck.rotation.y += dt * 0.72;
+      for (let i = 0; i < ap.carouselHorses.length; i++) {
+        const h = ap.carouselHorses[i];
+        h.group.position.y = h.baseY + Math.sin(elapsed * 3.2 + h.phase) * 0.26;
+      }
+
+      if (ap.swingPivots.length >= 2) {
+        ap.swingPivots[0].rotation.x = Math.sin(elapsed * 2.1) * 0.54;
+        ap.swingPivots[1].rotation.x = Math.sin(elapsed * 2.1 + 1.45) * 0.48;
+      }
+      ap.pirateShipPivot.rotation.z = Math.sin(elapsed * 1.55) * 0.62;
     }
+
     if (this.inFerrisWheel) {
-      const wx = ap.ferrisCenterWorld.x + Math.cos(hubAngle) * ap.ferrisRadius;
-      const wy = ap.ferrisCenterWorld.y + Math.sin(hubAngle) * ap.ferrisRadius - 1.95;
-      const wz = ap.ferrisCenterWorld.z;
+      const ridePark = this.activeFerrisPark ?? this.world.amusementPark;
+      const hubAngle = ridePark.ferrisWheelHub.rotation.z;
+      const wx = ridePark.ferrisCenterWorld.x + Math.cos(hubAngle) * ridePark.ferrisRadius;
+      const wy = ridePark.ferrisCenterWorld.y + Math.sin(hubAngle) * ridePark.ferrisRadius - 1.95;
+      const wz = ridePark.ferrisCenterWorld.z;
       this.playerPos.set(wx, wy, wz);
     }
-
-    ap.carouselDeck.rotation.y += dt * 0.72;
-    for (let i = 0; i < ap.carouselHorses.length; i++) {
-      const h = ap.carouselHorses[i];
-      h.group.position.y = h.baseY + Math.sin(elapsed * 3.2 + h.phase) * 0.26;
-    }
-
-    if (ap.swingPivots.length >= 2) {
-      ap.swingPivots[0].rotation.x = Math.sin(elapsed * 2.1) * 0.54;
-      ap.swingPivots[1].rotation.x = Math.sin(elapsed * 2.1 + 1.45) * 0.48;
-    }
-    ap.pirateShipPivot.rotation.z = Math.sin(elapsed * 1.55) * 0.62;
 
     // 2. Friendly Cats & Dogs strolling around sidewalks & parks (re-anchor near player if very far)
     for (let i = 0; i < this.petAnimals.length; i++) {
@@ -4291,7 +4411,8 @@ export class GameEngine {
         this.advanceMission('m_lake', 1);
       }
       if (
-        (Math.abs(this.playerPos.x - 40) < 7 && Math.abs(this.playerPos.z - -70) < 14 && this.playerPos.y > 3.2) ||
+        (Math.abs(this.playerPos.x) < 7 && Math.abs(this.playerPos.z - -70) < 14 && this.playerPos.y > 3.2) ||
+        (Math.abs(this.playerPos.z + 105) < 7 && this.playerPos.x > 125 && this.playerPos.x < 165 && this.playerPos.y > 3.2) ||
         (Math.abs(this.playerPos.x) < 7 && this.playerPos.z > 140 && this.playerPos.z < 330 && this.playerPos.y > 4.0)
       ) {
         this.advanceMission('m_bridge', 1);
@@ -4493,7 +4614,8 @@ export class GameEngine {
           !this.inFerrisWheel &&
           this.sleepTimer <= 0 &&
           this.hudState.activeModal !== 'character' &&
-          this.hudState.activeModal !== 'retail_shop'
+          this.hudState.activeModal !== 'retail_shop' &&
+          this.hudState.activeModal !== 'elevator'
         ) {
           if (this.activeVehicle) {
             this.updateActiveVehicle(dt);
