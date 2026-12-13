@@ -18,6 +18,7 @@ export const DEFAULT_SAVE_DATA: SaveData = {
     musicVolume: 0.5,
     graphicsQuality: 'high',
     timeSpeed: 1,
+    language: 'id',
   },
 };
 

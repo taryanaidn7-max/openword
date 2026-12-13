@@ -813,9 +813,9 @@ export interface CableCarSample {
 }
 
 export const CABLE_CAR_TOWERS: CableCarTowerDef[] = [
-  // 1. Core City Central Station (dead-straight NE tangent, wide curve clearance)
-  { x: -10, z: -13, height: 17.2, isStation: true, stationId: 'cc_central', stationName: 'Stasiun KRL Gantung Pusat Kota' },
-  { x: 30, z: -52, height: 18.0 },
+  // 1. Core City Central Station (cleanly centered inside the cleared NW city block X:-32..-8, Z:-32..-8, 100% off all roads!)
+  { x: -19.5, z: -18.5, height: 17.2, isStation: true, stationId: 'cc_central', stationName: 'Stasiun KRL Gantung Pusat Kota' },
+  { x: 33, z: -53, height: 18.0 },
   { x: 34, z: -128, height: 19.0 },
   { x: -4, z: -206, height: 19.5 },
   { x: -26, z: -272, height: 19.0 },
@@ -2277,7 +2277,7 @@ export class ChunkManager {
     this.railBedMat = getPBRMat('gravel', 0x475569, 0.95, 0.05);
     this.railSteelMat = getPBRMat('railSteel', 0xcbd5e1, 0.3, 0.85);
     this.tunnelConcMat = getPBRMat('tunnelConc', 0x334155, 0.7, 0.2);
-    this.tunnelLightMat = getPBRMat('tLight', 0xfef08a, 0.2, 0.1, 0xfef08a, 1.4);
+    this.tunnelLightMat = getPBRMat('tunnelLight', 0xfef08a, 0.2, 0.1, 0xfef08a, 1.4);
     this.tunnelStripeMat = getPBRMat('tunnelStripe', 0xf59e0b, 0.3, 0.1);
     this.tunnelMountainMat = getPBRMat('tunnelMountain', 0x274e31, 0.85, 0.05);
     this.winGlassMat = getArchGlassMat(0xbae6fd, 0.34);
@@ -3429,7 +3429,7 @@ export class ChunkManager {
           const by = Math.max(0, getTerrainHeight(dest.x, dest.z));
           const rotY = Math.atan2(dest.busX - dest.x, dest.busZ - dest.z);
           const isTerm = Boolean(dest.isTerminal);
-          const stopMesh = createBusStopMesh(isTerm, isTerm ? 0x0284c7 : 0x0d9488);
+          const stopMesh = createBusStopMesh(isTerm, isTerm ? 0x0284c7 : 0x0d9488, `[${dest.cityCode}] ${dest.name}`);
           stopMesh.position.set(dest.x, by, dest.z);
           stopMesh.rotation.y = rotY;
           group.add(stopMesh);
@@ -3504,7 +3504,17 @@ export class ChunkManager {
           const isTerm = cell.biome === 'city';
           const by = Math.max(0, getTerrainHeight(hx, hz));
           const rotY = Math.atan2(bx - hx, bz - hz);
-          const stopMesh = createBusStopMesh(isTerm, isTerm ? 0x0284c7 : 0x10b981);
+          const stopName = isTerm
+            ? `Terminal ${cInfo.name}`
+            : cell.biome === 'lake'
+              ? `Halte Danau ${cInfo.code}`
+              : `Halte ${cInfo.name}`;
+          const stopNameEn = isTerm
+            ? `${cInfo.code} Bus Terminal`
+            : cell.biome === 'lake'
+              ? `${cInfo.code} Lake Bus Stop`
+              : `${cInfo.code} Bus Stop`;
+          const stopMesh = createBusStopMesh(isTerm, isTerm ? 0x0284c7 : 0x10b981, `[${cInfo.code}] ${stopName}`, `[${cInfo.code}] ${stopNameEn}`);
           stopMesh.position.set(hx, by, hz);
           stopMesh.rotation.y = rotY;
           group.add(stopMesh);
@@ -3521,11 +3531,6 @@ export class ChunkManager {
             maxZ: hz + rzSpan,
             topY: by + 0.18,
           });
-          const stopName = isTerm
-            ? `Terminal ${cInfo.name}`
-            : cell.biome === 'lake'
-              ? `Halte Danau ${cInfo.code}`
-              : `Halte ${cInfo.name}`;
           const destObj: BusStopDestination = {
             id: `bus_dyn_${mx}_${mz}`,
             cityCode: cInfo.code,
@@ -4084,7 +4089,10 @@ export class ChunkManager {
     ceilBack.position.set(w / 2 - 1.45, h, -d / 2 + 1.2);
     const lamp = new THREE.Mesh(lampGeo, this.tunnelLightMat);
     lamp.position.set(-1.0, h - 0.15, 0);
-    hGroup.add(floorMesh, porchMesh, stepMesh, ceilLeft, ceilBack, lamp);
+    const porchLamp = new THREE.Mesh(lampGeo, this.tunnelLightMat);
+    porchLamp.scale.set(0.95, 1, 0.35);
+    porchLamp.position.set(0, h - 0.18, d / 2 + 1.05);
+    hGroup.add(floorMesh, porchMesh, stepMesh, ceilLeft, ceilBack, lamp, porchLamp);
 
     // Interior Wooden Staircase (Tangga Dalam) along East wall climbing from localZ=+2.6 to localZ=-2.2!
     const stairSteps = 10;
@@ -4276,7 +4284,10 @@ export class ChunkManager {
     uWest.position.set(-w / 2 + wallT / 2, h + upperH / 2, 0);
     const uEast = new THREE.Mesh(uSideGeo, upperWallMat);
     uEast.position.set(w / 2 - wallT / 2, h + upperH / 2, 0);
-    hGroup.add(uBack, uWest, uEast);
+    const upperLamp = new THREE.Mesh(lampGeo, this.tunnelLightMat);
+    upperLamp.scale.set(1.25, 1, 1.15);
+    upperLamp.position.set(-0.6, h + upperH - 0.14, 0);
+    hGroup.add(uBack, uWest, uEast, upperLamp);
 
     const uZFront = d / 2 - wallT / 2;
     for (const side of [-1, 1]) {

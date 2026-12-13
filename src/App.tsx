@@ -36,6 +36,8 @@ import {
   Navigation,
   CloudRain,
   Snowflake,
+  Globe,
+  Menu,
 } from 'lucide-react';
 import { GameEngine } from './game/GameEngine';
 import CharacterCustomizerModal from './components/CharacterCustomizerModal';
@@ -56,6 +58,7 @@ import {
   isSnowMacroCell,
 } from './game/ChunkManager';
 import {
+  AppLanguage,
   FISH_CATALOG,
   FISH_SIZE_TIERS,
   GameHUDState,
@@ -101,8 +104,29 @@ export default function App() {
 
   const [hud, setHud] = useState<GameHUDState | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [topMenuOpen, setTopMenuOpen] = useState(false);
   const [settingsState, setSettingsState] = useState(() => loadGameData().settings);
   const [selectedBusDestId, setSelectedBusDestId] = useState<string>(CORE_BUS_DESTINATIONS[0].id);
+
+  const language: AppLanguage = hud?.language ?? settingsState.language ?? 'id';
+  const isEn = language === 'en';
+  const t = (idText: string, enText: string) => (isEn ? enText : idText);
+
+  const handleLanguageChange = (nextLang: AppLanguage) => {
+    setSettingsState((prev) => ({ ...prev, language: nextLang }));
+    engineRef.current?.updateSettings({ language: nextLang });
+  };
+
+  // Disable browser right-click context menu across the entire app
+  useEffect(() => {
+    const preventContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('contextmenu', preventContextMenu);
+    return () => {
+      window.removeEventListener('contextmenu', preventContextMenu);
+    };
+  }, []);
 
   // Virtual Joystick state for mobile/touch
   const joystickRef = useRef<HTMLDivElement | null>(null);
@@ -128,6 +152,8 @@ export default function App() {
 
   // Camera look drag handlers on the 3D viewport (disabled in Character Studio so OrbitControls owns input)
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (topMenuOpen) setTopMenuOpen(false);
+    if (hud?.interactionMenuOpen) engineRef.current?.closeInteractionMenu();
     if (hud?.activeModal === 'character') return;
     if (camPointerId.current !== null) return;
     camPointerId.current = e.pointerId;
@@ -213,7 +239,10 @@ export default function App() {
   }
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#090d16] select-none">
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      className="relative w-full h-full overflow-hidden bg-[#090d16] select-none"
+    >
       {/* Isolated WebGL Canvas Container */}
       <div
         ref={canvasMountRef}
@@ -224,116 +253,135 @@ export default function App() {
         className="w-full h-full touch-none cursor-grab active:cursor-grabbing"
       />
 
-      {/* Top Navigation & Status Bar (Hidden in Character Studio so only Studio Karakter is shown) */}
+      {/* Compact Top-Left Corner Dropdown Menu (No Full-Width Top Bar Card!) */}
       {hud && hud.activeModal !== 'character' && (
-        <header className="fixed top-0 left-0 right-0 z-20 flex items-center justify-between gap-4 px-4 py-2.5 bg-[#090d16]/90 border-b border-white/10">
-          {/* Zone 1: Single text wordmark */}
+        <div className="fixed top-3 left-3 z-30 flex flex-col items-start gap-1.5">
           <button
-            onClick={() => engineRef.current?.toggleModal('none')}
-            className="text-base md:text-lg font-bold font-display tracking-wide text-white whitespace-nowrap shrink-0"
+            onClick={() => setTopMenuOpen((prev) => !prev)}
+            className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#090d16]/90 hover:bg-[#111827] border border-white/15 text-xs text-slate-200 shadow-lg transition-colors cursor-pointer"
           >
-            MINI LIFE CITY
+            <Menu className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="font-semibold text-white">{t('Menu', 'Menu')}</span>
+            <span className="text-slate-600">·</span>
+            <span className="font-mono-num text-emerald-400 font-bold">${hud.money}</span>
+            <span className="text-slate-600">·</span>
+            <span className="font-mono-num text-slate-300">{formatClock(hud.timeOfDay)}</span>
+            {(hud.weather !== 'clear' || hud.inSnowRegion) && (
+              hud.weather === 'rain' ? (
+                <CloudRain className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              ) : (
+                <Snowflake className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+              )
+            )}
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-slate-400 transition-transform ${topMenuOpen ? 'rotate-180' : ''}`}
+            />
           </button>
 
-          {/* Zone 2: Concise single-line navigation links */}
-          <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300">
-            <button
-              onClick={() => engineRef.current?.toggleModal('map')}
-              className={`hover:text-white transition-colors whitespace-nowrap shrink-0 ${
-                hud.activeModal === 'map' ? 'text-amber-400 font-semibold' : ''
-              }`}
-            >
-              Peta Kota
-            </button>
-            <button
-              onClick={() => engineRef.current?.toggleModal('inventory')}
-              className={`hover:text-white transition-colors whitespace-nowrap shrink-0 ${
-                hud.activeModal === 'inventory' ? 'text-amber-400 font-semibold' : ''
-              }`}
-            >
-              Inventaris ({hud.inventory.length})
-            </button>
-            <button
-              onClick={() => engineRef.current?.toggleModal('character')}
-              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              Karakter
-            </button>
-            <button
-              onClick={() => engineRef.current?.toggleModal('shop')}
-              className={`hover:text-white transition-colors whitespace-nowrap shrink-0 ${
-                hud.activeModal === 'shop' ? 'text-amber-400 font-semibold' : ''
-              }`}
-            >
-              Toko Mobil
-            </button>
-            <button
-              onClick={() => engineRef.current?.toggleModal('controls')}
-              className={`hover:text-white transition-colors whitespace-nowrap shrink-0 ${
-                hud.activeModal === 'controls' ? 'text-amber-400 font-semibold' : ''
-              }`}
-            >
-              Panduan Kontrol
-            </button>
-            <button
-              onClick={() => engineRef.current?.toggleModal('settings')}
-              className={`hover:text-white transition-colors whitespace-nowrap shrink-0 ${
-                hud.activeModal === 'settings' ? 'text-amber-400 font-semibold' : ''
-              }`}
-            >
-              Pengaturan
-            </button>
-          </nav>
+          {topMenuOpen && (
+            <div className="w-56 bg-[#090d16]/95 border border-white/15 rounded-xl p-1.5 shadow-2xl text-xs space-y-0.5">
+              <div className="px-2.5 py-1.5 border-b border-white/10 mb-1 flex items-center justify-between">
+                <span className="font-bold font-display text-white tracking-wide text-[11px]">MINI LIFE CITY</span>
+                <span className="text-[10px] text-cyan-300 font-mono-num">[{hud.currentCityCode}]</span>
+              </div>
+              <button
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  engineRef.current?.toggleModal('map');
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-800 transition-colors cursor-pointer ${
+                  hud.activeModal === 'map' ? 'bg-slate-800 text-amber-400 font-semibold' : 'text-slate-200'
+                }`}
+              >
+                <MapIcon className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>{t('Peta Kota & Misi', 'City Map & Quests')}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  engineRef.current?.toggleModal('inventory');
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-800 transition-colors cursor-pointer ${
+                  hud.activeModal === 'inventory' ? 'bg-slate-800 text-amber-400 font-semibold' : 'text-slate-200'
+                }`}
+              >
+                <Fish className="w-4 h-4 text-sky-400 shrink-0" />
+                <span>{t('Inventaris Ikan', 'Fish Inventory')} ({hud.inventory.length})</span>
+              </button>
+              <button
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  engineRef.current?.toggleModal('character');
+                }}
+                className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2.5 text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <User className="w-4 h-4 text-pink-400 shrink-0" />
+                <span>{t('Karakter', 'Character')}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  engineRef.current?.toggleModal('shop');
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-800 transition-colors cursor-pointer ${
+                  hud.activeModal === 'shop' ? 'bg-slate-800 text-amber-400 font-semibold' : 'text-slate-200'
+                }`}
+              >
+                <ShoppingBag className="w-4 h-4 text-purple-400 shrink-0" />
+                <span>{t('Toko Mobil', 'Car Shop')}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  engineRef.current?.toggleModal('controls');
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-800 transition-colors cursor-pointer ${
+                  hud.activeModal === 'controls' ? 'bg-slate-800 text-amber-400 font-semibold' : 'text-slate-200'
+                }`}
+              >
+                <Gamepad2 className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>{t('Panduan Kontrol', 'Controls Guide')}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  engineRef.current?.toggleModal('settings');
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-800 transition-colors cursor-pointer ${
+                  hud.activeModal === 'settings' ? 'bg-slate-800 text-amber-400 font-semibold' : 'text-slate-200'
+                }`}
+              >
+                <Settings className="w-4 h-4 text-slate-300 shrink-0" />
+                <span>{t('Pengaturan & Bahasa', 'Settings & Language')}</span>
+              </button>
 
-          {/* Zone 3: Primary Telemetry & Pause Action */}
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="text-xs font-mono-num text-slate-300 whitespace-nowrap flex items-center gap-1.5">
-              <span className="text-emerald-400 font-bold">${hud.money}</span>
-              <span className="text-slate-600">·</span>
-              <span>{formatClock(hud.timeOfDay)}</span>
-              {(hud.weather !== 'clear' || hud.inSnowRegion) && (
-                <>
-                  <span className="text-slate-600">·</span>
-                  {hud.weather === 'snow' ? (
-                    <span className="inline-flex items-center gap-1 text-cyan-200 font-semibold">
-                      <Snowflake className="w-3.5 h-3.5 text-cyan-300" />
-                      <span>Salju</span>
-                    </span>
-                  ) : hud.weather === 'rain' ? (
-                    <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
-                      <CloudRain className="w-3.5 h-3.5 text-sky-400" />
-                      <span>Hujan</span>
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-slate-200">
-                      <Snowflake className="w-3.5 h-3.5 text-cyan-200" />
-                      <span className="hidden sm:inline">Salju</span>
-                    </span>
-                  )}
-                </>
+              {hud.started && (
+                <div className="pt-1 mt-1 border-t border-white/10">
+                  <button
+                    onClick={() => {
+                      setTopMenuOpen(false);
+                      engineRef.current?.togglePause();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {hud.paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                    <span>{hud.paused ? t('Lanjutkan Game', 'Resume Game') : t('Jeda Permainan', 'Pause Game')}</span>
+                  </button>
+                </div>
               )}
             </div>
-            {hud.started && (
-              <button
-                onClick={() => engineRef.current?.togglePause()}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-amber-400 rounded-lg hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-              >
-                {hud.paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-                <span>{hud.paused ? 'Lanjut' : 'Jeda'}</span>
-              </button>
-            )}
-          </div>
-        </header>
+          )}
+        </div>
       )}
 
       {/* Minimal Active Delivery / Courier / Energy Boost Chips */}
       {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (hud.hasDeliveryPackage || (hud.courierJobActive && hud.activeCourierJob) || hud.speedBoostTimer > 0) && (
-        <div className="fixed top-14 left-4 z-10 pointer-events-none flex flex-col gap-1.5">
+        <div className="fixed top-14 left-3 z-10 pointer-events-none flex flex-col gap-1.5">
           {hud.speedBoostTimer > 0 && (
             <div className="bg-[#090d16]/90 border border-pink-400/50 text-pink-200 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
               <Zap className="w-3.5 h-3.5 text-pink-400 shrink-0" />
               <span>
-                Energi Jajanan · <strong className="font-mono-num text-white">{hud.speedBoostTimer}d</strong>
+                {t('Energi Jajanan', 'Snack Boost')} · <strong className="font-mono-num text-white">{hud.speedBoostTimer}{t('d', 's')}</strong>
               </span>
             </div>
           )}
@@ -342,8 +390,8 @@ export default function App() {
               <Briefcase className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span>
                 {hud.activeCourierJob.pickedUp
-                  ? `Antar ke ${hud.activeCourierJob.dropoffLabel}`
-                  : `Jemput di ${hud.activeCourierJob.pickupLabel}`}
+                  ? `${t('Antar ke', 'Deliver to')} ${hud.activeCourierJob.dropoffLabel}`
+                  : `${t('Jemput di', 'Pick up at')} ${hud.activeCourierJob.pickupLabel}`}
                 {' · '}
                 <strong className="text-emerald-400">+${hud.activeCourierJob.reward}</strong>
               </span>
@@ -352,7 +400,7 @@ export default function App() {
           {hud.hasDeliveryPackage && (
             <div className="bg-amber-500/95 text-slate-950 font-semibold text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
               <Package className="w-4 h-4 shrink-0" />
-              <span>Antar Paket ke Bengkel Kota</span>
+              <span>{t('Antar Paket ke Bengkel Kota', 'Deliver Package to City Workshop')}</span>
             </div>
           )}
         </div>
@@ -400,7 +448,7 @@ export default function App() {
         const miniRivers = buildRiverPolylines(px, pz, 145);
 
         return (
-          <div className="fixed top-14 right-4 z-20 flex flex-col items-end gap-1.5">
+          <div className="fixed top-3 right-3 z-20 flex flex-col items-end gap-1.5">
             <div className="relative w-36 h-36 sm:w-44 sm:h-44 rounded-2xl bg-[#090d16]/95 border border-white/20 p-1.5 shadow-2xl overflow-hidden">
               <div className="absolute top-2 left-2 z-10 flex items-center gap-1 text-[10px] font-mono-num font-bold text-amber-400 bg-black/75 px-1.5 py-0.5 rounded">
                 <Compass className="w-3 h-3 text-amber-400" />
@@ -638,20 +686,20 @@ export default function App() {
 
       {/* Toast Notification Banner (Top-Center) */}
       {hud?.notification && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none bg-[#0f172a]/95 border border-amber-400/50 text-white px-4 py-2.5 rounded-xl shadow-lg text-xs md:text-sm font-medium flex items-center gap-2 whitespace-nowrap">
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none bg-[#0f172a]/95 border border-amber-400/50 text-white px-4 py-2.5 rounded-xl shadow-lg text-xs md:text-sm font-medium flex items-center gap-2 whitespace-nowrap">
           <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
           <span>{hud.notification}</span>
         </div>
       )}
 
-      {/* Interactive Contextual Prompt Banner (Above Bottom Dock) */}
-      {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (hud.nearbyPrompt || hud.fishingState !== 'idle') && (
+      {/* Interactive Contextual Prompt Banner & Multi-Item (E) Dropdown Chooser */}
+      {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (hud.nearbyPrompt || hud.nearbyInteractions.length > 0 || hud.fishingState !== 'idle') && (
         <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2">
           {hud.fishingState === 'waiting' && (
             <div className="bg-[#090d16]/90 border border-sky-400/40 text-sky-200 px-4 py-2 rounded-xl text-xs md:text-sm font-medium">
               {hud.inBoat
-                ? 'Menunggu ikan menggigit umpan dari atas perahu... Tetap tenang.'
-                : 'Menunggu ikan menggigit umpan... Tetap tenang di tepi air.'}
+                ? t('Menunggu ikan menggigit umpan dari atas perahu... Tetap tenang.', 'Waiting for a fish to bite from the boat... Stay calm.')
+                : t('Menunggu ikan menggigit umpan... Tetap tenang di tepi air.', 'Waiting for a fish to bite... Stay calm by the water.')}
             </div>
           )}
 
@@ -661,16 +709,65 @@ export default function App() {
               className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold font-display px-6 py-3 rounded-xl shadow-xl text-sm md:text-base flex items-center gap-2 cursor-pointer"
             >
               <Fish className="w-5 h-5" />
-              <span>IKAN MENGGIGIT! TEKAN TARIK PANCING SEKARANG!</span>
+              <span>{t('IKAN MENGGIGIT! TEKAN TARIK PANCING SEKARANG!', 'FISH BITING! REEL IT IN NOW!')}</span>
             </button>
           )}
 
-          {hud.fishingState === 'idle' && hud.nearbyPrompt && (
+          {/* Multi-Item Interaction Dropdown (Up to 3 Nearest Items) */}
+          {hud.fishingState === 'idle' && hud.interactionMenuOpen && hud.nearbyInteractions.length > 1 && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-72 max-w-[88vw] bg-[#090d16]/95 border border-amber-400/60 rounded-xl p-2 shadow-2xl space-y-1"
+            >
+              <div className="flex items-center justify-between px-2 py-1 border-b border-white/10 text-[11px]">
+                <span className="font-bold text-amber-300">
+                  {t('Pilih Interaksi Terdekat (1-3)', 'Choose Nearby Action (1-3)')}
+                </span>
+                <button
+                  onClick={() => engineRef.current?.closeInteractionMenu()}
+                  className="p-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {hud.nearbyInteractions.slice(0, 3).map((opt, idx) => (
+                <button
+                  key={opt.id}
+                  onClick={() => engineRef.current?.executeNearbyInteraction(opt.id)}
+                  className="w-full px-2.5 py-2 rounded-lg bg-slate-900/90 hover:bg-amber-400 hover:text-slate-950 text-white text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer text-left group"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="w-5 h-5 rounded bg-amber-400/20 group-hover:bg-slate-950/20 text-amber-300 group-hover:text-slate-950 font-mono-num font-bold text-[11px] flex items-center justify-center shrink-0">
+                      {idx + 1}
+                    </span>
+                    <span className="truncate">{opt.label}</span>
+                  </span>
+                  <span className="text-[10px] font-mono-num text-slate-400 group-hover:text-slate-900 shrink-0">
+                    {opt.distance.toFixed(1)}m
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {hud.fishingState === 'idle' && (hud.nearbyPrompt || hud.nearbyInteractions.length > 0) && (
             <button
               onClick={() => engineRef.current?.triggerPrimaryInteract()}
-              className="bg-[#090d16]/90 hover:bg-[#1e293b] border border-amber-400/50 text-white px-4 py-2 rounded-xl text-xs md:text-sm font-medium transition-colors cursor-pointer"
+              className="bg-[#090d16]/90 hover:bg-[#1e293b] border border-amber-400/50 text-white px-4 py-2 rounded-xl text-xs md:text-sm font-medium transition-colors cursor-pointer flex items-center gap-2"
             >
-              {hud.nearbyPrompt}
+              <span>
+                {hud.nearbyInteractions.length > 1
+                  ? t(
+                      `${hud.nearbyInteractions.length} Pilihan Interaksi Dekat · Tekan (E) untuk Memilih`,
+                      `${hud.nearbyInteractions.length} Nearby Actions · Press (E) to Choose`
+                    )
+                  : hud.nearbyPrompt || hud.nearbyInteractions[0]?.label}
+              </span>
+              {hud.nearbyInteractions.length > 1 && (
+                <ChevronUp
+                  className={`w-4 h-4 text-amber-400 transition-transform ${hud.interactionMenuOpen ? 'rotate-180' : ''}`}
+                />
+              )}
             </button>
           )}
         </div>
@@ -802,7 +899,7 @@ export default function App() {
                 </button>
               )}
 
-              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && (hud.canEnterVehicle || hud.nearbyPrompt) && (
+              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && (hud.canEnterVehicle || hud.nearbyPrompt || hud.nearbyInteractions.length > 0) && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -811,7 +908,16 @@ export default function App() {
                   className="px-3.5 py-2.5 rounded-xl bg-amber-400 active:bg-amber-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md"
                 >
                   <Car className="w-4 h-4" />
-                  <span>{hud.inVehicle ? 'Keluar (E)' : 'Interaksi (E)'}</span>
+                  <span>
+                    {hud.nearbyInteractions.length > 1
+                      ? t(`Pilih (${hud.nearbyInteractions.length}) (E)`, `Choose (${hud.nearbyInteractions.length}) (E)`)
+                      : hud.inVehicle
+                      ? t('Keluar (E)', 'Exit (E)')
+                      : t('Interaksi (E)', 'Interact (E)')}
+                  </span>
+                  {hud.nearbyInteractions.length > 1 && (
+                    <ChevronUp className={`w-3.5 h-3.5 transition-transform ${hud.interactionMenuOpen ? 'rotate-180' : ''}`} />
+                  )}
                 </button>
               )}
             </div>
@@ -903,7 +1009,7 @@ export default function App() {
                   }}
                   className="w-14 h-12 rounded-xl bg-red-500 active:bg-red-400 text-white text-xs font-bold"
                 >
-                  REM/R
+                  {t('REM/R', 'BRK/R')}
                 </button>
                 <button
                   onPointerDown={(e) => {
@@ -945,12 +1051,12 @@ export default function App() {
             {hud.dockCollapsed ? (
               <>
                 <ChevronUp className="w-3.5 h-3.5" />
-                <span>Tampilkan Panel (H)</span>
+                <span>{t('Tampilkan Panel (H)', 'Show Panel (H)')}</span>
               </>
             ) : (
               <>
                 <ChevronDown className="w-3.5 h-3.5" />
-                <span>Sembunyikan Panel (H)</span>
+                <span>{t('Sembunyikan Panel (H)', 'Hide Panel (H)')}</span>
               </>
             )}
           </button>
@@ -964,7 +1070,7 @@ export default function App() {
                   <div>
                     <div className="text-[10px] text-amber-400 font-semibold flex items-center gap-1">
                       <Train className="w-3.5 h-3.5" />
-                      <span>Kereta Wisata · {hud.trainStationName || 'Rute Kota'}</span>
+                      <span>{t('Kereta Wisata', 'City Train')} · {hud.trainStationName || t('Rute Kota', 'City Route')}</span>
                     </div>
                     <div className="text-lg font-bold font-mono-num text-white leading-none">
                       {hud.speedKmh} <span className="text-xs font-normal text-slate-300">KM/H</span>
@@ -976,7 +1082,7 @@ export default function App() {
                   <div>
                     <div className="text-[10px] text-cyan-400 font-semibold flex items-center gap-1">
                       <Train className="w-3.5 h-3.5" />
-                      <span>KRL Gantung · {hud.cableCarStationName || 'Monorel Antar-Kota'}</span>
+                      <span>{t('KRL Gantung', 'Sky Monorail')} · {hud.cableCarStationName || t('Monorel Antar-Kota', 'Inter-City Monorail')}</span>
                     </div>
                     <div className="text-lg font-bold font-mono-num text-white leading-none">
                       {hud.speedKmh} <span className="text-xs font-normal text-slate-300">KM/H</span>
@@ -987,16 +1093,16 @@ export default function App() {
                 <div className="flex items-center gap-3 text-xs">
                   <Sparkles className="w-4 h-4 text-purple-400" />
                   <div>
-                    <div className="text-[10px] text-purple-300 font-semibold">Taman Wahana Rekreasi</div>
+                    <div className="text-[10px] text-purple-300 font-semibold">{t('Taman Wahana Rekreasi', 'Amusement Park')}</div>
                     <div className="text-sm font-bold text-white leading-none">
-                      Naik{' '}
+                      {t('Naik', 'Riding')}{' '}
                       {hud.activeParkRide === 'carousel'
-                        ? 'Komidi Putar'
+                        ? t('Komidi Putar', 'Carousel')
                         : hud.activeParkRide === 'swing'
-                        ? 'Ayunan Taman'
+                        ? t('Ayunan Taman', 'Park Swing')
                         : hud.activeParkRide === 'pirate_ship'
-                        ? 'Kapal Kora-Kora'
-                        : 'Bianglala Raksasa'}
+                        ? t('Kapal Kora-Kora', 'Pirate Ship')
+                        : t('Bianglala Raksasa', 'Giant Ferris Wheel')}
                     </div>
                   </div>
                 </div>
@@ -1007,7 +1113,7 @@ export default function App() {
                       <span>{hud.activeVehicleName}</span>
                       {hud.isPillion && (
                         <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-bold text-[9px]">
-                          BONCENG (KONTROL PENUH)
+                          {t('BONCENG (KONTROL PENUH)', 'PILLION (FULL CONTROL)')}
                         </span>
                       )}
                     </div>
@@ -1028,7 +1134,7 @@ export default function App() {
                 <div className="flex items-center gap-2 text-xs text-slate-300">
                   <Compass className="w-4 h-4 text-amber-400" />
                   <span>
-                    Jalan Kaki · <strong className="text-cyan-300">[{hud.currentCityCode}]</strong> {hud.currentCityName}
+                    {t('Jalan Kaki', 'On Foot')} · <strong className="text-cyan-300">[{hud.currentCityCode}]</strong> {hud.currentCityName}
                   </span>
                 </div>
               )}
@@ -1042,7 +1148,7 @@ export default function App() {
                   className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Bus className="w-3.5 h-3.5" />
-                  <span>Tujuan Bus</span>
+                  <span>{t('Tujuan Bus', 'Bus Routes')}</span>
                 </button>
               )}
 
@@ -1051,7 +1157,7 @@ export default function App() {
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5 text-amber-400" />
-                <span>Kamera (C)</span>
+                <span>{t('Kamera (C)', 'Camera (C)')}</span>
               </button>
 
               <button
@@ -1059,7 +1165,7 @@ export default function App() {
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <MapIcon className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Peta & Misi (M)</span>
+                <span>{t('Peta & Misi (M)', 'Map & Quests (M)')}</span>
               </button>
 
               <button
@@ -1067,7 +1173,7 @@ export default function App() {
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Fish className="w-3.5 h-3.5 text-sky-400" />
-                <span>Ikan ({hud.inventory.length})</span>
+                <span>{t('Ikan', 'Fish')} ({hud.inventory.length})</span>
               </button>
 
               <button
@@ -1075,7 +1181,7 @@ export default function App() {
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <User className="w-3.5 h-3.5 text-pink-400" />
-                <span>Karakter</span>
+                <span>{t('Karakter', 'Character')}</span>
               </button>
 
               <button
@@ -1083,7 +1189,7 @@ export default function App() {
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ShoppingBag className="w-3.5 h-3.5 text-purple-400" />
-                <span>Garasi Mobil</span>
+                <span>{t('Garasi Mobil', 'Garage')}</span>
               </button>
 
               <button
@@ -1091,7 +1197,7 @@ export default function App() {
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Settings className="w-3.5 h-3.5 text-slate-300" />
-                <span>Opsi</span>
+                <span>{t('Opsi', 'Options')}</span>
               </button>
             </div>
           </div>
@@ -1125,7 +1231,7 @@ export default function App() {
             <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-3xl w-full p-5 max-h-[88vh] overflow-y-auto space-y-4">
               <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <h2 className="text-lg font-bold font-display text-white">
-                  Peta Dunia Tak Terbatas, Pekerjaan & Misi
+                  {t('Peta Dunia Tak Terbatas, Pekerjaan & Misi', 'Infinite World Map, Jobs & Quests')}
                 </h2>
                 <button
                   onClick={() => engineRef.current?.toggleModal('none')}
@@ -1775,8 +1881,8 @@ export default function App() {
                     <Building2 className="w-5 h-5 text-sky-400" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-bold font-display text-white">Lift · {elev.buildingName}</h2>
-                    <p className="text-xs text-slate-400">Pilih lantai tujuan atau naik ke Atap Gedung Panorama</p>
+                    <h2 className="text-lg font-bold font-display text-white">{t('Lift', 'Elevator')} · {elev.buildingName}</h2>
+                    <p className="text-xs text-slate-400">{t('Pilih lantai tujuan atau naik ke Atap Gedung Panorama', 'Select a destination floor or head to the Panoramic Rooftop')}</p>
                   </div>
                 </div>
                 <button
@@ -1814,21 +1920,21 @@ export default function App() {
                               : 'bg-slate-800 text-slate-200'
                           }`}
                         >
-                          {fl.isRooftop ? <Eye className="w-4 h-4" /> : `L${idx + 1}`}
+                          {fl.isRooftop ? <Eye className="w-4 h-4" /> : `${isEn ? 'F' : 'L'}${idx + 1}`}
                         </span>
                         <div>
                           <div className="font-bold text-sm leading-tight">{fl.label}</div>
                           <div className="text-[11px] text-slate-400 mt-0.5">
                             {fl.isRooftop
-                              ? 'Dek Observasi Terbuka · Pemandangan Kota 360°'
+                              ? t('Dek Observasi Terbuka · Pemandangan Kota 360°', 'Open Observation Deck · 360° City Panorama')
                               : idx === 0
-                              ? 'Akses Lobi & Jalan Utama'
-                              : 'Ruang Kamar & Tempat Tidur'}
+                              ? t('Akses Lobi & Jalan Utama', 'Lobby & Main Street Access')
+                              : t('Ruang Kamar & Tempat Tidur', 'Guest Room & Sleep Bed')}
                           </div>
                         </div>
                       </div>
                       <span className="text-[11px] font-semibold shrink-0">
-                        {isCurrent ? 'Di Sini' : 'Naik →'}
+                        {isCurrent ? t('Di Sini', 'Here') : t('Naik →', 'Go →')}
                       </span>
                     </button>
                   );
@@ -1846,17 +1952,29 @@ export default function App() {
         const distMeters = selectedDest
           ? Math.round(Math.hypot(selectedDest.x - hud.playerPos.x, selectedDest.z - hud.playerPos.z))
           : 0;
-        const categoryLabels: Record<string, string> = {
-          terminal: 'Terminal Bus / Pusat Kota',
-          danau: 'Rekreasi Danau & Dermaga',
-          wahana: 'Taman Wahana Bermain',
-          kedai: 'Kedai, Kafe & Kuliner',
-          belanja: 'Mall, Hotel & Toko',
-          stasiun: 'Stasiun Kereta / KRL',
-          layanan: 'Bengkel & Layanan Kota',
-          kemah: 'Area Perkemahan Sungai',
-          taman: 'Taman Bunga Sakura',
-        };
+        const categoryLabels: Record<string, string> = isEn
+          ? {
+              terminal: 'Bus Terminal / City Center',
+              danau: 'Lake Recreation & Pier',
+              wahana: 'Amusement Park Rides',
+              kedai: 'Shops, Cafes & Food Stalls',
+              belanja: 'Mall, Hotel & Retail',
+              stasiun: 'Train / Sky Monorail Station',
+              layanan: 'Workshop & City Services',
+              kemah: 'Riverside Camping Ground',
+              taman: 'Sakura Blossom Park',
+            }
+          : {
+              terminal: 'Terminal Bus / Pusat Kota',
+              danau: 'Rekreasi Danau & Dermaga',
+              wahana: 'Taman Wahana Bermain',
+              kedai: 'Kedai, Kafe & Kuliner',
+              belanja: 'Mall, Hotel & Toko',
+              stasiun: 'Stasiun Kereta / KRL',
+              layanan: 'Bengkel & Layanan Kota',
+              kemah: 'Area Perkemahan Sungai',
+              taman: 'Taman Bunga Sakura',
+            };
         const canAffordBus = hud.money >= TRANSIT_FARES.bus;
         return (
           <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
@@ -1867,9 +1985,9 @@ export default function App() {
                     <Bus className="w-5 h-5 text-cyan-400" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-bold font-display text-white">Mode Transport Bus</h2>
+                    <h2 className="text-lg font-bold font-display text-white">{t('Mode Transport Bus', 'Bus Transport Mode')}</h2>
                     <p className="text-xs text-slate-400">
-                      Posisi: <strong className="text-cyan-300">[{hud.currentCityCode}]</strong> {hud.currentCityName}
+                      {t('Posisi:', 'Location:')} <strong className="text-cyan-300">[{hud.currentCityCode}]</strong> {hud.currentCityName}
                     </p>
                   </div>
                 </div>
@@ -1883,7 +2001,7 @@ export default function App() {
 
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-slate-300">
-                  Pilih Kota / Tempat Tujuan (Kode Kota & Lokasi):
+                  {t('Pilih Kota / Tempat Tujuan (Kode Kota & Lokasi):', 'Choose Destination City / Stop (City Code & Place):')}
                 </label>
                 <select
                   value={selectedDest?.id ?? ''}
@@ -1910,7 +2028,7 @@ export default function App() {
                     <span className="font-mono-num text-amber-400 font-semibold shrink-0">{distMeters}m</span>
                   </div>
                   <div className="flex items-center justify-between text-slate-400">
-                    <span>{categoryLabels[selectedDest.category] || 'Halte Bus'}</span>
+                    <span>{categoryLabels[selectedDest.category] || t('Halte Bus', 'Bus Stop')}</span>
                     <span className="text-slate-500 font-mono-num">
                       {selectedDest.cityName}
                     </span>
@@ -1930,15 +2048,15 @@ export default function App() {
                   <Navigation className="w-4 h-4" />
                   <span>
                     {canAffordBus
-                      ? `Berangkat Otomatis ($${TRANSIT_FARES.bus})`
-                      : `Saldo Kurang (Tarif $${TRANSIT_FARES.bus})`}
+                      ? t(`Berangkat Otomatis ($${TRANSIT_FARES.bus})`, `Auto Depart ($${TRANSIT_FARES.bus})`)
+                      : t(`Saldo Kurang (Tarif $${TRANSIT_FARES.bus})`, `Insufficient Funds ($${TRANSIT_FARES.bus})`)}
                   </span>
                 </button>
                 <button
                   onClick={() => engineRef.current?.toggleModal('none')}
                   className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs cursor-pointer"
                 >
-                  Tutup
+                  {t('Tutup', 'Close')}
                 </button>
               </div>
             </div>
@@ -1964,7 +2082,9 @@ export default function App() {
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
           <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-lg w-full p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h2 className="text-lg font-bold font-display text-white">Panduan Kontrol PC & Mobile</h2>
+              <h2 className="text-lg font-bold font-display text-white">
+                {t('Panduan Kontrol PC & Mobile', 'PC & Mobile Controls Guide')}
+              </h2>
               <button
                 onClick={() => engineRef.current?.toggleModal('none')}
                 className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
@@ -1972,25 +2092,37 @@ export default function App() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-2.5 text-xs text-slate-300">
-              <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan (termasuk naik tangga dalam rumah), Mengemudi, atau Percepat Kereta Wisata</p>
-              <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi)</p>
-              <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint)</p>
-              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan, Duduk di Bangku Taman Sakura, Buka Toko Ikan, Naik Wahana Bermain (${TRANSIT_FARES.park_ride}), Kereta (${TRANSIT_FARES.train}), KRL Gantung (${TRANSIT_FARES.cable_car}), atau Bus (${TRANSIT_FARES.bus}). Mobil, motor, sepeda & perahu gratis dan otomatis kembali ke posisi awal bila ditinggal 30 detik!</p>
-              <p><strong className="text-white">F (Mancing) & Toko Ikan:</strong> Memancing ikan acak (Kecil hingga Sangat Besar) lalu jual di maksimal 2 Toko Ikan di setiap kota.</p>
-              <p><strong className="text-white">Kemah Sungai & Taman Bunga Sakura:</strong> Seberangi jembatan kayu Timur (Z: 82) menuju 5 Tenda Kemah & Api Unggun di tepi sungai, atau bersepeda santai di jalur Taman Bunga Sakura.</p>
-              <p><strong className="text-white">C / M / Drag Layar:</strong> Ganti Sudut Kamera (C), Peta Dunia & Misi (M), Putar Kamera 360 Derajat.</p>
-            </div>
+            {isEn ? (
+              <div className="space-y-2.5 text-xs text-slate-300">
+                <p><strong className="text-white">W, A, S, D / Arrows:</strong> Walk (including house stairs), Drive (automatic headlights at night, red brake lights, & amber turn signals), or accelerate the City Train.</p>
+                <p><strong className="text-white">Space:</strong> Jump (on foot) / Handbrake (driving).</p>
+                <p><strong className="text-white">Shift:</strong> Sprint faster.</p>
+                <p><strong className="text-white">E (Interact):</strong> Enter/Exit Vehicles, Sit on Sakura Park Benches, Open Shops, Ride Amusement Park Rides (${TRANSIT_FARES.park_ride}), Train (${TRANSIT_FARES.train}), Sky Monorail (${TRANSIT_FARES.cable_car}), or Bus (${TRANSIT_FARES.bus}).</p>
+                <p><strong className="text-white">F (Fish) & Fish Market:</strong> Catch random fish (Small to Giant) and sell them at Fish Market stalls in any city.</p>
+                <p><strong className="text-white">Camping & Sakura Park:</strong> Cross the East wooden bridge (Z: 82) for Riverside Camping, or cycle through the blooming Sakura Blossom Park.</p>
+                <p><strong className="text-white">C / M / Drag Screen:</strong> Switch Camera (C), World Map & Quests (M), Rotate Camera 360°.</p>
+              </div>
+            ) : (
+              <div className="space-y-2.5 text-xs text-slate-300">
+                <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan (termasuk naik tangga dalam rumah), Mengemudi (lampu depan otomatis malam, lampu rem merah, & sein kuning saat belok), atau Percepat Kereta Wisata</p>
+                <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi)</p>
+                <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint)</p>
+                <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan, Duduk di Bangku Taman Sakura, Buka Toko Ikan, Naik Wahana Bermain (${TRANSIT_FARES.park_ride}), Kereta (${TRANSIT_FARES.train}), KRL Gantung (${TRANSIT_FARES.cable_car}), atau Bus (${TRANSIT_FARES.bus}). Mobil, motor, sepeda & perahu gratis dan otomatis kembali ke posisi awal bila ditinggal 30 detik!</p>
+                <p><strong className="text-white">F (Mancing) & Toko Ikan:</strong> Memancing ikan acak (Kecil hingga Sangat Besar) lalu jual di maksimal 2 Toko Ikan di setiap kota.</p>
+                <p><strong className="text-white">Kemah Sungai & Taman Bunga Sakura:</strong> Seberangi jembatan kayu Timur (Z: 82) menuju 5 Tenda Kemah & Api Unggun di tepi sungai, atau bersepeda santai di jalur Taman Bunga Sakura.</p>
+                <p><strong className="text-white">C / M / Drag Layar:</strong> Ganti Sudut Kamera (C), Peta Dunia & Misi (M), Putar Kamera 360 Derajat.</p>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Modal: Settings, Menu Toggles & Save Reset */}
+      {/* Modal: Settings, Language, Menu Toggles & Save Reset */}
       {hud && hud.activeModal === 'settings' && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
           <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-md w-full p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h2 className="text-lg font-bold font-display text-white">Menu & Pengaturan</h2>
+              <h2 className="text-lg font-bold font-display text-white">{t('Menu & Pengaturan', 'Menu & Settings')}</h2>
               <button
                 onClick={() => engineRef.current?.toggleModal('none')}
                 className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
@@ -2000,10 +2132,38 @@ export default function App() {
             </div>
 
             <div className="space-y-3 text-xs">
+              {/* System Language Selector (Updates UI + all 3D public signboards live!) */}
+              <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-cyan-400/30">
+                <div>
+                  <div className="text-white font-semibold flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>{t('Bahasa Sistem & Papan Kota', 'System & City Sign Language')}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {t('Ubah bahasa antarmuka & papan nama tempat umum', 'Switch UI & all 3D public place signboards')}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {(['id', 'en'] as const).map((langOpt) => (
+                    <button
+                      key={langOpt}
+                      onClick={() => handleLanguageChange(langOpt)}
+                      className={`px-2.5 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
+                        language === langOpt
+                          ? 'bg-cyan-400 text-slate-950'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {langOpt === 'id' ? 'Indonesia' : 'English'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-white/10">
                 <div>
-                  <div className="text-white font-semibold">Toggle Job Kurir / Driver</div>
-                  <div className="text-[11px] text-slate-400">Ambil pekerjaan antar barang lintas kota</div>
+                  <div className="text-white font-semibold">{t('Toggle Job Kurir / Driver', 'Courier / Driver Job')}</div>
+                  <div className="text-[11px] text-slate-400">{t('Ambil pekerjaan antar barang lintas kota', 'Deliver packages across cities for cash')}</div>
                 </div>
                 <button
                   onClick={() => engineRef.current?.toggleCourierJob()}
@@ -2011,14 +2171,14 @@ export default function App() {
                     hud.courierJobActive ? 'bg-emerald-500 text-slate-950' : 'bg-slate-700 text-slate-300'
                   }`}
                 >
-                  {hud.courierJobActive ? 'Aktif' : 'Nonaktif'}
+                  {hud.courierJobActive ? t('Aktif', 'Active') : t('Nonaktif', 'Off')}
                 </button>
               </div>
 
               <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-white/10">
                 <div>
-                  <div className="text-white font-semibold">Toggle Misi Petualangan</div>
-                  <div className="text-[11px] text-slate-400">Aktifkan atau jeda daftar misi kota</div>
+                  <div className="text-white font-semibold">{t('Toggle Misi Petualangan', 'Adventure Quests')}</div>
+                  <div className="text-[11px] text-slate-400">{t('Aktifkan atau jeda daftar misi kota', 'Enable or pause city quest tracking')}</div>
                 </div>
                 <button
                   onClick={() => engineRef.current?.toggleMissions()}
@@ -2026,11 +2186,11 @@ export default function App() {
                     hud.missionsActive ? 'bg-amber-400 text-slate-950' : 'bg-slate-700 text-slate-300'
                   }`}
                 >
-                  {hud.missionsActive ? 'Aktif' : 'Nonaktif'}
+                  {hud.missionsActive ? t('Aktif', 'Active') : t('Nonaktif', 'Off')}
                 </button>
               </div>
               <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-white/10">
-                <span className="text-white font-medium">Efek Suara (Web Audio Synthesizer)</span>
+                <span className="text-white font-medium">{t('Efek Suara (Web Audio Synthesizer)', 'Sound Effects (Web Audio)')}</span>
                 <button
                   onClick={() => {
                     const next = !settingsState.soundEnabled;
@@ -2042,12 +2202,12 @@ export default function App() {
                   }`}
                 >
                   {settingsState.soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-                  <span>{settingsState.soundEnabled ? 'Aktif' : 'Mati'}</span>
+                  <span>{settingsState.soundEnabled ? t('Aktif', 'On') : t('Mati', 'Muted')}</span>
                 </button>
               </div>
 
               <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-white/10">
-                <span className="text-white font-medium">Kualitas Bayangan Grafis</span>
+                <span className="text-white font-medium">{t('Kualitas Bayangan Grafis', 'Shadow Graphics Quality')}</span>
                 <div className="flex items-center gap-1">
                   {(['low', 'high'] as const).map((q) => (
                     <button
@@ -2056,13 +2216,13 @@ export default function App() {
                         setSettingsState({ ...settingsState, graphicsQuality: q });
                         engineRef.current?.updateSettings({ graphicsQuality: q });
                       }}
-                      className={`px-3 py-1.5 rounded-lg font-semibold capitalize ${
+                      className={`px-3 py-1.5 rounded-lg font-semibold ${
                         settingsState.graphicsQuality === q
                           ? 'bg-amber-400 text-slate-950'
                           : 'bg-slate-800 text-slate-300'
                       }`}
                     >
-                      {q === 'low' ? 'Ringan (HP)' : 'Tinggi'}
+                      {q === 'low' ? t('Ringan (HP)', 'Low (Mobile)') : t('Tinggi', 'High')}
                     </button>
                   ))}
                 </div>
@@ -2075,11 +2235,11 @@ export default function App() {
                     className="w-full py-2.5 rounded-xl bg-red-600/20 border border-red-500/40 text-red-300 hover:bg-red-600/30 font-semibold flex items-center justify-center gap-2"
                   >
                     <RotateCcw className="w-4 h-4" />
-                    <span>Hapus & Reset Progres Permainan</span>
+                    <span>{t('Hapus & Reset Progres Permainan', 'Erase & Reset Game Progress')}</span>
                   </button>
                 ) : (
                   <div className="bg-red-950/50 border border-red-500/40 p-3 rounded-xl space-y-2">
-                    <p className="text-red-200">Yakin ingin menghapus semua uang, ikan, dan misi?</p>
+                    <p className="text-red-200">{t('Yakin ingin menghapus semua uang, ikan, dan misi?', 'Are you sure you want to delete all money, fish, and quests?')}</p>
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => {
@@ -2088,13 +2248,13 @@ export default function App() {
                         }}
                         className="flex-1 py-1.5 rounded-lg bg-red-500 text-white font-bold"
                       >
-                        Ya, Hapus Data
+                        {t('Ya, Hapus Data', 'Yes, Reset')}
                       </button>
                       <button
                         onClick={() => setConfirmReset(false)}
                         className="flex-1 py-1.5 rounded-lg bg-slate-800 text-slate-300"
                       >
-                        Batal
+                        {t('Batal', 'Cancel')}
                       </button>
                     </div>
                   </div>
@@ -2109,30 +2269,55 @@ export default function App() {
       {hud && (!hud.started || hud.paused) && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#090d16]/80 p-4">
           <div className="max-w-lg w-full bg-[#0f172a] border border-white/15 rounded-2xl p-6 md:p-8 text-center space-y-5 shadow-2xl">
-            <div className="space-y-2">
-              <p className="text-xs font-semibold tracking-widest text-amber-400">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold tracking-widest text-amber-400 text-left">
                 OPEN WORLD 3D SANDBOX & DRIVE SIMULATOR
               </p>
+              <div className="inline-flex items-center gap-1 bg-[#090d16] p-1 rounded-lg border border-white/10 text-[11px] shrink-0">
+                <Globe className="w-3.5 h-3.5 text-cyan-400 ml-1" />
+                <button
+                  onClick={() => handleLanguageChange('id')}
+                  className={`px-2 py-0.5 rounded font-bold cursor-pointer transition-colors ${
+                    language === 'id' ? 'bg-cyan-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  ID
+                </button>
+                <button
+                  onClick={() => handleLanguageChange('en')}
+                  className={`px-2 py-0.5 rounded font-bold cursor-pointer transition-colors ${
+                    language === 'en' ? 'bg-cyan-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  EN
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
               <h1 className="text-2xl md:text-4xl font-bold font-display text-white">
                 Mini Life City: Open World Adventure
               </h1>
               <p className="text-xs md:text-sm text-slate-300 leading-relaxed">
-                Jelajahi dunia prosedural tak terbatas dengan kota-kota baru, pedesaan, danau, jalan berliku, terowongan bukit, rumah yang bisa dimasuki, hingga kereta wisata lintas kota!
+                {t(
+                  'Jelajahi dunia prosedural tak terbatas dengan kota-kota baru, pedesaan, danau, jalan berliku, terowongan bukit, rumah yang bisa dimasuki, hingga kereta wisata lintas kota!',
+                  'Explore an infinite procedural world with lively cities, villages, lakes, winding highways, mountain tunnels, enterable buildings, sky monorails, and cross-city trains!'
+                )}
               </p>
             </div>
 
             <div className="grid grid-cols-3 gap-2 text-left bg-[#090d16] p-3.5 rounded-xl border border-white/10 text-xs">
               <div>
-                <div className="font-bold text-amber-400">Dunia Tak Terbatas</div>
-                <div className="text-slate-400 mt-0.5">Jalan berliku, simpang tiga, jembatan danau & terowongan</div>
+                <div className="font-bold text-amber-400">{t('Dunia Tak Terbatas', 'Infinite World')}</div>
+                <div className="text-slate-400 mt-0.5">{t('Jalan berliku, simpang tiga, jembatan danau & terowongan', 'Winding roads, bridges, grand lake & mountain tunnels')}</div>
               </div>
               <div>
-                <div className="font-bold text-sky-400">Rumah & Gedung</div>
-                <div className="text-slate-400 mt-0.5">Masuki Mall, Hotel, Minimarket, & rumah-rumah warga</div>
+                <div className="font-bold text-sky-400">{t('Rumah & Gedung', 'Homes & Towers')}</div>
+                <div className="text-slate-400 mt-0.5">{t('Masuki Mall, Hotel, Minimarket, & rumah-rumah warga', 'Enter Malls, Hotels, Minimarkets & citizen homes')}</div>
               </div>
               <div>
-                <div className="font-bold text-emerald-400">Kereta & Kurir</div>
-                <div className="text-slate-400 mt-0.5">Naik kereta keliling 4 stasiun atau aktifkan job kurir</div>
+                <div className="font-bold text-emerald-400">{t('Kereta & Kurir', 'Transit & Jobs')}</div>
+                <div className="text-slate-400 mt-0.5">{t('Naik kereta, KRL gantung, bus, atau aktifkan job kurir', 'Ride trains, sky monorail, buses, or courier jobs')}</div>
               </div>
             </div>
 
@@ -2146,7 +2331,7 @@ export default function App() {
                     : 'bg-[#090d16] border-white/10 text-slate-300'
                 }`}
               >
-                <span>Mode Kurir</span>
+                <span>{t('Mode Kurir', 'Courier Mode')}</span>
                 <span>{hud.courierJobActive ? 'ON' : 'OFF'}</span>
               </button>
               <button
@@ -2157,7 +2342,7 @@ export default function App() {
                     : 'bg-[#090d16] border-white/10 text-slate-300'
                 }`}
               >
-                <span>Mode Misi</span>
+                <span>{t('Mode Misi', 'Quest Mode')}</span>
                 <span>{hud.missionsActive ? 'ON' : 'OFF'}</span>
               </button>
             </div>
@@ -2168,7 +2353,11 @@ export default function App() {
                 className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold font-display text-sm md:text-base transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Gamepad2 className="w-5 h-5" />
-                <span>{hud.started ? 'LANJUTKAN BERMAIN' : 'MULAI PETUALANGAN SEKARANG'}</span>
+                <span>
+                  {hud.started
+                    ? t('LANJUTKAN BERMAIN', 'RESUME ADVENTURE')
+                    : t('MULAI PETUALANGAN SEKARANG', 'START ADVENTURE NOW')}
+                </span>
               </button>
               <button
                 onClick={() => {
@@ -2178,13 +2367,13 @@ export default function App() {
                 className="w-full sm:w-auto px-4 py-3.5 rounded-xl bg-pink-500/20 border border-pink-400/50 hover:bg-pink-500/30 text-pink-200 font-semibold text-xs md:text-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <User className="w-4 h-4" />
-                <span>Ganti Karakter</span>
+                <span>{t('Ganti Karakter', 'Customize')}</span>
               </button>
               <button
                 onClick={() => engineRef.current?.toggleModal('controls')}
                 className="w-full sm:w-auto px-4 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs md:text-sm transition-colors cursor-pointer"
               >
-                Lihat Kontrol
+                {t('Lihat Kontrol', 'Controls')}
               </button>
             </div>
           </div>
@@ -2197,9 +2386,12 @@ export default function App() {
           <div className="w-16 h-16 rounded-2xl bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center">
             <Moon className="w-8 h-8 text-amber-300" />
           </div>
-          <h2 className="text-2xl font-bold font-display text-white">Tidur Nyenyak...</h2>
+          <h2 className="text-2xl font-bold font-display text-white">{t('Tidur Nyenyak...', 'Sleeping Soundly...')}</h2>
           <p className="text-xs md:text-sm text-slate-300 max-w-xs">
-            Mempercepat waktu malam hingga matahari terbit pagi hari (06:30).
+            {t(
+              'Mempercepat waktu malam hingga matahari terbit pagi hari (06:30).',
+              'Fast-forwarding through the night until sunrise (06:30).'
+            )}
           </p>
         </div>
       )}

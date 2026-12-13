@@ -18,7 +18,7 @@ import {
   createSakuraTreeGroup,
   createParkBenchMesh,
   getArchGlassMat,
-  getShopSignMaterial,
+  getBilingualSignMaterial,
 } from './AssetBuilder';
 import {
   CABLE_CAR_TOWERS,
@@ -1126,13 +1126,46 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     canopy.position.set(0, 4.4, -0.3);
     canopy.castShadow = true;
 
-    const signBar = new THREE.Mesh(new THREE.BoxGeometry(10, 0.7, 0.35), stationTrimMat);
-    signBar.position.set(0, 4.45, 2.2);
+    const signBar = new THREE.Mesh(new THREE.BoxGeometry(10.4, 1.05, 0.35), stationTrimMat);
+    signBar.position.set(0, 4.75, 2.25);
+    const stNameEnMap: Record<string, string> = {
+      st_core: 'Central Train Station',
+      st_east: 'East City Train Station',
+      st_north: 'North Snow Train Station',
+      st_west: 'West Valley Train Station',
+    };
+    const stSignMat = getBilingualSignMaterial(
+      `rail_${st.id}`,
+      st.name,
+      stNameEnMap[st.id] ?? st.name,
+      '#1d4ed8',
+      'STASIUN KERETA API',
+      'RAILWAY STATION'
+    );
+    const stSignFront = new THREE.Mesh(new THREE.PlaneGeometry(10.0, 0.92), stSignMat);
+    stSignFront.position.set(0, 4.75, 2.44);
+    const stSignBack = new THREE.Mesh(new THREE.PlaneGeometry(10.0, 0.92), stSignMat);
+    stSignBack.position.set(0, 4.75, 2.06);
+    stSignBack.rotation.y = Math.PI;
+    // Also mount a city-facing station sign on the rear entrance side of the canopy
+    const stCitySign = new THREE.Mesh(new THREE.PlaneGeometry(10.0, 0.92), stSignMat);
+    stCitySign.position.set(0, 4.75, -2.92);
+    stCitySign.rotation.y = Math.PI;
 
     const kiosk = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 2.4), getPBRMat('stKiosk', 0x334155, 0.6, 0.2));
     kiosk.position.set(-5.5, 1.85, -1.4);
     kiosk.castShadow = true;
     addRotatedStationCollider(st.x, st.z, st.rotY, -5.5, -1.4, 2.2, 1.3, 'station_kiosk');
+
+    // Warm overhead station canopy fluorescent light panels + glowing kiosk ticket window!
+    const stLampMat = getPBRMat('stationLamp', 0xfffbeb, 0.2, 0.05, 0xfef08a, 0.3);
+    const kioskWindow = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.05, 0.14), getPBRMat('kioskWin', 0xfef9c3, 0.15, 0.1, 0xfde68a, 0.3));
+    kioskWindow.position.set(-5.5, 2.15, -0.16);
+    for (const lx of [-5.2, 0, 5.2]) {
+      const canopyLamp = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.1, 0.55), stLampMat);
+      canopyLamp.position.set(lx, 4.18, -0.3);
+      stGroup.add(canopyLamp);
+    }
 
     for (const px of [-7.5, 0, 7.5]) {
       const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.0, 8), poleMat);
@@ -1148,7 +1181,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       addRotatedStationCollider(st.x, st.z, st.rotY, bx, -1.2, 1.35, 0.52, 'station_bench');
     }
 
-    stGroup.add(platform, step1, step2, canopy, signBar, kiosk);
+    stGroup.add(platform, step1, step2, canopy, signBar, stSignFront, stSignBack, stCitySign, kiosk, kioskWindow);
     scene.add(stGroup);
 
     interactZones.push({
@@ -1330,7 +1363,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     doorSide: 'north' | 'south' | 'east' | 'west',
     doorW = 4.6,
     numFloors = 1,
-    windowStyle: 'wide' | 'small_windows' = 'wide'
+    windowStyle: 'wide' | 'small_windows' = 'wide',
+    nameEn?: string
   ): THREE.Group => {
     const bGroup = new THREE.Group();
     bGroup.position.set(x, 0, z);
@@ -1631,6 +1665,40 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
             isNS ? offsetCoord + outDir * 0.9 : 0
           );
           bGroup.add(canopySign);
+
+          // Front Bilingual Identity Signboard mounted crisply on the entrance canopy fascia!
+          const bAccentHex = `#${new THREE.Color(accentColor).getHexString()}`;
+          const bSignW = Math.max(6.2, doorW + 2.2);
+          const bSignMat = getBilingualSignMaterial(
+            `bldg_${name}_${x}_${z}`,
+            name,
+            nameEn ?? name,
+            bAccentHex
+          );
+          const bSignFace = new THREE.Mesh(new THREE.PlaneGeometry(bSignW, 1.05), bSignMat);
+          const signY = doorH + 1.15;
+          if (side === 'south') {
+            bSignFace.position.set(0, signY, offsetCoord + 2.02);
+          } else if (side === 'north') {
+            bSignFace.position.set(0, signY, offsetCoord - 2.02);
+            bSignFace.rotation.y = Math.PI;
+          } else if (side === 'east') {
+            bSignFace.position.set(offsetCoord + 2.02, signY, 0);
+            bSignFace.rotation.y = Math.PI / 2;
+          } else {
+            bSignFace.position.set(offsetCoord - 2.02, signY, 0);
+            bSignFace.rotation.y = -Math.PI / 2;
+          }
+          const bSignBack = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? bSignW + 0.2 : 0.18, 1.16, isNS ? 0.18 : bSignW + 0.2),
+            getPBRMat('signBacking', 0x0f172a, 0.5, 0.4)
+          );
+          bSignBack.position.set(
+            isNS ? 0 : offsetCoord + outDir * 1.91,
+            signY,
+            isNS ? offsetCoord + outDir * 1.91 : 0
+          );
+          bGroup.add(bSignBack, bSignFace);
         }
       };
 
@@ -1748,9 +1816,11 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     ceilLeft.position.set(-1.45, h, 0);
     const ceilBack = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.25, 2.4), archFrameMat);
     ceilBack.position.set(w / 2 - 1.45, h, -d / 2 + 1.2);
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.1, 1.5), ceilLampMat);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.1, 2.0), ceilLampMat);
     lamp.position.set(-1.0, h - 0.15, 0);
-    hGroup.add(floorMesh, porchMesh, stepMesh, ceilLeft, ceilBack, lamp);
+    const porchLamp = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.45), ceilLampMat);
+    porchLamp.position.set(0, h - 0.18, d / 2 + 1.05);
+    hGroup.add(floorMesh, porchMesh, stepMesh, ceilLeft, ceilBack, lamp, porchLamp);
 
     // Walkable Wooden Staircase (Tangga Dalam) climbing from localZ=+2.6 to localZ=-2.2!
     const floor2TopY = h + 0.14;
@@ -1919,7 +1989,9 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const uOpenDoor = new THREE.Mesh(new THREE.BoxGeometry(1.15, uDoorH - 0.14, 0.09), woodMat);
     uOpenDoor.position.set(-uDoorW / 2 + 0.18, h + uDoorH / 2 + 0.08, uZFront - wallT * 0.5 - 0.52);
     uOpenDoor.rotation.y = Math.PI / 2.2;
-    hGroup.add(uLintel, uDoorHead, uOpenDoor);
+    const upperLamp = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.1, 1.8), ceilLampMat);
+    upperLamp.position.set(-0.6, h + upperH - 0.14, 0);
+    hGroup.add(uLintel, uDoorHead, uOpenDoor, upperLamp);
 
     // Exterior Projecting Balcony Deck (Balkon Luar) + 3-Sided Glass Balustrade
     const balcDeck = new THREE.Mesh(new THREE.BoxGeometry(balcW, 0.24, balcD), floorMat);
@@ -2118,7 +2190,9 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     0xe2e8f0,
     'east',
     5.2,
-    3
+    3,
+    'wide',
+    'Mini Life Grand Mall'
   );
   // Mall Interior: Central Atrium Fountain/Planter, Boutique Counters, Cafe Seating across Lt.1-Lt.3
   const mallPlanter = new THREE.Mesh(
@@ -2215,6 +2289,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const hotelRes = createEnterableSkyscraper({
     id: 'core_hotel',
     name: 'Skyline Hotel & Apartemen',
+    nameEn: 'Skyline Hotel & Suites',
     x: 20,
     y: 0,
     z: -20,
@@ -2234,11 +2309,11 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   for (const z of hotelRes.interactZones) interactZones.push(z);
   elevators.push(hotelRes.elevator);
 
-  // --- 3. MINIMARKET 24 JAM (Enterable at -24, -22; Door South onto Z=-16.5) ---
+  // --- 3. MINIMARKET 24 JAM (Relocated beside West Tunnel & Gas Station at -82, -18 so NW block is dedicated to KRL Gantung!) ---
   const marketGroup = addEnterableBuilding(
     'Minimarket 24 Jam',
-    -24,
-    -22,
+    -82,
+    -18,
     13,
     5.8,
     11,
@@ -2249,7 +2324,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     'south',
     4.4,
     1,
-    'small_windows'
+    'small_windows',
+    '24H Minimarket'
   );
   // Sloped striped shop awning over storefront
   const shopAwning = new THREE.Mesh(
@@ -2266,7 +2342,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     );
     shelf.position.set(sx, 1.18, 0.2);
     marketGroup.add(shelf);
-    colliders.push({ minX: -24 + sx - 0.7, maxX: -24 + sx + 0.7, minZ: -24.2, maxZ: -19.4, tag: 'interior_prop' });
+    colliders.push({ minX: -82 + sx - 0.7, maxX: -82 + sx + 0.7, minZ: -20.2, maxZ: -15.4, tag: 'interior_prop' });
   }
   const cooler = new THREE.Mesh(
     new THREE.BoxGeometry(8.5, 2.5, 1.1),
@@ -2279,8 +2355,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     id: 'zone_minimarket',
     label: 'Minimarket 24 Jam - Tekan INTERAKSI (E) Ambil Paket Barang',
     type: 'delivery_pickup',
-    x: -24,
-    z: -16,
+    x: -82,
+    z: -12,
     radius: 7.5,
   });
 
@@ -2299,7 +2375,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     'north',
     6.4,
     1,
-    'small_windows'
+    'small_windows',
+    'City Auto Workshop'
   );
   const rollingDoor = new THREE.Mesh(
     new THREE.BoxGeometry(6.3, 1.1, 0.28),
@@ -2335,7 +2412,10 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     0xa855f7,
     0x1e293b,
     'north',
-    5.6
+    5.6,
+    1,
+    'wide',
+    'Car Showroom'
   );
   const podium = new THREE.Mesh(
     new THREE.CylinderGeometry(3.2, 3.5, 0.4, 18),
@@ -2411,6 +2491,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const skylineTowerRes = createEnterableSkyscraper({
     id: 'core_skyline_tower',
     name: 'Menara Skyline Pusat',
+    nameEn: 'Central Skyline Tower',
     x: 20,
     y: 0,
     z: 20,
@@ -2430,7 +2511,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   for (const z of skylineTowerRes.interactZones) interactZones.push(z);
   elevators.push(skylineTowerRes.elevator);
 
-  // Pom Bensin / Gas Station (at -58, -18)
+  // Pom Bensin / Gas Station (at -58, -18) + Bilingual Front/Side Signboards
   const gasCanopy = new THREE.Mesh(
     new THREE.BoxGeometry(11, 0.5, 14),
     getPBRMat('gasRoof', 0xef4444, 0.3, 0.4, 0xef4444, 0.25)
@@ -2438,6 +2519,20 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   gasCanopy.position.set(-58, 5.2, -18);
   gasCanopy.castShadow = true;
   scene.add(gasCanopy);
+  const gasLampMat = getPBRMat('gasLamp', 0xfffbeb, 0.15, 0.05, 0xfef08a, 0.35);
+  for (const gz of [-21.5, -14.5]) {
+    const gasLamp = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.1, 1.15), gasLampMat);
+    gasLamp.position.set(-58, 4.92, gz);
+    scene.add(gasLamp);
+  }
+  const gasSignMat = getBilingualSignMaterial('sign_gas_station', 'POM BENSIN 24 JAM', '24H GAS STATION', '#dc2626', 'ISI BAHAN BAKAR', 'FUEL STATION');
+  const gasSignSouth = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 1.15), gasSignMat);
+  gasSignSouth.position.set(-58, 5.95, -10.95);
+  const gasSignEast = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 1.15), gasSignMat);
+  gasSignEast.position.set(-52.45, 5.95, -18);
+  gasSignEast.rotation.y = Math.PI / 2;
+  scene.add(gasSignSouth, gasSignEast);
+
   [-62, -54].forEach((px) => {
     const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 5.2, 10), poleMat);
     pillar.position.set(px, 2.6, -18);
@@ -2465,6 +2560,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const westOfficeRes = createEnterableSkyscraper({
     id: 'core_west_office',
     name: 'Gedung Bisnis Barat',
+    nameEn: 'West Business Tower',
     x: -62,
     y: 0,
     z: -57,
@@ -2499,7 +2595,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     'north',
     4.4,
     2,
-    'small_windows'
+    'small_windows',
+    'Fresh Fish Market'
   );
   const fishCounter = new THREE.Mesh(
     new THREE.BoxGeometry(6.8, 1.1, 1.6),
@@ -2643,6 +2740,22 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   parkPlaza.position.set(parkOriginX, 0.12, parkOriginZ + 1.5);
   parkPlaza.receiveShadow = true;
   scene.add(parkPlaza);
+
+  // Taman Wahana Entrance Archway Signboard (Bilingual ID / EN) facing west road
+  const parkArchPostL = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.6, 8), poleMat);
+  parkArchPostL.position.set(parkOriginX - 20.4, 2.3, parkOriginZ - 4.2);
+  const parkArchPostR = parkArchPostL.clone();
+  parkArchPostR.position.z = parkOriginZ + 4.2;
+  const parkSignMat = getBilingualSignMaterial('sign_amusement_core', 'TAMAN WAHANA REKREASI', 'AMUSEMENT PARK', '#db2777', 'BIANGLALA · KOMIDI PUTAR', 'FERRIS WHEEL · CAROUSEL');
+  const parkArchBoard = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.35, 8.8), getPBRMat('parkArchBack', 0x1e293b, 0.5, 0.3));
+  parkArchBoard.position.set(parkOriginX - 20.4, 4.85, parkOriginZ);
+  const parkArchFaceW = new THREE.Mesh(new THREE.PlaneGeometry(8.5, 1.2), parkSignMat);
+  parkArchFaceW.position.set(parkOriginX - 20.58, 4.85, parkOriginZ);
+  parkArchFaceW.rotation.y = -Math.PI / 2;
+  const parkArchFaceE = new THREE.Mesh(new THREE.PlaneGeometry(8.5, 1.2), parkSignMat);
+  parkArchFaceE.position.set(parkOriginX - 20.22, 4.85, parkOriginZ);
+  parkArchFaceE.rotation.y = Math.PI / 2;
+  scene.add(parkArchPostL, parkArchPostR, parkArchBoard, parkArchFaceW, parkArchFaceE);
 
   const amusementParkRes = createAmusementParkRides(parkOriginX, parkOriginZ, 0);
   scene.add(amusementParkRes.group);
@@ -2802,12 +2915,12 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const campPadMat = getPBRMat('campPad', 0xa8a29e, 0.92, 0.03);
   const campLogBenchMat = getPBRMat('campBenchLog', 0x7c2d12, 0.88, 0.05);
 
-  // Entrance sign at footbridge landing (165, 76)
+  // Entrance sign at footbridge landing (165, 76) - Bilingual ID/EN
   const campSignPost = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 3.0, 8), fbRailMat);
   campSignPost.position.set(164.5, 1.5, 76.2);
   const campSignBoard = new THREE.Mesh(
-    new THREE.BoxGeometry(4.8, 0.92, 0.2),
-    getShopSignMaterial('sign_camping', 'BUMI PERKEMAHAN SUNGAI', '#0f766e')
+    new THREE.BoxGeometry(4.8, 0.96, 0.2),
+    getBilingualSignMaterial('sign_camping', 'BUMI PERKEMAHAN SUNGAI', 'RIVERSIDE CAMPING AREA', '#0f766e')
   );
   campSignBoard.position.set(164.5, 2.85, 76.2);
   campSignBoard.rotation.y = -Math.PI / 2;
@@ -2941,38 +3054,75 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     tag: 'sakura_pond',
   });
 
-  // Entrance Signboard at NW Gate (161, 121)
+  // Entrance Signboard at NW Gate (161, 121) - Bilingual ID/EN
   const sakSignPost = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 3.4, 8), fbRailMat);
   sakSignPost.position.set(161, 1.7, 121.5);
   const sakSignBoard = new THREE.Mesh(
-    new THREE.BoxGeometry(5.6, 1.0, 0.22),
-    getShopSignMaterial('sign_sakura', 'TAMAN BUNGA SAKURA', '#db2777')
+    new THREE.BoxGeometry(5.8, 1.08, 0.22),
+    getBilingualSignMaterial('sign_sakura', 'TAMAN BUNGA SAKURA', 'SAKURA BLOSSOM PARK', '#db2777')
   );
   sakSignBoard.position.set(161, 3.3, 121.5);
   sakuraGroup.add(sakSignPost, sakSignBoard);
 
-  // Ring of 34 Sakura Trees surrounding & framing the Park + fallen pink petal circles underneath
+  // Lush Grove of ~84 Sakura Trees framing the entire park, walkways, quadrants & Koi Pond Plaza!
   const sakuraTreeCoords: [number, number, number][] = [];
-  for (let x = 160; x <= 274; x += 19) {
-    sakuraTreeCoords.push([x, 124, 1.05 + ((x % 3) * 0.1)]);
-    sakuraTreeCoords.push([x, 268, 1.05 + (((x + 1) % 3) * 0.1)]);
+  const isClearForSakuraTree = (tx: number, tz: number): boolean => {
+    // Keep all pedestrian walkways, NW gate spur, central koi plaza, and benches unobstructed
+    if (Math.abs(tz - pMinZ) < 4.5 || Math.abs(tz - pMaxZ) < 4.5) return false;
+    if (Math.abs(tx - pMinX) < 4.5 || Math.abs(tx - pMaxX) < 4.5) return false;
+    if (Math.abs(tz - pCenterZ) < 3.8 && tx >= pMinX - 3 && tx <= pMaxX + 3) return false;
+    if (Math.abs(tx - pCenterX) < 3.8 && tz >= pMinZ - 3 && tz <= pMaxZ + 3) return false;
+    if (tx >= 153 && tx <= 171 && tz >= 119 && tz <= 136) return false;
+    if (Math.hypot(tx - pCenterX, tz - pCenterZ) < 15.6) return false;
+    return true;
+  };
+  const tryAddSakura = (tx: number, tz: number, sc: number) => {
+    if (!isClearForSakuraTree(tx, tz)) return;
+    for (let i = 0; i < sakuraTreeCoords.length; i++) {
+      if (Math.hypot(sakuraTreeCoords[i][0] - tx, sakuraTreeCoords[i][1] - tz) < 7.2) return;
+    }
+    sakuraTreeCoords.push([tx, tz, sc]);
+  };
+
+  // Dense outer blossom avenues along all 4 park borders
+  for (let x = 173; x <= 274; x += 11) {
+    tryAddSakura(x, 124, 1.02 + ((x % 4) * 0.08));
   }
-  for (let z = 142; z <= 252; z += 22) {
-    sakuraTreeCoords.push([160, z, 1.0 + ((z % 3) * 0.1)]);
-    sakuraTreeCoords.push([274, z, 1.08 + (((z + 1) % 3) * 0.1)]);
+  for (let x = 160; x <= 274; x += 11) {
+    tryAddSakura(x, 268, 1.04 + (((x + 1) % 4) * 0.08));
   }
-  // Inner quadrant groves inside the park
-  const innerGroves: [number, number, number][] = [
-    [186, 152, 1.15],
-    [200, 170, 1.05],
-    [248, 152, 1.18],
-    [235, 172, 1.02],
-    [186, 238, 1.15],
-    [202, 220, 1.08],
-    [248, 238, 1.12],
-    [234, 218, 1.05],
+  for (let z = 140; z <= 256; z += 12) {
+    tryAddSakura(160, z, 1.0 + ((z % 4) * 0.08));
+    tryAddSakura(274, z, 1.06 + (((z + 2) % 4) * 0.08));
+  }
+
+  // Scenic Sakura canopy ring encircling the Central Koi Pond Plaza
+  for (let a = 0; a < 8; a++) {
+    const ang = (a / 8) * Math.PI * 2 + Math.PI / 8;
+    tryAddSakura(
+      pCenterX + Math.cos(ang) * 18.2,
+      pCenterZ + Math.sin(ang) * 18.2,
+      1.12 + (a % 2) * 0.1
+    );
+  }
+
+  // Abundant blossoming Sakura groves filling all 4 interior park quadrants
+  const quadrantBounds: [number, number, number, number][] = [
+    [177, 209, 141, 187], // NW quadrant
+    [225, 257, 141, 187], // NE quadrant
+    [177, 209, 205, 251], // SW quadrant
+    [225, 257, 205, 251], // SE quadrant
   ];
-  sakuraTreeCoords.push(...innerGroves);
+  quadrantBounds.forEach(([qx0, qx1, qz0, qz1], qi) => {
+    for (let gx = qx0; gx <= qx1; gx += 12) {
+      for (let gz = qz0; gz <= qz1; gz += 14) {
+        const jx = (((gx * 7 + gz * 13 + qi * 19) % 5) - 2) * 0.9;
+        const jz = (((gx * 11 + gz * 5 + qi * 23) % 5) - 2) * 0.9;
+        const sc = 0.96 + (((gx + gz + qi) % 5) * 0.075);
+        tryAddSakura(gx + jx, gz + jz, sc);
+      }
+    }
+  });
 
   sakuraTreeCoords.forEach(([sx, sz, sc], idx) => {
     const tree = createSakuraTreeGroup(sc);
@@ -3178,10 +3328,35 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       concourseRoof.position.set(4.8, 4.1, 0);
       concourseRoof.castShadow = true;
 
-      const signHeaderFront = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.58, 0.22), monoGlowMat);
-      signHeaderFront.position.set(4.8, 4.45, 6.95);
-      const signHeaderBack = signHeaderFront.clone();
-      signHeaderBack.position.z = -6.95;
+      const krlNameEnMap: Record<string, string> = {
+        cc_central: 'Central Monorail Station',
+        cc_north_city: 'North City Monorail Station',
+        cc_east_city: 'East City Monorail Station',
+        cc_south_lake: 'South Lake Monorail Station',
+        cc_west_city: 'West City Monorail Station',
+      };
+      const krlSignMat = getBilingualSignMaterial(
+        `krl_${t.stationId}`,
+        t.stationName,
+        krlNameEnMap[t.stationId] ?? t.stationName,
+        '#0369a1',
+        'STASIUN KRL GANTUNG',
+        'SUSPENDED MONORAIL'
+      );
+      const signHeaderFront = new THREE.Mesh(new THREE.BoxGeometry(7.6, 1.02, 0.24), monoSteelMat);
+      signHeaderFront.position.set(4.8, 4.72, 6.95);
+      const signFrontFace = new THREE.Mesh(new THREE.PlaneGeometry(7.35, 0.9), krlSignMat);
+      signFrontFace.position.set(4.8, 4.72, 7.09);
+      const signHeaderBack = new THREE.Mesh(new THREE.BoxGeometry(7.6, 1.02, 0.24), monoSteelMat);
+      signHeaderBack.position.set(4.8, 4.72, -6.95);
+      const signBackFace = new THREE.Mesh(new THREE.PlaneGeometry(7.35, 0.9), krlSignMat);
+      signBackFace.position.set(4.8, 4.72, -7.09);
+      signBackFace.rotation.y = Math.PI;
+      // Side road-facing KRL sign on +X edge of concourse roof
+      const signSideFace = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 0.95), krlSignMat);
+      signSideFace.position.set(8.98, 4.72, 0);
+      signSideFace.rotation.y = Math.PI / 2;
+      pierGroup.add(signFrontFace, signBackFace, signSideFace);
 
       // Tall Glass Elevator & Escalator Core connecting ground hall to elevated KRL platform
       const shaftH = Math.max(6, platY + 3.2);
@@ -3212,6 +3387,13 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       const canopyGlow = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 21.2), monoGlowMat);
       canopyGlow.position.set(0.65, platY + 3.9, 0);
 
+      // Warm overhead lights underneath BOTH the ground concourse hall & elevated KRL platform canopy!
+      const krlLampMat = getPBRMat('stationLamp', 0xfffbeb, 0.2, 0.05, 0xfef08a, 0.3);
+      const concourseLamp = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.12, 10.8), krlLampMat);
+      concourseLamp.position.set(4.8, 3.84, 0);
+      const elevPlatLamp = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.12, 18.6), krlLampMat);
+      elevPlatLamp.position.set(3.4, platY + 3.68, 0);
+
       for (const pz of [-8.8, 0, 8.8]) {
         const canopyPost = new THREE.Mesh(new THREE.BoxGeometry(0.26, 3.9, 0.26), monoSteelMat);
         canopyPost.position.set(5.4, platY + 1.95, pz);
@@ -3221,6 +3403,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       pierGroup.add(
         plazaPad,
         concourseRoof,
+        concourseLamp,
         signHeaderFront,
         signHeaderBack,
         glassCore,
@@ -3228,6 +3411,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
         elevPlatform,
         safetyStripe,
         elevCanopy,
+        elevPlatLamp,
         canopyGlow
       );
 
@@ -3427,7 +3611,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     if (dest.cityCode !== 'K0') continue;
     const isTerm = Boolean(dest.isTerminal);
     const rotY = Math.atan2(dest.busX - dest.x, dest.busZ - dest.z);
-    const stopMesh = createBusStopMesh(isTerm, isTerm ? 0x0284c7 : 0x0ea5e9);
+    const stopMesh = createBusStopMesh(isTerm, isTerm ? 0x0284c7 : 0x0ea5e9, `[${dest.cityCode}] ${dest.name}`);
     stopMesh.position.set(dest.x, 0, dest.z);
     stopMesh.rotation.y = rotY;
     scene.add(stopMesh);

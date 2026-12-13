@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
+  AppLanguage,
   BackGraphicId,
   CharacterAppearance,
   ColliderBox,
@@ -20,6 +21,87 @@ import {
 // Shared materials cache to keep draw calls and shader compilations fast
 const matCache = new Map<string, THREE.Material>();
 
+// Nighttime interior, window, lamp & shelter illumination registries
+const nightLampMats = new Set<THREE.MeshStandardMaterial>();
+const nightInteriorFloorMats = new Set<THREE.MeshStandardMaterial>();
+const nightInteriorWallMats = new Set<THREE.MeshStandardMaterial>();
+const nightArchGlassMats = new Set<THREE.MeshStandardMaterial>();
+let currentWorldNightFactor = 0;
+
+const NIGHT_LAMP_KEYS = new Set([
+  'ceilLamp',
+  'skyCeilLamp',
+  'stationLamp',
+  'busLamp',
+  'shopLamp',
+  'gasLamp',
+  'tunnelLight',
+  'trainIntLamp',
+  'tentLantern',
+  'kioskWin',
+]);
+
+const NIGHT_INTERIOR_FLOOR_KEYS = new Set([
+  'enterFloor',
+  'skyFloorMarble',
+  'subFloor',
+  'chunkFloor',
+  'busPadConc',
+  'stPlat',
+  'monoPlat',
+  'shopBasePad',
+  'fishStallBase',
+  'skyCarpet',
+]);
+
+const NIGHT_INTERIOR_WALL_KEYS = new Set([
+  'innerWall',
+  'fishStallWall',
+  'tentInner',
+  'stKiosk',
+]);
+
+function applyNightToMaterial(
+  mat: THREE.MeshStandardMaterial,
+  role: 'lamp' | 'floor' | 'wall' | 'glass',
+  nf: number
+) {
+  if (role === 'lamp') {
+    if (mat.emissive.getHex() === 0x000000) mat.emissive.setHex(0xfef08a);
+    mat.emissiveIntensity = THREE.MathUtils.lerp(0.28, 3.1, nf);
+  } else if (role === 'floor') {
+    mat.emissive.setHex(0xffedd5);
+    mat.emissiveIntensity = THREE.MathUtils.lerp(0.0, 0.36, nf);
+  } else if (role === 'wall') {
+    mat.emissive.setHex(0xfef3c7);
+    mat.emissiveIntensity = THREE.MathUtils.lerp(0.0, 0.44, nf);
+  } else if (role === 'glass') {
+    mat.emissive.setHex(0xfde68a);
+    mat.emissiveIntensity = THREE.MathUtils.lerp(0.0, 0.78, nf);
+  }
+}
+
+export function setWorldNightLighting(nightFactor: number): void {
+  const clamped = THREE.MathUtils.clamp(nightFactor, 0, 1);
+  if (Math.abs(clamped - currentWorldNightFactor) < 0.015) return;
+  currentWorldNightFactor = clamped;
+
+  nightLampMats.forEach((m) => applyNightToMaterial(m, 'lamp', clamped));
+  nightInteriorFloorMats.forEach((m) => applyNightToMaterial(m, 'floor', clamped));
+  nightInteriorWallMats.forEach((m) => applyNightToMaterial(m, 'wall', clamped));
+  nightArchGlassMats.forEach((m) => applyNightToMaterial(m, 'glass', clamped));
+
+  const showcaseIntensity = THREE.MathUtils.lerp(0.26, 1.18, clamped);
+  shopShowcaseMatCache.forEach((m) => {
+    m.emissiveIntensity = showcaseIntensity;
+  });
+
+  const signIntensity = THREE.MathUtils.lerp(0.26, 1.05, clamped);
+  shopSignMatCache.forEach((m) => {
+    m.emissiveIntensity = signIntensity;
+  });
+}
+
 export function getPBRMat(
   key: string,
   color: number,
@@ -37,6 +119,16 @@ export function getPBRMat(
       emissive,
       emissiveIntensity,
     });
+    if (NIGHT_LAMP_KEYS.has(key)) {
+      nightLampMats.add(mat);
+      applyNightToMaterial(mat, 'lamp', currentWorldNightFactor);
+    } else if (NIGHT_INTERIOR_FLOOR_KEYS.has(key)) {
+      nightInteriorFloorMats.add(mat);
+      applyNightToMaterial(mat, 'floor', currentWorldNightFactor);
+    } else if (NIGHT_INTERIOR_WALL_KEYS.has(key)) {
+      nightInteriorWallMats.add(mat);
+      applyNightToMaterial(mat, 'wall', currentWorldNightFactor);
+    }
     matCache.set(fullKey, mat);
   }
   return matCache.get(fullKey) as THREE.MeshStandardMaterial;
@@ -54,6 +146,8 @@ export function getArchGlassMat(color = 0xbae6fd, opacity = 0.32): THREE.MeshSta
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    nightArchGlassMats.add(mat);
+    applyNightToMaterial(mat, 'glass', currentWorldNightFactor);
     matCache.set(fullKey, mat);
   }
   return matCache.get(fullKey) as THREE.MeshStandardMaterial;
@@ -1870,6 +1964,10 @@ export interface VehicleInstance {
   wheels: THREE.Object3D[];
   frontWheelPivots: THREE.Group[];
   brakeLights: THREE.MeshStandardMaterial[];
+  headlightMats: THREE.MeshStandardMaterial[];
+  headlightBeams: THREE.Mesh[];
+  leftTurnLights: THREE.MeshStandardMaterial[];
+  rightTurnLights: THREE.MeshStandardMaterial[];
   emergencyLights?: THREE.MeshStandardMaterial[];
   headlights: THREE.SpotLight[];
   driverDummy: THREE.Group;
@@ -1953,18 +2051,60 @@ export function createVehicleMesh(
     opacity: 0.9,
   });
 
-  const headlightMat = getPBRMat('headlight', 0xfef08a, 0.1, 0.1, 0xfef08a, 1.3);
-  const brakeMat = new THREE.MeshStandardMaterial({
-    color: 0x991b1b,
-    roughness: 0.3,
-    emissive: 0xef4444,
-    emissiveIntensity: 0.2,
+  const headlightMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.14,
+    metalness: 0.12,
+    emissive: 0xfef08a,
+    emissiveIntensity: 0.08,
   });
+  const brakeMat = new THREE.MeshStandardMaterial({
+    color: 0x7f1d1d,
+    roughness: 0.28,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.12,
+  });
+  const leftTurnMat = new THREE.MeshStandardMaterial({
+    color: 0x92400e,
+    roughness: 0.25,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.06,
+  });
+  const rightTurnMat = new THREE.MeshStandardMaterial({
+    color: 0x92400e,
+    roughness: 0.25,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.06,
+  });
+  const headlightBeamMat = getPBRMat('headlightBeam_shared', 0xfef9c3, 1, 0) as THREE.Material;
+  let sharedBeamMat = matCache.get('vehicle_headlight_beam_basic') as THREE.MeshBasicMaterial | undefined;
+  if (!sharedBeamMat) {
+    sharedBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xfef9c3,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    matCache.set('vehicle_headlight_beam_basic', sharedBeamMat);
+  }
+  void headlightBeamMat;
 
   const wheels: THREE.Object3D[] = [];
   const frontWheelPivots: THREE.Group[] = [];
+  const headlightBeams: THREE.Mesh[] = [];
   const emergencyLights: THREE.MeshStandardMaterial[] = [];
   const tireMat = getPBRMat('tire', 0x111827, 0.85, 0.08);
+
+  const addHeadlightBeam = (xPos: number, yPos: number, zPos: number, length = 7.2, spread = 1.65) => {
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(spread, length, 8, 1, true), sharedBeamMat!);
+    beam.rotation.x = -Math.PI / 2 - 0.06;
+    beam.position.set(xPos, Math.max(0.28, yPos - 0.14), zPos + length * 0.5);
+    beam.visible = false;
+    bodyGroup.add(beam);
+    headlightBeams.push(beam);
+  };
 
   const makeWheel = (radius: number, width: number) => {
     const wGroup = new THREE.Group();
@@ -2074,11 +2214,22 @@ export function createVehicleMesh(
 
     const hLight = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.16, 0.1), headlightMat);
     hLight.position.set(0, 0.88, 0.96);
+    addHeadlightBeam(0, 0.78, 1.0, 6.0, 1.25);
 
     const tLight = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.08), brakeMat);
     tLight.position.set(0, 0.78, -1.08);
 
-    bodyGroup.add(fairing, engineBlock, seat, handlebar, windshield, hLight, tLight);
+    // Front & rear amber turn signals (+X = LEFT, -X = RIGHT)
+    const mTurnFL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.08), leftTurnMat);
+    mTurnFL.position.set(0.22, 0.88, 0.9);
+    const mTurnFR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.08), rightTurnMat);
+    mTurnFR.position.set(-0.22, 0.88, 0.9);
+    const mTurnRL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.08), leftTurnMat);
+    mTurnRL.position.set(0.2, 0.78, -1.05);
+    const mTurnRR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.08), rightTurnMat);
+    mTurnRR.position.set(-0.2, 0.78, -1.05);
+
+    bodyGroup.add(fairing, engineBlock, seat, handlebar, windshield, hLight, tLight, mTurnFL, mTurnFR, mTurnRL, mTurnRR);
 
     // Wheels
     const fwPivot = new THREE.Group();
@@ -2146,14 +2297,25 @@ export function createVehicleMesh(
     const hLight = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12), headlightMat);
     hLight.rotation.x = Math.PI / 2;
     hLight.position.set(0, 0.98, 0.82);
+    addHeadlightBeam(0, 0.86, 0.86, 5.4, 1.15);
 
     const tLight = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.08), brakeMat);
     tLight.position.set(0, 0.78, -0.96);
 
+    // Front & rear amber turn signals (+X = LEFT, -X = RIGHT)
+    const sTurnFL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.08), leftTurnMat);
+    sTurnFL.position.set(0.24, 0.94, 0.82);
+    const sTurnFR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.08), rightTurnMat);
+    sTurnFR.position.set(-0.24, 0.94, 0.82);
+    const sTurnRL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.08), leftTurnMat);
+    sTurnRL.position.set(0.22, 0.78, -0.94);
+    const sTurnRR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.08), rightTurnMat);
+    sTurnRR.position.set(-0.22, 0.78, -0.94);
+
     const rearRack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.06, 0.28), chromeMat);
     rearRack.position.set(0, 0.9, -0.98);
 
-    bodyGroup.add(body, floorDeck, seat, handlebar, hLight, tLight, rearRack);
+    bodyGroup.add(body, floorDeck, seat, handlebar, hLight, tLight, sTurnFL, sTurnFR, sTurnRL, sTurnRR, rearRack);
 
     const fwPivot = new THREE.Group();
     fwPivot.position.set(0, 0.34, 0.74);
@@ -2947,18 +3109,33 @@ export function createVehicleMesh(
       bodyGroup.add(fLightL, fLightR);
     }
 
-    // Headlights & Taillights
+    // Headlights, Headlight Beams, Red Brake Lights & Left/Right Amber Turn Signals (+X = LEFT, -X = RIGHT)
     const lightY = isBus ? 0.92 : isCabOver ? 0.86 : isSuv || isPickup ? 0.96 : isSport ? 0.74 : 0.82;
-    const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.12), headlightMat);
-    hlLeft.position.set(-chassisWidth * 0.34, lightY, chassisLength / 2 - 0.04);
+    const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.18, 0.12), headlightMat);
+    hlLeft.position.set(chassisWidth * 0.31, lightY, chassisLength / 2 - 0.04);
     const hlRight = hlLeft.clone();
-    hlRight.position.x = chassisWidth * 0.34;
+    hlRight.position.x = -chassisWidth * 0.31;
 
-    const tlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.12), brakeMat);
-    tlLeft.position.set(-chassisWidth * 0.34, lightY + 0.08, -chassisLength / 2 + 0.02);
+    addHeadlightBeam(chassisWidth * 0.31, lightY, chassisLength / 2 + 0.02, isBus ? 8.8 : 7.4, isBus ? 1.75 : 1.55);
+    addHeadlightBeam(-chassisWidth * 0.31, lightY, chassisLength / 2 + 0.02, isBus ? 8.8 : 7.4, isBus ? 1.75 : 1.55);
+
+    const tlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.12), brakeMat);
+    tlLeft.position.set(chassisWidth * 0.3, lightY + 0.08, -chassisLength / 2 + 0.02);
     const tlRight = tlLeft.clone();
-    tlRight.position.x = chassisWidth * 0.34;
-    bodyGroup.add(hlLeft, hlRight, tlLeft, tlRight);
+    tlRight.position.x = -chassisWidth * 0.3;
+
+    // Amber turn signals mounted outboard of headlights & taillights
+    const turnX = chassisWidth * 0.45;
+    const turnFL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.14), leftTurnMat);
+    turnFL.position.set(turnX, lightY, chassisLength / 2 - 0.06);
+    const turnFR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.14), rightTurnMat);
+    turnFR.position.set(-turnX, lightY, chassisLength / 2 - 0.06);
+    const turnRL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.14), leftTurnMat);
+    turnRL.position.set(turnX, lightY + 0.08, -chassisLength / 2 + 0.04);
+    const turnRR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.14), rightTurnMat);
+    turnRR.position.set(-turnX, lightY + 0.08, -chassisLength / 2 + 0.04);
+
+    bodyGroup.add(hlLeft, hlRight, tlLeft, tlRight, turnFL, turnFR, turnRL, turnRR);
 
     // Larger Wheels + Sculpted Wheel Well Arches
     const wheelRadius = isBus ? 0.56 : isCabOver ? 0.54 : isSuv ? 0.54 : isPickup ? 0.52 : 0.46;
@@ -3022,6 +3199,10 @@ export function createVehicleMesh(
     wheels,
     frontWheelPivots,
     brakeLights: [brakeMat],
+    headlightMats: [headlightMat],
+    headlightBeams,
+    leftTurnLights: [leftTurnMat],
+    rightTurnLights: [rightTurnMat],
     headlights: [],
     emergencyLights: emergencyLights.length > 0 ? emergencyLights : undefined,
     driverDummy,
@@ -4030,40 +4211,163 @@ export function getShopDisplayWindowMaterial(shopId: string): THREE.MeshStandard
   return mat;
 }
 
-export function getShopSignMaterial(shopId: string, title: string, accentHex: string): THREE.MeshStandardMaterial {
-  const key = `${shopId}_${title}`;
-  const existing = shopSignMatCache.get(key);
+interface BilingualSignEntry {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D | null;
+  tex: THREE.CanvasTexture;
+  textId: string;
+  textEn: string;
+  accentHex: string;
+  subId?: string;
+  subEn?: string;
+}
+
+let currentWorldSignLanguage: AppLanguage = 'id';
+const bilingualSignRegistry: BilingualSignEntry[] = [];
+
+function autoTranslateIndonesianLabel(raw: string): string {
+  return raw
+    .replace(/Stasiun KRL Gantung/gi, 'Monorail Station')
+    .replace(/Stasiun Kereta/gi, 'Train Station')
+    .replace(/Stasiun/gi, 'Station')
+    .replace(/Terminal Bus/gi, 'Bus Terminal')
+    .replace(/Terminal/gi, 'Bus Terminal')
+    .replace(/Halte Bus/gi, 'Bus Stop')
+    .replace(/Halte/gi, 'Bus Stop')
+    .replace(/Kedai Es Krim Gelato Ceria/gi, 'Gelato Ice Cream Shop')
+    .replace(/Kedai Es Krim Gelato/gi, 'Gelato Ice Cream Shop')
+    .replace(/Kafe Kopi Senja & Bakery/gi, 'Sunset Coffee & Bakery')
+    .replace(/Kafe Kopi & Bakery/gi, 'Coffee & Bakery Cafe')
+    .replace(/Warung Bakso & Mie Juara/gi, 'Noodle & Meatball House')
+    .replace(/Warung Bakso & Mie/gi, 'Noodle & Meatball Shop')
+    .replace(/Toko Suvenir & Jajanan Taman/gi, 'Park Souvenir & Snacks')
+    .replace(/Toko Suvenir & Jajanan/gi, 'Souvenir & Snack Shop')
+    .replace(/Toko Ikan/gi, 'Fish Market')
+    .replace(/Pasar Ikan Segar/gi, 'Fresh Fish Market')
+    .replace(/Pasar Ikan Barat/gi, 'West Fish Market')
+    .replace(/Pasar Ikan/gi, 'Fish Market')
+    .replace(/Showroom Kendaraan/gi, 'Car Showroom')
+    .replace(/Bengkel Kota/gi, 'City Auto Workshop')
+    .replace(/Bengkel & Pom Bensin/gi, 'Workshop & Gas Station')
+    .replace(/Pom Bensin/gi, 'Gas Station')
+    .replace(/Minimarket 24 Jam/gi, '24H Minimarket')
+    .replace(/Bumi Perkemahan Sungai/gi, 'Riverside Camping')
+    .replace(/Taman Bunga Sakura/gi, 'Sakura Blossom Park')
+    .replace(/Taman Wahana Rekreasi/gi, 'Amusement Park')
+    .replace(/Taman Wahana/gi, 'Amusement Park')
+    .replace(/Gedung Bisnis Barat/gi, 'West Business Tower')
+    .replace(/Menara Skyline Pusat/gi, 'Central Skyline Tower')
+    .replace(/Skyline Hotel & Apartemen/gi, 'Skyline Hotel & Suites')
+    .replace(/Pusat Kota/gi, 'City Center')
+    .replace(/Kota Utama/gi, 'Main City')
+    .replace(/Kota Utara/gi, 'North City')
+    .replace(/Kota Timur/gi, 'East City')
+    .replace(/Kota Barat/gi, 'West City')
+    .replace(/Danau Selatan/gi, 'South Lake')
+    .replace(/Danau Raya & Pantai/gi, 'Grand Lake & Beach')
+    .replace(/Danau Biru/gi, 'Blue Lake')
+    .replace(/Salju Utara/gi, 'North Snow')
+    .replace(/Lembah Barat/gi, 'West Valley')
+    .replace(/Menara/gi, 'Tower')
+    .replace(/Gedung/gi, 'Building')
+    .replace(/Rekreasi/gi, 'Park');
+}
+
+function redrawBilingualSign(entry: BilingualSignEntry, lang: AppLanguage) {
+  const { canvas, ctx, tex, textId, textEn, accentHex, subId, subEn } = entry;
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const mainText = (lang === 'en' ? textEn : textId).toUpperCase();
+  const subText = lang === 'en' ? subEn : subId;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle top highlight sheen for crisp signage look
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.fillRect(0, 0, w, h * 0.42);
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(6, 6, w - 12, h - 12);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  let fontSize = subText ? 28 : 34;
+  ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
+  while (ctx.measureText(mainText).width > w - 34 && fontSize > 16) {
+    fontSize -= 2;
+    ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
+  }
+  ctx.fillText(mainText, w / 2, subText ? h * 0.4 : h * 0.52);
+
+  if (subText) {
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 17px system-ui, -apple-system, sans-serif';
+    ctx.fillText(subText.toUpperCase(), w / 2, h * 0.76);
+  }
+  tex.needsUpdate = true;
+}
+
+export function getWorldSignLanguage(): AppLanguage {
+  return currentWorldSignLanguage;
+}
+
+export function setWorldSignLanguage(lang: AppLanguage): void {
+  if (currentWorldSignLanguage === lang) return;
+  currentWorldSignLanguage = lang;
+  for (let i = 0; i < bilingualSignRegistry.length; i++) {
+    redrawBilingualSign(bilingualSignRegistry[i], lang);
+  }
+}
+
+export function getBilingualSignMaterial(
+  key: string,
+  textId: string,
+  textEn: string,
+  accentHex: string,
+  subId?: string,
+  subEn?: string
+): THREE.MeshStandardMaterial {
+  const fullKey = `${key}_${textId}_${textEn}_${accentHex}_${subId ?? ''}`;
+  const existing = shopSignMatCache.get(fullKey);
   if (existing) return existing;
 
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 96;
+  canvas.height = 104;
   const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = accentHex;
-    ctx.fillRect(0, 0, 512, 96);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(6, 6, 500, 84);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 30px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(title.toUpperCase(), 256, 48);
-  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+
+  const entry: BilingualSignEntry = { canvas, ctx, tex, textId, textEn, accentHex, subId, subEn };
+  redrawBilingualSign(entry, currentWorldSignLanguage);
+  bilingualSignRegistry.push(entry);
+
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     emissive: 0xffffff,
     emissiveMap: tex,
-    emissiveIntensity: 0.35,
-    roughness: 0.3,
-    metalness: 0.1,
+    emissiveIntensity: 0.45,
+    roughness: 0.28,
+    metalness: 0.08,
   });
-  shopSignMatCache.set(key, mat);
+  shopSignMatCache.set(fullKey, mat);
   return mat;
+}
+
+export function getShopSignMaterial(
+  shopId: string,
+  title: string,
+  accentHex: string,
+  titleEn?: string
+): THREE.MeshStandardMaterial {
+  return getBilingualSignMaterial(shopId, title, titleEn ?? autoTranslateIndonesianLabel(title), accentHex);
 }
 
 export function createRetailShopGroup(
@@ -4072,7 +4376,8 @@ export function createRetailShopGroup(
   wallColor: number,
   awningColor: number,
   accentColor: number,
-  propKind: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir'
+  propKind: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir',
+  titleEn?: string
 ): THREE.Group {
   const shopGroup = new THREE.Group();
   const w = 9.2;
@@ -4121,15 +4426,20 @@ export function createRetailShopGroup(
     shopGroup.add(stripe);
   }
 
-  // Printed Shop Name Signboard on Roof Parapet
+  // Printed Shop Name Signboard on Roof Parapet (live bilingual ID/EN)
   const accentHex = `#${accentColor.toString(16).padStart(6, '0')}`;
   const signBack = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.05, 0.26), awnMat);
   signBack.position.set(0, h + 0.58, d / 2 + 0.24);
   const signFace = new THREE.Mesh(
     new THREE.PlaneGeometry(6.95, 0.92),
-    getShopSignMaterial(shopId, title, accentHex)
+    getShopSignMaterial(shopId, title, accentHex, titleEn)
   );
   signFace.position.set(0, h + 0.58, d / 2 + 0.385);
+
+  // Under-awning warm shop lamp bar (illuminates counter & showcase brightly at night!)
+  const shopLampMat = getPBRMat('shopLamp', 0xfffbeb, 0.2, 0.05, 0xfef08a, 0.3);
+  const underAwningLamp = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.12, 0.42), shopLampMat);
+  underAwningLamp.position.set(0, 3.68, d / 2 + 0.65);
 
   // Outdoor Cafe / Ice Cream Table in front
   const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.9, 6), poleMat);
@@ -4137,7 +4447,7 @@ export function createRetailShopGroup(
   const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.1, 10), frameMat);
   tableTop.position.set(-2.9, 1.1, d / 2 + 1.85);
 
-  shopGroup.add(basePad, body, roofParapet, winFrame, showcasePlane, counter, signBack, signFace, tableLeg, tableTop);
+  shopGroup.add(basePad, body, roofParapet, winFrame, showcasePlane, counter, underAwningLamp, signBack, signFace, tableLeg, tableTop);
 
   // Giant 3D Rooftop Prop
   const roofY = h + 0.72;
@@ -4214,6 +4524,7 @@ export interface SkyscraperBuildResult {
 export function createEnterableSkyscraper(opts: {
   id: string;
   name: string;
+  nameEn?: string;
   x: number;
   y: number;
   z: number;
@@ -4230,6 +4541,7 @@ export function createEnterableSkyscraper(opts: {
   const {
     id,
     name,
+    nameEn,
     x,
     y,
     z,
@@ -4402,10 +4714,20 @@ export function createEnterableSkyscraper(opts: {
     }
   }
 
-  // Ground floor entrance canopy on front (+Z)
+  // Ground floor entrance canopy + warm underside lamp + Bilingual Front Identity Signboard on front (+Z)
   const canopy = new THREE.Mesh(new THREE.BoxGeometry(doorW + 2.6, 0.35, 2.8), accMat);
   canopy.position.set(0, doorH + 0.35, depth / 2 + 1.3);
-  group.add(canopy);
+  const canopyLamp = new THREE.Mesh(new THREE.BoxGeometry(doorW + 1.4, 0.1, 1.1), lampMat);
+  canopyLamp.position.set(0, doorH + 0.14, depth / 2 + 1.25);
+  const skyAccentHex = `#${new THREE.Color(bodyColor).getHexString()}`;
+  const skySignBack = new THREE.Mesh(new THREE.BoxGeometry(doorW + 2.4, 1.02, 0.24), darkMat);
+  skySignBack.position.set(0, doorH + 1.02, depth / 2 + 2.58);
+  const skySignFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(doorW + 2.2, 0.9),
+    getBilingualSignMaterial(`sky_${id}`, name, nameEn ?? autoTranslateIndonesianLabel(name), skyAccentHex)
+  );
+  skySignFace.position.set(0, doorH + 1.02, depth / 2 + 2.71);
+  group.add(canopy, canopyLamp, skySignBack, skySignFace);
 
   // Build every interior floor (Floor 1 = Lobby, Floors 2..N = Panoramic or Cozy Suite Rooms with Beds!)
   const duvetColors = [0x2563eb, 0xdc2626, 0x059669, 0x9333ea, 0xd97706];
@@ -4430,10 +4752,12 @@ export function createEnterableSkyscraper(opts: {
     trim.position.set(0, fBaseY + floorHeight - 0.06, 0);
     group.add(trim);
 
-    // Ceiling light strip
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.1, 1.4), lampMat);
-    lamp.position.set(0, fBaseY + floorHeight - 0.28, 0.6);
-    group.add(lamp);
+    // Bright dual interior ceiling light panels (glow warmly at night!)
+    for (const lz of [-depth * 0.16, depth * 0.22]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(Math.max(4.4, width * 0.56), 0.1, 1.15), lampMat);
+      lamp.position.set(0, fBaseY + floorHeight - 0.26, lz);
+      group.add(lamp);
+    }
 
     // Back wall (-Z): solid center core behind elevator (width 4.8), transparent windows on left & right wings!
     const coreW = Math.min(4.8, width * 0.42);
@@ -4647,7 +4971,12 @@ export function createEnterableSkyscraper(opts: {
 // =========================================================================
 // BUS STOP & TERMINAL SHELTER (HALTE BUS & TERMINAL BUS ANTAR-KOTA)
 // =========================================================================
-export function createBusStopMesh(isTerminal: boolean, accentColor = 0x0ea5e9): THREE.Group {
+export function createBusStopMesh(
+  isTerminal: boolean,
+  accentColor = 0x0ea5e9,
+  labelId?: string,
+  labelEn?: string
+): THREE.Group {
   const grp = new THREE.Group();
   const concMat = getPBRMat('busPadConc', 0xcbd5e1, 0.78, 0.08);
   const steelMat = getPBRMat('busSteel', 0x1e293b, 0.35, 0.65);
@@ -4695,13 +5024,53 @@ export function createBusStopMesh(isTerminal: boolean, accentColor = 0x0ea5e9): 
   backGlass.position.set(0, 1.38, -d * 0.5 + 0.32);
   grp.add(backGlass);
 
-  // Sleek cantilevered roof canopy + front accent fascia
+  // Sleek cantilevered roof canopy + front bilingual identity signboard!
   const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.2, d * 0.92), roofMat);
   roof.position.set(0, 3.16, 0.08);
   roof.castShadow = true;
-  const fascia = new THREE.Mesh(new THREE.BoxGeometry(w * 0.68, 0.36, 0.14), signGlowMat);
-  fascia.position.set(0, 3.24, d * 0.48);
-  grp.add(roof, fascia);
+
+  const busAccentHex = isTerminal ? '#0369a1' : '#0f766e';
+  const signTextId = labelId
+    ? isTerminal && !/terminal/i.test(labelId)
+      ? `TERMINAL BUS · ${labelId}`
+      : !isTerminal && !/halte/i.test(labelId)
+        ? `HALTE BUS · ${labelId}`
+        : labelId
+    : isTerminal
+      ? 'TERMINAL BUS KOTA'
+      : 'HALTE BUS';
+  const signTextEn = labelEn
+    ? isTerminal && !/terminal/i.test(labelEn)
+      ? `BUS TERMINAL · ${labelEn}`
+      : !isTerminal && !/bus stop/i.test(labelEn)
+        ? `BUS STOP · ${labelEn}`
+        : labelEn
+    : isTerminal
+      ? `BUS TERMINAL · ${autoTranslateIndonesianLabel(labelId || 'CITY')}`
+      : `BUS STOP · ${autoTranslateIndonesianLabel(labelId || 'TRANSIT')}`;
+
+  const fasciaW = isTerminal ? 7.6 : 4.8;
+  const fasciaH = isTerminal ? 0.92 : 0.78;
+  const fasciaBack = new THREE.Mesh(new THREE.BoxGeometry(fasciaW, fasciaH, 0.18), steelMat);
+  fasciaBack.position.set(0, 3.68, d * 0.48);
+  const busSignMat = getBilingualSignMaterial(
+    `bus_${isTerminal ? 'term' : 'stop'}_${signTextId}`,
+    signTextId,
+    signTextEn,
+    busAccentHex,
+    isTerminal ? 'TERMINAL BUS ANTAR-KOTA' : 'HALTE BUS',
+    isTerminal ? 'INTER-CITY BUS TERMINAL' : 'BUS STOP'
+  );
+  const fasciaFront = new THREE.Mesh(new THREE.PlaneGeometry(fasciaW - 0.14, fasciaH - 0.1), busSignMat);
+  fasciaFront.position.set(0, 3.68, d * 0.48 + 0.1);
+  const fasciaRear = new THREE.Mesh(new THREE.PlaneGeometry(fasciaW - 0.14, fasciaH - 0.1), busSignMat);
+  fasciaRear.position.set(0, 3.68, d * 0.48 - 0.1);
+  fasciaRear.rotation.y = Math.PI;
+  // Bright overhead canopy ceiling light strip so Halte & Terminal Bus glow warmly at night!
+  const busLampMat = getPBRMat('busLamp', 0xfffbeb, 0.2, 0.05, 0xfef08a, 0.3);
+  const shelterLamp = new THREE.Mesh(new THREE.BoxGeometry(w - 0.9, 0.1, 0.55), busLampMat);
+  shelterLamp.position.set(0, 3.02, 0.05);
+  grp.add(roof, shelterLamp, fasciaBack, fasciaFront, fasciaRear);
 
   // Passenger waiting bench(es)
   const benchCount = isTerminal ? 2 : 1;
@@ -4720,11 +5089,22 @@ export function createBusStopMesh(isTerminal: boolean, accentColor = 0x0ea5e9): 
   const pylonX = w * 0.5 + 0.45;
   const pylonPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.45, 8), steelMat);
   pylonPole.position.set(pylonX, 1.72, d * 0.3);
-  const pylonHead = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.85, 0.16), roofMat);
+  const pylonHead = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.16), roofMat);
   pylonHead.position.set(pylonX, 3.25, d * 0.3);
-  const pylonGlow = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.54, 0.2), signGlowMat);
-  pylonGlow.position.set(pylonX, 3.25, d * 0.3);
-  grp.add(pylonPole, pylonHead, pylonGlow);
+  const pylonBadgeMat = getBilingualSignMaterial(
+    `bus_pylon_${isTerminal ? 'term' : 'stop'}`,
+    isTerminal ? 'TERMINAL' : 'HALTE BUS',
+    isTerminal ? 'TERMINAL' : 'BUS STOP',
+    busAccentHex
+  );
+  const pylonFaceF = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.52), pylonBadgeMat);
+  pylonFaceF.position.set(pylonX, 3.25, d * 0.3 + 0.09);
+  const pylonFaceB = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.52), pylonBadgeMat);
+  pylonFaceB.position.set(pylonX, 3.25, d * 0.3 - 0.09);
+  pylonFaceB.rotation.y = Math.PI;
+  const pylonGlow = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.12, 0.2), signGlowMat);
+  pylonGlow.position.set(pylonX, 3.68, d * 0.3);
+  grp.add(pylonPole, pylonHead, pylonFaceF, pylonFaceB, pylonGlow);
 
   return grp;
 }
@@ -4732,7 +5112,7 @@ export function createBusStopMesh(isTerminal: boolean, accentColor = 0x0ea5e9): 
 // =========================================================================
 // FISH MARKET STALL, CAMPING TENT, CAMPFIRE, SAKURA TREE & PARK BENCH
 // =========================================================================
-export function createFishMarketStallGroup(title: string, accentColor = 0x0284c7): THREE.Group {
+export function createFishMarketStallGroup(title: string, accentColor = 0x0284c7, titleEn?: string): THREE.Group {
   const grp = new THREE.Group();
   const baseMat = getPBRMat('fishStallBase', 0xe2e8f0, 0.72, 0.08);
   const wallMat = getPBRMat('fishStallWall', 0xf0f9ff, 0.65, 0.08);
@@ -4743,7 +5123,7 @@ export function createFishMarketStallGroup(title: string, accentColor = 0x0284c7
   const woodMat = getPBRMat('woodCrate', 0x92400e, 0.85, 0.05);
   const fishSilverMat = getPBRMat('fishDisplaySilver', 0x38bdf8, 0.25, 0.6);
   const fishGoldMat = getPBRMat('fishDisplayGold', 0xf59e0b, 0.25, 0.6);
-  const signMat = getShopSignMaterial(`fish_${title}`, title, accentHex);
+  const signMat = getShopSignMaterial(`fish_${title}`, title, accentHex, titleEn);
 
   // Raised tiled platform (9.2m x 7.4m)
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.22, 7.4), baseMat);
@@ -4774,6 +5154,14 @@ export function createFishMarketStallGroup(title: string, accentColor = 0x0284c7
   canopy.position.set(0, 3.45, 3.4);
   canopy.rotation.x = 0.24;
   grp.add(canopy);
+
+  // Warm overhead interior & counter light strips for night illumination
+  const stallLampMat = getPBRMat('shopLamp', 0xfffbeb, 0.2, 0.05, 0xfef08a, 0.3);
+  const innerStallLamp = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.1, 0.55), stallLampMat);
+  innerStallLamp.position.set(0, 3.88, 0.2);
+  const frontStallLamp = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.1, 0.42), stallLampMat);
+  frontStallLamp.position.set(0, 3.35, 2.45);
+  grp.add(innerStallLamp, frontStallLamp);
 
   // Top fascia signboard
   const signBoard = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.0, 0.24), signMat);

@@ -16,6 +16,7 @@ import {
   HairStyleId,
   InteractZone,
   Mission,
+  NearbyInteractionOption,
   PantsStyleId,
   SaveData,
   ShirtPatternId,
@@ -35,6 +36,8 @@ import {
   createVehicleMesh,
   disposeCharacterRig,
   PetAnimalInstance,
+  setWorldNightLighting,
+  setWorldSignLanguage,
   VehicleInstance,
 } from './AssetBuilder';
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
@@ -76,17 +79,23 @@ const _camOffset = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 const _desiredCamPos = new THREE.Vector3();
 const _worldRidePos = new THREE.Vector3();
-const _nightColor = new THREE.Color(0x0b132b);
+const _nightColor = new THREE.Color(0x0f1a36);
 const _sunsetColor = new THREE.Color(0xf97316);
 const _noonColor = new THREE.Color(0x7dd3fc);
 const _skyColor = new THREE.Color(0x7dd3fc);
 const _rainDaySkyColor = new THREE.Color(0x5b6c80);
-const _rainNightSkyColor = new THREE.Color(0x050914);
+const _rainNightSkyColor = new THREE.Color(0x0c152b);
 const _snowDaySkyColor = new THREE.Color(0xcbd5e1);
-const _snowNightSkyColor = new THREE.Color(0x0f172a);
+const _snowNightSkyColor = new THREE.Color(0x142240);
 const _overcastNightCol = new THREE.Color();
 const _overcastDayCol = new THREE.Color();
 const _overcastTarget = new THREE.Color();
+const _daySunColor = new THREE.Color(0xfffbeb);
+const _moonSunColor = new THREE.Color(0x88b0f0);
+const _dayHemiSkyColor = new THREE.Color(0xdbeafe);
+const _nightHemiSkyColor = new THREE.Color(0x2b4278);
+const _dayHemiGroundColor = new THREE.Color(0x3f6212);
+const _nightHemiGroundColor = new THREE.Color(0x16223a);
 
 interface NPCPedestrian {
   rig: CharacterRig;
@@ -137,7 +146,7 @@ interface NPCCar {
 }
 
 const COURIER_NODES: { label: string; x: number; z: number }[] = [
-  { label: 'Minimarket 24 Jam', x: -24, z: -16 },
+  { label: 'Minimarket 24 Jam', x: -82, z: -12 },
   { label: 'Mini Life Grand Mall', x: -10, z: 20 },
   { label: 'Skyline Hotel & Apartemen', x: 10, z: -20 },
   { label: 'Bengkel Kota', x: -22, z: 49 },
@@ -162,6 +171,10 @@ export class GameEngine {
 
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
+  private playerHeadlightSpot!: THREE.SpotLight;
+  private playerHeadlightTarget!: THREE.Object3D;
+  private interiorWarmLight!: THREE.PointLight;
+  private cachedNearbyActions: Array<NearbyInteractionOption & { execute: () => void }> = [];
   private world!: WorldContext;
 
   // Player, Vehicles & Train Riding
@@ -303,6 +316,7 @@ export class GameEngine {
     this.saveData = loadGameData();
     this.missions = hydrateMissions(this.saveData);
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
+    setWorldSignLanguage(this.saveData.settings.language || 'id');
 
     this.hudState = {
       started: false,
@@ -338,6 +352,8 @@ export class GameEngine {
       inSnowRegion: false,
       nearbyPrompt: null,
       nearbyActionType: null,
+      nearbyInteractions: [],
+      interactionMenuOpen: false,
       canEnterVehicle: false,
       canFish: false,
       fishingState: 'idle',
@@ -358,6 +374,7 @@ export class GameEngine {
       character: { ...this.saveData.character },
       activeModal: 'none',
       dockCollapsed: false,
+      language: this.saveData.settings.language || 'id',
       webglError: null,
     };
 
@@ -463,6 +480,19 @@ export class GameEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
+    // Reusable non-shadow-casting active vehicle headlight cone for immersive night driving
+    this.playerHeadlightSpot = new THREE.SpotLight(0xfffbeb, 0, 44, Math.PI / 5.0, 0.55, 1.3);
+    this.playerHeadlightSpot.castShadow = false;
+    this.playerHeadlightTarget = new THREE.Object3D();
+    this.playerHeadlightSpot.target = this.playerHeadlightTarget;
+    this.scene.add(this.playerHeadlightSpot);
+    this.scene.add(this.playerHeadlightTarget);
+
+    // Reusable warm overhead interior lamp PointLight when inside buildings, houses, shelters, or stations at night
+    this.interiorWarmLight = new THREE.PointLight(0xffe6ba, 0, 26, 1.35);
+    this.interiorWarmLight.castShadow = false;
+    this.scene.add(this.interiorWarmLight);
+
     this.world = buildOpenWorld(this.scene);
 
     this.playerRig = createBlockyCharacter(this.saveData.character, 0x1e293b, 0xfcd34d, true);
@@ -490,7 +520,7 @@ export class GameEngine {
       { type: 'sedan', x: -20, z: 8.6, rot: Math.PI / 2, color: 0x2563eb },
       { type: 'sport', x: 22, z: 47.6, rot: Math.PI / 2, color: 0xef4444 },
       { type: 'suv', x: 49.4, z: 16, rot: Math.PI, color: 0x10b981 },
-      { type: 'pickup', x: -24, z: -10.2, rot: -Math.PI / 2, color: 0xf59e0b },
+      { type: 'pickup', x: -82, z: -9.2, rot: -Math.PI / 2, color: 0xf59e0b },
       { type: 'boxtruck', x: 21, z: -8.6, rot: -Math.PI / 2, color: 0x0ea5e9 },
       { type: 'bus', x: 68, z: -43.2, rot: -Math.PI / 2, color: 0x0ea5e9 },
       { type: 'bus', x: 54, z: 102.5, rot: -Math.PI / 2, color: 0x0284c7 },
@@ -590,7 +620,7 @@ export class GameEngine {
       // Indoor NPCs strolling inside Grand Mall, Hotel Lobby & Minimarket
       { x: -17, z: 20, axis: 'z', min: 14, max: 26, speed: 1.4 },
       { x: 17, z: -20, axis: 'z', min: -26, max: -14, speed: 1.3 },
-      { x: -24, z: -21, axis: 'x', min: -27, max: -21, speed: 1.1 },
+      { x: -82, z: -17, axis: 'x', min: -85, max: -79, speed: 1.1 },
       // Satellite Station Pedestrians
       { x: 326, z: -240, axis: 'z', min: -248, max: -232, speed: 1.3 },
       { x: 0, z: -546, axis: 'x', min: -8, max: 8, speed: 1.3 },
@@ -1176,6 +1206,12 @@ export class GameEngine {
 
     if (e.code === 'KeyE') {
       this.triggerPrimaryInteract();
+    } else if (this.hudState.interactionMenuOpen && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3')) {
+      const idx = e.code === 'Digit1' ? 0 : e.code === 'Digit2' ? 1 : 2;
+      const opt = this.hudState.nearbyInteractions[idx];
+      if (opt) {
+        this.executeNearbyInteraction(opt.id);
+      }
     } else if (e.code === 'KeyF') {
       this.triggerFishingAction();
     } else if (e.code === 'KeyC') {
@@ -1185,7 +1221,9 @@ export class GameEngine {
     } else if (e.code === 'KeyH') {
       this.toggleDockCollapse();
     } else if (e.code === 'Escape') {
-      if (this.hudState.activeModal !== 'none') {
+      if (this.hudState.interactionMenuOpen) {
+        this.closeInteractionMenu();
+      } else if (this.hudState.activeModal !== 'none') {
         this.toggleModal('none');
       } else {
         this.togglePause();
@@ -1623,6 +1661,10 @@ export class GameEngine {
   public updateSettings(partial: Partial<SaveData['settings']>) {
     this.saveData.settings = { ...this.saveData.settings, ...partial };
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
+    if (partial.language) {
+      setWorldSignLanguage(partial.language);
+      this.hudState.language = partial.language;
+    }
     if (!this.isSoftwareGl && this.renderer) {
       const isMobile = this.isMobileDevice;
       const q = this.saveData.settings.graphicsQuality;
@@ -1639,6 +1681,8 @@ export class GameEngine {
 
   public resetAllProgress() {
     this.saveData = resetGameData();
+    setWorldSignLanguage(this.saveData.settings.language);
+    this.hudState.language = this.saveData.settings.language;
     this.missions = hydrateMissions(this.saveData);
     this.activeCourierJob = null;
     this.hudState.money = this.saveData.money;
@@ -1652,7 +1696,11 @@ export class GameEngine {
     this.hudState.activeCourierJob = null;
     this.hudState.activeMission = this.saveData.missionsActive ? this.getFirstIncompleteMission() : null;
     this.hudState.hasDeliveryPackage = false;
-    this.showNotification('Data permainan berhasil direset ke awal.');
+    this.showNotification(
+      this.saveData.settings.language === 'en'
+        ? 'Game progress has been reset.'
+        : 'Data permainan berhasil direset ke awal.'
+    );
     this.emitHUD();
   }
 
@@ -1741,117 +1789,313 @@ export class GameEngine {
     this.emitHUD();
   }
 
+  private formatZoneOptionLabel(zone: InteractZone, isEn: boolean): string {
+    const cleanHead = zone.label.split(' - ')[0].trim();
+    switch (zone.type) {
+      case 'elevator':
+        return isEn ? `Use Elevator (${cleanHead.replace(/^Lift\s+/i, '')})` : `Naik ${cleanHead}`;
+      case 'bed':
+        return isEn ? 'Sleep in Bed (Until Morning)' : 'Tidur di Tempat Tidur';
+      case 'retail_shop':
+        return isEn ? `Shop at ${cleanHead}` : `Belanja di ${cleanHead}`;
+      case 'fish_market':
+        return isEn ? `Sell Fish (${cleanHead})` : `Buka ${cleanHead}`;
+      case 'gas_station':
+        return isEn ? 'Refuel Vehicle ($25)' : 'Isi Bensin ($25)';
+      case 'workshop':
+        return isEn ? 'Repair Vehicle ($30)' : 'Perbaiki Kendaraan ($30)';
+      case 'car_shop':
+        return isEn ? 'Open Car Showroom' : 'Buka Showroom Mobil';
+      case 'bus_stop':
+      case 'bus_terminal':
+        return isEn ? `Board City Bus ($${TRANSIT_FARES.bus})` : `Naik Bus Kota ($${TRANSIT_FARES.bus})`;
+      case 'train_station':
+        return isEn ? `Board City Train ($${TRANSIT_FARES.train})` : `Naik Kereta Wisata ($${TRANSIT_FARES.train})`;
+      case 'cable_car_station':
+        return isEn ? `Board Sky Monorail ($${TRANSIT_FARES.cable_car})` : `Naik KRL Gantung ($${TRANSIT_FARES.cable_car})`;
+      case 'park_bench':
+        return isEn ? 'Sit on Park Bench' : 'Duduk di Bangku Taman';
+      case 'ferris_wheel':
+        return isEn ? `Ride Ferris Wheel ($${TRANSIT_FARES.park_ride})` : `Naik Bianglala ($${TRANSIT_FARES.park_ride})`;
+      case 'carousel':
+        return isEn ? `Ride Carousel ($${TRANSIT_FARES.park_ride})` : `Naik Komidi Putar ($${TRANSIT_FARES.park_ride})`;
+      case 'swing':
+        return isEn ? `Ride Park Swing ($${TRANSIT_FARES.park_ride})` : `Naik Ayunan Taman ($${TRANSIT_FARES.park_ride})`;
+      case 'pirate_ship':
+        return isEn ? `Ride Pirate Ship ($${TRANSIT_FARES.park_ride})` : `Naik Kapal Kora-Kora ($${TRANSIT_FARES.park_ride})`;
+      case 'delivery_pickup':
+        return isEn ? 'Pick Up Delivery Package' : 'Ambil Paket Pengantaran';
+      case 'delivery_dropoff':
+        return isEn ? 'Deliver Package' : 'Serahkan Paket';
+      case 'fishing':
+        return isEn ? 'Start Fishing (F)' : 'Mulai Memancing (F)';
+      default:
+        return cleanHead || zone.label;
+    }
+  }
+
+  private collectNearbyInteractions(): Array<NearbyInteractionOption & { execute: () => void }> {
+    const isEn = (this.saveData.settings.language ?? 'id') === 'en';
+    const actorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+    const actorY = this.activeVehicle ? this.activeVehicle.group.position.y : this.playerPos.y;
+    const options: Array<NearbyInteractionOption & { execute: () => void }> = [];
+
+    // 1. Active Courier / Driver Job Pickup or Dropoff
+    if (this.saveData.courierJobActive && this.activeCourierJob) {
+      const target = this.activeCourierJob.pickedUp ? this.activeCourierJob.dropoffPos : this.activeCourierJob.pickupPos;
+      const dist = Math.hypot(actorPos.x - target.x, actorPos.z - target.z);
+      if (dist <= 13) {
+        const job = this.activeCourierJob;
+        options.push({
+          id: 'courier_action',
+          label: job.pickedUp
+            ? isEn
+              ? `Deliver Cargo to ${job.dropoffLabel} (+$${job.reward})`
+              : `Serahkan Muatan di ${job.dropoffLabel} (+$${job.reward})`
+            : isEn
+            ? `Pick Up Cargo at ${job.pickupLabel}`
+            : `Ambil Muatan Kurir di ${job.pickupLabel}`,
+          kind: 'courier',
+          distance: dist,
+          execute: () => {
+            if (!this.activeCourierJob) return;
+            if (!this.activeCourierJob.pickedUp) {
+              this.activeCourierJob.pickedUp = true;
+              this.hudState.activeCourierJob = { ...this.activeCourierJob };
+              soundSystem.playCashRegister();
+              this.showNotification(`Muatan diambil! Antar ke ${this.activeCourierJob.dropoffLabel}.`);
+            } else {
+              const reward = this.activeCourierJob.reward;
+              this.saveData.money += reward;
+              this.hudState.money = this.saveData.money;
+              saveGameData(this.saveData);
+              soundSystem.playMissionComplete();
+              this.showNotification(`Pengantaran Selesai! Bayaran Kurir +$${reward}`);
+              this.assignNextCourierJob(true);
+            }
+            this.emitHUD();
+          },
+        });
+      }
+    }
+
+    // Track bed positions so we never show duplicate bed entries from both interior metadata & zone_bed_*
+    const addedBedCoords: Array<{ x: number; z: number }> = [];
+
+    if (!this.activeVehicle) {
+      // 2. Nearby Beds inside Core or Procedural houses/buildings
+      const nearBed = this.findNearbyBed(this.playerPos.x, this.playerPos.z);
+      if (nearBed) {
+        const dBed = Math.hypot(this.playerPos.x - nearBed.x, this.playerPos.z - nearBed.z);
+        addedBedCoords.push({ x: nearBed.x, z: nearBed.z });
+        options.push({
+          id: `bed_${Math.round(nearBed.x)}_${Math.round(nearBed.z)}`,
+          label: isEn ? `Sleep in Bed (${nearBed.name})` : `Tidur di Tempat Tidur (${nearBed.name})`,
+          kind: 'bed',
+          distance: dBed,
+          execute: () => this.trySleepInBed(),
+        });
+      }
+
+      // 3. Nearby moving train directly on tracks
+      const rw = this.world.railway;
+      const distToTrain = Math.hypot(this.playerPos.x - rw.trainX, this.playerPos.z - rw.trainZ);
+      if (distToTrain < 16) {
+        options.push({
+          id: 'board_moving_train',
+          label: isEn ? `Board City Train ($${TRANSIT_FARES.train})` : `Naik Kereta Wisata ($${TRANSIT_FARES.train})`,
+          kind: 'train',
+          distance: distToTrain,
+          execute: () => this.boardTrain(),
+        });
+      }
+    }
+
+    // 4. All active interactive zones within range (Elevators, Beds, Shops, Stations, Bus Stops, Rides, Benches, Gas, Workshop...)
+    const zones = this.world.getAllActiveInteractZones();
+    let nearFishingZone: { zone: InteractZone; dist: number } | null = null;
+    for (let i = 0; i < zones.length; i++) {
+      const zItem = zones[i];
+      if (zItem.y !== undefined && Math.abs(zItem.y - actorY) > 2.6) continue;
+      const d = Math.hypot(zItem.x - actorPos.x, zItem.z - actorPos.z);
+      if (d > zItem.radius) continue;
+
+      if (zItem.type === 'fishing') {
+        if (!nearFishingZone || d < nearFishingZone.dist) {
+          nearFishingZone = { zone: zItem, dist: d };
+        }
+        continue;
+      }
+
+      if (
+        this.activeVehicle &&
+        (zItem.type === 'bus_stop' ||
+          zItem.type === 'bus_terminal' ||
+          zItem.type === 'retail_shop' ||
+          zItem.type === 'park_bench' ||
+          zItem.type === 'elevator' ||
+          zItem.type === 'bed' ||
+          zItem.type === 'ferris_wheel' ||
+          zItem.type === 'carousel' ||
+          zItem.type === 'swing' ||
+          zItem.type === 'pirate_ship')
+      ) {
+        continue;
+      }
+
+      if (zItem.type === 'bed') {
+        const dup = addedBedCoords.some((b) => Math.hypot(b.x - zItem.x, b.z - zItem.z) < 3.0);
+        if (dup) continue;
+        addedBedCoords.push({ x: zItem.x, z: zItem.z });
+      }
+
+      if (zItem.type === 'train_station' && options.some((o) => o.kind === 'train')) {
+        continue;
+      }
+
+      options.push({
+        id: `zone_${zItem.id}`,
+        label: this.formatZoneOptionLabel(zItem, isEn),
+        kind: zItem.type === 'elevator' ? 'elevator' : zItem.type === 'bed' ? 'bed' : 'zone',
+        distance: d,
+        execute: () => this.handleZoneInteraction(zItem),
+      });
+    }
+
+    // 5. Enter nearby vehicles (on foot) OR Exit current vehicle
+    if (this.activeVehicle) {
+      const av = this.activeVehicle;
+      options.push({
+        id: 'exit_vehicle',
+        label: isEn ? `Exit ${av.name}` : `Keluar dari ${av.name}`,
+        kind: 'vehicle',
+        distance: 0.1,
+        execute: () => this.exitVehicle(),
+      });
+    } else {
+      const nearCars: Array<{ v: VehicleInstance; dist: number }> = [];
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        const d = Math.hypot(v.group.position.x - this.playerPos.x, v.group.position.z - this.playerPos.z);
+        if (d < 4.9) {
+          nearCars.push({ v, dist: d });
+        }
+      }
+      nearCars.sort((a, b) => a.dist - b.dist);
+      for (let i = 0; i < Math.min(2, nearCars.length); i++) {
+        const { v, dist } = nearCars[i];
+        const vLabel = v.hasOpenCabin && v.hasNpcRider
+          ? isEn
+            ? `Ride Pillion on ${v.name}`
+            : `Bonceng ${v.name}`
+          : v.hasOpenCabin
+          ? isEn
+            ? `Ride ${v.name}`
+            : `Naik ${v.name}`
+          : isEn
+          ? `Drive ${v.name}`
+          : `Mengemudi ${v.name}`;
+        options.push({
+          id: `veh_${v.group.id}`,
+          label: vLabel,
+          kind: 'vehicle',
+          distance: dist,
+          execute: () => this.enterVehicle(v),
+        });
+      }
+    }
+
+    // 6. Include fishing zone only if no other interactable is available
+    if (options.length === 0 && nearFishingZone) {
+      const fz = nearFishingZone.zone;
+      options.push({
+        id: `zone_${fz.id}`,
+        label: this.formatZoneOptionLabel(fz, isEn),
+        kind: 'fishing',
+        distance: nearFishingZone.dist,
+        execute: () => this.triggerFishingAction(),
+      });
+    }
+
+    // Sort by closest distance first and cap to MAX 3 nearest items!
+    options.sort((a, b) => a.distance - b.distance);
+    return options.slice(0, 3);
+  }
+
+  public closeInteractionMenu() {
+    if (!this.hudState.interactionMenuOpen) return;
+    this.hudState.interactionMenuOpen = false;
+    this.emitHUD();
+  }
+
+  public executeNearbyInteraction(id: string) {
+    const match = this.cachedNearbyActions.find((o) => o.id === id) ?? this.collectNearbyInteractions().find((o) => o.id === id);
+    this.hudState.interactionMenuOpen = false;
+    if (match) {
+      match.execute();
+    }
+    this.emitHUD();
+  }
+
   public triggerPrimaryInteract() {
     if (!this.hudState.started || this.hudState.paused || this.sleepTimer > 0) return;
 
     // 0. Stand up if sitting on a Sakura Park bench
     if (this.sittingBench) {
+      this.hudState.interactionMenuOpen = false;
       this.standUpFromBench();
       return;
     }
 
     // 0b. If currently riding the train, suspended monorail, or any Amusement Park ride, disembark cleanly!
     if (this.inTrain) {
+      this.hudState.interactionMenuOpen = false;
       this.exitTrain();
       return;
     }
     if (this.inCableCar) {
+      this.hudState.interactionMenuOpen = false;
       this.exitCableCar();
       return;
     }
     if (this.inFerrisWheel || this.activeParkRide) {
+      this.hudState.interactionMenuOpen = false;
       this.exitParkRide();
       return;
     }
 
     // 1. Fishing reel in / cancel
     if (this.hudState.fishingState === 'biting') {
+      this.hudState.interactionMenuOpen = false;
       this.catchFishNow();
       return;
     }
     if (this.hudState.fishingState !== 'idle') {
+      this.hudState.interactionMenuOpen = false;
       this.cancelFishing();
       return;
     }
 
-    const actorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+    // 2. Collect up to 3 closest interactive options around player
+    const options = this.collectNearbyInteractions();
+    this.cachedNearbyActions = options;
+    this.hudState.nearbyInteractions = options.map(({ id, label, kind, distance }) => ({ id, label, kind, distance }));
 
-    // 1b. Check usable bed inside any procedural or Core house when on foot!
-    if (!this.activeVehicle && this.findNearbyBed(this.playerPos.x, this.playerPos.z)) {
-      this.trySleepInBed();
+    if (options.length === 0) {
+      this.hudState.interactionMenuOpen = false;
+      this.emitHUD();
       return;
     }
 
-    // 2. Active Courier / Driver Job Pickup or Dropoff (works on foot OR from vehicle!)
-    if (this.saveData.courierJobActive && this.activeCourierJob) {
-      const target = this.activeCourierJob.pickedUp ? this.activeCourierJob.dropoffPos : this.activeCourierJob.pickupPos;
-      if (Math.hypot(actorPos.x - target.x, actorPos.z - target.z) <= 13) {
-        if (!this.activeCourierJob.pickedUp) {
-          this.activeCourierJob.pickedUp = true;
-          this.hudState.activeCourierJob = { ...this.activeCourierJob };
-          soundSystem.playCashRegister();
-          this.showNotification(`Muatan diambil! Antar ke ${this.activeCourierJob.dropoffLabel}.`);
-        } else {
-          const reward = this.activeCourierJob.reward;
-          this.saveData.money += reward;
-          this.hudState.money = this.saveData.money;
-          saveGameData(this.saveData);
-          soundSystem.playMissionComplete();
-          this.showNotification(`Pengantaran Selesai! Bayaran Kurir +$${reward}`);
-          this.assignNextCourierJob(true);
-        }
-        this.emitHUD();
-        return;
-      }
-    }
-
-    // 3. Check nearby train directly (if walking near tracks)
-    if (!this.activeVehicle) {
-      const rw = this.world.railway;
-      const distToTrain = Math.hypot(this.playerPos.x - rw.trainX, this.playerPos.z - rw.trainZ);
-      if (distToTrain < 16) {
-        this.boardTrain();
-        return;
-      }
-    }
-
-    // 4. Interactive zones (Stations, Retail Shops, Rides, Beds, Gas, Workshop, Fish Market, Delivery, Secret)
-    const zone = this.findNearestZone(actorPos.x, actorPos.z);
-    if (
-      zone &&
-      zone.type !== 'fishing' &&
-      !(
-        this.activeVehicle &&
-        (zone.type === 'bus_stop' ||
-          zone.type === 'bus_terminal' ||
-          zone.type === 'retail_shop' ||
-          zone.type === 'park_bench' ||
-          zone.type === 'ferris_wheel' ||
-          zone.type === 'carousel' ||
-          zone.type === 'swing' ||
-          zone.type === 'pirate_ship')
-      )
-    ) {
-      this.handleZoneInteraction(zone);
+    if (options.length === 1) {
+      this.hudState.interactionMenuOpen = false;
+      options[0].execute();
       return;
     }
 
-    // 5. Enter or Exit Vehicle
-    if (this.activeVehicle) {
-      this.exitVehicle();
-      return;
-    }
-
-    const nearestCar = this.findNearestVehicle(this.playerPos.x, this.playerPos.z, 4.8);
-    if (nearestCar) {
-      this.enterVehicle(nearestCar);
-      return;
-    }
-
-    // 6. Fishing dock / shoreline
-    if (zone && zone.type === 'fishing') {
-      this.triggerFishingAction();
-    }
+    // Multiple interactables nearby (2..3 closest) -> toggle dropdown chooser!
+    this.hudState.interactionMenuOpen = !this.hudState.interactionMenuOpen;
+    this.emitHUD();
   }
 
   private findNearbyBed(px: number, pz: number, py = this.playerPos.y): { name: string; x: number; z: number } | null {
@@ -2581,6 +2825,7 @@ export class GameEngine {
     this.vehicleBlockedTimer = 0;
     const v = this.activeVehicle;
     v.speed = 0;
+    this.updateVehicleLighting(v, Boolean(this.lastIsNight), false, true, 0, false, true);
 
     if (v.hasOpenCabin) {
       this.detachPlayerRigFromVehicle();
@@ -3385,9 +3630,16 @@ export class GameEngine {
     });
 
     const brakingNow = this.effectiveBrake || (throttle < -0.1 && v.speed > 1);
-    v.brakeLights.forEach((bm) => {
-      bm.emissiveIntensity = brakingNow ? 2.2 : 0.25;
-    });
+    const stoppedNow = Math.abs(v.speed) < 0.45;
+    const isNightNow = this.hudState.timeOfDay < 6.2 || this.hudState.timeOfDay > 18.2;
+    const blinkOn = Math.floor(this.elapsedTime * 3.4) % 2 === 0;
+    const playerTurnDir: -1 | 0 | 1 =
+      steerInput > 0.14 || v.steering > 0.12
+        ? 1
+        : steerInput < -0.14 || v.steering < -0.12
+          ? -1
+          : 0;
+    this.updateVehicleLighting(v, isNightNow, brakingNow, stoppedNow, playerTurnDir, blinkOn, false);
 
     // Allow steering to pivot smoothly even at low speed when pressing throttle (prevents getting pinned on trees)
     const turnAuthority =
@@ -4562,6 +4814,7 @@ export class GameEngine {
           car.stuckTimer = Math.max(0, (car.stuckTimer ?? 0) - dt * 2);
         }
 
+        const prevOuterSpeed = car.lastSpeed ?? finalSpeed;
         car.lastSpeed = finalSpeed;
         pos.x += fwdX * finalSpeed * dt;
         pos.z += fwdZ * finalSpeed * dt;
@@ -4570,6 +4823,18 @@ export class GameEngine {
         car.vehicle.wheels.forEach((w) => {
           w.rotation.x += finalSpeed * dt * 2.0;
         });
+
+        const outerNight = this.hudState.timeOfDay < 6.2 || this.hudState.timeOfDay > 18.2;
+        const outerBlink = Math.floor(this.elapsedTime * 3.4 + car.vehicle.group.id * 0.37) % 2 === 0;
+        const outerBraking = clear.stop || clear.factor < 0.65 || finalSpeed < prevOuterSpeed - 0.5;
+        const outerStopped = finalSpeed < 1.1;
+        let outerTurnDir: -1 | 0 | 1 = 0;
+        if (Math.abs(diff) > 0.13) {
+          outerTurnDir = diff > 0 ? 1 : -1;
+        } else if (Math.abs(car.avoidOffset ?? 0) > 0.4) {
+          outerTurnDir = (car.avoidOffset ?? 0) > 0 ? -1 : 1;
+        }
+        this.updateVehicleLighting(car.vehicle, outerNight, outerBraking, outerStopped, outerTurnDir, outerBlink, false);
         continue;
       }
 
@@ -4628,7 +4893,7 @@ export class GameEngine {
           }
         }
 
-        if (this.world.railway.isGateClosed && headingNS && Math.abs(pos.x) < 55 && Math.abs(pos.x - 40) > 8.5) {
+        if (this.world.railway.isGateClosed && headingNS && Math.abs(pos.x) < 55 && Math.abs(pos.x) > 8.5) {
           const stopRailZ = nsDir === 1 ? -78 : -62;
           if (Math.abs(pos.z - stopRailZ) < 4.5) mustObeySignal = true;
         }
@@ -4695,6 +4960,7 @@ export class GameEngine {
           car.stuckTimer = Math.max(0, (car.stuckTimer ?? 0) - dt * 2);
         }
 
+        const prevCoreSpeed = car.lastSpeed ?? currentSpeed;
         car.lastSpeed = currentSpeed;
         pos.x += fwdX * currentSpeed * dt;
         pos.z += fwdZ * currentSpeed * dt;
@@ -4707,6 +4973,29 @@ export class GameEngine {
         car.vehicle.wheels.forEach((w) => {
           w.rotation.x += currentSpeed * dt * 2.0;
         });
+
+        // Headlights at night, red brake lights when braking/stopped, and blinking amber turn signals BEFORE & DURING turns!
+        const coreNight = this.hudState.timeOfDay < 6.2 || this.hudState.timeOfDay > 18.2;
+        const coreBlink = Math.floor(this.elapsedTime * 3.4 + car.vehicle.group.id * 0.43) % 2 === 0;
+        const coreBraking = mustObeySignal || boncengStop || clear.stop || clear.factor < 0.65 || currentSpeed < prevCoreSpeed - 0.5;
+        const coreStopped = currentSpeed < 1.1;
+
+        let coreTurnDir: -1 | 0 | 1 = 0;
+        if (Math.abs(diff) > 0.14) {
+          coreTurnDir = diff > 0 ? 1 : -1;
+        } else if (distToWp < 20) {
+          const nextWp = waypoints[(wpIdx + 1) % waypoints.length];
+          const ndx = nextWp[0] - wp[0];
+          const ndz = nextWp[1] - wp[1];
+          const nLen = Math.hypot(ndx, ndz) || 1;
+          const cross = (segDz / segLen) * (ndx / nLen) - (segDx / segLen) * (ndz / nLen);
+          if (Math.abs(cross) > 0.35) {
+            coreTurnDir = cross > 0 ? 1 : -1;
+          }
+        } else if (Math.abs(car.avoidOffset ?? 0) > 0.4) {
+          coreTurnDir = (car.avoidOffset ?? 0) > 0 ? -1 : 1;
+        }
+        this.updateVehicleLighting(car.vehicle, coreNight, coreBraking, coreStopped, coreTurnDir, coreBlink, false);
       }
     }
 
@@ -4861,12 +5150,12 @@ export class GameEngine {
 
     const dayAngle = ((hour - 6) / 24) * Math.PI * 2;
     const sunElevation = Math.sin(dayAngle);
-    const dayFactor = THREE.MathUtils.clamp((sunElevation + 0.2) / 1.2, 0.08, 1.0);
+    const dayFactor = THREE.MathUtils.smoothstep(sunElevation, -0.22, 0.28);
 
     if (sunElevation > 0.25) {
       _skyColor.lerpColors(_sunsetColor, _noonColor, Math.min(1, (sunElevation - 0.25) * 1.5));
-    } else if (sunElevation > -0.2) {
-      _skyColor.lerpColors(_nightColor, _sunsetColor, (sunElevation + 0.2) / 0.45);
+    } else if (sunElevation > -0.22) {
+      _skyColor.lerpColors(_nightColor, _sunsetColor, (sunElevation + 0.22) / 0.47);
     } else {
       _skyColor.copy(_nightColor);
     }
@@ -4880,12 +5169,17 @@ export class GameEngine {
       _skyColor.lerp(_overcastTarget, this.weatherIntensity * 0.65);
     }
 
+    this.scene.background = _skyColor;
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(_skyColor);
       this.scene.fog.density = this.baseFogDensity * (1 + this.weatherIntensity * (0.48 + snowCov * 0.25));
     }
 
-    this.sunLight.intensity = dayFactor * 1.9 * (1 - this.weatherIntensity * 0.44);
+    // Atmospheric night lighting — clearly distinct from daytime, slightly lifted for crisp visibility
+    const nightFactor = 1 - dayFactor;
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.28, 1.0, dayFactor);
+    this.sunLight.color.lerpColors(_moonSunColor, _daySunColor, dayFactor);
+    this.sunLight.intensity = THREE.MathUtils.lerp(0.38, 1.95, dayFactor) * (1 - this.weatherIntensity * 0.42);
     this.sunLight.position.set(
       this.playerPos.x + Math.cos(dayAngle) * 85,
       Math.max(15, Math.sin(dayAngle) * 95),
@@ -4893,15 +5187,140 @@ export class GameEngine {
     );
     this.sunLight.target.position.copy(this.playerPos);
     this.sunLight.target.updateMatrixWorld();
-    this.hemiLight.intensity = 0.25 + dayFactor * 0.55 + this.weatherIntensity * snowCov * 0.14;
+
+    this.hemiLight.color.lerpColors(_nightHemiSkyColor, _dayHemiSkyColor, dayFactor);
+    this.hemiLight.groundColor.lerpColors(_nightHemiGroundColor, _dayHemiGroundColor, dayFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.32, 0.78, dayFactor) + this.weatherIntensity * snowCov * 0.08;
+
+    // Warm interior, window, bus stop, station, shop & house lamp lighting at night
+    setWorldNightLighting(nightFactor);
 
     const isNight = hour < 6.2 || hour > 18.2;
     if (isNight !== this.lastIsNight) {
       this.lastIsNight = isNight;
-      const intensity = isNight ? 2.2 : 0.2;
+      const intensity = isNight ? 2.8 : 0.15;
       for (let i = 0; i < this.world.streetLightBulbs.length; i++) {
         this.world.streetLightBulbs[i].emissiveIntensity = intensity;
       }
+      // Update parked player-owned vehicles when day/night flips
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const veh = this.vehicles[i];
+        if (!veh.isNpcTraffic && veh !== this.activeVehicle) {
+          this.updateVehicleLighting(veh, isNight, false, true, 0, false, true);
+        }
+      }
+    }
+
+    // Warm local interior/shelter PointLight when inside buildings, houses, stations, bus stops, or shops at night
+    if (nightFactor > 0.15) {
+      let insideOrSheltered = false;
+      const px = this.playerPos.x;
+      const py = this.playerPos.y;
+      const pz = this.playerPos.z;
+      const interiors = this.world.getAllActiveInteriors();
+      for (let i = 0; i < interiors.length; i++) {
+        const r = interiors[i];
+        if (
+          px >= r.minX - 1.5 &&
+          px <= r.maxX + 1.5 &&
+          pz >= r.minZ - 1.5 &&
+          pz <= r.maxZ + 1.5 &&
+          py >= (r.floorY ?? 0) - 0.8 &&
+          py <= r.ceilingY + 0.5
+        ) {
+          insideOrSheltered = true;
+          this.interiorWarmLight.position.set(px, Math.min(r.ceilingY - 0.45, py + 3.1), pz);
+          break;
+        }
+      }
+      if (!insideOrSheltered) {
+        const zones = this.world.getAllActiveInteractZones();
+        for (let i = 0; i < zones.length; i++) {
+          const z = zones[i];
+          if (
+            z.type === 'bus_stop' ||
+            z.type === 'bus_terminal' ||
+            z.type === 'train_station' ||
+            z.type === 'cable_car_station' ||
+            z.type === 'retail_shop' ||
+            z.type === 'fish_market' ||
+            z.type === 'gas_station' ||
+            z.type === 'workshop' ||
+            z.type === 'car_shop'
+          ) {
+            if (Math.hypot(px - z.x, pz - z.z) <= z.radius + 4.5) {
+              insideOrSheltered = true;
+              this.interiorWarmLight.position.set(z.x, (z.y ?? py) + 3.4, z.z);
+              break;
+            }
+          }
+        }
+      }
+      this.interiorWarmLight.intensity = insideOrSheltered ? 12 * nightFactor : 0;
+    } else if (this.interiorWarmLight.intensity !== 0) {
+      this.interiorWarmLight.intensity = 0;
+    }
+
+    // Real-time road-illuminating headlight SpotLight on player's active motorized vehicle at night
+    const av = this.activeVehicle;
+    const useHeadlightSpot =
+      isNight &&
+      av !== null &&
+      av.type !== 'bicycle' &&
+      av.type !== 'jetski' &&
+      av.type !== 'boat';
+    if (useHeadlightSpot && av) {
+      const hdg = av.group.rotation.y;
+      const fx = Math.sin(hdg);
+      const fz = Math.cos(hdg);
+      this.playerHeadlightSpot.intensity = 22;
+      this.playerHeadlightSpot.position.set(
+        av.group.position.x + fx * (av.halfLength * 0.9),
+        av.group.position.y + 1.15,
+        av.group.position.z + fz * (av.halfLength * 0.9)
+      );
+      this.playerHeadlightTarget.position.set(
+        av.group.position.x + fx * 18,
+        av.group.position.y + 0.25,
+        av.group.position.z + fz * 18
+      );
+      this.playerHeadlightTarget.updateMatrixWorld();
+    } else if (this.playerHeadlightSpot.intensity !== 0) {
+      this.playerHeadlightSpot.intensity = 0;
+    }
+  }
+
+  private updateVehicleLighting(
+    v: VehicleInstance,
+    isNight: boolean,
+    braking: boolean,
+    stopped: boolean,
+    turnDir: -1 | 0 | 1,
+    blinkOn: boolean,
+    isParked: boolean
+  ) {
+    if (v.type === 'jetski' || v.type === 'boat') return;
+    const headIntensity = isNight ? (isParked ? 0.25 : 2.8) : 0.08;
+    for (let i = 0; i < v.headlightMats.length; i++) {
+      v.headlightMats[i].emissiveIntensity = headIntensity;
+    }
+    const showBeams = isNight && !isParked && v.type !== 'bicycle';
+    for (let i = 0; i < v.headlightBeams.length; i++) {
+      if (v.headlightBeams[i].visible !== showBeams) {
+        v.headlightBeams[i].visible = showBeams;
+      }
+    }
+    const brakeIntensity = !isParked && (braking || stopped) ? 3.2 : isNight && !isParked ? 0.72 : 0.12;
+    for (let i = 0; i < v.brakeLights.length; i++) {
+      v.brakeLights[i].emissiveIntensity = brakeIntensity;
+    }
+    const leftTurnIntensity = !isParked && turnDir > 0 && blinkOn ? 3.5 : 0.06;
+    for (let i = 0; i < v.leftTurnLights.length; i++) {
+      v.leftTurnLights[i].emissiveIntensity = leftTurnIntensity;
+    }
+    const rightTurnIntensity = !isParked && turnDir < 0 && blinkOn ? 3.5 : 0.06;
+    for (let i = 0; i < v.rightTurnLights.length; i++) {
+      v.rightTurnLights[i].emissiveIntensity = rightTurnIntensity;
     }
   }
 
@@ -5446,6 +5865,28 @@ export class GameEngine {
     this.hudState.nearbyActionType = actionType;
     this.hudState.canEnterVehicle = canEnter;
     this.hudState.canFish = canFish;
+
+    // Keep top 3 closest interactive options synchronized for the (E) multi-option dropdown
+    if (
+      this.sittingBench ||
+      this.inTrain ||
+      this.inCableCar ||
+      this.inFerrisWheel ||
+      this.activeParkRide ||
+      this.hudState.fishingState !== 'idle' ||
+      this.hudState.activeModal !== 'none'
+    ) {
+      this.cachedNearbyActions = [];
+      this.hudState.nearbyInteractions = [];
+      this.hudState.interactionMenuOpen = false;
+    } else {
+      const nearby = this.collectNearbyInteractions();
+      this.cachedNearbyActions = nearby;
+      this.hudState.nearbyInteractions = nearby.map(({ id, label, kind, distance }) => ({ id, label, kind, distance }));
+      if (nearby.length <= 1 && this.hudState.interactionMenuOpen) {
+        this.hudState.interactionMenuOpen = false;
+      }
+    }
   }
 
   private emitHUD() {

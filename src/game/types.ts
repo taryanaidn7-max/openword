@@ -265,6 +265,8 @@ export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
   shoeColor: 0x0f172a,
 };
 
+export type AppLanguage = 'id' | 'en';
+
 export interface SaveData {
   money: number;
   inventory: FishItem[];
@@ -281,6 +283,7 @@ export interface SaveData {
     musicVolume: number;
     graphicsQuality: 'low' | 'medium' | 'high';
     timeSpeed: number;
+    language: AppLanguage;
   };
 }
 
@@ -373,6 +376,13 @@ export interface CourierJob {
 
 export type CameraMode = 'third_person' | 'far_chase' | 'hood';
 
+export interface NearbyInteractionOption {
+  id: string;
+  label: string;
+  kind: 'bed' | 'elevator' | 'vehicle' | 'zone' | 'train' | 'courier' | 'fishing';
+  distance: number;
+}
+
 export interface GameHUDState {
   started: boolean;
   paused: boolean;
@@ -407,6 +417,8 @@ export interface GameHUDState {
   inSnowRegion: boolean;
   nearbyPrompt: string | null;
   nearbyActionType: string | null;
+  nearbyInteractions: NearbyInteractionOption[];
+  interactionMenuOpen: boolean;
   canEnterVehicle: boolean;
   canFish: boolean;
   fishingState: 'idle' | 'casting' | 'waiting' | 'biting' | 'caught';
@@ -438,6 +450,7 @@ export interface GameHUDState {
     | 'controls'
     | 'character';
   dockCollapsed: boolean;
+  language: AppLanguage;
   webglError: string | null;
 }
 
@@ -653,7 +666,7 @@ export const INITIAL_MISSIONS: Mission[] = [
     completed: false,
     progress: 0,
     goal: 2,
-    targetPos: { x: -24, z: -22 },
+    targetPos: { x: -82, z: -18 },
   },
   {
     id: 'm_gas',
