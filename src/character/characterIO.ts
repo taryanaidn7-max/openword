@@ -131,6 +131,7 @@ export function validateAndNormalizeCharacterJSON(raw: unknown): {
       ...(obj.face || {}),
       eyeColor: normalizeHex(obj.face?.eyeColor || base.face.eyeColor, base.face.eyeColor),
       blushColor: normalizeHex(obj.face?.blushColor || base.face.blushColor, base.face.blushColor),
+      lipColor: normalizeHex(obj.face?.lipColor || base.face.lipColor || '#141824', '#141824'),
     },
     hair: {
       ...base.hair,

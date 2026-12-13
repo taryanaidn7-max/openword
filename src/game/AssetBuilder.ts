@@ -5294,10 +5294,14 @@ export function createBusStopMesh(
   isTerminal: boolean,
   accentColor = 0x0ea5e9,
   labelId?: string,
-  labelEn?: string
+  labelEn?: string,
+  bayDepth = isTerminal ? 5.6 : 4.5,
+  bayTopY = 0.162
 ): THREE.Group {
   const grp = new THREE.Group();
   const concMat = getPBRMat('busPadConc', 0xcbd5e1, 0.78, 0.08);
+  const roadBayMat = getPBRMat('asphalt', 0x1e293b, 0.85, 0.08);
+  const whiteDashMat = getPBRMat('lineWhite', 0xf8fafc, 0.5, 0.05);
   const steelMat = getPBRMat('busSteel', 0x1e293b, 0.35, 0.65);
   const roofMat = getPBRMat(`busRoof_${accentColor}`, accentColor, 0.28, 0.3);
   const benchMat = getPBRMat('busBenchWood', 0xb45309, 0.68, 0.08);
@@ -5328,6 +5332,59 @@ export function createBusStopMesh(
   const curbStrip = new THREE.Mesh(new THREE.BoxGeometry(w - 0.15, 0.04, 0.22), yellowMat);
   curbStrip.position.set(0, 0.19, d * 0.5 - 0.12);
   grp.add(curbStrip);
+
+  // Dedicated Indented Asphalt Bus Bay ("Teluk Halte Bus") ONLY in front of this shelter (+Z -> main road)
+  if (bayDepth > 0.5) {
+    const zFront = d * 0.5;
+    const bayW = isTerminal ? 13.4 : 10.4;
+    const halfInner = bayW * 0.5;
+    const taperFlare = 2.2;
+    const halfOuter = halfInner + taperFlare;
+
+    const bayShape = new THREE.Shape();
+    bayShape.moveTo(-halfInner, -zFront);
+    bayShape.lineTo(halfInner, -zFront);
+    bayShape.lineTo(halfOuter, -(zFront + bayDepth));
+    bayShape.lineTo(-halfOuter, -(zFront + bayDepth));
+    bayShape.closePath();
+
+    const bayGeo = new THREE.ExtrudeGeometry(bayShape, { depth: bayTopY + 0.04, bevelEnabled: false });
+    bayGeo.rotateX(-Math.PI / 2);
+    const bayMesh = new THREE.Mesh(bayGeo, roadBayMat);
+    bayMesh.position.y = -0.04;
+    bayMesh.receiveShadow = true;
+    grp.add(bayMesh);
+
+    // Side concrete curb shoulders flaring cleanly back toward the main road sidewalk
+    const sideLen = Math.hypot(taperFlare, bayDepth);
+    const sideAng = Math.atan2(taperFlare, bayDepth);
+    for (const side of [-1, 1]) {
+      const curbEdge = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.15, sideLen), concMat);
+      curbEdge.position.set(
+        side * ((halfInner + halfOuter) * 0.5 + 0.22),
+        0.075,
+        zFront + bayDepth * 0.5
+      );
+      curbEdge.rotation.y = side * sideAng;
+      curbEdge.receiveShadow = true;
+      grp.add(curbEdge);
+    }
+
+    // Yellow bus-bay stop curb line right outside shelter + crisp white dashed lane edge
+    const stopMark = new THREE.Mesh(new THREE.BoxGeometry(bayW - 0.8, 0.012, 0.16), yellowMat);
+    stopMark.position.set(0, bayTopY + 0.006, zFront + 0.28);
+    grp.add(stopMark);
+
+    const dashZ = zFront + Math.min(bayDepth * 0.72, isTerminal ? 4.3 : 3.25);
+    const dashCount = isTerminal ? 5 : 4;
+    const dashSpan = bayW - 1.2;
+    for (let i = 0; i < dashCount; i++) {
+      const t = i / (dashCount - 1) - 0.5;
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.012, 0.16), whiteDashMat);
+      dash.position.set(t * dashSpan, bayTopY + 0.006, dashZ);
+      grp.add(dash);
+    }
+  }
 
   // Steel pillars supporting curved shelter canopy
   const colPositions = isTerminal ? [-4.1, 0, 4.1] : [-2.3, 2.3];

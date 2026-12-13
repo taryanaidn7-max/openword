@@ -195,6 +195,7 @@ export interface CharacterConfigJSON {
     emotion: EmotionId;
     eyeColor: string;
     blushColor: string;
+    lipColor?: string;
   };
   hair: {
     assetId: string;
@@ -253,6 +254,7 @@ export const DEFAULT_CHARACTER_CONFIG: CharacterConfigJSON = {
     emotion: 'happy',
     eyeColor: '#111622',
     blushColor: '#FF9B85',
+    lipColor: '#141824',
   },
   hair: {
     assetId: 'hair_bangs',

@@ -44,6 +44,7 @@ import {
 } from './AssetBuilder';
 import {
   buildModularCharacter,
+  CHARACTER_WORLD_SCALE,
   disposeModularCharacterRig,
   generateRandomCharacterConfig,
   ModularCharacterRig,
@@ -585,10 +586,10 @@ export class GameEngine {
       { type: 'suv', x: 49.4, z: 16, rot: Math.PI, color: 0x10b981 },
       { type: 'pickup', x: -82, z: -9.2, rot: -Math.PI / 2, color: 0xf59e0b },
       { type: 'boxtruck', x: 21, z: -9.2, rot: -Math.PI / 2, color: 0x0ea5e9 },
-      { type: 'bus', x: 68, z: -49.5, rot: -Math.PI / 2, color: 0x0ea5e9 },
-      { type: 'bus', x: 54, z: 95.5, rot: -Math.PI / 2, color: 0x0284c7 },
-      { type: 'bus', x: 9.5, z: -345, rot: 0, color: 0x0ea5e9 },
-      { type: 'bus', x: 329.5, z: -45, rot: 0, color: 0x0284c7 },
+      { type: 'bus', x: 68, z: -49.6, rot: -Math.PI / 2, color: 0x0ea5e9 },
+      { type: 'bus', x: 47.3, z: 92.0, rot: 0, color: 0x0284c7 },
+      { type: 'bus', x: 9.5, z: -338.6, rot: Math.PI / 2, color: 0x0ea5e9 },
+      { type: 'bus', x: 329.5, z: -38.6, rot: Math.PI / 2, color: 0x0284c7 },
 
       // Core City Parked Motorbikes, Scooters & Bicycles (all on green lawn edges beside white sidewalks)
       { type: 'motorbike', x: 8.8, z: 15, rot: 0, color: 0x06b6d4 },
@@ -1553,8 +1554,8 @@ export class GameEngine {
     const isNarrow = window.innerWidth < 768;
     // Frame full body centered cleanly between the symmetric Left & Right studio panels
     const targetX = 0;
-    const targetY = isNarrow ? 0.86 : 0.90;
-    const dist = isNarrow ? 3.75 : 3.35;
+    const targetY = isNarrow ? 1.12 : 1.16;
+    const dist = isNarrow ? 4.55 : 4.10;
     this.studioControls.target.set(targetX, targetY, 0);
     if (preset === 'back') {
       this.studioCamera.position.set(targetX, targetY + 0.16, -dist);
@@ -2566,7 +2567,7 @@ export class GameEngine {
         rig.root.parent?.remove(rig.root);
         horse.group.add(rig.root);
         rig.root.visible = true;
-        rig.root.scale.setScalar(0.86);
+        rig.root.scale.setScalar(0.98);
         rig.root.position.set(0, 0.34, -0.04);
         rig.root.rotation.set(0, 0, 0);
         rig.leftLegPivot.rotation.set(-1.12, 0, -0.22);
@@ -2585,7 +2586,7 @@ export class GameEngine {
         rig.root.parent?.remove(rig.root);
         swing.add(rig.root);
         rig.root.visible = true;
-        rig.root.scale.setScalar(0.86);
+        rig.root.scale.setScalar(0.98);
         rig.root.position.set(0, -2.76, 0);
         rig.root.rotation.set(0, 0, 0);
         rig.leftLegPivot.rotation.set(-1.15, 0, -0.06);
@@ -2602,7 +2603,7 @@ export class GameEngine {
       rig.root.parent?.remove(rig.root);
       bestPark.pirateShipPivot.add(rig.root);
       rig.root.visible = true;
-      rig.root.scale.setScalar(0.88);
+      rig.root.scale.setScalar(0.98);
       rig.root.position.set(0, -4.02, 0);
       rig.root.rotation.set(0, Math.PI / 2, 0);
       rig.leftLegPivot.rotation.set(-0.52, 0, -0.08);
@@ -2632,7 +2633,7 @@ export class GameEngine {
     const rig = this.playerRig;
     rig.root.parent?.remove(rig.root);
     this.scene.add(rig.root);
-    rig.root.scale.set(1, 1, 1);
+    rig.root.scale.setScalar((rig.root.userData.baseScale as number) || CHARACTER_WORLD_SCALE);
     rig.root.rotation.set(0, this.playerYaw, 0);
     rig.leftArmPivot.rotation.set(0, 0, 0);
     rig.rightArmPivot.rotation.set(0, 0, 0);
@@ -3054,7 +3055,8 @@ export class GameEngine {
     // zone.y stores the exact visual top surface height (seatTopY) of the bench/log.
     // Modular character seated thighs rest at rig.root.y + ~0.61m -> place root at seatTopY - 0.61m for flush seating!
     const seatTopY = zone.y ?? 0.70;
-    const rootSitY = seatTopY - 0.61;
+    const scaleRatio = this.playerRig.root.scale.y || CHARACTER_WORLD_SCALE;
+    const rootSitY = seatTopY - 0.61 * scaleRatio;
     const sx = zone.x + Math.sin(yaw) * 0.05;
     const sz = zone.z + Math.cos(yaw) * 0.05;
     this.sittingBench = {
@@ -3192,7 +3194,7 @@ export class GameEngine {
     rig.root.parent?.remove(rig.root);
     vehicle.bodyGroup.add(rig.root);
     rig.root.visible = true;
-    rig.root.scale.setScalar(0.84);
+    rig.root.scale.setScalar(0.98);
     rig.root.rotation.set(0, 0, 0);
 
     const isPillion = vehicle.hasNpcRider;
@@ -3253,7 +3255,7 @@ export class GameEngine {
     const rig = this.playerRig;
     rig.root.parent?.remove(rig.root);
     this.scene.add(rig.root);
-    rig.root.scale.set(1, 1, 1);
+    rig.root.scale.setScalar((rig.root.userData.baseScale as number) || CHARACTER_WORLD_SCALE);
     rig.root.rotation.set(0, this.playerYaw, 0);
     rig.leftArmPivot.rotation.set(0, 0, 0);
     rig.rightArmPivot.rotation.set(0, 0, 0);
@@ -4586,8 +4588,8 @@ export class GameEngine {
         ? 2.65
         : 2.1
       : activeInterior
-      ? 1.55
-      : 1.65;
+      ? 1.72
+      : 1.85;
     _camTarget.set(targetObjPos.x, targetObjPos.y + heightOffset, targetObjPos.z);
 
     const horizDist = dist * Math.cos(effectivePitch);
@@ -4688,7 +4690,15 @@ export class GameEngine {
       }
     }
 
-    // Position articulated locomotive + 2 passenger wagons smoothly along closed loop (including river boat bridges!)
+    // Position articulated locomotive + 2 passenger wagons smoothly along closed loop (including gentle viaduct pitch)
+    const samplePitch = (distAlong: number): number => {
+      const ahead = sampleRailAtDist(distAlong + 4.5);
+      const behind = sampleRailAtDist(distAlong - 4.5);
+      const yA = getRailBridgeY(ahead.x, ahead.z);
+      const yB = getRailBridgeY(behind.x, behind.z);
+      return Math.atan2(yA - yB, 9.0);
+    };
+
     const locoSample = sampleRailAtDist(rw.trainDist);
     const w1Sample = sampleRailAtDist(rw.trainDist - 12.2);
     const w2Sample = sampleRailAtDist(rw.trainDist - 24.4);
@@ -4697,13 +4707,19 @@ export class GameEngine {
     const w2Y = getRailBridgeY(w2Sample.x, w2Sample.z);
 
     rw.train.loco.position.set(locoSample.x, locoY, locoSample.z);
+    rw.train.loco.rotation.order = 'YXZ';
     rw.train.loco.rotation.y = locoSample.yaw;
+    rw.train.loco.rotation.z = samplePitch(rw.trainDist);
 
     rw.train.wagons[0].position.set(w1Sample.x, w1Y, w1Sample.z);
+    rw.train.wagons[0].rotation.order = 'YXZ';
     rw.train.wagons[0].rotation.y = w1Sample.yaw;
+    rw.train.wagons[0].rotation.z = samplePitch(rw.trainDist - 12.2);
 
     rw.train.wagons[1].position.set(w2Sample.x, w2Y, w2Sample.z);
+    rw.train.wagons[1].rotation.order = 'YXZ';
     rw.train.wagons[1].rotation.y = w2Sample.yaw;
+    rw.train.wagons[1].rotation.z = samplePitch(rw.trainDist - 24.4);
 
     rw.trainX = locoSample.x;
     rw.trainZ = locoSample.z;

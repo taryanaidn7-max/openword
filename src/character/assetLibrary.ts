@@ -1632,7 +1632,7 @@ export const BUILTIN_CHARACTER_PRESETS: CharacterPresetItem[] = [
     baseModel: 'base_02',
     personality: 'playful',
     skinColor: '#FFE2C6',
-    face: { eyes: 'eyes_sparkle', eyebrows: 'brow_normal', mouth: 'mouth_big_smile', emotion: 'very_happy' },
+    face: { eyes: 'eyes_sparkle', eyebrows: 'brow_normal', mouth: 'mouth_big_smile', emotion: 'very_happy', lipColor: '#E25059' },
     hair: { assetId: 'hair_long', color: '#9A5B36', secondaryColor: '#C07C50' },
     clothing: { headwear: 'hat_animal_ears', top: 'top_sweater', bottom: 'bot_skirt', shoes: 'shoe_sneakers' },
     colors: {

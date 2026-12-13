@@ -328,9 +328,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Terminal Bus Pusat',
     category: 'terminal',
     x: 68,
-    z: -50.2,
+    z: -54.0,
     busX: 68,
-    busZ: -43.2,
+    busZ: -49.6,
     busYaw: -Math.PI / 2,
     isTerminal: true,
   },
@@ -340,9 +340,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     cityName: 'Kota Utama',
     name: 'Taman Wahana Rekreasi',
     category: 'wahana',
-    x: 49.0,
+    x: 50.6,
     z: 92.0,
-    busX: 43.2,
+    busX: 47.3,
     busZ: 92.0,
     busYaw: 0,
   },
@@ -353,9 +353,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Rekreasi Danau Biru',
     category: 'danau',
     x: 66.0,
-    z: -8.8,
+    z: -11.6,
     busX: 66.0,
-    busZ: -3.0,
+    busZ: -8.2,
     busYaw: -Math.PI / 2,
   },
   {
@@ -365,9 +365,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Danau Raya & Pantai',
     category: 'danau',
     x: -28.0,
-    z: 96.5,
+    z: 93.4,
     busX: -28.0,
-    busZ: 102.0,
+    busZ: 96.8,
     busYaw: -Math.PI / 2,
   },
   {
@@ -376,9 +376,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     cityName: 'Kota Utama',
     name: 'Kedai Es Krim & Kafe',
     category: 'kedai',
-    x: 8.8,
+    x: 11.6,
     z: 72.0,
-    busX: 3.2,
+    busX: 8.2,
     busZ: 72.0,
     busYaw: 0,
   },
@@ -388,10 +388,10 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     cityName: 'Kota Utama',
     name: 'Grand Mall & Hotel',
     category: 'belanja',
-    x: -8.8,
-    z: 32.0,
-    busX: -3.2,
-    busZ: 32.0,
+    x: -11.6,
+    z: 32.8,
+    busX: -8.2,
+    busZ: 32.8,
     busYaw: Math.PI,
   },
   {
@@ -400,9 +400,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     cityName: 'Kota Utama',
     name: 'Bengkel & Pom Bensin',
     category: 'layanan',
-    x: -49.2,
+    x: -50.8,
     z: -14.0,
-    busX: -43.2,
+    busX: -47.4,
     busZ: -14.0,
     busYaw: Math.PI,
   },
@@ -413,9 +413,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Stasiun Kereta Pusat',
     category: 'stasiun',
     x: -16.0,
-    z: -96.5,
+    z: -93.4,
     busX: -16.0,
-    busZ: -102.0,
+    busZ: -96.8,
     busYaw: Math.PI / 2,
   },
   {
@@ -425,9 +425,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Rekreasi Danau Selatan',
     category: 'danau',
     x: 20.0,
-    z: 386.5,
+    z: 389.6,
     busX: 20.0,
-    busZ: 380.8,
+    busZ: 386.2,
     busYaw: -Math.PI / 2,
   },
   {
@@ -437,9 +437,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Terminal Kota Utara',
     category: 'terminal',
     x: 0,
-    z: -339.0,
+    z: -334.2,
     busX: 0,
-    busZ: -345.0,
+    busZ: -338.6,
     busYaw: Math.PI / 2,
     isTerminal: true,
   },
@@ -450,9 +450,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Terminal Kota Timur',
     category: 'terminal',
     x: 320,
-    z: -39.0,
+    z: -34.2,
     busX: 320,
-    busZ: -45.0,
+    busZ: -38.6,
     busYaw: Math.PI / 2,
     isTerminal: true,
   },
@@ -463,9 +463,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Terminal Kota Barat',
     category: 'terminal',
     x: -320,
-    z: -19.0,
+    z: -14.2,
     busX: -320,
-    busZ: -25.0,
+    busZ: -18.6,
     busYaw: Math.PI / 2,
     isTerminal: true,
   },
@@ -476,9 +476,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Terminal Stasiun Timur',
     category: 'terminal',
     x: 310,
-    z: -329.0,
+    z: -324.2,
     busX: 310,
-    busZ: -335.0,
+    busZ: -328.6,
     busYaw: Math.PI / 2,
     isTerminal: true,
   },
@@ -489,9 +489,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Terminal Stasiun Barat',
     category: 'terminal',
     x: -310,
-    z: -329.0,
+    z: -324.2,
     busX: -310,
-    busZ: -335.0,
+    busZ: -328.6,
     busYaw: Math.PI / 2,
     isTerminal: true,
   },
@@ -502,9 +502,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Terminal Salju Utara',
     category: 'terminal',
     x: 0,
-    z: -654.0,
+    z: -649.2,
     busX: 0,
-    busZ: -660.0,
+    busZ: -653.6,
     busYaw: Math.PI / 2,
     isTerminal: true,
   },
@@ -515,9 +515,9 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     name: 'Terminal Kota Selatan',
     category: 'terminal',
     x: 0,
-    z: 621.0,
+    z: 625.8,
     busX: 0,
-    busZ: 615.0,
+    busZ: 621.4,
     busYaw: Math.PI / 2,
     isTerminal: true,
   },
@@ -527,10 +527,10 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     cityName: 'Kota Utama',
     name: 'Bumi Perkemahan Sungai',
     category: 'kemah',
-    x: 109.2,
-    z: 75.0,
-    busX: 103.5,
-    busZ: 75.0,
+    x: 116.0,
+    z: 72.5,
+    busX: 112.8,
+    busZ: 72.5,
     busYaw: Math.PI,
   },
   {
@@ -539,10 +539,10 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     cityName: 'Kota Utama',
     name: 'Taman Bunga Sakura',
     category: 'taman',
-    x: 153.5,
-    z: 122.5,
-    busX: 158.5,
-    busZ: 126.5,
+    x: 150.5,
+    z: 121.5,
+    busX: 156.8,
+    busZ: 125.5,
     busYaw: Math.PI,
   },
 ];
@@ -1252,9 +1252,21 @@ export function getCoreEastRiverBridgeHeight(x: number, z: number): number {
  * allowing boats & jetskis to glide cleanly underneath passing trains!
  */
 export function getRailBridgeY(x: number, z: number): number {
-  const rd = getInterCityRiverDepth(x, z);
-  if (rd <= 0.005) return 0;
-  return 4.35 * smoothstep(0.005, 0.36, rd);
+  let minDist = 999;
+  if (z <= 136 || z >= 338) {
+    const rx = getInterCityRiverCenterX(z);
+    minDist = Math.min(minDist, Math.abs(x - rx));
+  }
+  if (x >= 132) {
+    const eastBlend = smoothstep(132, 146, x);
+    if (eastBlend > 0.01) {
+      const rz = getEastRiverCenterZ(x);
+      const effDist = Math.abs(z - rz) + (1 - eastBlend) * 28;
+      minDist = Math.min(minDist, effDist);
+    }
+  }
+  if (minDist >= 33.5) return 0;
+  return 4.35 * smoothstep(33.5, 12.5, minDist);
 }
 
 // =========================================================================
@@ -3389,8 +3401,8 @@ export class ChunkManager {
         const midX = (a.x + b.x) * 0.5;
         const midZ = (a.z + b.z) * 0.5;
         if (midX < startX || midX >= endX || midZ < startZ || midZ >= endZ) continue;
-        // Core City straightaway [-170..170, -70] is already rendered in WorldBuilder with gates & river bridge
-        if (Math.abs(midZ + 70) < 2 && Math.abs(midX) < 172) continue;
+        // Core City straightaway [-170..170, -70] is already rendered in WorldBuilder with gates & gentle river viaduct
+        if (Math.abs(midZ + 70) < 2 && midX > -172 && midX < 170) continue;
 
         const segLen = Math.hypot(b.x - a.x, b.z - a.z) + 0.5;
         const angle = Math.atan2(b.x - a.x, b.z - a.z);
@@ -3425,12 +3437,13 @@ export class ChunkManager {
         segGrp.add(tie);
         group.add(segGrp);
 
-        // Bridge piers on dry riverbanks (never blocking center navigable river channel!)
-        if (yM > 0.6 && getInterCityRiverDepth(midX, midZ) < 0.28) {
-          const rPierGeo = new THREE.BoxGeometry(3.6, yM + 0.8, 1.1);
+        // Slim concrete viaduct piers on dry riverbanks cleanly underneath the bridge deck
+        if (yM > 0.85 && getInterCityRiverDepth(midX, midZ) < 0.28) {
+          const pierH = yM + 0.4;
+          const rPierGeo = new THREE.BoxGeometry(3.4, pierH, 0.95);
           disposables.push(rPierGeo);
           const rPier = new THREE.Mesh(rPierGeo, this.tunnelConcMat);
-          rPier.position.set(midX, (yM - 0.8) * 0.5, midZ);
+          rPier.position.set(midX, (yM - 0.32) - pierH * 0.5, midZ);
           rPier.rotation.y = angle;
           group.add(rPier);
         }
@@ -3798,12 +3811,21 @@ export class ChunkManager {
           const by = Math.max(0, getTerrainHeight(dest.x, dest.z));
           const rotY = Math.atan2(dest.busX - dest.x, dest.busZ - dest.z);
           const isTerm = Boolean(dest.isTerminal);
-          const stopMesh = createBusStopMesh(isTerm, isTerm ? 0x0284c7 : 0x0d9488, `[${dest.cityCode}] ${dest.name}`);
+          const hw = isTerm ? 4.6 : 2.7;
+          const hd = isTerm ? 1.9 : 1.3;
+          const distToBus = Math.hypot(dest.busX - dest.x, dest.busZ - dest.z);
+          const bayDepth = Math.max(4.4, distToBus - hd + 4.4);
+          const stopMesh = createBusStopMesh(
+            isTerm,
+            isTerm ? 0x0284c7 : 0x0d9488,
+            `[${dest.cityCode}] ${dest.name}`,
+            undefined,
+            bayDepth,
+            0.188
+          );
           stopMesh.position.set(dest.x, by, dest.z);
           stopMesh.rotation.y = rotY;
           group.add(stopMesh);
-          const hw = isTerm ? 4.6 : 2.7;
-          const hd = isTerm ? 1.9 : 1.3;
           const cosB = Math.cos(rotY);
           const sinB = Math.sin(rotY);
           const rxSpan = Math.abs(hw * cosB) + Math.abs(hd * sinB);
@@ -3814,6 +3836,25 @@ export class ChunkManager {
             minZ: dest.z - rzSpan,
             maxZ: dest.z + rzSpan,
             topY: by + 0.18,
+          });
+          // Register indented asphalt bus bay walkable so buses & player drive/walk smoothly onto the bay
+          const bayCenterDist = hd + bayDepth * 0.5;
+          const bayCx = dest.x + bayCenterDist * sinB;
+          const bayCz = dest.z + bayCenterDist * cosB;
+          const bayHalfW = (isTerm ? 13.4 : 10.4) * 0.5;
+          const bayHalfD = bayDepth * 0.5;
+          walkables.push({
+            minX: bayCx - (Math.abs(bayHalfW * cosB) + Math.abs(bayHalfD * sinB)),
+            maxX: bayCx + (Math.abs(bayHalfW * cosB) + Math.abs(bayHalfD * sinB)),
+            minZ: bayCz - (Math.abs(bayHalfW * sinB) + Math.abs(bayHalfD * cosB)),
+            maxZ: bayCz + (Math.abs(bayHalfW * sinB) + Math.abs(bayHalfD * cosB)),
+            topY: by + 0.188,
+          });
+          landmarkBoxes.push({
+            minX: dest.x - rxSpan - 1.5,
+            maxX: dest.x + rxSpan + 1.5,
+            minZ: dest.z - rzSpan - 1.5,
+            maxZ: dest.z + rzSpan + 1.5,
           });
           interactZones.push({
             id: `zone_bus_${dest.id}`,
@@ -3852,9 +3893,9 @@ export class ChunkManager {
       if (!alreadyNamedStatic && cellCenterInside && (cell.biome === 'city' || cell.biome === 'village' || cell.biome === 'lake')) {
         const cInfo = getCityInfo(mx, mz);
         let hx = cell.hubX;
-        let hz = cell.hubZ - 19.0;
+        let hz = cell.hubZ - 14.2;
         let bx = cell.hubX;
-        let bz = cell.hubZ - 25.0;
+        let bz = cell.hubZ - 18.6;
         let bYaw = Math.PI / 2;
         let validSpot = false;
 
@@ -3871,14 +3912,14 @@ export class ChunkManager {
           if (roadPt && getInterCityRiverDepth(roadPt.x, roadPt.z) < 0.02) {
             const rx = Math.cos(roadPt.yaw);
             const rz = -Math.sin(roadPt.yaw);
-            hx = roadPt.x + rx * 9.0;
-            hz = roadPt.z + rz * 9.0;
-            bx = roadPt.x + rx * 2.5;
-            bz = roadPt.z + rz * 2.5;
+            hx = roadPt.x + rx * 11.4;
+            hz = roadPt.z + rz * 11.4;
+            bx = roadPt.x + rx * 8.1;
+            bz = roadPt.z + rz * 8.1;
             bYaw = roadPt.yaw;
             const hMask = getProceduralRoadAndLakeMask(hx, hz);
             validSpot =
-              hMask.roadDist >= 7.6 &&
+              hMask.roadDist >= 8.8 &&
               hMask.lakeDepth < 0.02 &&
               getWaterSurfaceAndDepth(hx, hz).depth === 0 &&
               getTerrainHeight(hx, hz) >= -0.02 &&
@@ -3900,12 +3941,21 @@ export class ChunkManager {
             : cell.biome === 'lake'
               ? `${cInfo.code} Lake Bus Stop`
               : `${cInfo.code} Bus Stop`;
-          const stopMesh = createBusStopMesh(isTerm, isTerm ? 0x0284c7 : 0x10b981, `[${cInfo.code}] ${stopName}`, `[${cInfo.code}] ${stopNameEn}`);
+          const hw = isTerm ? 4.6 : 2.7;
+          const hd = isTerm ? 1.9 : 1.3;
+          const distToBus = Math.hypot(bx - hx, bz - hz);
+          const bayDepth = Math.max(4.4, distToBus - hd + 4.4);
+          const stopMesh = createBusStopMesh(
+            isTerm,
+            isTerm ? 0x0284c7 : 0x10b981,
+            `[${cInfo.code}] ${stopName}`,
+            `[${cInfo.code}] ${stopNameEn}`,
+            bayDepth,
+            0.188
+          );
           stopMesh.position.set(hx, by, hz);
           stopMesh.rotation.y = rotY;
           group.add(stopMesh);
-          const hw = isTerm ? 4.6 : 2.7;
-          const hd = isTerm ? 1.9 : 1.3;
           const cosB = Math.cos(rotY);
           const sinB = Math.sin(rotY);
           const rxSpan = Math.abs(hw * cosB) + Math.abs(hd * sinB);
@@ -3916,6 +3966,24 @@ export class ChunkManager {
             minZ: hz - rzSpan,
             maxZ: hz + rzSpan,
             topY: by + 0.18,
+          });
+          const bayCenterDist = hd + bayDepth * 0.5;
+          const bayCx = hx + bayCenterDist * sinB;
+          const bayCz = hz + bayCenterDist * cosB;
+          const bayHalfW = (isTerm ? 13.4 : 10.4) * 0.5;
+          const bayHalfD = bayDepth * 0.5;
+          walkables.push({
+            minX: bayCx - (Math.abs(bayHalfW * cosB) + Math.abs(bayHalfD * sinB)),
+            maxX: bayCx + (Math.abs(bayHalfW * cosB) + Math.abs(bayHalfD * sinB)),
+            minZ: bayCz - (Math.abs(bayHalfW * sinB) + Math.abs(bayHalfD * cosB)),
+            maxZ: bayCz + (Math.abs(bayHalfW * sinB) + Math.abs(bayHalfD * cosB)),
+            topY: by + 0.188,
+          });
+          landmarkBoxes.push({
+            minX: hx - rxSpan - 1.5,
+            maxX: hx + rxSpan + 1.5,
+            minZ: hz - rzSpan - 1.5,
+            maxZ: hz + rzSpan + 1.5,
           });
           const destObj: BusStopDestination = {
             id: `bus_dyn_${mx}_${mz}`,

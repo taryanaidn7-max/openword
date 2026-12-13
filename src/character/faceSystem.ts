@@ -17,6 +17,7 @@ export interface FaceRuntimeState {
   emotion: EmotionId;
   eyeColor: string;
   blushColor: string;
+  lipColor: string;
   blushIntensity: number;
   targetBlushIntensity: number;
   blinkAmount: number; // 0 = open, 1 = closed
@@ -69,6 +70,9 @@ export class DynamicFaceController {
       emotion: config.face.emotion,
       eyeColor: config.face.eyeColor || '#1E293B',
       blushColor: config.face.blushColor || '#FB7185',
+      lipColor:
+        config.face.lipColor ||
+        (config.baseModel === 'base_02' && config.clothing.bottom === 'bot_skirt' ? '#E25059' : '#141824'),
       blushIntensity: Math.min(1, preset.blushIntensity + shyBonus),
       targetBlushIntensity: Math.min(1, preset.blushIntensity + shyBonus),
       blinkAmount: 0,
@@ -219,7 +223,7 @@ export class DynamicFaceController {
     const qMouth = Math.round(this.state.mouthOpenBoost * 6);
     const qSpark = this.state.eyes === 'eyes_sparkle' || this.state.eyes === 'eyes_star' ? Math.floor(elapsed * 4) % 4 : 0;
 
-    const hash = `${this.state.eyes}|${this.state.eyebrows}|${this.state.mouth}|${this.state.eyeColor}|${this.state.blushColor}|${qBlink}|${qGx}|${qGy}|${qBlush}|${qMouth}|${this.state.tearDrop ? 1 : 0}|${this.state.heartIcon ? 1 : 0}|${this.state.sweatIcon ? 1 : 0}|${this.state.exclIcon ? 1 : 0}|${qSpark}`;
+    const hash = `${this.state.eyes}|${this.state.eyebrows}|${this.state.mouth}|${this.state.eyeColor}|${this.state.blushColor}|${this.state.lipColor}|${qBlink}|${qGx}|${qGy}|${qBlush}|${qMouth}|${this.state.tearDrop ? 1 : 0}|${this.state.heartIcon ? 1 : 0}|${this.state.sweatIcon ? 1 : 0}|${this.state.exclIcon ? 1 : 0}|${qSpark}`;
     if (!force && hash === this.lastRenderHash) return;
     this.lastRenderHash = hash;
 
@@ -459,6 +463,8 @@ export class DynamicFaceController {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
+    const lipCol = this.state.lipColor || '#141824';
+
     if (openBoost > 0.35) {
       // Dynamic Yawn / Animated Open Mouth
       const rx = 18 + openBoost * 10;
@@ -471,7 +477,7 @@ export class DynamicFaceController {
       ctx.beginPath();
       ctx.ellipse(mx, my + 4 + ry * 0.45, rx * 0.65, ry * 0.4, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#4C0519';
+      ctx.strokeStyle = lipCol;
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.ellipse(mx, my + 4, rx, ry, 0, 0, Math.PI * 2);
@@ -479,8 +485,8 @@ export class DynamicFaceController {
     } else {
       switch (this.state.mouth) {
         case 'mouth_smile': {
-          // Cute curved coral-red smile matching image_f4aa72e0.png
-          ctx.strokeStyle = '#E25059';
+          // Clean curved smile (black for male by default, coral/pink if customized)
+          ctx.strokeStyle = lipCol;
           ctx.lineWidth = 7.5;
           ctx.beginPath();
           ctx.moveTo(mx - 20, my - 2);
@@ -508,7 +514,7 @@ export class DynamicFaceController {
           ctx.beginPath();
           ctx.ellipse(mx, my + h - 8, w * 0.52, 9, 0, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = '#4C0519';
+          ctx.strokeStyle = lipCol;
           ctx.lineWidth = 4;
           ctx.beginPath();
           ctx.moveTo(mx - w, my - 8);
@@ -520,7 +526,7 @@ export class DynamicFaceController {
           break;
         }
         case 'mouth_small_smile':
-          ctx.strokeStyle = '#7F1D1D';
+          ctx.strokeStyle = lipCol;
           ctx.lineWidth = 7;
           ctx.beginPath();
           ctx.arc(mx, my - 2, 16, 0.18 * Math.PI, 0.82 * Math.PI);
@@ -538,7 +544,7 @@ export class DynamicFaceController {
           ctx.beginPath();
           ctx.ellipse(mx, my + 10, rx * 0.6, ry * 0.42, 0, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = '#4C0519';
+          ctx.strokeStyle = lipCol;
           ctx.lineWidth = 4;
           ctx.beginPath();
           ctx.ellipse(mx, my + 4, rx, ry, 0, 0, Math.PI * 2);
@@ -546,14 +552,14 @@ export class DynamicFaceController {
           break;
         }
         case 'mouth_sad':
-          ctx.strokeStyle = '#7F1D1D';
+          ctx.strokeStyle = lipCol;
           ctx.lineWidth = 7;
           ctx.beginPath();
           ctx.arc(mx, my + 20, 18, 1.18 * Math.PI, 1.82 * Math.PI);
           ctx.stroke();
           break;
         case 'mouth_angry':
-          ctx.strokeStyle = '#7F1D1D';
+          ctx.strokeStyle = lipCol;
           ctx.lineWidth = 7;
           ctx.beginPath();
           ctx.moveTo(mx - 20, my + 8);
@@ -563,7 +569,7 @@ export class DynamicFaceController {
           ctx.stroke();
           break;
         case 'mouth_playful':
-          ctx.strokeStyle = '#7F1D1D';
+          ctx.strokeStyle = lipCol;
           ctx.lineWidth = 7;
           ctx.beginPath();
           ctx.arc(mx - 10, my - 2, 10, 0.1 * Math.PI, 0.9 * Math.PI);
@@ -573,7 +579,7 @@ export class DynamicFaceController {
           ctx.stroke();
           break;
         default: // neutral
-          ctx.strokeStyle = '#7F1D1D';
+          ctx.strokeStyle = lipCol;
           ctx.lineWidth = 7;
           ctx.beginPath();
           ctx.moveTo(mx - 16, my + 2);

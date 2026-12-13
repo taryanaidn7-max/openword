@@ -37,6 +37,7 @@ export interface ModularCharacterRig {
 }
 
 // Shared low-poly geometry cache for ultra-fast spawning & low memory usage
+export const CHARACTER_WORLD_SCALE = 1.30;
 const sharedGeoCache = new Map<string, THREE.BufferGeometry>();
 const sharedMatCache = new Map<string, THREE.MeshStandardMaterial>();
 const gltfLoader = new GLTFLoader();
@@ -564,6 +565,8 @@ export function buildModularCharacter(
   const skinMat = getSharedMat(config.skinColor, baseMeta.isBot ? 'satin' : 'matte');
   const hairPrimaryMat = getSharedMat(config.hair.color, 'matte');
   const hairSecondaryMat = getSharedMat(config.hair.secondaryColor || config.hair.color, 'matte');
+  const hairDarkTint = new THREE.Color(cssToHexNumber(config.hair.color)).multiplyScalar(0.76);
+  const hairShadowMat = getSharedMat(`#${hairDarkTint.getHexString()}`, 'matte');
 
   const topCol = config.colors.top;
   const botCol = config.colors.bottom;
@@ -874,7 +877,7 @@ export function buildModularCharacter(
   facePlane.position.set(0, -headH * 0.085, headD * 0.5 + 0.004);
   head.add(facePlane);
 
-  // ---- 3. MODULAR HAIR SYSTEM (Sculpted Tapered Crown, Layered Strands & Chiseled Bangs!) ----
+  // ---- 3. MODULAR HAIR SYSTEM (Multi-Layer Sculpted Crown, Dual-Tier Strands, Side Framing & Chiseled Bangs) ----
   const hasHeadwear = config.clothing.headwear && config.clothing.headwear !== 'none';
   const hairAsset = characterAssetLibrary.getAssetById(config.hair.assetId, 'hair');
   const hairGroup = new THREE.Group();
@@ -884,196 +887,409 @@ export function buildModularCharacter(
     const hStyle = config.hair.assetId;
     const hideCrown = hasHeadwear && config.clothing.headwear !== 'hat_crown' && config.clothing.headwear !== 'hat_headband';
     const hwRatio = headW / 0.56;
+    const matFor = (tone: 'shadow' | 'primary' | 'secondary' = 'primary') =>
+      tone === 'shadow' ? hairShadowMat : tone === 'secondary' ? hairSecondaryMat : hairPrimaryMat;
 
-    // 1. Contoured Tapered Crown (sloped upper silhouette instead of a flat cube)
-    if (!hideCrown && hStyle !== 'hair_mohawk') {
-      const capExtra = hStyle === 'hair_undercut' ? 0.03 : 0.055;
-      const crownBase = new THREE.Mesh(
-        getTaperedBlock(headW * 0.84, headD * 0.84, headW + capExtra, headD + capExtra, headH * 0.24),
-        hairPrimaryMat
-      );
-      crownBase.position.set(0, headH * 0.39, -0.01);
-      crownBase.castShadow = true;
-      hairGroup.add(crownBase);
-
-      // Layered swept top hair ridge / parting contour for organic volume
-      if (hStyle !== 'hair_curly' && hStyle !== 'hair_undercut') {
-        const ridgeW = hStyle === 'hair_side' ? headW * 0.58 : headW * 0.68;
-        const crownRidge = new THREE.Mesh(
-          getTaperedBlock(ridgeW * 0.72, headD * 0.62, ridgeW, headD * 0.76, headH * 0.12),
-          hStyle === 'hair_futuristic' ? hairSecondaryMat : hairPrimaryMat
+    // 1. Contoured Full-Coverage Skull Cap & Multi-Lock Crown Flow (eliminates all bald rim/temple/crown skin leaks)
+    if (hStyle !== 'hair_mohawk') {
+      if (!hideCrown) {
+        const capExtra = hStyle === 'hair_curly' ? 0.044 : hStyle === 'hair_undercut' ? 0.062 : 0.076;
+        const topExtra = hStyle === 'hair_curly' ? 0.022 : hStyle === 'hair_undercut' ? 0.036 : 0.044;
+        // Lower contoured crown shell extending completely past the skull top bevel
+        const crownWrap = new THREE.Mesh(
+          getTaperedBlock(headW + topExtra, headD + topExtra, headW + capExtra, headD + capExtra, headH * 0.265),
+          hairShadowMat
         );
-        crownRidge.position.set(hStyle === 'hair_side' ? 0.035 * hwRatio : 0, headH * 0.51, -0.015);
-        crownRidge.rotation.z = hStyle === 'hair_side' ? -0.08 : 0;
-        crownRidge.castShadow = true;
-        hairGroup.add(crownRidge);
+        crownWrap.position.set(0, headH * 0.3825, -0.008);
+        crownWrap.castShadow = true;
+        hairGroup.add(crownWrap);
 
-        // Subtle signature crown wisp (ahoge) on classic/lively styles
-        if (hStyle === 'hair_bangs' || hStyle === 'hair_ponytail' || hStyle === 'hair_twintails' || hStyle === 'hair_fantasy') {
-          const wisp = new THREE.Mesh(getTaperedBlock(0.024, 0.024, 0.068, 0.055, 0.115), hairSecondaryMat);
-          wisp.position.set(0.03 * hwRatio, headH * 0.58, 0.02);
-          wisp.rotation.set(-0.22, 0, -0.32);
-          hairGroup.add(wisp);
+        // Sealed roof cap strictly above headH * 0.50 so skull top plane never peeks out
+        const crownTop = new THREE.Mesh(
+          getTaperedBlock(headW * 0.88, headD * 0.88, headW + topExtra, headD + topExtra, headH * 0.072),
+          hStyle === 'hair_curly' ? hairShadowMat : hairPrimaryMat
+        );
+        crownTop.position.set(0, headH * 0.536, -0.008);
+        crownTop.castShadow = true;
+        hairGroup.add(crownTop);
+
+        // Upper-forehead brow hairline backing behind bangs (seals corner gaps cleanly above facePlane)
+        if (hStyle !== 'hair_curly') {
+          const browCollar = new THREE.Mesh(
+            getTaperedBlock(headW + 0.046, 0.092, headW + 0.056, 0.098, headH * 0.145),
+            hairShadowMat
+          );
+          browCollar.position.set(0, headH * 0.39, headD * 0.5 - 0.016);
+          hairGroup.add(browCollar);
         }
+
+        // Layered radial crown flow blades (gives natural parting & volume ridges instead of a flat slab)
+        if (hStyle !== 'hair_curly' && hStyle !== 'hair_undercut') {
+          const partBiasX = hStyle === 'hair_side' ? 0.045 : 0;
+          const crownLocks: [number, number, number, number, number, number, number, number, number, 'shadow' | 'primary' | 'secondary'][] = [
+            [-0.14, 0.535, 0.05, 0.17, 0.25, 0.09, -0.14, 0.25, 0.18, 'primary'],
+            [0.0, 0.545, 0.04, 0.19, 0.27, 0.095, -0.12, 0.02, -0.04, 'secondary'],
+            [0.14, 0.535, 0.05, 0.17, 0.25, 0.09, -0.14, -0.25, -0.18, 'primary'],
+            [-0.17, 0.52, -0.10, 0.16, 0.23, 0.085, 0.20, -0.20, 0.24, 'primary'],
+            [0.0, 0.535, -0.12, 0.20, 0.25, 0.09, 0.22, 0, 0, 'primary'],
+            [0.17, 0.52, -0.10, 0.16, 0.23, 0.085, 0.20, 0.20, -0.24, 'secondary'],
+          ];
+          for (const [lx, ly, lz, lw, ld, lh, rx, ry, rz, tone] of crownLocks) {
+            const lock = new THREE.Mesh(
+              getTaperedBlock(lw * 0.62 * hwRatio, ld * 0.72, lw * hwRatio, ld, lh),
+              matFor(tone)
+            );
+            lock.position.set((lx + partBiasX) * hwRatio, headH * ly, lz);
+            lock.rotation.set(rx, ry, rz + (hStyle === 'hair_side' ? -0.1 : 0));
+            lock.castShadow = true;
+            hairGroup.add(lock);
+          }
+
+          // Signature 2-segment curved ahoge / crown swirl wisp on lively styles
+          if (
+            hStyle === 'hair_bangs' ||
+            hStyle === 'hair_ponytail' ||
+            hStyle === 'hair_twintails' ||
+            hStyle === 'hair_fantasy' ||
+            hStyle === 'hair_twin_buns'
+          ) {
+            const wispRoot = new THREE.Mesh(getTaperedBlock(0.022, 0.022, 0.052, 0.048, 0.075), hairPrimaryMat);
+            wispRoot.position.set(0.02 * hwRatio, headH * 0.58, 0.015);
+            wispRoot.rotation.set(-0.18, 0, -0.26);
+            const wispTip = new THREE.Mesh(getTaperedBlock(0.01, 0.01, 0.032, 0.028, 0.072), hairSecondaryMat);
+            wispTip.position.set(0.052 * hwRatio, headH * 0.635, 0.028);
+            wispTip.rotation.set(-0.42, 0.12, -0.62);
+            hairGroup.add(wispRoot, wispTip);
+          }
+        }
+      } else {
+        // Low hairline collar under caps/beanies/helmets: seals brow & upper temples cleanly without clipping hat brims
+        const hairlineCollar = new THREE.Mesh(
+          getTaperedBlock(headW + 0.04, headD + 0.04, headW + 0.064, headD + 0.064, headH * 0.115),
+          hairShadowMat
+        );
+        hairlineCollar.position.set(0, headH * 0.345, -0.006);
+        hairGroup.add(hairlineCollar);
+      }
+
+      // Corner temple & rear-upper corner wraps so 3/4 angles never expose bare skull corners
+      if (hStyle !== 'hair_curly') {
+        for (const side of [-1, 1]) {
+          const frontCorner = new THREE.Mesh(
+            getRoundedBox(0.072, headH * 0.22, 0.15, 0.012, 1),
+            hairShadowMat
+          );
+          frontCorner.position.set(side * (headW * 0.495), headH * 0.34, headD * 0.36);
+          const rearCorner = new THREE.Mesh(
+            getRoundedBox(0.082, headH * 0.28, 0.16, 0.012, 1),
+            hairShadowMat
+          );
+          rearCorner.position.set(side * (headW * 0.485), headH * 0.30, -headD * 0.41);
+          hairGroup.add(frontCorner, rearCorner);
+        }
+      }
+    } else {
+      // hair_mohawk: tight clean buzz-cut scalp coverage so shaved sides/crown look faded rather than raw bare skin
+      const buzzCap = new THREE.Mesh(
+        getTaperedBlock(headW + 0.006, headD + 0.006, headW + 0.036, headD + 0.036, headH * 0.20),
+        hairShadowMat
+      );
+      buzzCap.position.set(0, headH * 0.405, -0.006);
+      hairGroup.add(buzzCap);
+      if (!hideCrown) {
+        const buzzRoof = new THREE.Mesh(
+          getTaperedBlock(headW * 0.86, headD * 0.86, headW + 0.006, headD + 0.006, headH * 0.045),
+          hairShadowMat
+        );
+        buzzRoof.position.set(0, headH * 0.515, -0.006);
+        hairGroup.add(buzzRoof);
       }
     }
 
-    // 2. Contoured Back Hair Shell + Layered Tapered Vertical Strands (breaks up flat back silhouette)
+    // 2. Dual-Tier Contoured Back Hair Curtain (Inner Shadow Nape + Sculpted Multi-Strand Outer Locks)
     const backH =
       hStyle === 'hair_long'
-        ? headH * 1.42
+        ? headH * 1.48
         : hStyle === 'hair_wavy' || hStyle === 'hair_fantasy'
-          ? headH * 1.12
+          ? headH * 1.20
           : hStyle === 'hair_bob'
             ? headH * 0.98
             : hStyle === 'hair_short' || hStyle === 'hair_undercut' || hStyle === 'hair_mohawk'
               ? headH * 0.68
-              : headH * 0.84;
-    const backMat = hStyle === 'hair_undercut' ? hairSecondaryMat : hairPrimaryMat;
-    const backBase = new THREE.Mesh(
+              : headH * 0.86;
+    const backOuterMat = hStyle === 'hair_undercut' ? hairShadowMat : hairPrimaryMat;
+
+    // Inner contoured nape shell tucked smoothly against the head & neck (anchor top at headH*0.44 to seal crown seam)
+    const backInner = new THREE.Mesh(
       getTaperedBlock(
-        hStyle === 'hair_mohawk' ? headW * 0.36 : headW + 0.05,
-        0.095,
-        hStyle === 'hair_mohawk' ? headW * 0.24 : headW * 0.84,
-        0.065,
+        hStyle === 'hair_mohawk' ? headW * 0.36 : headW + 0.072,
+        0.088,
+        hStyle === 'hair_mohawk' ? headW * 0.18 : headW * 0.84,
+        0.052,
         backH * 0.78
       ),
-      backMat
+      hairShadowMat
     );
-    backBase.position.set(0, headH * 0.4 - backH * 0.39, -(headD * 0.5 + 0.008));
-    backBase.castShadow = true;
-    hairGroup.add(backBase);
+    backInner.position.set(0, headH * 0.44 - backH * 0.39, -(headD * 0.5 + 0.004));
+    backInner.castShadow = true;
+    hairGroup.add(backInner);
 
     if (hStyle !== 'hair_mohawk' && hStyle !== 'hair_curly') {
-      const strandCount = hStyle === 'hair_undercut' ? 3 : 5;
-      const strandRatios =
-        hStyle === 'hair_long'
-          ? [0.92, 1.04, 1.08, 1.02, 0.9]
-          : hStyle === 'hair_wavy' || hStyle === 'hair_fantasy'
-            ? [0.85, 1.0, 0.96, 1.02, 0.86]
-            : [0.76, 0.92, 0.86, 0.94, 0.78];
-      for (let i = 0; i < strandCount; i++) {
-        const normX = (i / (strandCount - 1)) * 2 - 1;
-        const sH = backH * (strandRatios[i] ?? 0.88);
-        const sW = (headW / strandCount) * 1.15;
-        const strand = new THREE.Mesh(
-          getTaperedBlock(sW, 0.072, sW * 0.54, 0.032, sH),
-          i % 2 === 1 && (hStyle === 'hair_wavy' || hStyle === 'hair_fantasy') ? hairSecondaryMat : backMat
+      // Lower shadow nape tips (6 delicate under-strands)
+      const underCount = hStyle === 'hair_undercut' ? 4 : 6;
+      for (let i = 0; i < underCount; i++) {
+        const normX = (i / (underCount - 1)) * 2 - 1;
+        const uH = backH * (0.68 + (i % 2) * 0.12 - Math.abs(normX) * 0.08);
+        const uW = (headW / underCount) * 1.26;
+        const underTip = new THREE.Mesh(
+          getTaperedBlock(uW, 0.062, uW * 0.42, 0.024, uH),
+          hairShadowMat
         );
-        strand.position.set(normX * headW * 0.38, headH * 0.4 - sH * 0.5, -(headD * 0.5 + 0.034));
-        strand.rotation.x = 0.08 + (i % 2) * 0.04;
-        strand.rotation.z = normX * (hStyle === 'hair_long' || hStyle === 'hair_wavy' ? 0.07 : 0.03);
+        underTip.position.set(normX * headW * 0.42, headH * 0.41 - uH * 0.5, -(headD * 0.5 + 0.018));
+        underTip.rotation.x = hStyle === 'hair_bob' ? -0.08 : 0.06;
+        underTip.rotation.z = normX * 0.05;
+        hairGroup.add(underTip);
+      }
+
+      // Outer crisp faceted back strands (7-9 distinct locks with alternating tone & V-tips, wide corner overlap)
+      const outerCount = hStyle === 'hair_undercut' ? 5 : 9;
+      for (let i = 0; i < outerCount; i++) {
+        const normX = (i / (outerCount - 1)) * 2 - 1;
+        const edgeDip = Math.abs(normX) * (hStyle === 'hair_long' ? 0.09 : 0.16);
+        const waveVar = (i % 3 === 1 ? 0.08 : i % 2 === 0 ? -0.04 : 0.03);
+        const sH = backH * Math.max(0.62, 0.98 + waveVar - edgeDip);
+        const sW = (headW / outerCount) * 1.38;
+        const useSec =
+          (hStyle === 'hair_wavy' || hStyle === 'hair_fantasy' || hStyle === 'hair_futuristic') && i % 3 === 1;
+        const strand = new THREE.Mesh(
+          getTaperedBlock(sW, 0.068, sW * 0.46, 0.026, sH),
+          useSec ? hairSecondaryMat : backOuterMat
+        );
+        strand.position.set(
+          normX * headW * 0.45,
+          headH * 0.44 - sH * 0.5,
+          -(headD * 0.5 + 0.032 + (i % 2) * 0.008)
+        );
+        strand.rotation.x = hStyle === 'hair_bob' ? -0.05 : 0.08 + (i % 2) * 0.04;
+        strand.rotation.z = normX * (hStyle === 'hair_long' || hStyle === 'hair_wavy' ? 0.09 : 0.04);
         strand.castShadow = true;
         hairGroup.add(strand);
       }
-    }
 
-    // 3. Layered Tapered Side Locks & Ear-Framing Wisps
-    if (hStyle !== 'hair_mohawk' && hStyle !== 'hair_curly') {
-      const sideH =
-        hStyle === 'hair_long'
-          ? headH * 1.06
-          : hStyle === 'hair_bob'
-            ? headH * 0.90
-            : hStyle === 'hair_wavy'
-              ? headH * 0.82
-              : hStyle === 'hair_short' || hStyle === 'hair_undercut'
-                ? headH * 0.32
-                : headH * 0.46;
-      const sideMat = hStyle === 'hair_undercut' ? hairSecondaryMat : hairPrimaryMat;
-      for (const side of [-1, 1]) {
-        const sideFront = new THREE.Mesh(
-          getTaperedBlock(0.085, headD * 0.54, 0.052, headD * 0.34, sideH),
-          sideMat
-        );
-        sideFront.position.set(side * (headW * 0.5 + 0.022), headH * 0.36 - sideH * 0.5, 0.03);
-        sideFront.rotation.z = side * (hStyle === 'hair_bob' ? -0.06 : 0.08);
-        sideFront.rotation.x = -0.06;
-        sideFront.castShadow = true;
-        hairGroup.add(sideFront);
-
-        if (hStyle !== 'hair_short' && hStyle !== 'hair_undercut') {
-          const templeWisp = new THREE.Mesh(
-            getTaperedBlock(0.075, 0.14, 0.035, 0.065, sideH * 0.72),
-            hairSecondaryMat
+      // Secondary lower flared cascade tips for long / wavy / fantasy styles
+      if (hStyle === 'hair_long' || hStyle === 'hair_wavy' || hStyle === 'hair_fantasy') {
+        for (let i = 0; i < 5; i++) {
+          const normX = (i / 4) * 2 - 1;
+          const tailLen = headH * (hStyle === 'hair_long' ? 0.58 : 0.44) - Math.abs(normX) * 0.06;
+          const tail = new THREE.Mesh(
+            getTaperedBlock(0.085 * hwRatio, 0.048, 0.022 * hwRatio, 0.018, tailLen),
+            i % 2 === 1 ? hairSecondaryMat : hairPrimaryMat
           );
-          templeWisp.position.set(side * (headW * 0.5 + 0.036), headH * 0.28 - sideH * 0.36, headD * 0.2);
-          templeWisp.rotation.z = side * 0.16;
-          templeWisp.rotation.x = -0.14;
-          hairGroup.add(templeWisp);
-
-          const backEarTuft = new THREE.Mesh(
-            getTaperedBlock(0.085, 0.15, 0.045, 0.075, hStyle === 'hair_bob' ? 0.22 : 0.16),
-            hairSecondaryMat
-          );
-          backEarTuft.position.set(side * (headW * 0.5 + 0.018), -headH * (hStyle === 'hair_bob' ? 0.40 : 0.32), -headD * 0.27);
-          backEarTuft.rotation.x = 0.12;
-          hairGroup.add(backEarTuft);
+          tail.position.set(normX * headW * 0.34, -backH * 0.44 - tailLen * 0.25, -(headD * 0.5 + 0.068));
+          tail.rotation.x = 0.22 + (i % 2) * 0.06;
+          tail.rotation.z = normX * 0.11;
+          tail.castShadow = true;
+          hairGroup.add(tail);
         }
       }
     }
 
-    // 4. Tapered Chiseled Bangs + Style-Specific Sculpted Details
-    const bangConfigs: {
+    // 3. Multi-Strand Sideburns & Ear-Arch Framing (3-4 locks per side)
+    if (hStyle !== 'hair_mohawk' && hStyle !== 'hair_curly') {
+      const sideH =
+        hStyle === 'hair_long'
+          ? headH * 1.12
+          : hStyle === 'hair_bob'
+            ? headH * 0.90
+            : hStyle === 'hair_wavy'
+              ? headH * 0.86
+              : hStyle === 'hair_short' || hStyle === 'hair_undercut'
+                ? headH * 0.30
+                : headH * 0.48;
+
+      for (const side of [-1, 1]) {
+        if (hStyle === 'hair_undercut') {
+          // Crisp 2-tier fade side temple & shaved upper ridge
+          const fadeLow = new THREE.Mesh(
+            getTaperedBlock(0.036, headD * 0.66, 0.022, headD * 0.54, headH * 0.36),
+            hairShadowMat
+          );
+          fadeLow.position.set(side * (headW * 0.5 + 0.008), headH * 0.16, -0.02);
+          const fadeHigh = new THREE.Mesh(
+            getTaperedBlock(0.052, headD * 0.68, 0.038, headD * 0.60, headH * 0.16),
+            hairPrimaryMat
+          );
+          fadeHigh.position.set(side * (headW * 0.5 + 0.016), headH * 0.36, -0.01);
+          const razorTip = new THREE.Mesh(
+            getTaperedBlock(0.042, 0.085, 0.018, 0.04, 0.12),
+            hairShadowMat
+          );
+          razorTip.position.set(side * (headW * 0.5 + 0.012), headH * 0.16, headD * 0.25);
+          razorTip.rotation.x = -0.14;
+          hairGroup.add(fadeLow, fadeHigh, razorTip);
+        } else {
+          // Upper temple arch sweeping cleanly over the ear
+          const upperArch = new THREE.Mesh(
+            getTaperedBlock(0.072, headD * 0.56, 0.058, headD * 0.44, headH * 0.22),
+            hairPrimaryMat
+          );
+          upperArch.position.set(side * (headW * 0.5 + 0.018), headH * 0.31, -0.01);
+          upperArch.rotation.z = side * 0.08;
+          upperArch.castShadow = true;
+
+          // Inner recessed sideburn backing (adds depth behind front temple locks)
+          const innerSideburn = new THREE.Mesh(
+            getTaperedBlock(0.055, headD * 0.34, 0.028, headD * 0.18, sideH * 0.84),
+            hairShadowMat
+          );
+          innerSideburn.position.set(side * (headW * 0.5 + 0.008), headH * 0.33 - sideH * 0.42, headD * 0.14);
+          innerSideburn.rotation.z = side * (hStyle === 'hair_bob' ? -0.10 : 0.05);
+
+          // Front cheek-framing tapered lock
+          const frontCheekLock = new THREE.Mesh(
+            getTaperedBlock(0.074, 0.125, 0.026, 0.052, sideH),
+            hStyle === 'hair_futuristic' && side === 1 ? hairSecondaryMat : hairPrimaryMat
+          );
+          frontCheekLock.position.set(side * (headW * 0.5 + 0.024), headH * 0.35 - sideH * 0.5, headD * 0.22);
+          frontCheekLock.rotation.z = side * (hStyle === 'hair_bob' ? -0.14 : 0.10);
+          frontCheekLock.rotation.x = -0.10;
+          frontCheekLock.castShadow = true;
+
+          // Mid-ear highlight wisp
+          const midEarWisp = new THREE.Mesh(
+            getTaperedBlock(0.052, 0.09, 0.018, 0.036, sideH * 0.68),
+            hairSecondaryMat
+          );
+          midEarWisp.position.set(side * (headW * 0.5 + 0.034), headH * 0.28 - sideH * 0.34, headD * 0.09);
+          midEarWisp.rotation.z = side * 0.17;
+          midEarWisp.rotation.x = -0.05;
+
+          hairGroup.add(upperArch, innerSideburn, frontCheekLock, midEarWisp);
+
+          // Behind-ear nape tips connecting sides to back curtain
+          if (hStyle !== 'hair_short') {
+            for (const [bz, bh, brx, tone] of [
+              [-headD * 0.24, hStyle === 'hair_bob' ? 0.24 : 0.18, 0.12, 'primary'],
+              [-headD * 0.34, hStyle === 'hair_bob' ? 0.20 : 0.15, 0.18, 'shadow'],
+            ] as const) {
+              const backEarTuft = new THREE.Mesh(
+                getTaperedBlock(0.068, 0.11, 0.024, 0.045, bh),
+                matFor(tone)
+              );
+              backEarTuft.position.set(side * (headW * 0.5 + 0.018), -headH * 0.31, bz);
+              backEarTuft.rotation.set(brx, 0, side * (hStyle === 'hair_bob' ? -0.08 : 0.08));
+              hairGroup.add(backEarTuft);
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Dual-Tier Chiseled Bangs + Style-Specific Fine Sculpting
+    interface BangSpec {
       x: number;
       y: number;
       w: number;
       tipW?: number;
       h: number;
       d: number;
+      zOff?: number;
       rx?: number;
+      ry?: number;
       rz?: number;
-      sec?: boolean;
-    }[] = [];
+      tone?: 'shadow' | 'primary' | 'secondary';
+    }
+    const bangConfigs: BangSpec[] = [];
 
     if (hStyle === 'hair_bangs') {
+      // Inner shadow fringe for depth + 7 sculpted asymmetrical explorer bangs
       bangConfigs.push(
-        { x: -0.22, y: headH * 0.30, w: 0.14, tipW: 0.07, h: 0.13, d: 0.09, rz: 0.10 },
-        { x: -0.11, y: headH * 0.28, w: 0.12, tipW: 0.055, h: 0.145, d: 0.10, rz: 0.04, sec: true },
-        { x: 0.0, y: headH * 0.30, w: 0.13, tipW: 0.06, h: 0.125, d: 0.095, rz: -0.02 },
-        { x: 0.11, y: headH * 0.285, w: 0.125, tipW: 0.055, h: 0.14, d: 0.10, rz: -0.05 },
-        { x: 0.22, y: headH * 0.295, w: 0.14, tipW: 0.07, h: 0.13, d: 0.09, rz: -0.11 }
+        { x: -0.17, y: headH * 0.28, w: 0.12, tipW: 0.048, h: 0.15, d: 0.06, zOff: -0.008, rz: 0.09, tone: 'shadow' },
+        { x: -0.03, y: headH * 0.28, w: 0.11, tipW: 0.042, h: 0.16, d: 0.06, zOff: -0.008, rz: -0.02, tone: 'shadow' },
+        { x: 0.12, y: headH * 0.28, w: 0.12, tipW: 0.048, h: 0.15, d: 0.06, zOff: -0.008, rz: -0.08, tone: 'shadow' },
+        { x: -0.25, y: headH * 0.28, w: 0.105, tipW: 0.04, h: 0.15, d: 0.082, rz: 0.16 },
+        { x: -0.15, y: headH * 0.30, w: 0.105, tipW: 0.038, h: 0.125, d: 0.088, zOff: 0.008, rz: 0.07 },
+        { x: -0.05, y: headH * 0.275, w: 0.098, tipW: 0.036, h: 0.155, d: 0.092, zOff: 0.012, rz: 0.03, tone: 'secondary' },
+        { x: 0.04, y: headH * 0.31, w: 0.095, tipW: 0.038, h: 0.12, d: 0.088, zOff: 0.006, rz: -0.04 },
+        { x: 0.14, y: headH * 0.28, w: 0.102, tipW: 0.036, h: 0.148, d: 0.09, zOff: 0.01, rz: -0.08 },
+        { x: 0.24, y: headH * 0.29, w: 0.105, tipW: 0.04, h: 0.142, d: 0.082, rz: -0.16 }
       );
     } else if (hStyle === 'hair_short') {
       bangConfigs.push(
-        { x: -0.18, y: headH * 0.35, w: 0.14, tipW: 0.075, h: 0.09, d: 0.085, rz: 0.12 },
-        { x: -0.05, y: headH * 0.34, w: 0.14, tipW: 0.065, h: 0.105, d: 0.09, rz: 0.05, sec: true },
-        { x: 0.08, y: headH * 0.35, w: 0.13, tipW: 0.065, h: 0.095, d: 0.088, rz: -0.08 },
-        { x: 0.20, y: headH * 0.36, w: 0.12, tipW: 0.06, h: 0.085, d: 0.08, rz: -0.14 }
+        { x: -0.14, y: headH * 0.34, w: 0.11, tipW: 0.045, h: 0.10, d: 0.06, zOff: -0.006, rz: 0.12, tone: 'shadow' },
+        { x: 0.06, y: headH * 0.34, w: 0.11, tipW: 0.045, h: 0.10, d: 0.06, zOff: -0.006, rz: -0.10, tone: 'shadow' },
+        { x: -0.22, y: headH * 0.35, w: 0.10, tipW: 0.042, h: 0.095, d: 0.078, rz: 0.20 },
+        { x: -0.10, y: headH * 0.335, w: 0.105, tipW: 0.038, h: 0.112, d: 0.086, zOff: 0.008, rz: 0.09, tone: 'secondary' },
+        { x: 0.02, y: headH * 0.345, w: 0.098, tipW: 0.036, h: 0.102, d: 0.086, zOff: 0.008, rz: -0.04 },
+        { x: 0.13, y: headH * 0.35, w: 0.095, tipW: 0.038, h: 0.096, d: 0.082, zOff: 0.004, rz: -0.12 },
+        { x: 0.23, y: headH * 0.365, w: 0.088, tipW: 0.038, h: 0.085, d: 0.075, rz: -0.22 }
       );
       if (!hideCrown) {
-        for (const [tx, tz, rz] of [[-0.08, 0.05, 0.22], [0.06, -0.02, -0.18]] as const) {
-          const cropTuft = new THREE.Mesh(getTaperedBlock(0.055, 0.055, 0.12, 0.10, 0.09), hairSecondaryMat);
-          cropTuft.position.set(tx * hwRatio, headH * 0.55, tz);
-          cropTuft.rotation.set(-0.18, 0, rz);
+        const cropTufts: [number, number, number, number, 'primary' | 'secondary'][] = [
+          [-0.12, 0.08, 0.24, 0.095, 'primary'],
+          [-0.02, 0.04, 0.10, 0.11, 'secondary'],
+          [0.09, -0.01, -0.16, 0.098, 'primary'],
+          [-0.06, -0.08, 0.18, 0.088, 'secondary'],
+        ];
+        for (const [tx, tz, rz, th, tone] of cropTufts) {
+          const cropTuft = new THREE.Mesh(getTaperedBlock(0.032, 0.032, 0.09, 0.078, th), matFor(tone));
+          cropTuft.position.set(tx * hwRatio, headH * 0.545, tz);
+          cropTuft.rotation.set(-0.22, 0, rz);
+          cropTuft.castShadow = true;
           hairGroup.add(cropTuft);
         }
       }
     } else if (hStyle === 'hair_side') {
+      // Deep multi-layer asymmetric sweep
       bangConfigs.push(
-        { x: -0.18, y: headH * 0.25, w: 0.24, tipW: 0.11, h: 0.165, d: 0.11, rz: -0.24 },
-        { x: 0.05, y: headH * 0.27, w: 0.22, tipW: 0.09, h: 0.15, d: 0.11, rz: -0.26, sec: true },
-        { x: 0.24, y: headH * 0.25, w: 0.15, tipW: 0.07, h: 0.16, d: 0.105, rz: -0.18 }
+        { x: -0.14, y: headH * 0.24, w: 0.18, tipW: 0.07, h: 0.175, d: 0.07, zOff: -0.008, rz: -0.28, tone: 'shadow' },
+        { x: 0.08, y: headH * 0.26, w: 0.16, tipW: 0.06, h: 0.155, d: 0.07, zOff: -0.008, rz: -0.22, tone: 'shadow' },
+        { x: -0.22, y: headH * 0.23, w: 0.14, tipW: 0.045, h: 0.18, d: 0.095, zOff: 0.008, rz: -0.26 },
+        { x: -0.07, y: headH * 0.25, w: 0.16, tipW: 0.052, h: 0.17, d: 0.10, zOff: 0.014, rz: -0.32, tone: 'secondary' },
+        { x: 0.09, y: headH * 0.275, w: 0.15, tipW: 0.05, h: 0.152, d: 0.095, zOff: 0.01, rz: -0.28 },
+        { x: 0.23, y: headH * 0.26, w: 0.115, tipW: 0.04, h: 0.165, d: 0.09, zOff: 0.006, rz: -0.16 }
       );
     } else if (hStyle === 'hair_spike') {
+      // 7 sharp forehead spikes + 6 back nape kick-out spikes + 10 multi-tier faceted crown spikes
       bangConfigs.push(
-        { x: -0.21, y: headH * 0.25, w: 0.14, tipW: 0.035, h: 0.18, d: 0.11, rz: 0.28 },
-        { x: -0.06, y: headH * 0.24, w: 0.13, tipW: 0.03, h: 0.195, d: 0.115, rz: 0.10, sec: true },
-        { x: 0.09, y: headH * 0.24, w: 0.13, tipW: 0.03, h: 0.185, d: 0.11, rz: -0.12 },
-        { x: 0.22, y: headH * 0.26, w: 0.13, tipW: 0.035, h: 0.17, d: 0.105, rz: -0.30 }
+        { x: -0.17, y: headH * 0.26, w: 0.105, tipW: 0.02, h: 0.185, d: 0.075, zOff: -0.006, rz: 0.24, tone: 'shadow' },
+        { x: 0.02, y: headH * 0.25, w: 0.105, tipW: 0.02, h: 0.195, d: 0.075, zOff: -0.006, rz: -0.04, tone: 'shadow' },
+        { x: 0.19, y: headH * 0.26, w: 0.10, tipW: 0.02, h: 0.18, d: 0.075, zOff: -0.006, rz: -0.24, tone: 'shadow' },
+        { x: -0.24, y: headH * 0.26, w: 0.095, tipW: 0.018, h: 0.175, d: 0.092, zOff: 0.01, rx: -0.16, rz: 0.34 },
+        { x: -0.10, y: headH * 0.23, w: 0.092, tipW: 0.016, h: 0.205, d: 0.098, zOff: 0.014, rx: -0.18, rz: 0.12, tone: 'secondary' },
+        { x: 0.06, y: headH * 0.235, w: 0.095, tipW: 0.016, h: 0.198, d: 0.098, zOff: 0.012, rx: -0.16, rz: -0.10 },
+        { x: 0.22, y: headH * 0.265, w: 0.092, tipW: 0.018, h: 0.172, d: 0.092, zOff: 0.01, rx: -0.16, rz: -0.34, tone: 'secondary' }
       );
+      // Side & back kick-out flare spikes
+      for (const side of [-1, 1]) {
+        for (let k = 0; k < 2; k++) {
+          const kick = new THREE.Mesh(
+            getTaperedBlock(0.085, 0.08, 0.016, 0.018, 0.17 - k * 0.03),
+            k === 1 ? hairSecondaryMat : hairPrimaryMat
+          );
+          kick.position.set(side * (headW * 0.5 + 0.055), headH * (0.04 - k * 0.18), -headD * (0.12 + k * 0.22));
+          kick.rotation.set(0.18, 0, side * (0.68 - k * 0.12));
+          kick.castShadow = true;
+          hairGroup.add(kick);
+        }
+      }
       if (!hideCrown) {
-        const spikeGeo = track(new THREE.ConeGeometry(0.095, 0.27, 4));
-        const offsets = [
-          [-0.2 * hwRatio, 0.56, 0.08, 0.24, 0.38, false],
-          [0, 0.63, 0.1, 0.18, 0.04, true],
-          [0.2 * hwRatio, 0.56, 0.08, 0.24, -0.38, false],
-          [-0.14 * hwRatio, 0.58, -0.1, -0.22, 0.28, true],
-          [0.14 * hwRatio, 0.58, -0.1, -0.22, -0.28, false],
-          [0, 0.54, -0.22, -0.42, 0, false],
-        ] as const;
-        for (const [sx, sy, sz, rx, rz, sec] of offsets) {
-          const sp = new THREE.Mesh(spikeGeo, sec ? hairSecondaryMat : hairPrimaryMat);
+        const spikeBigGeo = track(new THREE.ConeGeometry(0.082, 0.28, 4));
+        const spikeSmallGeo = track(new THREE.ConeGeometry(0.058, 0.21, 4));
+        const spikeOffsets: [number, number, number, number, number, boolean, boolean][] = [
+          [-0.22 * hwRatio, 0.55, 0.11, 0.28, 0.44, false, false],
+          [-0.08 * hwRatio, 0.62, 0.14, 0.24, 0.16, true, false],
+          [0.09 * hwRatio, 0.63, 0.13, 0.22, -0.14, false, false],
+          [0.23 * hwRatio, 0.55, 0.10, 0.28, -0.44, true, false],
+          [-0.17 * hwRatio, 0.58, -0.06, -0.12, 0.34, true, true],
+          [0.0, 0.65, -0.02, -0.06, 0.02, false, false],
+          [0.17 * hwRatio, 0.58, -0.06, -0.12, -0.34, false, true],
+          [-0.13 * hwRatio, 0.54, -0.20, -0.38, 0.22, false, true],
+          [0.13 * hwRatio, 0.54, -0.20, -0.38, -0.22, true, true],
+          [0.0, 0.49, -0.25, -0.52, 0, false, false],
+        ];
+        for (const [sx, sy, sz, rx, rz, sec, small] of spikeOffsets) {
+          const sp = new THREE.Mesh(small ? spikeSmallGeo : spikeBigGeo, sec ? hairSecondaryMat : hairPrimaryMat);
           sp.position.set(sx, sy * headH, sz);
           sp.rotation.set(rx, Math.PI / 4, rz);
           sp.castShadow = true;
@@ -1081,223 +1297,409 @@ export function buildModularCharacter(
         }
       }
     } else if (hStyle === 'hair_curly') {
-      const curlSmall = track(new THREE.IcosahedronGeometry(0.095, 1));
-      const curlMed = track(new THREE.IcosahedronGeometry(0.118, 1));
-      const ringCount = 12;
+      const curlSmall = track(new THREE.IcosahedronGeometry(0.072, 1));
+      const curlMed = track(new THREE.IcosahedronGeometry(0.096, 1));
+      const curlLarge = track(new THREE.IcosahedronGeometry(0.116, 1));
+      // Outer sculpted ringlet halo (16 curls)
+      const ringCount = 16;
       for (let i = 0; i < ringCount; i++) {
         const ang = (i / ringCount) * Math.PI * 2;
-        const puff = new THREE.Mesh(i % 2 === 0 ? curlMed : curlSmall, i % 3 === 0 ? hairSecondaryMat : hairPrimaryMat);
+        const mat = i % 4 === 0 ? hairSecondaryMat : i % 3 === 0 ? hairShadowMat : hairPrimaryMat;
+        const puff = new THREE.Mesh(i % 2 === 0 ? curlLarge : curlMed, mat);
         puff.position.set(
-          Math.cos(ang) * (headW * 0.45),
-          headH * (hideCrown ? 0.18 : 0.34) + (i % 2) * 0.045,
-          Math.sin(ang) * (headD * 0.43)
+          Math.cos(ang) * (headW * 0.46),
+          headH * (hideCrown ? 0.16 : 0.32) + (i % 3) * 0.032,
+          Math.sin(ang) * (headD * 0.44)
         );
         puff.castShadow = true;
         hairGroup.add(puff);
       }
+      // Lower temple & nape ringlets (8 curls)
+      for (let i = 0; i < 8; i++) {
+        const ang = Math.PI * 0.15 + (i / 7) * Math.PI * 0.7;
+        for (const side of [-1, 1]) {
+          const sub = new THREE.Mesh(curlSmall, i % 2 === 0 ? hairShadowMat : hairPrimaryMat);
+          sub.position.set(
+            side * (headW * 0.46 + (i % 2) * 0.025),
+            headH * (0.14 - i * 0.065),
+            Math.cos(ang) * (headD * 0.42)
+          );
+          hairGroup.add(sub);
+        }
+      }
+      // Forehead drop ringlets
+      for (const [fx, fy, fz, tone] of [
+        [-0.18, 0.27, 0.47, 'primary'],
+        [-0.06, 0.25, 0.49, 'secondary'],
+        [0.07, 0.26, 0.49, 'primary'],
+        [0.19, 0.27, 0.47, 'shadow'],
+      ] as const) {
+        const drop = new THREE.Mesh(curlSmall, matFor(tone));
+        drop.position.set(fx * hwRatio, headH * fy, headD * fz);
+        drop.castShadow = true;
+        hairGroup.add(drop);
+      }
+      // Upper crown dome curls (when not wearing hat)
       if (!hideCrown) {
-        for (let i = 0; i < 6; i++) {
-          const ang = (i / 6) * Math.PI * 2 + 0.3;
-          const topCurl = new THREE.Mesh(curlMed, i % 2 === 0 ? hairPrimaryMat : hairSecondaryMat);
-          topCurl.position.set(Math.cos(ang) * (headW * 0.24), headH * 0.54, Math.sin(ang) * (headD * 0.24));
+        for (let i = 0; i < 9; i++) {
+          const ang = (i / 9) * Math.PI * 2 + 0.25;
+          const rRatio = i % 3 === 0 ? 0.12 : 0.28;
+          const topCurl = new THREE.Mesh(
+            i % 2 === 0 ? curlLarge : curlMed,
+            i % 3 === 1 ? hairSecondaryMat : hairPrimaryMat
+          );
+          topCurl.position.set(
+            Math.cos(ang) * (headW * rRatio),
+            headH * (0.53 + (i % 3 === 0 ? 0.05 : 0.01)),
+            Math.sin(ang) * (headD * rRatio)
+          );
           topCurl.castShadow = true;
           hairGroup.add(topCurl);
         }
       }
     } else if (hStyle === 'hair_futuristic') {
+      // Sleek cyber layered bangs with neon accent blades + swept dual aero-fins
       bangConfigs.push(
-        { x: -0.19, y: headH * 0.25, w: 0.21, tipW: 0.07, h: 0.16, d: 0.11, rz: 0.18 },
-        { x: 0.13, y: headH * 0.24, w: 0.24, tipW: 0.06, h: 0.175, d: 0.12, rz: -0.22, sec: true }
+        { x: -0.15, y: headH * 0.25, w: 0.16, tipW: 0.04, h: 0.165, d: 0.075, zOff: -0.008, rz: 0.18, tone: 'shadow' },
+        { x: 0.08, y: headH * 0.24, w: 0.17, tipW: 0.04, h: 0.175, d: 0.075, zOff: -0.008, rz: -0.18, tone: 'shadow' },
+        { x: -0.22, y: headH * 0.26, w: 0.14, tipW: 0.036, h: 0.155, d: 0.095, zOff: 0.008, rz: 0.22 },
+        { x: -0.04, y: headH * 0.24, w: 0.13, tipW: 0.032, h: 0.17, d: 0.10, zOff: 0.012, rz: -0.12 },
+        { x: 0.14, y: headH * 0.22, w: 0.16, tipW: 0.032, h: 0.19, d: 0.105, zOff: 0.016, rz: -0.26, tone: 'secondary' }
       );
+      // Temple cyber accent strips
+      for (const side of [-1, 1]) {
+        const streak = new THREE.Mesh(
+          getTaperedBlock(0.022, 0.18, 0.012, 0.12, 0.055),
+          hairSecondaryMat
+        );
+        streak.position.set(side * (headW * 0.5 + 0.042), headH * 0.22, 0.02);
+        streak.rotation.x = -0.16;
+        hairGroup.add(streak);
+      }
       if (!hideCrown) {
-        const fin1 = new THREE.Mesh(getTaperedBlock(0.06, 0.38, 0.12, 0.56, 0.19), hairSecondaryMat);
+        const fin1 = new THREE.Mesh(getTaperedBlock(0.038, 0.36, 0.11, 0.54, 0.19), hairSecondaryMat);
         fin1.position.set(0, headH * 0.56, -0.02);
         fin1.castShadow = true;
-        const fin2 = new THREE.Mesh(getTaperedBlock(0.035, 0.22, 0.08, 0.36, 0.12), hairPrimaryMat);
-        fin2.position.set(0, headH * 0.67, -0.06);
-        hairGroup.add(fin1, fin2);
+        const fin2 = new THREE.Mesh(getTaperedBlock(0.02, 0.22, 0.065, 0.36, 0.12), hairPrimaryMat);
+        fin2.position.set(0, headH * 0.66, -0.07);
+        const sideFinL = new THREE.Mesh(getTaperedBlock(0.018, 0.24, 0.045, 0.38, 0.11), hairPrimaryMat);
+        sideFinL.position.set(-0.08 * hwRatio, headH * 0.54, -0.05);
+        sideFinL.rotation.z = 0.22;
+        const sideFinR = sideFinL.clone();
+        sideFinR.position.x = 0.08 * hwRatio;
+        sideFinR.rotation.z = -0.22;
+        hairGroup.add(fin1, fin2, sideFinL, sideFinR);
       }
     } else if (hStyle === 'hair_fantasy') {
+      // Layered parted bangs + 4-feather graduated wing plumes per side
       bangConfigs.push(
-        { x: -0.21, y: headH * 0.23, w: 0.16, tipW: 0.055, h: 0.185, d: 0.11, rz: 0.16, sec: true },
-        { x: -0.06, y: headH * 0.25, w: 0.13, tipW: 0.05, h: 0.16, d: 0.11, rz: 0.05 },
-        { x: 0.07, y: headH * 0.25, w: 0.13, tipW: 0.05, h: 0.16, d: 0.11, rz: -0.05 },
-        { x: 0.21, y: headH * 0.23, w: 0.16, tipW: 0.055, h: 0.185, d: 0.11, rz: -0.16, sec: true }
+        { x: -0.16, y: headH * 0.24, w: 0.12, tipW: 0.036, h: 0.175, d: 0.07, zOff: -0.008, rz: 0.14, tone: 'shadow' },
+        { x: 0.16, y: headH * 0.24, w: 0.12, tipW: 0.036, h: 0.175, d: 0.07, zOff: -0.008, rz: -0.14, tone: 'shadow' },
+        { x: -0.24, y: headH * 0.22, w: 0.115, tipW: 0.034, h: 0.195, d: 0.095, zOff: 0.008, rz: 0.20, tone: 'secondary' },
+        { x: -0.11, y: headH * 0.245, w: 0.105, tipW: 0.035, h: 0.165, d: 0.095, zOff: 0.012, rz: 0.08 },
+        { x: 0.0, y: headH * 0.27, w: 0.09, tipW: 0.032, h: 0.14, d: 0.092, zOff: 0.008, rz: 0, tone: 'secondary' },
+        { x: 0.11, y: headH * 0.245, w: 0.105, tipW: 0.035, h: 0.165, d: 0.095, zOff: 0.012, rz: -0.08 },
+        { x: 0.24, y: headH * 0.22, w: 0.115, tipW: 0.034, h: 0.195, d: 0.095, zOff: 0.008, rz: -0.20, tone: 'secondary' }
       );
       for (const side of [-1, 1]) {
-        for (let f = 0; f < 3; f++) {
+        for (let f = 0; f < 4; f++) {
           const feather = new THREE.Mesh(
-            getTaperedBlock(0.095 - f * 0.014, 0.12, 0.035, 0.05, 0.26 - f * 0.04),
-            f % 2 === 0 ? hairSecondaryMat : hairPrimaryMat
+            getTaperedBlock(0.082 - f * 0.01, 0.11, 0.022, 0.036, 0.25 - f * 0.035),
+            f === 0 ? hairShadowMat : f % 2 === 1 ? hairSecondaryMat : hairPrimaryMat
           );
-          feather.position.set(side * (headW * 0.55 + f * 0.02), 0.04 - f * 0.09, -0.12 - f * 0.04);
-          feather.rotation.z = side * (0.28 + f * 0.1);
+          feather.position.set(side * (headW * 0.54 + f * 0.02), 0.08 - f * 0.075, -0.10 - f * 0.045);
+          feather.rotation.set(0.18, side * 0.15, side * (0.26 + f * 0.12));
           feather.castShadow = true;
           hairGroup.add(feather);
         }
       }
     } else if (hStyle === 'hair_twin_buns') {
+      // Sculpted center-parted bangs + rosette multi-layered buns with crossed hairpins & dual ribbon tails
       bangConfigs.push(
-        { x: -0.20, y: headH * 0.25, w: 0.16, tipW: 0.07, h: 0.15, d: 0.105, rz: 0.1 },
-        { x: 0, y: headH * 0.25, w: 0.15, tipW: 0.065, h: 0.145, d: 0.108 },
-        { x: 0.20, y: headH * 0.25, w: 0.16, tipW: 0.07, h: 0.15, d: 0.105, rz: -0.1 }
+        { x: -0.16, y: headH * 0.26, w: 0.12, tipW: 0.048, h: 0.15, d: 0.07, zOff: -0.006, rz: 0.1, tone: 'shadow' },
+        { x: 0.16, y: headH * 0.26, w: 0.12, tipW: 0.048, h: 0.15, d: 0.07, zOff: -0.006, rz: -0.1, tone: 'shadow' },
+        { x: -0.23, y: headH * 0.24, w: 0.11, tipW: 0.042, h: 0.16, d: 0.092, zOff: 0.008, rz: 0.15 },
+        { x: -0.08, y: headH * 0.26, w: 0.11, tipW: 0.042, h: 0.145, d: 0.096, zOff: 0.012, rz: 0.04, tone: 'secondary' },
+        { x: 0.08, y: headH * 0.26, w: 0.11, tipW: 0.042, h: 0.145, d: 0.096, zOff: 0.012, rz: -0.04 },
+        { x: 0.23, y: headH * 0.24, w: 0.11, tipW: 0.042, h: 0.16, d: 0.092, zOff: 0.008, rz: -0.15 }
       );
       const bunCoreGeo = track(new THREE.IcosahedronGeometry(0.145, 1));
-      const tieGeo = track(new THREE.TorusGeometry(0.11, 0.026, 8, 14));
+      const bunCapGeo = track(new THREE.IcosahedronGeometry(0.088, 1));
+      const tieGeo = track(new THREE.TorusGeometry(0.112, 0.022, 8, 14));
       for (const side of [-1, 1]) {
         const bun = new THREE.Mesh(bunCoreGeo, hairPrimaryMat);
         bun.position.set(side * (headW * 0.52), headH * 0.42, -0.06);
         bun.castShadow = true;
+        const bunOuterCap = new THREE.Mesh(bunCapGeo, hairShadowMat);
+        bunOuterCap.position.set(side * (headW * 0.58), headH * 0.44, -0.06);
         const tie = new THREE.Mesh(tieGeo, hairSecondaryMat);
         tie.position.set(side * (headW * 0.46), headH * 0.37, -0.06);
         tie.rotation.y = Math.PI / 2;
-        const ribbonTail = new THREE.Mesh(getTaperedBlock(0.05, 0.025, 0.02, 0.015, 0.12), hairSecondaryMat);
-        ribbonTail.position.set(side * (headW * 0.50), headH * 0.26, -0.12);
-        ribbonTail.rotation.set(0.25, 0, side * 0.25);
-        hairGroup.add(bun, tie, ribbonTail);
+        const ribbonA = new THREE.Mesh(getTaperedBlock(0.042, 0.02, 0.016, 0.012, 0.135), hairSecondaryMat);
+        ribbonA.position.set(side * (headW * 0.50), headH * 0.25, -0.11);
+        ribbonA.rotation.set(0.28, 0, side * 0.30);
+        const ribbonB = new THREE.Mesh(getTaperedBlock(0.036, 0.018, 0.014, 0.01, 0.12), hairSecondaryMat);
+        ribbonB.position.set(side * (headW * 0.48), headH * 0.26, -0.15);
+        ribbonB.rotation.set(0.38, 0, side * 0.12);
+        hairGroup.add(bun, bunOuterCap, tie, ribbonA, ribbonB);
       }
     } else if (hStyle === 'hair_ponytail') {
+      // Layered crown pull-back streaks + double ring tie + 6-strand cascading flared ponytail
       bangConfigs.push(
-        { x: -0.20, y: headH * 0.29, w: 0.15, tipW: 0.065, h: 0.125, d: 0.095, rz: 0.10 },
-        { x: -0.02, y: headH * 0.31, w: 0.17, tipW: 0.075, h: 0.115, d: 0.10, rz: -0.08 },
-        { x: 0.19, y: headH * 0.28, w: 0.16, tipW: 0.065, h: 0.135, d: 0.095, rz: -0.16 }
+        { x: -0.16, y: headH * 0.28, w: 0.12, tipW: 0.045, h: 0.14, d: 0.065, zOff: -0.006, rz: 0.09, tone: 'shadow' },
+        { x: 0.14, y: headH * 0.28, w: 0.12, tipW: 0.045, h: 0.14, d: 0.065, zOff: -0.006, rz: -0.12, tone: 'shadow' },
+        { x: -0.22, y: headH * 0.28, w: 0.115, tipW: 0.042, h: 0.135, d: 0.09, zOff: 0.006, rz: 0.14 },
+        { x: -0.08, y: headH * 0.30, w: 0.115, tipW: 0.042, h: 0.12, d: 0.095, zOff: 0.012, rz: 0.04, tone: 'secondary' },
+        { x: 0.07, y: headH * 0.305, w: 0.115, tipW: 0.044, h: 0.12, d: 0.095, zOff: 0.01, rz: -0.09 },
+        { x: 0.21, y: headH * 0.275, w: 0.11, tipW: 0.04, h: 0.14, d: 0.09, zOff: 0.008, rz: -0.18 }
       );
-      const tieBand = new THREE.Mesh(track(new THREE.TorusGeometry(0.065, 0.022, 8, 12)), hairSecondaryMat);
-      tieBand.position.set(0, headH * 0.16, -(headD * 0.5 + 0.065));
+      const tieBand = new THREE.Mesh(track(new THREE.TorusGeometry(0.068, 0.02, 8, 12)), hairSecondaryMat);
+      tieBand.position.set(0, headH * 0.18, -(headD * 0.5 + 0.068));
+      const tieBand2 = new THREE.Mesh(track(new THREE.TorusGeometry(0.056, 0.014, 8, 12)), hairPrimaryMat);
+      tieBand2.position.set(0, headH * 0.18, -(headD * 0.5 + 0.088));
+
       const tailPivot = new THREE.Group();
-      tailPivot.position.set(0, headH * 0.15, -(headD * 0.5 + 0.09));
-      tailPivot.rotation.x = 0.24;
-      for (const [sx, sLen, rz, sec] of [
-        [0, 0.46, 0, false],
-        [-0.055, 0.38, 0.14, false],
-        [0.055, 0.40, -0.14, true],
-      ] as const) {
-        const sTop = new THREE.Mesh(getTaperedBlock(0.065, 0.075, 0.105, 0.105, sLen * 0.42), sec ? hairSecondaryMat : hairPrimaryMat);
-        sTop.position.set(sx * 0.4, -sLen * 0.21, -0.02);
+      tailPivot.position.set(0, headH * 0.17, -(headD * 0.5 + 0.095));
+      tailPivot.rotation.x = 0.26;
+      const tailStrands: [number, number, number, number, 'shadow' | 'primary' | 'secondary'][] = [
+        [0, 0.0, 0.50, 0, 'primary'],
+        [-0.052, 0.015, 0.44, 0.14, 'primary'],
+        [0.052, 0.015, 0.46, -0.14, 'secondary'],
+        [-0.092, -0.015, 0.36, 0.25, 'shadow'],
+        [0.092, -0.015, 0.38, -0.25, 'primary'],
+        [0.0, -0.032, 0.42, 0.03, 'shadow'],
+      ];
+      for (const [sx, sz, sLen, rz, tone] of tailStrands) {
+        const sTop = new THREE.Mesh(getTaperedBlock(0.044, 0.05, 0.082, 0.082, sLen * 0.38), matFor(tone));
+        sTop.position.set(sx * 0.38, -sLen * 0.19, sz - 0.015);
         sTop.rotation.z = rz;
         sTop.castShadow = true;
-        const sBot = new THREE.Mesh(getTaperedBlock(0.105, 0.105, 0.032, 0.035, sLen * 0.62), sec ? hairSecondaryMat : hairPrimaryMat);
-        sBot.position.set(sx, -sLen * 0.7, -0.035);
-        sBot.rotation.z = rz * 0.6;
+        const sBot = new THREE.Mesh(getTaperedBlock(0.082, 0.082, 0.02, 0.022, sLen * 0.64), matFor(tone));
+        sBot.position.set(sx, -sLen * 0.68, sz - 0.035);
+        sBot.rotation.z = rz * 0.55;
         sBot.castShadow = true;
         tailPivot.add(sTop, sBot);
       }
-      hairGroup.add(tieBand, tailPivot);
+      hairGroup.add(tieBand, tieBand2, tailPivot);
     } else if (hStyle === 'hair_twintails') {
+      // Multi-layer parted bangs + double ties + dual-strand 4-segment S-curved pigtails
       bangConfigs.push(
-        { x: -0.20, y: headH * 0.27, w: 0.14, tipW: 0.06, h: 0.14, d: 0.10, rz: 0.08 },
-        { x: 0, y: headH * 0.29, w: 0.16, tipW: 0.07, h: 0.125, d: 0.10 },
-        { x: 0.20, y: headH * 0.27, w: 0.14, tipW: 0.06, h: 0.14, d: 0.10, rz: -0.08 }
+        { x: -0.16, y: headH * 0.27, w: 0.11, tipW: 0.04, h: 0.145, d: 0.068, zOff: -0.006, rz: 0.1, tone: 'shadow' },
+        { x: 0.16, y: headH * 0.27, w: 0.11, tipW: 0.04, h: 0.145, d: 0.068, zOff: -0.006, rz: -0.1, tone: 'shadow' },
+        { x: -0.22, y: headH * 0.265, w: 0.108, tipW: 0.04, h: 0.15, d: 0.092, zOff: 0.008, rz: 0.14 },
+        { x: -0.08, y: headH * 0.285, w: 0.108, tipW: 0.04, h: 0.135, d: 0.095, zOff: 0.012, rz: 0.05, tone: 'secondary' },
+        { x: 0.08, y: headH * 0.285, w: 0.108, tipW: 0.04, h: 0.135, d: 0.095, zOff: 0.012, rz: -0.05 },
+        { x: 0.22, y: headH * 0.265, w: 0.108, tipW: 0.04, h: 0.15, d: 0.092, zOff: 0.008, rz: -0.14 }
       );
-      const tieGeo = track(new THREE.TorusGeometry(0.052, 0.018, 8, 12));
+      const tieGeo = track(new THREE.TorusGeometry(0.054, 0.017, 8, 12));
       for (const side of [-1, 1]) {
         const tie = new THREE.Mesh(tieGeo, hairSecondaryMat);
-        tie.position.set(side * (headW * 0.5 + 0.045), headH * 0.24, -headD * 0.16);
+        tie.position.set(side * (headW * 0.5 + 0.046), headH * 0.24, -headD * 0.16);
         tie.rotation.y = Math.PI / 2;
-        const t1 = new THREE.Mesh(getTaperedBlock(0.07, 0.075, 0.125, 0.12, 0.18), hairPrimaryMat);
-        t1.position.set(side * (headW * 0.5 + 0.09), headH * 0.11, -headD * 0.19);
-        t1.rotation.z = side * 0.24;
+
+        // Primary curved pigtail (4 tapered segments)
+        const t1 = new THREE.Mesh(getTaperedBlock(0.055, 0.062, 0.108, 0.108, 0.17), hairPrimaryMat);
+        t1.position.set(side * (headW * 0.5 + 0.088), headH * 0.11, -headD * 0.18);
+        t1.rotation.z = side * 0.26;
         t1.castShadow = true;
-        const t2 = new THREE.Mesh(getTaperedBlock(0.125, 0.12, 0.095, 0.095, 0.2), hairPrimaryMat);
-        t2.position.set(side * (headW * 0.5 + 0.13), -headH * 0.28, -headD * 0.21);
+
+        const t2 = new THREE.Mesh(getTaperedBlock(0.108, 0.108, 0.09, 0.09, 0.19), hairPrimaryMat);
+        t2.position.set(side * (headW * 0.5 + 0.128), -headH * 0.26, -headD * 0.20);
         t2.rotation.z = side * 0.08;
         t2.castShadow = true;
-        const t3 = new THREE.Mesh(getTaperedBlock(0.095, 0.095, 0.032, 0.035, 0.18), hairSecondaryMat);
-        t3.position.set(side * (headW * 0.5 + 0.14), -headH * 0.68, -headD * 0.21);
-        t3.rotation.z = -side * 0.1;
-        hairGroup.add(tie, t1, t2, t3);
+
+        const t3 = new THREE.Mesh(getTaperedBlock(0.09, 0.09, 0.024, 0.026, 0.19), hairSecondaryMat);
+        t3.position.set(side * (headW * 0.5 + 0.136), -headH * 0.65, -headD * 0.20);
+        t3.rotation.z = -side * 0.12;
+
+        // Inner companion twin strand for lush layered twin-tails
+        const innerTail = new THREE.Mesh(getTaperedBlock(0.055, 0.055, 0.018, 0.02, 0.42), hairShadowMat);
+        innerTail.position.set(side * (headW * 0.5 + 0.075), -headH * 0.22, -headD * 0.25);
+        innerTail.rotation.set(0.12, 0, side * 0.10);
+
+        hairGroup.add(tie, t1, t2, t3, innerTail);
       }
     } else if (hStyle === 'hair_bob') {
+      // Soft curved chin-length bob bangs + tucked cheek curls
       bangConfigs.push(
-        { x: -0.18, y: headH * 0.27, w: 0.15, tipW: 0.11, h: 0.135, d: 0.10 },
-        { x: 0, y: headH * 0.28, w: 0.18, tipW: 0.14, h: 0.13, d: 0.105 },
-        { x: 0.18, y: headH * 0.27, w: 0.15, tipW: 0.11, h: 0.135, d: 0.10 }
+        { x: -0.15, y: headH * 0.27, w: 0.12, tipW: 0.07, h: 0.14, d: 0.07, zOff: -0.006, rz: 0.06, tone: 'shadow' },
+        { x: 0.02, y: headH * 0.275, w: 0.14, tipW: 0.08, h: 0.14, d: 0.07, zOff: -0.006, tone: 'shadow' },
+        { x: 0.16, y: headH * 0.27, w: 0.12, tipW: 0.07, h: 0.14, d: 0.07, zOff: -0.006, rz: -0.06, tone: 'shadow' },
+        { x: -0.21, y: headH * 0.26, w: 0.11, tipW: 0.065, h: 0.145, d: 0.095, zOff: 0.008, rz: 0.08 },
+        { x: -0.07, y: headH * 0.275, w: 0.12, tipW: 0.075, h: 0.135, d: 0.098, zOff: 0.012, rz: 0.02, tone: 'secondary' },
+        { x: 0.07, y: headH * 0.275, w: 0.12, tipW: 0.075, h: 0.135, d: 0.098, zOff: 0.012, rz: -0.02 },
+        { x: 0.21, y: headH * 0.26, w: 0.11, tipW: 0.065, h: 0.145, d: 0.095, zOff: 0.008, rz: -0.08 }
       );
       for (const side of [-1, 1]) {
-        const cheekLock = new THREE.Mesh(
-          getTaperedBlock(0.105, 0.135, 0.055, 0.075, headH * 0.56),
+        const cheekUpper = new THREE.Mesh(
+          getTaperedBlock(0.092, 0.125, 0.082, 0.11, headH * 0.36),
           hairPrimaryMat
         );
-        cheekLock.position.set(side * (headW * 0.5 + 0.022), -headH * 0.14, headD * 0.19);
-        cheekLock.rotation.z = -side * 0.14;
-        cheekLock.rotation.x = -0.06;
-        cheekLock.castShadow = true;
-        hairGroup.add(cheekLock);
+        cheekUpper.position.set(side * (headW * 0.5 + 0.024), headH * 0.02, headD * 0.18);
+        cheekUpper.rotation.z = side * 0.08;
+        cheekUpper.castShadow = true;
+
+        const cheekCurve = new THREE.Mesh(
+          getTaperedBlock(0.084, 0.11, 0.036, 0.055, headH * 0.32),
+          hairPrimaryMat
+        );
+        cheekCurve.position.set(side * (headW * 0.5 - 0.005), -headH * 0.30, headD * 0.18);
+        cheekCurve.rotation.z = -side * 0.32;
+        cheekCurve.rotation.x = -0.10;
+        cheekCurve.castShadow = true;
+
+        hairGroup.add(cheekUpper, cheekCurve);
       }
     } else if (hStyle === 'hair_undercut') {
+      // Sharp slicked quiff bangs + 5-wave layered top volume
       bangConfigs.push(
-        { x: -0.15, y: headH * 0.36, w: 0.19, tipW: 0.09, h: 0.10, d: 0.11, rz: 0.20 },
-        { x: 0.10, y: headH * 0.38, w: 0.22, tipW: 0.10, h: 0.115, d: 0.12, rz: 0.14 }
+        { x: -0.14, y: headH * 0.35, w: 0.14, tipW: 0.06, h: 0.105, d: 0.08, zOff: -0.005, rz: 0.22, tone: 'shadow' },
+        { x: 0.08, y: headH * 0.36, w: 0.16, tipW: 0.065, h: 0.115, d: 0.09, zOff: 0.006, rz: 0.16 },
+        { x: 0.16, y: headH * 0.38, w: 0.14, tipW: 0.055, h: 0.105, d: 0.095, zOff: 0.012, rz: 0.12, tone: 'secondary' }
       );
       if (!hideCrown) {
-        for (let q = 0; q < 3; q++) {
-          const quiffWave = new THREE.Mesh(
-            getTaperedBlock(headW * (0.48 - q * 0.1), headD * 0.34, headW * (0.64 - q * 0.08), headD * 0.44, 0.13 - q * 0.02),
-            q === 1 ? hairSecondaryMat : hairPrimaryMat
+        const quiffWaves: [number, number, number, number, number, number, 'shadow' | 'primary' | 'secondary'][] = [
+          [0.01, 0.52, 0.21, 0.62, 0.32, 0.12, 'primary'],
+          [0.03, 0.57, 0.14, 0.56, 0.30, 0.11, 'secondary'],
+          [0.02, 0.59, 0.02, 0.50, 0.28, 0.10, 'primary'],
+          [0.01, 0.57, -0.10, 0.44, 0.26, 0.095, 'secondary'],
+          [0.0, 0.53, -0.20, 0.36, 0.22, 0.08, 'shadow'],
+        ];
+        for (const [qx, qy, qz, qw, qd, qh, tone] of quiffWaves) {
+          const wave = new THREE.Mesh(
+            getTaperedBlock(headW * (qw * 0.72), headD * (qd * 0.72), headW * qw, headD * qd, qh),
+            matFor(tone)
           );
-          quiffWave.position.set(0.02 * hwRatio, headH * (0.55 + q * 0.03), headD * (0.18 - q * 0.16));
-          quiffWave.rotation.set(-0.22 + q * 0.06, 0, -0.08);
-          quiffWave.castShadow = true;
-          hairGroup.add(quiffWave);
+          wave.position.set(qx * hwRatio, headH * qy, headD * qz);
+          wave.rotation.set(-0.26 + qz * 0.45, 0, -0.09);
+          wave.castShadow = true;
+          hairGroup.add(wave);
         }
       }
     } else if (hStyle === 'hair_braids') {
+      // Sculpted parted bangs + 7-link 3-tone diagonal weave braids + crown braid halo + 3-prong flared tips
       bangConfigs.push(
-        { x: -0.18, y: headH * 0.26, w: 0.19, tipW: 0.08, h: 0.145, d: 0.105, rz: 0.18 },
-        { x: 0.18, y: headH * 0.26, w: 0.19, tipW: 0.08, h: 0.145, d: 0.105, rz: -0.18 }
+        { x: -0.15, y: headH * 0.26, w: 0.12, tipW: 0.045, h: 0.145, d: 0.068, zOff: -0.006, rz: 0.16, tone: 'shadow' },
+        { x: 0.15, y: headH * 0.26, w: 0.12, tipW: 0.045, h: 0.145, d: 0.068, zOff: -0.006, rz: -0.16, tone: 'shadow' },
+        { x: -0.20, y: headH * 0.25, w: 0.13, tipW: 0.045, h: 0.155, d: 0.095, zOff: 0.01, rz: 0.20 },
+        { x: -0.06, y: headH * 0.28, w: 0.095, tipW: 0.036, h: 0.13, d: 0.09, zOff: 0.008, rz: 0.08, tone: 'secondary' },
+        { x: 0.06, y: headH * 0.28, w: 0.095, tipW: 0.036, h: 0.13, d: 0.09, zOff: 0.008, rz: -0.08, tone: 'secondary' },
+        { x: 0.20, y: headH * 0.25, w: 0.13, tipW: 0.045, h: 0.155, d: 0.095, zOff: 0.01, rz: -0.20 }
       );
+      if (!hideCrown) {
+        // Subtle crown braid links arcing across the top of the head
+        for (let b = -3; b <= 3; b++) {
+          const link = new THREE.Mesh(
+            getRoundedBox(0.068, 0.048, 0.068, 0.014, 1),
+            b % 2 === 0 ? hairSecondaryMat : hairPrimaryMat
+          );
+          link.position.set(b * 0.062 * hwRatio, headH * 0.515 - Math.abs(b) * 0.01, 0.035);
+          link.rotation.set(0.15, Math.PI / 4, -b * 0.1);
+          hairGroup.add(link);
+        }
+      }
       for (const side of [-1, 1]) {
-        for (let seg = 0; seg < 5; seg++) {
-          const r = 0.072 - seg * 0.007;
+        for (let seg = 0; seg < 7; seg++) {
+          const r = 0.062 - seg * 0.0045;
+          const tone = seg % 3 === 0 ? 'primary' : seg % 3 === 1 ? 'secondary' : 'shadow';
           const plait = new THREE.Mesh(
-            getRoundedBox(r * 1.15, 0.092, r * 1.15, 0.018, 1),
-            seg % 2 === 0 ? hairPrimaryMat : hairSecondaryMat
+            getRoundedBox(r * 1.12, 0.068, r * 1.12, 0.016, 1),
+            matFor(tone)
           );
           plait.position.set(
-            side * (headW * 0.5 + 0.042 + (seg % 2) * 0.008),
-            headH * 0.14 - seg * 0.088,
-            headD * 0.1 + seg * 0.024
+            side * (headW * 0.5 + 0.042 + (seg % 2 === 0 ? 0.008 : -0.006)),
+            headH * 0.18 - seg * 0.066,
+            headD * 0.08 + seg * 0.02
           );
-          plait.rotation.set(0.18, Math.PI / 4, side * 0.12);
+          plait.rotation.set(0.18, Math.PI / 4 + (seg % 2 === 0 ? 0.28 : -0.28), side * 0.12);
           plait.castShadow = true;
           hairGroup.add(plait);
         }
-        const tie = new THREE.Mesh(getRoundedBox(0.055, 0.035, 0.055, 0.008, 1), hairSecondaryMat);
-        tie.position.set(side * (headW * 0.5 + 0.052), headH * 0.14 - 4.7 * 0.088, headD * 0.1 + 0.11);
-        const tassel = new THREE.Mesh(getTaperedBlock(0.055, 0.055, 0.02, 0.02, 0.08), hairPrimaryMat);
-        tassel.position.set(side * (headW * 0.5 + 0.055), headH * 0.14 - 5.3 * 0.088, headD * 0.1 + 0.115);
-        hairGroup.add(tie, tassel);
+        const tie = new THREE.Mesh(getRoundedBox(0.056, 0.032, 0.056, 0.008, 1), hairSecondaryMat);
+        tie.position.set(side * (headW * 0.5 + 0.048), headH * 0.18 - 6.7 * 0.066, headD * 0.08 + 0.145);
+        for (const [tx, tz, tone] of [
+          [-0.016, 0.01, 'primary'],
+          [0.016, 0.01, 'secondary'],
+          [0, -0.015, 'shadow'],
+        ] as const) {
+          const tassel = new THREE.Mesh(getTaperedBlock(0.032, 0.032, 0.01, 0.01, 0.085), matFor(tone));
+          tassel.position.set(
+            side * (headW * 0.5 + 0.048) + tx,
+            headH * 0.18 - 7.45 * 0.066,
+            headD * 0.08 + 0.15 + tz
+          );
+          tassel.rotation.z = -tx * 6;
+          hairGroup.add(tassel);
+        }
+        hairGroup.add(tie);
       }
     } else if (hStyle === 'hair_mohawk') {
-      const crestCount = hideCrown ? 1 : 5;
-      for (let i = 0; i < crestCount; i++) {
-        const fin = new THREE.Mesh(
-          getTaperedBlock(0.035, 0.06, 0.12, 0.14, i === 0 ? 0.16 : 0.22 - Math.abs(i - 2) * 0.02),
-          i % 2 === 1 ? hairSecondaryMat : hairPrimaryMat
+      // Shaved fade side stubble + ridge lines + 7 swept razor crest blades + spiked nape spine
+      for (const side of [-1, 1]) {
+        const buzzSide = new THREE.Mesh(
+          getTaperedBlock(0.016, headD * 0.72, 0.014, headD * 0.64, headH * 0.34),
+          hairShadowMat
         );
-        fin.position.set(0, headH * 0.54 + (i === 1 || i === 2 ? 0.03 : 0), headD * 0.36 - i * (headD * 0.19));
-        fin.rotation.x = 0.24 - i * 0.12;
+        buzzSide.position.set(side * (headW * 0.5 + 0.004), headH * 0.22, -0.01);
+        const fadeLine = new THREE.Mesh(
+          getRoundedBox(0.022, 0.022, headD * 0.68, 0.005, 1),
+          hairPrimaryMat
+        );
+        fadeLine.position.set(side * (headW * 0.5 + 0.008), headH * 0.36, -0.01);
+        hairGroup.add(buzzSide, fadeLine);
+      }
+      const crestCount = hideCrown ? 1 : 7;
+      for (let i = 0; i < crestCount; i++) {
+        const bladeH = 0.22 - Math.abs(i - 3) * 0.022;
+        const fin = new THREE.Mesh(
+          getTaperedBlock(0.022, 0.036, 0.095, 0.115, bladeH),
+          i % 3 === 1 ? hairSecondaryMat : i % 3 === 2 ? hairShadowMat : hairPrimaryMat
+        );
+        fin.position.set(0, headH * 0.53 + (i >= 2 && i <= 4 ? 0.035 : 0), headD * 0.40 - i * (headD * 0.145));
+        fin.rotation.x = 0.28 - i * 0.11;
         fin.castShadow = true;
         hairGroup.add(fin);
       }
-      bangConfigs.push({ x: 0, y: headH * 0.35, w: 0.13, tipW: 0.05, h: 0.12, d: 0.11 });
-    } else {
-      // hair_long & hair_wavy
+      // Spiked nape spine descending down back of skull
+      for (let b = 0; b < 3; b++) {
+        const napeSpike = new THREE.Mesh(
+          getTaperedBlock(0.085 - b * 0.014, 0.065, 0.024, 0.024, 0.12),
+          b % 2 === 0 ? hairPrimaryMat : hairSecondaryMat
+        );
+        napeSpike.position.set(0, headH * (0.26 - b * 0.18), -(headD * 0.5 + 0.04));
+        napeSpike.rotation.x = 0.45 + b * 0.12;
+        hairGroup.add(napeSpike);
+      }
       bangConfigs.push(
-        { x: -0.23, y: headH * 0.25, w: 0.15, tipW: 0.065, h: 0.165, d: 0.11, rz: 0.10 },
-        { x: -0.07, y: headH * 0.23, w: 0.15, tipW: 0.065, h: 0.175, d: 0.11, rz: 0.04 },
-        { x: 0.09, y: headH * 0.23, w: 0.15, tipW: 0.065, h: 0.175, d: 0.11, rz: -0.04, sec: true },
-        { x: 0.24, y: headH * 0.25, w: 0.15, tipW: 0.065, h: 0.165, d: 0.11, rz: -0.10 }
+        { x: 0, y: headH * 0.35, w: 0.10, tipW: 0.028, h: 0.135, d: 0.10, zOff: 0.01, tone: 'secondary' },
+        { x: -0.04, y: headH * 0.37, w: 0.06, tipW: 0.02, h: 0.10, d: 0.08, rz: 0.14, tone: 'shadow' },
+        { x: 0.04, y: headH * 0.37, w: 0.06, tipW: 0.02, h: 0.10, d: 0.08, rz: -0.14, tone: 'shadow' }
+      );
+    } else {
+      // hair_long & hair_wavy: rich 7-piece layered bangs + soft framing tips
+      bangConfigs.push(
+        { x: -0.16, y: headH * 0.24, w: 0.12, tipW: 0.044, h: 0.165, d: 0.07, zOff: -0.008, rz: 0.09, tone: 'shadow' },
+        { x: 0.0, y: headH * 0.24, w: 0.12, tipW: 0.042, h: 0.17, d: 0.07, zOff: -0.008, tone: 'shadow' },
+        { x: 0.16, y: headH * 0.24, w: 0.12, tipW: 0.044, h: 0.165, d: 0.07, zOff: -0.008, rz: -0.09, tone: 'shadow' },
+        { x: -0.24, y: headH * 0.24, w: 0.115, tipW: 0.042, h: 0.175, d: 0.096, zOff: 0.008, rz: 0.14 },
+        { x: -0.09, y: headH * 0.23, w: 0.115, tipW: 0.042, h: 0.18, d: 0.10, zOff: 0.012, rz: 0.05 },
+        { x: 0.09, y: headH * 0.23, w: 0.115, tipW: 0.042, h: 0.18, d: 0.10, zOff: 0.012, rz: -0.05, tone: 'secondary' },
+        { x: 0.24, y: headH * 0.24, w: 0.115, tipW: 0.042, h: 0.175, d: 0.096, zOff: 0.008, rz: -0.14 }
       );
       if (hStyle === 'hair_wavy') {
         for (const side of [-1, 1]) {
-          for (let w = 0; w < 3; w++) {
+          for (let w = 0; w < 5; w++) {
+            const tone = w % 3 === 1 ? 'secondary' : w % 3 === 2 ? 'shadow' : 'primary';
             const waveTier = new THREE.Mesh(
-              getTaperedBlock(0.11, 0.14, 0.065, 0.09, 0.18),
-              w % 2 === 1 ? hairSecondaryMat : hairPrimaryMat
+              getTaperedBlock(0.088 - w * 0.007, 0.11, 0.048 - w * 0.005, 0.068, 0.135),
+              matFor(tone)
             );
-            waveTier.position.set(side * (headW * 0.52 + (w % 2) * 0.03), -0.02 - w * 0.12, -0.04 - w * 0.02);
-            waveTier.rotation.z = side * (w % 2 === 0 ? 0.22 : -0.12);
+            waveTier.position.set(
+              side * (headW * 0.51 + (w % 2) * 0.032),
+              0.04 - w * 0.088,
+              -0.01 - w * 0.025
+            );
+            waveTier.rotation.set(w * 0.05, 0, side * (w % 2 === 0 ? 0.26 : -0.16));
             waveTier.castShadow = true;
             hairGroup.add(waveTier);
           }
@@ -1307,12 +1709,11 @@ export function buildModularCharacter(
 
     for (const b of bangConfigs) {
       const m = new THREE.Mesh(
-        getTaperedBlock(b.w * hwRatio, b.d, (b.tipW ?? b.w * 0.56) * hwRatio, b.d * 0.45, b.h),
-        b.sec ? hairSecondaryMat : hairPrimaryMat
+        getTaperedBlock(b.w * hwRatio, b.d, (b.tipW ?? b.w * 0.45) * hwRatio, b.d * 0.42, b.h),
+        matFor(b.tone ?? 'primary')
       );
-      m.position.set(b.x * hwRatio, b.y, headD * 0.5 + 0.012);
-      m.rotation.x = b.rx ?? -0.10;
-      if (b.rz) m.rotation.z = b.rz;
+      m.position.set(b.x * hwRatio, b.y, headD * 0.5 + 0.012 + (b.zOff ?? 0));
+      m.rotation.set(b.rx ?? -0.11, b.ry ?? 0, b.rz ?? 0);
       m.castShadow = true;
       hairGroup.add(m);
     }
@@ -2181,10 +2582,10 @@ export function buildModularCharacter(
     }
   });
 
-  // Apply base height scale
-  if (Math.abs(baseMeta.heightScale - 1) > 0.005) {
-    root.scale.setScalar(baseMeta.heightScale);
-  }
+  // Apply base height scale multiplied by world NPC proportion factor (~2.16m tall matching NPCs)
+  const finalScale = baseMeta.heightScale * CHARACTER_WORLD_SCALE;
+  root.scale.setScalar(finalScale);
+  root.userData.baseScale = finalScale;
 
   const controller = new CharacterAnimationController({
     config,
@@ -2264,11 +2665,14 @@ export function generateRandomCharacterConfig(): CharacterConfigJSON {
   const chosenAccs = Array.from(new Set([pick(accs), ...(Math.random() > 0.5 ? [pick(accs)] : [])]));
   const primaryTop = pick(palette);
 
+  const chosenBase = pick(bases);
+  const chosenBottom = pick(bottoms);
+
   return {
     characterId: `char_${Date.now()}`,
     name: 'Karakter Acak',
     version: DEFAULT_CHARACTER_CONFIG.version,
-    baseModel: pick(bases),
+    baseModel: chosenBase,
     skinColor: pick(skins),
     personality: pick(personalities),
     mood: 'happy',
@@ -2280,6 +2684,7 @@ export function generateRandomCharacterConfig(): CharacterConfigJSON {
       emotion: chosenEmotion,
       eyeColor: '#1E293B',
       blushColor: '#FB7185',
+      lipColor: chosenBase === 'base_02' && chosenBottom === 'bot_skirt' ? '#E25059' : '#141824',
     },
     hair: {
       assetId: pick(hairs),
@@ -2289,7 +2694,7 @@ export function generateRandomCharacterConfig(): CharacterConfigJSON {
     clothing: {
       headwear: pick(hats),
       top: pick(tops),
-      bottom: pick(bottoms),
+      bottom: chosenBottom,
       shoes: pick(shoes),
     },
     accessories: chosenAccs,

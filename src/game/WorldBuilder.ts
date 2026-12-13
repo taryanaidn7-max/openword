@@ -1024,22 +1024,22 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const gravelMat = getPBRMat('gravel', 0x475569, 0.95, 0.05);
   const railSteelMat = getPBRMat('railSteel', 0xcbd5e1, 0.3, 0.85);
 
-  // Flat western & central straightaway (-172 to +120, length = 292, center = -26)
-  const gravelBed = new THREE.Mesh(new THREE.BoxGeometry(292, 0.18, 4.4), gravelMat);
-  gravelBed.position.set(-26, 0.09, railZ);
+  // Flat western & central straightaway (-172 to +112.5, length = 284.5, center = -29.75)
+  const gravelBed = new THREE.Mesh(new THREE.BoxGeometry(284.5, 0.18, 4.4), gravelMat);
+  gravelBed.position.set(-29.75, 0.09, railZ);
   railGroup.add(gravelBed);
 
-  const railBar1 = new THREE.Mesh(new THREE.BoxGeometry(292, 0.14, 0.14), railSteelMat);
-  railBar1.position.set(-26, 0.24, railZ - 0.9);
+  const railBar1 = new THREE.Mesh(new THREE.BoxGeometry(284.5, 0.14, 0.14), railSteelMat);
+  railBar1.position.set(-29.75, 0.24, railZ - 0.9);
   const railBar2 = railBar1.clone();
   railBar2.position.z = railZ + 0.9;
   railGroup.add(railBar1, railBar2);
 
-  // Wooden sleepers along flat straightaway (-170 to +118)
+  // Wooden sleepers along flat straightaway (-170 to +110)
   const sleeperGeo = new THREE.BoxGeometry(0.45, 0.12, 2.8);
-  const sleeperMesh = new THREE.InstancedMesh(sleeperGeo, woodMat, 116);
+  const sleeperMesh = new THREE.InstancedMesh(sleeperGeo, woodMat, 113);
   const dummy = new THREE.Object3D();
-  for (let i = 0; i < 116; i++) {
+  for (let i = 0; i < 113; i++) {
     dummy.position.set(-170 + i * 2.5, 0.17, railZ);
     dummy.updateMatrix();
     sleeperMesh.setMatrixAt(i, dummy.matrix);
@@ -1048,35 +1048,42 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   sleeperMesh.computeBoundingSphere();
   railGroup.add(sleeperMesh);
 
-  // Elevated Steel Railway Bridge across Inter-City River (X = 120..172, deck ~4.35m for boats underneath!)
-  const rBridgeSegs = 16;
+  // Gentle-Slope Elevated Steel Railway Viaduct across Inter-City River (X = 112.5..170, max ~11-17° grade!)
+  const rBridgeSegs = 24;
   for (let i = 0; i < rBridgeSegs; i++) {
-    const x0 = 120 + (52 * i) / rBridgeSegs;
-    const x1 = 120 + (52 * (i + 1)) / rBridgeSegs;
+    const x0 = 112.5 + (57.5 * i) / rBridgeSegs;
+    const x1 = 112.5 + (57.5 * (i + 1)) / rBridgeSegs;
     const xm = (x0 + x1) * 0.5;
     const y0 = getRailBridgeY(x0, railZ);
     const y1 = getRailBridgeY(x1, railZ);
     const ym = (y0 + y1) * 0.5;
-    const len = Math.hypot(x1 - x0, y1 - y0) + 0.22;
+    const len = Math.hypot(x1 - x0, y1 - y0) + 0.18;
     const tiltZ = Math.atan2(y1 - y0, x1 - x0);
 
     const rbGrp = new THREE.Group();
     rbGrp.position.set(xm, ym, railZ);
     rbGrp.rotation.z = tiltZ;
 
-    const rDeckSlab = new THREE.Mesh(new THREE.BoxGeometry(len, ym > 0.25 ? 0.44 : 0.18, 4.4), ym > 0.25 ? gbConcMat : gravelMat);
+    const rDeckSlab = new THREE.Mesh(
+      new THREE.BoxGeometry(len, ym > 0.25 ? 0.42 : 0.18, 4.4),
+      ym > 0.25 ? gbConcMat : gravelMat
+    );
     rDeckSlab.position.y = ym > 0.25 ? -0.1 : 0.09;
     const rLeft = new THREE.Mesh(new THREE.BoxGeometry(len, 0.14, 0.14), railSteelMat);
     rLeft.position.set(0, 0.24, -0.9);
     const rRight = rLeft.clone();
     rRight.position.z = 0.9;
-    rbGrp.add(rDeckSlab, rLeft, rRight);
+    const rTie = new THREE.Mesh(sleeperGeo, woodMat);
+    rTie.position.set(0, 0.17, 0);
+    rbGrp.add(rDeckSlab, rLeft, rRight, rTie);
     railGroup.add(rbGrp);
   }
-  // Bank piers for the Railway River Bridge (cleanly outside the center river boat channel!)
-  for (const rpx of [131.5, 160.5]) {
-    const rPier = new THREE.Mesh(new THREE.BoxGeometry(1.3, 4.8, 4.2), gbConcMat);
-    rPier.position.set(rpx, 1.9, railZ);
+  // Slim bank & approach piers cleanly UNDERNEATH the viaduct deck (never blocking boat channel or poking through deck)
+  for (const rpx of [123.0, 133.5, 158.5, 168.0]) {
+    const pyDeck = getRailBridgeY(rpx, railZ);
+    const pierH = Math.max(0.8, pyDeck + 0.4);
+    const rPier = new THREE.Mesh(new THREE.BoxGeometry(1.05, pierH, 3.6), gbConcMat);
+    rPier.position.set(rpx, (pyDeck - 0.31) - pierH * 0.5, railZ);
     railGroup.add(rPier);
   }
   scene.add(railGroup);
@@ -3867,18 +3874,27 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     return cachedMergedElevs;
   };
 
-  // 9c. CORE CITY [K0] TERMINAL BUS PUSAT & HALTE BUS ANTAR-KOTA
+  // 9c. CORE CITY [K0] TERMINAL BUS PUSAT & HALTE BUS ANTAR-KOTA (Shelters pulled back + Indented Asphalt Bus Bays!)
   for (const dest of CORE_BUS_DESTINATIONS) {
     if (dest.cityCode !== 'K0') continue;
     const isTerm = Boolean(dest.isTerminal);
     const rotY = Math.atan2(dest.busX - dest.x, dest.busZ - dest.z);
-    const stopMesh = createBusStopMesh(isTerm, isTerm ? 0x0284c7 : 0x0ea5e9, `[${dest.cityCode}] ${dest.name}`);
+    const hw = isTerm ? 4.6 : 2.7;
+    const hd = isTerm ? 1.9 : 1.3;
+    const distToBus = Math.hypot(dest.busX - dest.x, dest.busZ - dest.z);
+    const bayDepth = Math.max(4.4, distToBus - hd + 4.4);
+    const stopMesh = createBusStopMesh(
+      isTerm,
+      isTerm ? 0x0284c7 : 0x0ea5e9,
+      `[${dest.cityCode}] ${dest.name}`,
+      undefined,
+      bayDepth,
+      0.162
+    );
     stopMesh.position.set(dest.x, 0, dest.z);
     stopMesh.rotation.y = rotY;
     scene.add(stopMesh);
 
-    const hw = isTerm ? 4.6 : 2.7;
-    const hd = isTerm ? 1.9 : 1.3;
     const cosB = Math.cos(rotY);
     const sinB = Math.sin(rotY);
     const rxSpan = Math.abs(hw * cosB) + Math.abs(hd * sinB);
@@ -3889,6 +3905,18 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       minZ: dest.z - rzSpan,
       maxZ: dest.z + rzSpan,
       topY: 0.18,
+    });
+    const bayCenterDist = hd + bayDepth * 0.5;
+    const bayCx = dest.x + bayCenterDist * sinB;
+    const bayCz = dest.z + bayCenterDist * cosB;
+    const bayHalfW = (isTerm ? 13.4 : 10.4) * 0.5;
+    const bayHalfD = bayDepth * 0.5;
+    walkables.push({
+      minX: bayCx - (Math.abs(bayHalfW * cosB) + Math.abs(bayHalfD * sinB)),
+      maxX: bayCx + (Math.abs(bayHalfW * cosB) + Math.abs(bayHalfD * sinB)),
+      minZ: bayCz - (Math.abs(bayHalfW * sinB) + Math.abs(bayHalfD * cosB)),
+      maxZ: bayCz + (Math.abs(bayHalfW * sinB) + Math.abs(bayHalfD * cosB)),
+      topY: 0.162,
     });
     interactZones.push({
       id: `zone_bus_${dest.id}`,

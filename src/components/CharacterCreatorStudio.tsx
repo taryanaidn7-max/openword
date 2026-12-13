@@ -290,7 +290,10 @@ export default function CharacterCreatorStudio({
   const currentColorValue = useMemo(() => {
     if (bottomTab === 'character') return config.skinColor;
     if (bottomTab === 'hair') return colorChannel === 'secondary' ? config.hair.secondaryColor : config.hair.color;
-    if (bottomTab === 'face') return colorChannel === 'secondary' ? config.face.blushColor : config.face.eyeColor;
+    if (bottomTab === 'face') {
+      if (colorChannel === 'accent') return config.face.lipColor || '#141824';
+      return colorChannel === 'secondary' ? config.face.blushColor : config.face.eyeColor;
+    }
     const slotSet = config.colors[activeColorSlotKey];
     return slotSet[colorChannel] || slotSet.primary;
   }, [bottomTab, config, colorChannel, activeColorSlotKey]);
@@ -306,7 +309,8 @@ export default function CharacterCreatorStudio({
       if (colorChannel === 'secondary') next.hair.secondaryColor = clean;
       else next.hair.color = clean;
     } else if (bottomTab === 'face') {
-      if (colorChannel === 'secondary') next.face.blushColor = clean;
+      if (colorChannel === 'accent') next.face.lipColor = clean;
+      else if (colorChannel === 'secondary') next.face.blushColor = clean;
       else next.face.eyeColor = clean;
     } else {
       next.colors[activeColorSlotKey][colorChannel] = clean;
@@ -1429,35 +1433,42 @@ export default function CharacterCreatorStudio({
               </div>
 
               {bottomTab !== 'character' && (
-                <div className="grid grid-cols-2 gap-1 bg-slate-950 p-1 rounded-lg">
+                <div className={`grid gap-1 bg-slate-950 p-1 rounded-lg ${bottomTab === 'face' ? 'grid-cols-3' : 'grid-cols-2'}`}>
                   {(bottomTab === 'hair'
                     ? ([
                         { id: 'primary', label: 'Utama' },
                         { id: 'secondary', label: 'Highlight' },
-                      ] as { id: ColorChannel; label: string }[])
+                      ] as { id: 'primary' | 'secondary' | 'accent' | 'patternColor'; label: string }[])
                     : bottomTab === 'face'
                       ? ([
-                          { id: 'primary', label: 'Warna Mata' },
-                          { id: 'secondary', label: 'Merona Pipi' },
-                        ] as { id: ColorChannel; label: string }[])
+                          { id: 'primary', label: 'Mata' },
+                          { id: 'accent', label: 'Bibir' },
+                          { id: 'secondary', label: 'Pipi' },
+                        ] as { id: 'primary' | 'secondary' | 'accent' | 'patternColor'; label: string }[])
                       : ([
                           { id: 'primary', label: 'Utama' },
                           { id: 'secondary', label: 'Sekunder' },
                           { id: 'accent', label: 'Aksen' },
                           { id: 'patternColor', label: 'Pola' },
-                        ] as { id: ColorChannel; label: string }[])
-                  ).map((ch) => (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      onClick={() => setColorChannel(ch.id)}
-                      className={`py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
-                        colorChannel === ch.id ? 'bg-sky-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {ch.label}
-                    </button>
-                  ))}
+                        ] as { id: 'primary' | 'secondary' | 'accent' | 'patternColor'; label: string }[])
+                  ).map((ch) => {
+                    const isActive =
+                      colorChannel === ch.id ||
+                      (bottomTab === 'face' && colorChannel === 'patternColor' && ch.id === 'primary') ||
+                      (bottomTab === 'hair' && (colorChannel === 'accent' || colorChannel === 'patternColor') && ch.id === 'primary');
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => setColorChannel(ch.id)}
+                        className={`py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                          isActive ? 'bg-sky-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {ch.label}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
@@ -1515,7 +1526,9 @@ export default function CharacterCreatorStudio({
                   ? SKIN_COLOR_SWATCHES
                   : bottomTab === 'hair'
                     ? HAIR_COLOR_SWATCHES
-                    : CURATED_COLOR_SWATCHES
+                    : bottomTab === 'face' && colorChannel === 'accent'
+                      ? ['#141824', '#1E293B', '#3F2318', '#7F1D1D', '#E25059', '#F43F5E', '#FB7185', '#EC4899']
+                      : CURATED_COLOR_SWATCHES
                 ).map((hex) => {
                   const active = currentColorValue.toUpperCase() === hex.toUpperCase();
                   return (
