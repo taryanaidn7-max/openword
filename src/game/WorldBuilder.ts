@@ -469,7 +469,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   };
 
   // Main structural concrete girder + asphalt deck + raised sidewalks + guardrails
-  buildBridgeRibbon(14.0, 0.75, -0.02, 0, gbConcMat);
+  buildBridgeRibbon(14.0, 0.62, -0.02, 0, gbConcMat);
   buildBridgeRibbon(11.4, 0, 0.01, 0, gbAsphaltMat);
   buildBridgeRibbon(1.2, 0.2, 0.14, -6.3, gbSidewalkMat);
   buildBridgeRibbon(1.2, 0.2, 0.14, 6.3, gbSidewalkMat);
@@ -551,38 +551,38 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   }
 
   // Twin Majestic Suspension Bridge Towers at Z = 185 and Z = 285 with architectural night LED illumination
-  const towerStripGeo = new THREE.BoxGeometry(0.18, 22.0, 0.18);
+  const towerStripGeo = new THREE.BoxGeometry(0.18, 14.5, 0.18);
   const crossStripGeo = new THREE.BoxGeometry(13.6, 0.22, 0.22);
   for (const tz of [185, 285]) {
     for (const sx of [-6.7, 6.7]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(1.35, 28.5, 1.65), gbTowerMat);
-      leg.position.set(sx, 13.5, tz);
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(1.35, 19.5, 1.65), gbTowerMat);
+      leg.position.set(sx, 9.0, tz);
       leg.castShadow = true;
       const cap = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.7, 1.9), gbCableMat);
-      cap.position.set(sx, 28.0, tz);
+      cap.position.set(sx, 19.1, tz);
       const beacon = new THREE.Mesh(
         new THREE.SphereGeometry(0.32, 8, 8),
         new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.2 })
       );
-      beacon.position.set(sx, 28.65, tz);
+      beacon.position.set(sx, 19.75, tz);
       // Vertical architectural uplight bars along front & back tower leg corners
       for (const zFace of [-0.88, 0.88]) {
         const legGlow = new THREE.Mesh(towerStripGeo, bridgeGoldGlow);
-        legGlow.position.set(sx, 16.5, tz + zFace);
+        legGlow.position.set(sx, 11.4, tz + zFace);
         bridgeGroup.add(legGlow);
       }
       const outerStrip = new THREE.Mesh(towerStripGeo, bridgeCyanGlow);
-      outerStrip.position.set(sx + (sx > 0 ? 0.74 : -0.74), 16.5, tz);
+      outerStrip.position.set(sx + (sx > 0 ? 0.74 : -0.74), 11.4, tz);
       bridgeGroup.add(leg, cap, beacon, outerStrip);
     }
     // Upper & Middle Portal Cross-Beams with glowing horizontal accent strips
-    for (const cy of [15.5, 21.5, 26.8]) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(14.2, 1.1, 1.15), gbTowerMat);
+    for (const cy of [10.5, 14.5, 18.2]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(14.2, 1.0, 1.15), gbTowerMat);
       beam.position.set(0, cy, tz);
       beam.castShadow = true;
       bridgeGroup.add(beam);
       for (const zFace of [-0.62, 0.62]) {
-        const beamGlow = new THREE.Mesh(crossStripGeo, cy > 25 ? bridgeGoldGlow : bridgeCyanGlow);
+        const beamGlow = new THREE.Mesh(crossStripGeo, cy > 17 ? bridgeGoldGlow : bridgeCyanGlow);
         beamGlow.position.set(0, cy, tz + zFace);
         bridgeGroup.add(beamGlow);
       }
@@ -593,15 +593,15 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const cableOrbGeo = new THREE.SphereGeometry(0.24, 6, 6);
   for (const sx of [-6.7, 6.7]) {
     const cablePts = [
-      new THREE.Vector3(sx, 4.2, 126),
-      new THREE.Vector3(sx, 14.5, 156),
-      new THREE.Vector3(sx, 27.9, 185),
-      new THREE.Vector3(sx, 15.8, 210),
-      new THREE.Vector3(sx, 11.4, 235),
-      new THREE.Vector3(sx, 15.8, 260),
-      new THREE.Vector3(sx, 27.9, 285),
-      new THREE.Vector3(sx, 14.5, 314),
-      new THREE.Vector3(sx, 4.2, 344),
+      new THREE.Vector3(sx, 2.4, 126),
+      new THREE.Vector3(sx, 9.6, 156),
+      new THREE.Vector3(sx, 19.0, 185),
+      new THREE.Vector3(sx, 10.6, 210),
+      new THREE.Vector3(sx, 7.6, 235),
+      new THREE.Vector3(sx, 10.6, 260),
+      new THREE.Vector3(sx, 19.0, 285),
+      new THREE.Vector3(sx, 9.6, 314),
+      new THREE.Vector3(sx, 2.4, 344),
     ];
     const curve = new THREE.CatmullRomCurve3(cablePts);
     const cableGeo = new THREE.TubeGeometry(curve, 48, 0.22, 6, false);
@@ -819,37 +819,37 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const railOverpassGroup = new THREE.Group();
   const railGuardMat = getPBRMat('bridgeRail', 0xf59e0b, 0.4, 0.6);
 
-  const deckTopY = 5.25; // Deck box center = 4.95, underside = 4.65 (> train roof 3.88m!)
-  const rampDropY = deckTopY - 0.16; // 5.09m rise across 15m horizontal run
-  const rampRunZ = 15.0;
+  const deckTopY = 4.38; // Deck underside = 4.00m (> train roof 3.88m!) with gentler 18.5m ramps
+  const rampDropY = deckTopY - 0.16;
+  const rampRunZ = 18.5;
   const rampLen = Math.hypot(rampRunZ, rampDropY) + 0.35;
   const rampAngle = Math.atan2(rampDropY, rampRunZ);
   const rampCenterY = 0.16 + rampDropY * 0.5 - 0.25;
 
   const northRamp = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, rampLen), roadMat);
-  northRamp.position.set(0, rampCenterY, -85.0);
+  northRamp.position.set(0, rampCenterY, -83.25);
   northRamp.rotation.x = -rampAngle;
   northRamp.receiveShadow = true;
   railOverpassGroup.add(northRamp);
 
-  const centerDeck = new THREE.Mesh(new THREE.BoxGeometry(12, 0.6, 15.6), roadMat);
-  centerDeck.position.set(0, deckTopY - 0.3, -70);
+  const centerDeck = new THREE.Mesh(new THREE.BoxGeometry(12, 0.38, 8.6), roadMat);
+  centerDeck.position.set(0, deckTopY - 0.19, -70);
   centerDeck.castShadow = true;
   centerDeck.receiveShadow = true;
   railOverpassGroup.add(centerDeck);
 
   const southRamp = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, rampLen), roadMat);
-  southRamp.position.set(0, rampCenterY, -55.0);
+  southRamp.position.set(0, rampCenterY, -56.75);
   southRamp.rotation.x = rampAngle;
   southRamp.receiveShadow = true;
   railOverpassGroup.add(southRamp);
 
-  // Sturdy concrete bridge piers flanking the railway tracks (Z = -77.5 & -62.5 — 100% clear of train!)
-  const pierGeo = new THREE.BoxGeometry(1.35, deckTopY - 0.5, 1.35);
+  // Sturdy concrete bridge piers flanking the railway tracks (Z = -74.0 & -66.0 — 100% clear of train!)
+  const pierGeo = new THREE.BoxGeometry(1.35, deckTopY - 0.35, 1.35);
   for (const px of [-5.6, 5.6]) {
-    for (const pz of [-77.5, -62.5]) {
+    for (const pz of [-74.0, -66.0]) {
       const pier = new THREE.Mesh(pierGeo, gbConcMat);
-      pier.position.set(px, (deckTopY - 0.5) * 0.5, pz);
+      pier.position.set(px, (deckTopY - 0.35) * 0.5, pz);
       pier.castShadow = true;
       railOverpassGroup.add(pier);
     }
@@ -857,20 +857,20 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
   for (const sideX of [-6.4, 6.4]) {
     const northRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, rampLen), railGuardMat);
-    northRail.position.set(sideX, rampCenterY + 0.72, -85.0);
+    northRail.position.set(sideX, rampCenterY + 0.72, -83.25);
     northRail.rotation.x = -rampAngle;
 
-    const centerRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, 15.6), railGuardMat);
-    centerRail.position.set(sideX, deckTopY - 0.3 + 0.72, -70);
+    const centerRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, 8.6), railGuardMat);
+    centerRail.position.set(sideX, deckTopY - 0.19 + 0.62, -70);
 
     const southRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, rampLen), railGuardMat);
-    southRail.position.set(sideX, rampCenterY + 0.72, -55.0);
+    southRail.position.set(sideX, rampCenterY + 0.72, -56.75);
     southRail.rotation.x = rampAngle;
 
     railOverpassGroup.add(northRail, centerRail, southRail);
 
     const arch = new THREE.Mesh(
-      new THREE.TorusGeometry(7.8, 0.35, 10, 24, Math.PI),
+      new THREE.TorusGeometry(4.6, 0.32, 10, 24, Math.PI),
       railGuardMat
     );
     arch.rotation.y = Math.PI / 2;
@@ -933,23 +933,25 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   buildEastRiverRibbon(0.32, 0.92, 0.95, -6.55, railGuardMat);
   buildEastRiverRibbon(0.32, 0.92, 0.95, 6.55, railGuardMat);
 
-  // Bank support piers safely outside the navigable river channel (X = 131 & X = 160 -> >26m open boat channel!)
+  // Bank support piers safely outside the navigable river channel (X = 131.5 & X = 160 -> >26m open boat channel!)
   for (const px of [131.5, 160.0]) {
+    const deckY = getCoreEastRiverBridgeHeight(px, -105);
+    const pierH = deckY + 1.2;
     for (const pz of [-110.5, -99.5]) {
-      const ePier = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.85, 5.2, 8), gbConcMat);
-      ePier.position.set(px, 2.0, pz);
+      const ePier = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.85, pierH, 8), gbConcMat);
+      ePier.position.set(px, deckY - pierH * 0.5 - 0.15, pz);
       eastRiverBridgeGroup.add(ePier);
     }
   }
-  // Elevated guardrails (minY = 3.2m so boats passing underneath NEVER collide!)
+  // Elevated guardrails (minY = 2.0m so boats passing underneath NEVER collide!)
   for (const sideZ of [-111.55, -98.45]) {
     colliders.push({
       minX: 112,
       maxX: 161,
       minZ: sideZ - 0.35,
       maxZ: sideZ + 0.35,
-      minY: 3.2,
-      maxY: 6.2,
+      minY: 2.0,
+      maxY: 4.5,
       tag: 'bridge_rail',
     });
   }
@@ -3063,10 +3065,12 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       }
     }
   }
-  for (const px of [121.5, 150.5]) {
+  for (const px of [125.0, 147.0]) {
+    const deckY = getRiverFootbridgeHeight(px, 82);
+    const pierH = deckY + 1.1;
     for (const pz of [79.8, 84.2]) {
-      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 4.4, 8), fbRailMat);
-      pier.position.set(px, 1.5, pz);
+      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, pierH, 8), fbRailMat);
+      pier.position.set(px, deckY - pierH * 0.5 - 0.08, pz);
       footbridgeGroup.add(pier);
     }
   }
@@ -3076,8 +3080,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       maxX: 160,
       minZ: sideZ - 0.22,
       maxZ: sideZ + 0.22,
-      minY: 2.2,
-      maxY: 5.5,
+      minY: 1.8,
+      maxY: 4.5,
       tag: 'bridge_rail',
     });
   }

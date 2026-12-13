@@ -1124,25 +1124,25 @@ export const SAKURA_PARK_BOUNDS = {
  */
 export function getRiverFootbridgeHeight(x: number, z: number): number {
   if (Math.abs(z - 82) > 2.6 || x < 110 || x > 162) return 0;
-  const deckMax = 3.65;
-  if (x < 123) {
-    return 0.16 + smoothstep(110, 123, x) * (deckMax - 0.16);
+  const deckMax = 2.75;
+  if (x < 128) {
+    return 0.16 + smoothstep(110, 128, x) * (deckMax - 0.16);
   }
-  if (x > 149) {
-    return 0.16 + smoothstep(162, 149, x) * (deckMax - 0.16);
+  if (x > 144) {
+    return 0.16 + smoothstep(162, 144, x) * (deckMax - 0.16);
   }
   return deckMax;
 }
 
 export function getGrandBridgeHeight(x: number, z: number): number {
   if (Math.abs(x) > 7.1 || z < 112.2 || z > 365) return 0;
-  const deckMax = 7.4;
+  const deckMax = 3.65;
   let baseH = deckMax;
-  if (z < 156) {
-    const t = smoothstep(112.2, 156, z);
+  if (z < 164) {
+    const t = smoothstep(112.2, 164, z);
     baseH = THREE.MathUtils.lerp(0.16, deckMax, t);
-  } else if (z > 318) {
-    const t = smoothstep(318, 365, z);
+  } else if (z > 312) {
+    const t = smoothstep(312, 365, z);
     baseH = THREE.MathUtils.lerp(deckMax, 0.16, t);
   }
   // Raised pedestrian sidewalks on both bridge flanks (|x| in [5.65, 7.1]) sit +0.14m above asphalt
@@ -1155,15 +1155,15 @@ export function getGrandBridgeHeight(x: number, z: number): number {
  */
 export function getRailwayOverpassHeight(x: number, z: number): number {
   if (Math.abs(x) > 6.6 || z < -92.5 || z > -47.5) return 0;
-  const deckTop = 5.25;
+  const deckTop = 4.38;
   const rampRise = deckTop - 0.16;
-  if (z < -77.5) {
-    return 0.16 + THREE.MathUtils.clamp((z - -92.5) / 15.0, 0, 1) * rampRise;
+  if (z < -74.0) {
+    return 0.16 + THREE.MathUtils.clamp((z - -92.5) / 18.5, 0, 1) * rampRise;
   }
-  if (z <= -62.5) {
+  if (z <= -66.0) {
     return deckTop;
   }
-  return 0.16 + THREE.MathUtils.clamp((-47.5 - z) / 15.0, 0, 1) * rampRise;
+  return 0.16 + THREE.MathUtils.clamp((-47.5 - z) / 18.5, 0, 1) * rampRise;
 }
 
 // =========================================================================
@@ -1227,31 +1227,7 @@ export function getInterCityRiverDepth(x: number, z: number): number {
   return depth;
 }
 
-/**
- * High Boat-Clearance Bridge carrying Core East Connector Road (Z = -105) over the Inter-City River at X = 146.
- * Deck top = 4.65m (underside ~4.2m > water surface 0.04m -> >4.1m clearance for boats & jetskis!).
- */
-export function getCoreEastRiverBridgeHeight(x: number, z: number): number {
-  if (Math.abs(z + 105) > 7.2 || x < 110 || x > 160.1) return 0;
-  const deckTop = 4.64;
-  const rampRise = deckTop - 0.16;
-  if (x < 130) {
-    return 0.16 + smoothstep(110, 130, x) * rampRise;
-  }
-  if (x > 152) {
-    // Match exact elevation of procedural road port at (160, -105) so zero vertical step exists
-    const rdEast = getInterCityRiverDepth(160, -105);
-    const portY = 0.19 + (rdEast > 0.01 ? 4.45 * smoothstep(0.01, 0.34, rdEast) : 0);
-    return THREE.MathUtils.lerp(deckTop, portY, smoothstep(152, 160, x));
-  }
-  return deckTop;
-}
-
-/**
- * Smooth elevated steel railway bridge lift wherever the railway loop crosses the Inter-City River,
- * allowing boats & jetskis to glide cleanly underneath passing trains!
- */
-export function getRailBridgeY(x: number, z: number): number {
+function getInterCityRiverBridgeDistance(x: number, z: number): number {
   let minDist = 999;
   if (z <= 136 || z >= 338) {
     const rx = getInterCityRiverCenterX(z);
@@ -1265,8 +1241,35 @@ export function getRailBridgeY(x: number, z: number): number {
       minDist = Math.min(minDist, effDist);
     }
   }
+  return minDist;
+}
+
+/**
+ * Gentle Boat-Clearance Bridge carrying Core East Connector Road (Z = -105) over the Inter-City River at X = 146.
+ */
+export function getCoreEastRiverBridgeHeight(x: number, z: number): number {
+  if (Math.abs(z + 105) > 7.2 || x < 110 || x > 160.1) return 0;
+  const deckTop = 2.92;
+  const rampRise = deckTop - 0.16;
+  if (x < 136) {
+    return 0.16 + smoothstep(110, 136, x) * rampRise;
+  }
+  if (x > 152) {
+    // Match exact elevation of procedural road port at (160, -105) so zero vertical step exists
+    const portY = 0.19 + getProceduralLakeLiftAt(160, -105).bridgeLift;
+    return THREE.MathUtils.lerp(deckTop, portY, smoothstep(152, 160, x));
+  }
+  return deckTop;
+}
+
+/**
+ * Gentle-slope elevated steel railway bridge lift wherever the railway loop crosses the Inter-City River,
+ * allowing boats & jetskis to glide cleanly underneath passing trains without steep climbs.
+ */
+export function getRailBridgeY(x: number, z: number): number {
+  const minDist = getInterCityRiverBridgeDistance(x, z);
   if (minDist >= 33.5) return 0;
-  return 4.35 * smoothstep(33.5, 12.5, minDist);
+  return 2.75 * smoothstep(33.5, 11.5, minDist);
 }
 
 // =========================================================================
@@ -1680,21 +1683,26 @@ export function isNearProceduralLake(x: number, z: number): LakeDef | null {
 function getProceduralLakeLiftAt(x: number, z: number): { lakeDepth: number; riverDepth: number; bridgeLift: number } {
   const { mx, mz } = getMacroCellCoords(x, z);
   let lakeDepth = 0;
+  let lakeLift = 0;
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
       const c = getMacroCellData(mx + dx, mz + dz);
       if (!c.lake) continue;
       const dl = Math.hypot(x - c.lake.x, z - c.lake.z);
-      if (dl < c.lake.r + 22) {
-        const depth = smoothstep(c.lake.r + 22, c.lake.r - 4, dl);
-        if (depth > lakeDepth) lakeDepth = depth;
+      if (dl < c.lake.r + 30) {
+        if (dl < c.lake.r + 22) {
+          const depth = smoothstep(c.lake.r + 22, c.lake.r - 4, dl);
+          if (depth > lakeDepth) lakeDepth = depth;
+        }
+        const lLift = 2.45 * smoothstep(c.lake.r + 28, c.lake.r + 2, dl);
+        if (lLift > lakeLift) lakeLift = lLift;
       }
     }
   }
   const riverDepth = getInterCityRiverDepth(x, z);
-  const lakeLift = lakeDepth > 0.05 ? 2.85 * smoothstep(0.05, 0.65, lakeDepth) : 0;
-  // River bridges rise to +4.45m so boats & jetskis can sail effortlessly underneath!
-  const riverLift = riverDepth > 0.01 ? 4.45 * smoothstep(0.01, 0.34, riverDepth) : 0;
+  const riverDist = getInterCityRiverBridgeDistance(x, z);
+  // Gentle 28m shore ramp up to +2.75m (deck top ~2.94m -> >2.45m boat clearance without steep climb!)
+  const riverLift = riverDist < 40.0 ? 2.75 * smoothstep(40.0, 12.0, riverDist) : 0;
   const bridgeLift = Math.max(lakeLift, riverLift);
   return { lakeDepth, riverDepth, bridgeLift };
 }
@@ -1895,7 +1903,7 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
     return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.525, depth: 0 };
   }
   const { roadDist, lakeDepth, bridgeHeight } = getProceduralRoadAndLakeMask(x, z);
-  if (lakeDepth > 0.14 && (bridgeHeight > 1.8 || roadDist > 10.5)) {
+  if (lakeDepth > 0.14 && (bridgeHeight > 0.85 || roadDist > 10.5)) {
     const bedY = -0.92 * lakeDepth;
     return {
       inWater: bedY < WATER_SURFACE_Y - 0.04,

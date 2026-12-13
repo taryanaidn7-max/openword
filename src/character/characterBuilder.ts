@@ -53,8 +53,15 @@ function getRoundedBox(w: number, h: number, d: number, r = 0.06, seg = 1): THRE
   return geo;
 }
 
-function getTaperedBlock(topW: number, topD: number, botW: number, botD: number, h: number): THREE.BufferGeometry {
-  const key = `tb_${topW.toFixed(3)}_${topD.toFixed(3)}_${botW.toFixed(3)}_${botD.toFixed(3)}_${h.toFixed(3)}`;
+function getTaperedBlock(
+  topW: number,
+  topD: number,
+  botW: number,
+  botD: number,
+  h: number,
+  shiftBottomX = 0
+): THREE.BufferGeometry {
+  const key = `tb_${topW.toFixed(3)}_${topD.toFixed(3)}_${botW.toFixed(3)}_${botD.toFixed(3)}_${h.toFixed(3)}_${shiftBottomX.toFixed(3)}`;
   let geo = sharedGeoCache.get(key);
   if (!geo) {
     const ht = topW * 0.5;
@@ -62,6 +69,8 @@ function getTaperedBlock(topW: number, topD: number, botW: number, botD: number,
     const hb = botW * 0.5;
     const db = botD * 0.5;
     const hy = h * 0.5;
+    const bMinX = -hb + shiftBottomX;
+    const bMaxX = hb + shiftBottomX;
 
     const positions: number[] = [];
     const uvs: number[] = [];
@@ -82,12 +91,12 @@ function getTaperedBlock(topW: number, topD: number, botW: number, botD: number,
     };
 
     // Front (+Z), Back (-Z), Right (+X), Left (-X), Top (+Y), Bottom (-Y)
-    addQuad(-hb, -hy, db, hb, -hy, db, ht, hy, dt, -ht, hy, dt);
-    addQuad(hb, -hy, -db, -hb, -hy, -db, -ht, hy, -dt, ht, hy, -dt);
-    addQuad(hb, -hy, db, hb, -hy, -db, ht, hy, -dt, ht, hy, dt);
-    addQuad(-hb, -hy, -db, -hb, -hy, db, -ht, hy, dt, -ht, hy, -dt);
+    addQuad(bMinX, -hy, db, bMaxX, -hy, db, ht, hy, dt, -ht, hy, dt);
+    addQuad(bMaxX, -hy, -db, bMinX, -hy, -db, -ht, hy, -dt, ht, hy, -dt);
+    addQuad(bMaxX, -hy, db, bMaxX, -hy, -db, ht, hy, -dt, ht, hy, dt);
+    addQuad(bMinX, -hy, -db, bMinX, -hy, db, -ht, hy, dt, -ht, hy, -dt);
     addQuad(-ht, hy, dt, ht, hy, dt, ht, hy, -dt, -ht, hy, -dt);
-    addQuad(-hb, -hy, -db, hb, -hy, -db, hb, -hy, db, -hb, -hy, db);
+    addQuad(bMinX, -hy, -db, bMaxX, -hy, -db, bMaxX, -hy, db, bMinX, -hy, db);
 
     geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -3352,6 +3361,10 @@ export function buildModularCharacter(
   const shoeStyle = config.clothing.shoes;
   const isSkirt = botStyle === 'bot_skirt';
 
+  const innerHalfGap = 0.009;
+  const thighWBase = 0.214 * baseMeta.limbScale[0] * bp.thighThickness;
+  const thighDBase = 0.178 * baseMeta.limbScale[2] * bp.thighThickness;
+
   if (isSkirt) {
     const skirt = new THREE.Mesh(
       track(new THREE.CylinderGeometry(torsoW * 0.5, torsoW * 0.64, 0.28, 10)),
@@ -3368,38 +3381,57 @@ export function buildModularCharacter(
     skirtTrim.scale.set(1.02, 1, 0.72);
     torso.add(skirt, skirtTrim);
   } else {
-    const hipBridge = new THREE.Mesh(
-      getRoundedBox(torsoW * 0.90, 0.075, torsoD * 0.88, 0.016, 1),
+    const hipSpanW = Math.max(torsoW * 0.90, (innerHalfGap + thighWBase) * 2);
+    const hipBand = new THREE.Mesh(
+      getRoundedBox(hipSpanW, 0.042, torsoD * 0.88, 0.012, 1),
       botMatPrimary
     );
-    hipBridge.position.set(0, -torsoH * 0.5 - 0.018, 0);
-    torso.add(hipBridge);
+    hipBand.position.set(0, -torsoH * 0.5 - 0.010, 0);
+
+    // Inverted-triangle pelvic crotch block meeting cleanly between the tight inner thighs
+    const hipTriangle = new THREE.Mesh(
+      getTaperedBlock(
+        hipSpanW * 0.97,
+        torsoD * 0.84,
+        innerHalfGap * 2 + 0.024 * bp.torsoWidth,
+        Math.min(torsoD * 0.70, thighDBase * 0.92),
+        0.082
+      ),
+      botMatPrimary
+    );
+    hipTriangle.position.set(0, -torsoH * 0.5 - 0.068, 0);
+    hipTriangle.castShadow = true;
+    torso.add(hipBand, hipTriangle);
   }
 
   const buildLegAndShoe = (side: -1 | 1): { hipPivot: THREE.Group; kneePivot: THREE.Group } => {
     const thighLen = legLen * 0.46;
     const shinLen = legLen * 0.54;
-    const thighW = 0.148 * baseMeta.limbScale[0] * bp.thighThickness;
-    const thighD = 0.168 * baseMeta.limbScale[2] * bp.thighThickness;
+    const thighW = thighWBase;
+    const thighD = thighDBase;
     const kneeScale = 0.55 * bp.thighThickness + 0.45 * bp.calfThickness;
-    const kneeW = 0.176 * baseMeta.limbScale[0] * kneeScale;
-    const kneeD = 0.196 * baseMeta.limbScale[2] * kneeScale;
-    const calfW = 0.214 * baseMeta.limbScale[0] * bp.calfThickness;
-    const calfD = 0.232 * baseMeta.limbScale[2] * bp.calfThickness;
+    const kneeW = Math.max(thighW + 0.022, 0.238 * baseMeta.limbScale[0] * kneeScale);
+    const kneeD = 0.198 * baseMeta.limbScale[2] * kneeScale;
+    const calfW = Math.max(kneeW + 0.006, 0.246 * baseMeta.limbScale[0] * bp.calfThickness);
+    const calfD = 0.228 * baseMeta.limbScale[2] * bp.calfThickness;
 
     const legPivot = new THREE.Group();
     legPivot.name = side < 0 ? 'LeftLegPivot' : 'RightLegPivot';
-    const legOffsetX = Math.max(torsoW * 0.27, Math.max(thighW, calfW) * 0.54);
+    const legOffsetX = innerHalfGap + thighW * 0.5;
     legPivot.position.set(side * legOffsetX, -torsoH * 0.5, 0);
+
+    const kneeShiftX = side * ((kneeW - thighW) * 0.5);
+    const calfShiftX = side * ((calfW - kneeW) * 0.5);
 
     const kneePivot = new THREE.Group();
     kneePivot.name = side < 0 ? 'LeftKneePivot' : 'RightKneePivot';
-    kneePivot.position.set(0, -thighLen, 0);
+    kneePivot.position.set(kneeShiftX, -thighLen, 0);
     legPivot.add(kneePivot);
 
-    if (botStyle === 'bot_shorts' || isSkirt) {
+    const isShortLegs = botStyle === 'bot_shorts' || isSkirt;
+    if (isShortLegs) {
       const upper = new THREE.Mesh(
-        getTaperedBlock(thighW + 0.01, thighD + 0.01, kneeW, kneeD, thighLen),
+        getTaperedBlock(thighW + 0.008, thighD + 0.01, kneeW, kneeD, thighLen, kneeShiftX),
         botMatPrimary
       );
       upper.position.set(0, -thighLen * 0.5, 0);
@@ -3412,7 +3444,7 @@ export function buildModularCharacter(
       kneePivot.add(kneeCap);
 
       const shin = new THREE.Mesh(
-        getTaperedBlock(kneeW * 0.84, kneeD * 0.84, calfW * 0.86, calfD * 0.86, shinLen * 0.90),
+        getTaperedBlock(kneeW * 0.84, kneeD * 0.84, calfW * 0.86, calfD * 0.86, shinLen * 0.90, calfShiftX * 0.86),
         skinMat
       );
       shin.position.set(0, -shinLen * 0.45, 0);
@@ -3421,7 +3453,7 @@ export function buildModularCharacter(
       kneePivot.add(shin);
     } else {
       const thighMesh = new THREE.Mesh(
-        getTaperedBlock(thighW, thighD, kneeW, kneeD, thighLen),
+        getTaperedBlock(thighW, thighD, kneeW, kneeD, thighLen, kneeShiftX),
         botMatPrimary
       );
       thighMesh.position.set(0, -thighLen * 0.5, 0);
@@ -3438,7 +3470,7 @@ export function buildModularCharacter(
 
       const pantShinH = shinLen * 0.78;
       const shinMesh = new THREE.Mesh(
-        getTaperedBlock(kneeW, kneeD, calfW, calfD, pantShinH),
+        getTaperedBlock(kneeW, kneeD, calfW, calfD, pantShinH, calfShiftX),
         botMatPrimary
       );
       shinMesh.position.set(0, -pantShinH * 0.5, 0);
@@ -3446,15 +3478,15 @@ export function buildModularCharacter(
       kneePivot.add(shinMesh);
 
       if (botStyle === 'bot_jeans' || botStyle === 'bot_sport') {
-        const thighSlope = Math.atan2((kneeW - thighW) * 0.5, thighLen);
+        const thighSlope = Math.atan2(kneeW - thighW, thighLen);
         const thighStripe = new THREE.Mesh(getRoundedBox(0.018, thighLen * 0.94, 0.056, 0.005, 1), botMatAccent);
-        thighStripe.position.set(side * ((thighW + kneeW) * 0.25 + 0.002), -thighLen * 0.5, 0);
+        thighStripe.position.set(side * (kneeW * 0.5 + 0.002), -thighLen * 0.5, 0);
         thighStripe.rotation.z = side * thighSlope;
         legPivot.add(thighStripe);
 
-        const shinSlope = Math.atan2((calfW - kneeW) * 0.5, pantShinH);
+        const shinSlope = Math.atan2(calfW - kneeW, pantShinH);
         const shinStripe = new THREE.Mesh(getRoundedBox(0.018, pantShinH * 0.94, 0.058, 0.005, 1), botMatAccent);
-        shinStripe.position.set(side * ((kneeW + calfW) * 0.25 + 0.002), -pantShinH * 0.5, 0);
+        shinStripe.position.set(side * (calfW * 0.5 + 0.002), -pantShinH * 0.5, 0);
         shinStripe.rotation.z = side * shinSlope;
         kneePivot.add(shinStripe);
       }
@@ -3464,7 +3496,7 @@ export function buildModularCharacter(
           getRoundedBox(calfW + 0.024, 0.11, calfD + 0.024, 0.014, 1),
           botMatSecondary
         );
-        cuff.position.set(0, -shinLen + 0.055, 0);
+        cuff.position.set(calfShiftX + side * 0.012, -shinLen + 0.055, 0);
         cuff.castShadow = true;
         kneePivot.add(cuff);
       } else if (botStyle === 'bot_cargo') {
@@ -3480,6 +3512,7 @@ export function buildModularCharacter(
 
     // Footwear attached to kneePivot: bottom sits strictly at -(shinLen + shoeH) so standing world Y bottom = 0.00!
     const shoeGroup = new THREE.Group();
+    shoeGroup.position.set(calfShiftX + side * 0.022, 0, 0);
     const shoeBottomY = -(shinLen + shoeH);
 
     if (shoeStyle === 'shoe_boots') {
@@ -3657,22 +3690,6 @@ export function buildModularCharacter(
       roll.rotation.z = Math.PI / 2;
       roll.position.set(0, 0.27, 0);
       bpPivot.add(roll);
-    }
-
-    // Crisp shoulder straps wrapping over the hoodie shoulders and down the front chest (matching image_f4aa72e0.png!)
-    for (const side of [-1, 1]) {
-      const strapTop = new THREE.Mesh(
-        getRoundedBox(0.064, 0.052, torsoD + 0.13, 0.012, 1),
-        accMatPrimary
-      );
-      strapTop.position.set(side * (torsoW * 0.35), torsoH * 0.505, -bpZ + 0.01);
-      const strapFront = new THREE.Mesh(
-        getRoundedBox(0.064, torsoH * 0.56, 0.05, 0.012, 1),
-        accMatPrimary
-      );
-      strapFront.position.set(side * (torsoW * 0.35), torsoH * 0.21, -bpZ + torsoD * 0.5 + 0.04);
-      strapFront.castShadow = true;
-      bpPivot.add(strapTop, strapFront);
     }
 
     living.backpackPivot = bpPivot;
