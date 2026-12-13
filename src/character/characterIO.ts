@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import {
+  BodyProportions,
   CharacterAssetDef,
   CharacterConfigJSON,
+  DEFAULT_BODY_PROPORTIONS,
   DEFAULT_CHARACTER_CONFIG,
   cloneCharacterConfig,
   normalizeHex,
@@ -151,6 +153,18 @@ export function validateAndNormalizeCharacterJSON(raw: unknown): {
       special: { ...base.colors.special, ...(obj.colors?.special || {}) },
     },
     transforms: obj.transforms && typeof obj.transforms === 'object' ? obj.transforms : {},
+    bodyProportions: (() => {
+      const rawBp = obj.bodyProportions as Partial<BodyProportions> | undefined;
+      const clampScale = (val: unknown, fallback: number, min = 0.72, max = 1.45) =>
+        typeof val === 'number' && Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
+      return {
+        headWidth: clampScale(rawBp?.headWidth, DEFAULT_BODY_PROPORTIONS.headWidth, 0.78, 1.28),
+        torsoWidth: clampScale(rawBp?.torsoWidth, DEFAULT_BODY_PROPORTIONS.torsoWidth, 0.72, 1.4),
+        armThickness: clampScale(rawBp?.armThickness, DEFAULT_BODY_PROPORTIONS.armThickness, 0.72, 1.4),
+        thighThickness: clampScale(rawBp?.thighThickness, DEFAULT_BODY_PROPORTIONS.thighThickness, 0.72, 1.4),
+        calfThickness: clampScale(rawBp?.calfThickness, DEFAULT_BODY_PROPORTIONS.calfThickness, 0.72, 1.45),
+      };
+    })(),
     customTextureMap: obj.customTextureMap && typeof obj.customTextureMap === 'object' ? obj.customTextureMap : undefined,
     updatedAt: Date.now(),
   };

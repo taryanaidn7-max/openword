@@ -135,6 +135,14 @@ export interface SlotTransform {
   scale: number;
 }
 
+export interface BodyProportions {
+  headWidth: number;
+  torsoWidth: number;
+  armThickness: number;
+  thighThickness: number;
+  calfThickness: number;
+}
+
 export interface SlotColorSet {
   primary: string;
   secondary: string;
@@ -210,6 +218,7 @@ export interface CharacterConfigJSON {
     special: SlotColorSet;
   };
   transforms: Record<string, SlotTransform>;
+  bodyProportions?: BodyProportions;
   customTextureMap?: Record<string, string>; // slot -> PNG data URL
   updatedAt?: number;
 }
@@ -220,12 +229,20 @@ export const DEFAULT_SLOT_TRANSFORM: SlotTransform = {
   scale: 1,
 };
 
+export const DEFAULT_BODY_PROPORTIONS: BodyProportions = {
+  headWidth: 1,
+  torsoWidth: 1,
+  armThickness: 1,
+  thighThickness: 1,
+  calfThickness: 1,
+};
+
 export const DEFAULT_CHARACTER_CONFIG: CharacterConfigJSON = {
   characterId: 'character_001',
   name: 'Petualang Ceria',
-  version: '2.0.0',
+  version: '2.3.0',
   baseModel: 'base_01',
-  skinColor: '#FBC99D',
+  skinColor: '#FFD1AD',
   personality: 'cheerful',
   mood: 'happy',
   signatureDetail: 'sig_emblem',
@@ -234,13 +251,13 @@ export const DEFAULT_CHARACTER_CONFIG: CharacterConfigJSON = {
     eyebrows: 'brow_normal',
     mouth: 'mouth_smile',
     emotion: 'happy',
-    eyeColor: '#1E293B',
-    blushColor: '#FB7185',
+    eyeColor: '#111622',
+    blushColor: '#FF9B85',
   },
   hair: {
     assetId: 'hair_bangs',
-    color: '#6B3E26',
-    secondaryColor: '#8B5434',
+    color: '#5E2F16',
+    secondaryColor: '#4E2510',
   },
   clothing: {
     headwear: 'hat_casual',
@@ -252,41 +269,41 @@ export const DEFAULT_CHARACTER_CONFIG: CharacterConfigJSON = {
   specialItem: 'none',
   colors: {
     headwear: {
-      primary: '#EF4444',
+      primary: '#EF333A',
       secondary: '#FFFFFF',
-      accent: '#DC2626',
+      accent: '#FBBF24',
       patternColor: '#FFFFFF',
       pattern: 'solid',
-      material: 'fabric',
+      material: 'matte',
     },
     top: {
-      primary: '#EF4444',
-      secondary: '#F8FAFC',
-      accent: '#FFFFFF',
+      primary: '#EF333A',
+      secondary: '#FFFFFF',
+      accent: '#FBBF24',
       patternColor: '#FCA5A5',
       pattern: 'solid',
-      material: 'fabric',
+      material: 'matte',
     },
     bottom: {
-      primary: '#2B3A55',
-      secondary: '#1E293B',
-      accent: '#475569',
-      patternColor: '#64748B',
+      primary: '#2A3552',
+      secondary: '#202942',
+      accent: '#4C5C80',
+      patternColor: '#4C5C80',
       pattern: 'solid',
-      material: 'fabric',
+      material: 'matte',
     },
     shoes: {
-      primary: '#EF4444',
+      primary: '#EF333A',
       secondary: '#FFFFFF',
-      accent: '#F8FAFC',
+      accent: '#F59E0B',
       patternColor: '#FFFFFF',
       pattern: 'solid',
-      material: 'satin',
+      material: 'matte',
     },
     accessories: {
-      primary: '#334155',
-      secondary: '#1E293B',
-      accent: '#F59E0B',
+      primary: '#3B2620',
+      secondary: '#261A18',
+      accent: '#D97706',
       patternColor: '#94A3B8',
       pattern: 'solid',
       material: 'matte',
@@ -301,6 +318,7 @@ export const DEFAULT_CHARACTER_CONFIG: CharacterConfigJSON = {
     },
   },
   transforms: {},
+  bodyProportions: { ...DEFAULT_BODY_PROPORTIONS },
 };
 
 export function cloneCharacterConfig(cfg: CharacterConfigJSON): CharacterConfigJSON {

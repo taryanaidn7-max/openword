@@ -56,6 +56,7 @@ export class DynamicFaceController {
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.minFilter = THREE.LinearFilter;
     this.texture.magFilter = THREE.LinearFilter;
+    this.texture.anisotropy = 4;
 
     this.baseFace = { ...config.face };
     const preset = characterAssetLibrary.getEmotionPreset(config.face.emotion);
@@ -225,31 +226,32 @@ export class DynamicFaceController {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, 256, 256);
 
-    const gx = this.state.gazeX * 5.5;
-    const gy = this.state.gazeY * 3.5;
-    const eyeLX = 76;
-    const eyeRX = 180;
-    const eyeY = 122;
+    const gx = this.state.gazeX * 5.0;
+    const gy = this.state.gazeY * 3.0;
+    const eyeLX = 78;
+    const eyeRX = 178;
+    const eyeY = 116;
 
-    // 1. Soft Rosy Cheek Blush
-    if (this.state.blushIntensity > 0.04) {
+    // 1. Soft Rosy Cheek Blush (gentle peach-pink tint beneath outer edge of eyes)
+    const blushLevel = Math.max(0.24, this.state.blushIntensity);
+    if (blushLevel > 0.04) {
       ctx.save();
-      ctx.globalAlpha = Math.min(0.68, this.state.blushIntensity * 0.62);
+      ctx.globalAlpha = Math.min(0.56, blushLevel * 0.44);
       ctx.fillStyle = this.state.blushColor;
       ctx.beginPath();
-      ctx.ellipse(48, 160, 24, 13, 0, 0, Math.PI * 2);
-      ctx.ellipse(208, 160, 24, 13, 0, 0, Math.PI * 2);
+      ctx.ellipse(62, 155, 20, 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(194, 155, 20, 10, 0, 0, Math.PI * 2);
       ctx.fill();
       // Cute diagonal blush lines when strongly embarrassed / in love
       if (this.state.blushIntensity > 0.72) {
         ctx.strokeStyle = '#E11D48';
         ctx.lineWidth = 3;
         ctx.lineCap = 'round';
-        for (const cx of [48, 208]) {
+        for (const cx of [62, 194]) {
           for (const dx of [-8, 0, 8]) {
             ctx.beginPath();
-            ctx.moveTo(cx + dx - 3, 164);
-            ctx.lineTo(cx + dx + 3, 155);
+            ctx.moveTo(cx + dx - 3, 159);
+            ctx.lineTo(cx + dx + 3, 150);
             ctx.stroke();
           }
         }
@@ -313,24 +315,26 @@ export class DynamicFaceController {
         return;
       }
 
-      // Base geometric capsule/oval eye inspired by cute rounded adventure aesthetic
-      const w = this.state.eyes === 'eyes_round' ? 21 : this.state.eyes === 'eyes_serious' ? 20 : 18;
-      const h = this.state.eyes === 'eyes_cute_geo' ? 27 : this.state.eyes === 'eyes_round' ? 23 : 24;
+      // Base geometric capsule/oval eye matching crisp chibi block character
+      const w = this.state.eyes === 'eyes_round' ? 20 : this.state.eyes === 'eyes_cute_geo' ? 15 : this.state.eyes === 'eyes_serious' ? 19 : 17;
+      const h = this.state.eyes === 'eyes_cute_geo' ? 26 : this.state.eyes === 'eyes_round' ? 22 : 24;
 
       ctx.fillStyle = this.state.eyeColor;
       ctx.beginPath();
       if (this.state.eyes === 'eyes_cute_geo') {
-        ctx.roundRect(-w + gx * 0.45, -h + gy * 0.45, w * 2, h * 2, 11);
+        ctx.roundRect(-w + gx * 0.45, -h + gy * 0.45, w * 2, h * 2, 7);
       } else {
         ctx.ellipse(gx * 0.45, gy * 0.45, w, h, 0, 0, Math.PI * 2);
       }
       ctx.fill();
 
-      // Inner colorful subtle iris glow at bottom
-      ctx.fillStyle = 'rgba(255,255,255,0.16)';
-      ctx.beginPath();
-      ctx.ellipse(gx * 0.55, 8 + gy * 0.5, w * 0.62, h * 0.32, 0, 0, Math.PI * 2);
-      ctx.fill();
+      // Subtle glossy iris tint only for non-default decorative eyes
+      if (this.state.eyes !== 'eyes_cute_geo') {
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.beginPath();
+        ctx.ellipse(gx * 0.55, 8 + gy * 0.5, w * 0.62, h * 0.32, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       // Crisp specular highlight catchlights
       ctx.fillStyle = '#FFFFFF';
@@ -358,8 +362,12 @@ export class DynamicFaceController {
         ctx.arc(7 + gx * 0.5, 6 + gy * 0.45, 4.2, 0, Math.PI * 2);
         ctx.arc(6 + gx * 0.5, -11 + gy * 0.45, 2.8, 0, Math.PI * 2);
         ctx.fill();
+      } else if (this.state.eyes === 'eyes_cute_geo') {
+        // Crisp single upper-left vertical pill catchlight matching reference character
+        ctx.beginPath();
+        ctx.roundRect(-9.5 + gx * 0.45, -17 + gy * 0.4, 7.5, 13, 2.2);
+        ctx.fill();
       } else {
-        // Classic bright rounded-rect top catchlight + small secondary dot
         ctx.beginPath();
         ctx.roundRect(-10 + gx * 0.55, -16 + gy * 0.45, 9, 12, 4);
         ctx.fill();
@@ -408,33 +416,33 @@ export class DynamicFaceController {
 
     // 3. Expressive Movable Eyebrows (5 styles)
     ctx.save();
-    ctx.strokeStyle = '#3B2314';
-    ctx.lineWidth = 8;
+    ctx.strokeStyle = '#3B2012';
+    ctx.lineWidth = this.state.eyebrows === 'brow_normal' ? 3.5 : 6.5;
     ctx.lineCap = 'round';
-    const browY = 78;
+    const browY = 76;
     const drawBrow = (cx: number, isRight: boolean) => {
       const s = isRight ? 1 : -1;
       ctx.beginPath();
       switch (this.state.eyebrows) {
         case 'brow_raised':
-          ctx.moveTo(cx - 18, browY - 4);
-          ctx.quadraticCurveTo(cx, browY - 16, cx + 18, browY - 4);
+          ctx.moveTo(cx - 17, browY - 4);
+          ctx.quadraticCurveTo(cx, browY - 15, cx + 17, browY - 4);
           break;
         case 'brow_angry':
-          ctx.moveTo(cx - 18 * s, browY + 8);
-          ctx.lineTo(cx + 18 * s, browY - 7);
+          ctx.moveTo(cx - 17 * s, browY + 8);
+          ctx.lineTo(cx + 17 * s, browY - 7);
           break;
         case 'brow_sad':
-          ctx.moveTo(cx - 18 * s, browY - 7);
-          ctx.lineTo(cx + 18 * s, browY + 8);
+          ctx.moveTo(cx - 17 * s, browY - 7);
+          ctx.lineTo(cx + 17 * s, browY + 8);
           break;
         case 'brow_surprised':
-          ctx.moveTo(cx - 16, browY - 12);
-          ctx.quadraticCurveTo(cx, browY - 25, cx + 16, browY - 12);
+          ctx.moveTo(cx - 15, browY - 12);
+          ctx.quadraticCurveTo(cx, browY - 24, cx + 15, browY - 12);
           break;
         default:
-          ctx.moveTo(cx - 16, browY);
-          ctx.quadraticCurveTo(cx, browY - 6, cx + 16, browY);
+          ctx.moveTo(cx - 12, browY + 1);
+          ctx.quadraticCurveTo(cx, browY - 3, cx + 12, browY + 1);
           break;
       }
       ctx.stroke();
@@ -446,7 +454,7 @@ export class DynamicFaceController {
     // 4. Expressive Modular Mouth (10 styles + dynamic yawn/openness)
     ctx.save();
     const mx = 128;
-    const my = 178;
+    const my = 170;
     const openBoost = this.state.mouthOpenBoost;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -471,21 +479,12 @@ export class DynamicFaceController {
     } else {
       switch (this.state.mouth) {
         case 'mouth_smile': {
-          // Cute D-shaped open pink smile like the reference character
-          ctx.fillStyle = '#E11D48';
+          // Cute curved coral-red smile matching image_f4aa72e0.png
+          ctx.strokeStyle = '#E25059';
+          ctx.lineWidth = 7.5;
           ctx.beginPath();
-          ctx.moveTo(mx - 24, my - 6);
-          ctx.lineTo(mx + 24, my - 6);
-          ctx.quadraticCurveTo(mx + 22, my + 24, mx, my + 24);
-          ctx.quadraticCurveTo(mx - 22, my + 24, mx - 24, my - 6);
-          ctx.closePath();
-          ctx.fill();
-          ctx.fillStyle = '#FB7185';
-          ctx.beginPath();
-          ctx.ellipse(mx, my + 14, 14, 7, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#7F1D1D';
-          ctx.lineWidth = 4;
+          ctx.moveTo(mx - 20, my - 2);
+          ctx.quadraticCurveTo(mx, my + 16, mx + 20, my - 2);
           ctx.stroke();
           break;
         }

@@ -280,6 +280,7 @@ export class GameEngine {
   private studioCamera!: THREE.PerspectiveCamera;
   private studioControls!: OrbitControls;
   private studioRig: ModularCharacterRig | null = null;
+  private studioKeyLight: THREE.DirectionalLight | null = null;
   private studioFloorMat: THREE.MeshStandardMaterial | null = null;
   private studioPlinthMat: THREE.MeshStandardMaterial | null = null;
   private studioBgMode: 'slate' | 'sky' | 'cream' | 'midnight' = 'slate';
@@ -489,7 +490,7 @@ export class GameEngine {
     this.renderer.setSize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
     this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.saveData.settings.graphicsQuality !== 'low';
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
 
@@ -1434,12 +1435,12 @@ export class GameEngine {
     this.studioCamera = new THREE.PerspectiveCamera(40, w / h, 0.1, 60);
 
     // 3-Point Studio Lighting Rig
-    const studioHemi = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.95);
+    const studioHemi = new THREE.HemisphereLight(0xffffff, 0x334155, 1.25);
     this.studioScene.add(studioHemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.7);
+    const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.9);
     keyLight.position.set(3.6, 5.4, 4.5);
-    keyLight.castShadow = !this.isSoftwareGl;
+    keyLight.castShadow = !this.isSoftwareGl && this.saveData.settings.graphicsQuality !== 'low';
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.left = -2.4;
     keyLight.shadow.camera.right = 2.4;
@@ -1449,13 +1450,14 @@ export class GameEngine {
     keyLight.shadow.camera.far = 16;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
+    this.studioKeyLight = keyLight;
     this.studioScene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0xcbd5e1, 0.65);
+    const fillLight = new THREE.DirectionalLight(0xf1f5f9, 0.9);
     fillLight.position.set(-4.2, 2.6, 3.0);
     this.studioScene.add(fillLight);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.95);
+    const rimLight = new THREE.DirectionalLight(0xf8fafc, 0.72);
     rimLight.position.set(-2.2, 3.8, -4.5);
     this.studioScene.add(rimLight);
 
@@ -1510,6 +1512,12 @@ export class GameEngine {
     this.rebuildStudioRig();
     this.setStudioBackground(this.studioBgMode);
     this.resetStudioView('front');
+    if (!this.isSoftwareGl) {
+      if (this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+      this.renderer.compile(this.studioScene, this.studioCamera);
+    }
   }
 
   private rebuildStudioRig() {
@@ -1523,7 +1531,16 @@ export class GameEngine {
     this.studioRig = buildModularCharacter(this.saveData.characterConfig, false);
     this.studioRig.root.position.set(0, 0, 0);
     this.studioRig.root.rotation.set(0, 0, 0);
+    this.studioRig.root.visible = true;
+    this.studioRig.torso.visible = true;
+    this.studioRig.root.traverse((o) => {
+      o.frustumCulled = false;
+    });
+    this.studioRig.root.updateMatrixWorld(true);
     this.studioScene.add(this.studioRig.root);
+    if (this.renderer?.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.hudState.characterTriangles = this.studioRig.triangleCount;
     this.hudState.characterMaterials = this.studioRig.materialCount;
     if (prevAnim && prevAnim !== 'idle') {
@@ -1536,8 +1553,8 @@ export class GameEngine {
     const isNarrow = window.innerWidth < 768;
     // Frame full body centered cleanly between the symmetric Left & Right studio panels
     const targetX = 0;
-    const targetY = isNarrow ? 0.90 : 0.96;
-    const dist = isNarrow ? 4.3 : 3.9;
+    const targetY = isNarrow ? 0.86 : 0.90;
+    const dist = isNarrow ? 3.75 : 3.35;
     this.studioControls.target.set(targetX, targetY, 0);
     if (preset === 'back') {
       this.studioCamera.position.set(targetX, targetY + 0.16, -dist);
@@ -1779,6 +1796,9 @@ export class GameEngine {
   public captureStudioPreviewPNG(download: boolean): string | null {
     if (!this.renderer || !this.studioScene || !this.studioCamera) return null;
     // Render immediately before reading pixels so canvas buffer is fresh even without preserveDrawingBuffer
+    if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.renderer.render(this.studioScene, this.studioCamera);
     try {
       const dataUrl = this.renderer.domElement.toDataURL('image/png');
@@ -1956,6 +1976,9 @@ export class GameEngine {
     if (!this.isSoftwareGl && this.renderer) {
       this.renderer.shadowMap.enabled = quality !== 'low';
       this.renderer.shadowMap.needsUpdate = true;
+      if (this.studioKeyLight) {
+        this.studioKeyLight.castShadow = !this.isSoftwareGl && quality !== 'low';
+      }
       this.shadowUpdateInterval = quality === 'high' && !isMobile ? 1 : 2;
       const maxDpr =
         quality === 'low'
@@ -2046,7 +2069,9 @@ export class GameEngine {
     this.hudState.inventory = this.saveData.inventory;
     this.hudState.ownedVehicles = this.saveData.ownedVehicles;
     this.hudState.character = { ...this.saveData.character };
+    this.hudState.characterConfig = cloneCharacterConfig(this.saveData.characterConfig);
     this.rebuildPlayerRig();
+    this.rebuildStudioRig();
     this.hudState.missions = this.missions;
     this.hudState.missionsActive = this.saveData.missionsActive;
     this.hudState.courierJobActive = this.saveData.courierJobActive;
@@ -2544,10 +2569,14 @@ export class GameEngine {
         rig.root.scale.setScalar(0.86);
         rig.root.position.set(0, 0.34, -0.04);
         rig.root.rotation.set(0, 0, 0);
-        rig.leftLegPivot.rotation.set(-1.25, 0, 0.22);
-        rig.rightLegPivot.rotation.set(-1.25, 0, -0.22);
-        rig.leftArmPivot.rotation.set(-0.95, 0, 0.12);
-        rig.rightArmPivot.rotation.set(-0.95, 0, -0.12);
+        rig.leftLegPivot.rotation.set(-1.12, 0, -0.22);
+        rig.rightLegPivot.rotation.set(-1.12, 0, 0.22);
+        rig.leftKneePivot.rotation.set(1.15, 0, 0);
+        rig.rightKneePivot.rotation.set(1.15, 0, 0);
+        rig.leftArmPivot.rotation.set(-0.68, 0, -0.14);
+        rig.rightArmPivot.rotation.set(-0.68, 0, 0.14);
+        rig.leftElbowPivot.rotation.set(-0.48, 0, 0);
+        rig.rightElbowPivot.rotation.set(-0.48, 0, 0);
       }
       this.showNotification(`Naik Komidi Putar (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
     } else if (rideType === 'swing') {
@@ -2559,10 +2588,14 @@ export class GameEngine {
         rig.root.scale.setScalar(0.86);
         rig.root.position.set(0, -2.76, 0);
         rig.root.rotation.set(0, 0, 0);
-        rig.leftLegPivot.rotation.set(-1.15, 0, 0.08);
-        rig.rightLegPivot.rotation.set(-1.15, 0, -0.08);
-        rig.leftArmPivot.rotation.set(-0.85, 0, 0.25);
-        rig.rightArmPivot.rotation.set(-0.85, 0, -0.25);
+        rig.leftLegPivot.rotation.set(-1.15, 0, -0.06);
+        rig.rightLegPivot.rotation.set(-1.15, 0, 0.06);
+        rig.leftKneePivot.rotation.set(1.05, 0, 0);
+        rig.rightKneePivot.rotation.set(1.05, 0, 0);
+        rig.leftArmPivot.rotation.set(-0.72, 0, -0.22);
+        rig.rightArmPivot.rotation.set(-0.72, 0, 0.22);
+        rig.leftElbowPivot.rotation.set(-0.55, 0, 0);
+        rig.rightElbowPivot.rotation.set(-0.55, 0, 0);
       }
       this.showNotification(`Naik Ayunan Taman (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
     } else {
@@ -2572,10 +2605,14 @@ export class GameEngine {
       rig.root.scale.setScalar(0.88);
       rig.root.position.set(0, -4.02, 0);
       rig.root.rotation.set(0, Math.PI / 2, 0);
-      rig.leftLegPivot.rotation.set(-0.45, 0, 0.08);
-      rig.rightLegPivot.rotation.set(-0.45, 0, -0.08);
-      rig.leftArmPivot.rotation.set(-0.75, 0, 0.14);
-      rig.rightArmPivot.rotation.set(-0.75, 0, -0.14);
+      rig.leftLegPivot.rotation.set(-0.52, 0, -0.08);
+      rig.rightLegPivot.rotation.set(-0.52, 0, 0.08);
+      rig.leftKneePivot.rotation.set(0.65, 0, 0);
+      rig.rightKneePivot.rotation.set(0.65, 0, 0);
+      rig.leftArmPivot.rotation.set(-0.62, 0, -0.14);
+      rig.rightArmPivot.rotation.set(-0.62, 0, 0.14);
+      rig.leftElbowPivot.rotation.set(-0.45, 0, 0);
+      rig.rightElbowPivot.rotation.set(-0.45, 0, 0);
       this.showNotification(`Naik Kapal Kora-Kora (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
     }
 
@@ -2599,8 +2636,12 @@ export class GameEngine {
     rig.root.rotation.set(0, this.playerYaw, 0);
     rig.leftArmPivot.rotation.set(0, 0, 0);
     rig.rightArmPivot.rotation.set(0, 0, 0);
+    rig.leftElbowPivot.rotation.set(0, 0, 0);
+    rig.rightElbowPivot.rotation.set(0, 0, 0);
     rig.leftLegPivot.rotation.set(0, 0, 0);
     rig.rightLegPivot.rotation.set(0, 0, 0);
+    rig.leftKneePivot.rotation.set(0, 0, 0);
+    rig.rightKneePivot.rotation.set(0, 0, 0);
 
     let landX = ridePark.worldOrigin.x - 16;
     let landZ = ridePark.worldOrigin.z + 12;
@@ -3011,9 +3052,9 @@ export class GameEngine {
     const preSitZ = this.playerPos.z;
     const yaw = zone.seatYaw ?? 0;
     // zone.y stores the exact visual top surface height (seatTopY) of the bench/log.
-    // Modular character seated hips sit at rig.root.y + 0.43m -> place root at seatTopY - 0.42m for flush seating!
+    // Modular character seated thighs rest at rig.root.y + ~0.61m -> place root at seatTopY - 0.61m for flush seating!
     const seatTopY = zone.y ?? 0.70;
-    const rootSitY = seatTopY - 0.42;
+    const rootSitY = seatTopY - 0.61;
     const sx = zone.x + Math.sin(yaw) * 0.05;
     const sz = zone.z + Math.cos(yaw) * 0.05;
     this.sittingBench = {
@@ -3035,10 +3076,14 @@ export class GameEngine {
     rig.root.position.set(sx, rootSitY, sz);
     rig.root.rotation.set(0, yaw, 0);
     rig.root.visible = true;
-    rig.leftLegPivot.rotation.set(-1.52, 0, 0.04);
-    rig.rightLegPivot.rotation.set(-1.52, 0, -0.04);
-    rig.leftArmPivot.rotation.set(-0.22, 0, 0.14);
-    rig.rightArmPivot.rotation.set(-0.22, 0, -0.14);
+    rig.leftLegPivot.rotation.set(-1.46, 0, -0.05);
+    rig.rightLegPivot.rotation.set(-1.46, 0, 0.05);
+    rig.leftKneePivot.rotation.set(1.42, 0, 0);
+    rig.rightKneePivot.rotation.set(1.42, 0, 0);
+    rig.leftArmPivot.rotation.set(-0.24, 0, -0.15);
+    rig.rightArmPivot.rotation.set(-0.24, 0, 0.15);
+    rig.leftElbowPivot.rotation.set(-0.52, 0, 0);
+    rig.rightElbowPivot.rotation.set(-0.52, 0, 0);
     const isEn = (this.saveData.settings.language ?? 'id') === 'en';
     let sitMsg = isEn
       ? 'Relaxing on the park bench. Press E or move to stand up.'
@@ -3107,8 +3152,12 @@ export class GameEngine {
     rig.root.rotation.set(0, b.yaw, 0);
     rig.leftLegPivot.rotation.set(0, 0, 0);
     rig.rightLegPivot.rotation.set(0, 0, 0);
+    rig.leftKneePivot.rotation.set(0, 0, 0);
+    rig.rightKneePivot.rotation.set(0, 0, 0);
     rig.leftArmPivot.rotation.set(0, 0, 0);
     rig.rightArmPivot.rotation.set(0, 0, 0);
+    rig.leftElbowPivot.rotation.set(0, 0, 0);
+    rig.rightElbowPivot.rotation.set(0, 0, 0);
     this.emitHUD();
   }
 
@@ -3148,39 +3197,55 @@ export class GameEngine {
 
     const isPillion = vehicle.hasNpcRider;
     if (vehicle.type === 'motorbike') {
-      rig.root.position.set(0, isPillion ? 0.48 : 0.44, isPillion ? -0.58 : -0.06);
+      rig.root.position.set(0, isPillion ? 0.42 : 0.38, isPillion ? -0.58 : -0.06);
     } else if (vehicle.type === 'scooter') {
-      rig.root.position.set(0, isPillion ? 0.49 : 0.47, isPillion ? -0.56 : -0.14);
+      rig.root.position.set(0, isPillion ? 0.43 : 0.41, isPillion ? -0.56 : -0.14);
     } else if (vehicle.type === 'bicycle') {
-      rig.root.position.set(0, isPillion ? 0.36 : 0.46, isPillion ? -0.62 : -0.22);
+      rig.root.position.set(0, isPillion ? 0.30 : 0.40, isPillion ? -0.62 : -0.22);
     } else if (vehicle.type === 'boat') {
-      rig.root.position.set(0, 0.34, 0.02);
+      rig.root.position.set(0, 0.28, 0.02);
     } else {
       // jetski
-      rig.root.position.set(0, 0.30, -0.16);
+      rig.root.position.set(0, 0.24, -0.16);
     }
 
-    // Natural seated riding pose (arms gripping handlebars / waist / boat helm, legs straddling bike)
+    // Natural seated riding pose (arms gripping handlebars / waist / boat helm with bent elbows & knees!)
     if (isPillion) {
-      rig.leftArmPivot.rotation.set(-0.72, 0, 0.08);
-      rig.rightArmPivot.rotation.set(-0.72, 0, -0.08);
-      rig.leftLegPivot.rotation.set(-0.92, 0, 0.24);
-      rig.rightLegPivot.rotation.set(-0.92, 0, -0.24);
+      rig.leftArmPivot.rotation.set(-0.58, 0, -0.12);
+      rig.rightArmPivot.rotation.set(-0.58, 0, 0.12);
+      rig.leftElbowPivot.rotation.set(-0.48, 0, 0);
+      rig.rightElbowPivot.rotation.set(-0.48, 0, 0);
+      rig.leftLegPivot.rotation.set(-0.92, 0, -0.24);
+      rig.rightLegPivot.rotation.set(-0.92, 0, 0.24);
+      rig.leftKneePivot.rotation.set(1.12, 0, 0);
+      rig.rightKneePivot.rotation.set(1.12, 0, 0);
     } else if (vehicle.type === 'bicycle') {
-      rig.leftArmPivot.rotation.set(-1.05, 0, 0.14);
-      rig.rightArmPivot.rotation.set(-1.05, 0, -0.14);
-      rig.leftLegPivot.rotation.set(-0.72, 0, 0.16);
-      rig.rightLegPivot.rotation.set(-0.72, 0, -0.16);
+      rig.leftArmPivot.rotation.set(-0.82, 0, -0.12);
+      rig.rightArmPivot.rotation.set(-0.82, 0, 0.12);
+      rig.leftElbowPivot.rotation.set(-0.42, 0, 0);
+      rig.rightElbowPivot.rotation.set(-0.42, 0, 0);
+      rig.leftLegPivot.rotation.set(-0.72, 0, -0.16);
+      rig.rightLegPivot.rotation.set(-0.72, 0, 0.16);
+      rig.leftKneePivot.rotation.set(0.82, 0, 0);
+      rig.rightKneePivot.rotation.set(0.82, 0, 0);
     } else if (vehicle.type === 'boat') {
-      rig.leftArmPivot.rotation.set(-0.62, 0, 0.14);
-      rig.rightArmPivot.rotation.set(-0.62, 0, -0.14);
-      rig.leftLegPivot.rotation.set(-0.95, 0, 0.12);
-      rig.rightLegPivot.rotation.set(-0.95, 0, -0.12);
+      rig.leftArmPivot.rotation.set(-0.52, 0, -0.12);
+      rig.rightArmPivot.rotation.set(-0.52, 0, 0.12);
+      rig.leftElbowPivot.rotation.set(-0.45, 0, 0);
+      rig.rightElbowPivot.rotation.set(-0.45, 0, 0);
+      rig.leftLegPivot.rotation.set(-1.15, 0, -0.12);
+      rig.rightLegPivot.rotation.set(-1.15, 0, 0.12);
+      rig.leftKneePivot.rotation.set(1.18, 0, 0);
+      rig.rightKneePivot.rotation.set(1.18, 0, 0);
     } else {
-      rig.leftArmPivot.rotation.set(-1.14, 0, 0.15);
-      rig.rightArmPivot.rotation.set(-1.14, 0, -0.15);
-      rig.leftLegPivot.rotation.set(-0.94, 0, 0.22);
-      rig.rightLegPivot.rotation.set(-0.94, 0, -0.22);
+      rig.leftArmPivot.rotation.set(-0.88, 0, -0.12);
+      rig.rightArmPivot.rotation.set(-0.88, 0, 0.12);
+      rig.leftElbowPivot.rotation.set(-0.45, 0, 0);
+      rig.rightElbowPivot.rotation.set(-0.45, 0, 0);
+      rig.leftLegPivot.rotation.set(-0.94, 0, -0.22);
+      rig.rightLegPivot.rotation.set(-0.94, 0, 0.22);
+      rig.leftKneePivot.rotation.set(1.08, 0, 0);
+      rig.rightKneePivot.rotation.set(1.08, 0, 0);
     }
   }
 
@@ -3192,8 +3257,12 @@ export class GameEngine {
     rig.root.rotation.set(0, this.playerYaw, 0);
     rig.leftArmPivot.rotation.set(0, 0, 0);
     rig.rightArmPivot.rotation.set(0, 0, 0);
+    rig.leftElbowPivot.rotation.set(0, 0, 0);
+    rig.rightElbowPivot.rotation.set(0, 0, 0);
     rig.leftLegPivot.rotation.set(0, 0, 0);
     rig.rightLegPivot.rotation.set(0, 0, 0);
+    rig.leftKneePivot.rotation.set(0, 0, 0);
+    rig.rightKneePivot.rotation.set(0, 0, 0);
   }
 
   public enterVehicle(vehicle: VehicleInstance, options?: { skipFare?: boolean }) {
@@ -3467,14 +3536,16 @@ export class GameEngine {
     if (spot.fromBoat && this.activeVehicle) {
       this.activeVehicle.speed = 0;
       this.playerRig.fishingRod.visible = true;
-      this.playerRig.rightArmPivot.rotation.set(-0.92, -0.35, -0.18);
+      this.playerRig.rightArmPivot.rotation.set(-0.72, -0.28, 0.14);
+      this.playerRig.rightElbowPivot.rotation.set(-0.55, 0, 0);
       this.playerRig.bobber.position.set(spot.bobX, spot.waterY, spot.bobZ);
       this.playerRig.bobber.visible = true;
     } else {
       this.playerYaw = spot.yaw;
       this.playerRig.root.rotation.y = this.playerYaw;
       this.playerRig.fishingRod.visible = true;
-      this.playerRig.rightArmPivot.rotation.x = -0.85;
+      this.playerRig.rightArmPivot.rotation.set(-0.65, 0, 0.12);
+      this.playerRig.rightElbowPivot.rotation.set(-0.52, 0, 0);
       this.playerRig.bobber.position.set(spot.bobX, spot.waterY, spot.bobZ);
       this.playerRig.bobber.visible = true;
     }
@@ -3521,7 +3592,10 @@ export class GameEngine {
     this.playerRig.fishingRod.visible = false;
     this.playerRig.bobber.visible = false;
     if (this.activeVehicle?.type === 'boat') {
-      this.playerRig.rightArmPivot.rotation.set(-0.62, 0, -0.14);
+      this.playerRig.rightArmPivot.rotation.set(-0.52, 0, 0.12);
+      this.playerRig.rightElbowPivot.rotation.set(-0.45, 0, 0);
+    } else {
+      this.playerRig.rightElbowPivot.rotation.set(0, 0, 0);
     }
     this.hudState.fishingState = 'caught';
     this.hudState.lastCaughtFish = caught;
@@ -3577,7 +3651,10 @@ export class GameEngine {
     this.playerRig.fishingRod.visible = false;
     this.playerRig.bobber.visible = false;
     if (this.activeVehicle?.type === 'boat') {
-      this.playerRig.rightArmPivot.rotation.set(-0.62, 0, -0.14);
+      this.playerRig.rightArmPivot.rotation.set(-0.52, 0, 0.12);
+      this.playerRig.rightElbowPivot.rotation.set(-0.45, 0, 0);
+    } else {
+      this.playerRig.rightElbowPivot.rotation.set(0, 0, 0);
     }
     this.hudState.fishingState = 'idle';
     this.emitHUD();
@@ -4296,6 +4373,8 @@ export class GameEngine {
       const pedalSwing = Math.sin(this.walkAnimTime) * (Math.abs(v.speed) > 0.2 ? 0.36 : 0);
       this.playerRig.leftLegPivot.rotation.x = -0.72 + pedalSwing;
       this.playerRig.rightLegPivot.rotation.x = -0.72 - pedalSwing;
+      this.playerRig.leftKneePivot.rotation.x = 0.82 - pedalSwing * 0.85;
+      this.playerRig.rightKneePivot.rotation.x = 0.82 + pedalSwing * 0.85;
     }
 
     this.playerPos.copy(v.group.position);
@@ -6861,6 +6940,9 @@ export class GameEngine {
         this.studioControls.target.z = THREE.MathUtils.clamp(this.studioControls.target.z, -2.2, 2.2);
         if (this.studioCamera.position.y < 0.08) {
           this.studioCamera.position.y = 0.08;
+        }
+        if (this.renderer.shadowMap.enabled) {
+          this.renderer.shadowMap.needsUpdate = true;
         }
         this.renderer.render(this.studioScene, this.studioCamera);
       } else {

@@ -36,9 +36,13 @@ export function loadGameData(): SaveData {
       ? Array.from(new Set([...parsed.ownedVehicles, 'bicycle', 'boat']))
       : [...DEFAULT_SAVE_DATA.ownedVehicles];
     const rawStamina = typeof parsed.stamina === 'number' && Number.isFinite(parsed.stamina) ? parsed.stamina : 100;
-    const normalizedCharCfg = parsed.characterConfig
-      ? validateAndNormalizeCharacterJSON(parsed.characterConfig)
-      : null;
+    const rawCfg = parsed.characterConfig;
+    const isLegacyDefault =
+      !rawCfg ||
+      rawCfg.version !== DEFAULT_CHARACTER_CONFIG.version ||
+      rawCfg.skinColor?.toUpperCase() === '#FDE047';
+    const normalizedCharCfg =
+      !isLegacyDefault && rawCfg ? validateAndNormalizeCharacterJSON(rawCfg) : null;
     return {
       ...structuredClone(DEFAULT_SAVE_DATA),
       ...parsed,

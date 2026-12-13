@@ -26,16 +26,16 @@ import {
 } from 'lucide-react';
 import {
   AssetCategory,
+  BodyProportions,
   CharacterAnimationId,
   CharacterAssetDef,
   CharacterConfigJSON,
   ClothingPatternId,
+  DEFAULT_BODY_PROPORTIONS,
   DEFAULT_CHARACTER_CONFIG,
-  DEFAULT_SLOT_TRANSFORM,
   EmotionId,
   MaterialFinish,
   SlotColorSet,
-  SlotTransform,
   cloneCharacterConfig,
   hexToRgb,
   normalizeHex,
@@ -136,10 +136,48 @@ function AssetThumbnailSvg({ asset, accentHex }: { asset: CharacterAssetDef; acc
       )}
       {asset.category === 'hair' && (
         <g>
-          <rect x="17" y="9" width="30" height="24" rx="8" fill={c1} />
+          {asset.id === 'hair_ponytail' && (
+            <path d="M44 13 Q56 12 53 33 Q47 31 45 20 Z" fill={c1} />
+          )}
+          {asset.id === 'hair_twintails' && (
+            <>
+              <rect x="9" y="14" width="8" height="22" rx="3" fill={c1} />
+              <rect x="47" y="14" width="8" height="22" rx="3" fill={c1} />
+              <circle cx="15" cy="14" r="2.5" fill={c2} />
+              <circle cx="49" cy="14" r="2.5" fill={c2} />
+            </>
+          )}
+          {asset.id === 'hair_twin_buns' && (
+            <>
+              <circle cx="15" cy="12" r="5" fill={c1} />
+              <circle cx="49" cy="12" r="5" fill={c1} />
+            </>
+          )}
+          {asset.id === 'hair_braids' && (
+            <>
+              <rect x="13" y="20" width="6" height="17" rx="2.5" fill={c1} />
+              <rect x="45" y="20" width="6" height="17" rx="2.5" fill={c1} />
+              <rect x="13" y="33" width="6" height="3" rx="1" fill={c2} />
+              <rect x="45" y="33" width="6" height="3" rx="1" fill={c2} />
+            </>
+          )}
+          {asset.id === 'hair_mohawk' && (
+            <polygon points="27,11 32,3 37,11" fill={c2} />
+          )}
+          {asset.id === 'hair_spike' && (
+            <polygon points="20,12 24,5 29,11 33,4 38,11 43,6 45,12" fill={c1} />
+          )}
+          <rect
+            x={asset.id === 'hair_mohawk' ? '22' : '17'}
+            y="9"
+            width={asset.id === 'hair_mohawk' ? '20' : '30'}
+            height={asset.id === 'hair_long' ? '30' : asset.id === 'hair_bob' ? '27' : '24'}
+            rx={asset.id === 'hair_curly' ? '11' : '6'}
+            fill={c1}
+          />
           <rect x="20" y="21" width="24" height="12" rx="4" fill="#FBC99D" />
-          <rect x="20" y="12" width="8" height="12" rx="3" fill={c2} />
-          <rect x="34" y="12" width="9" height="11" rx="3" fill={c2} />
+          <rect x="20" y="12" width="8" height={asset.id === 'hair_short' || asset.id === 'hair_undercut' ? '7' : '11'} rx="2.5" fill={c2} />
+          <rect x="34" y="12" width="9" height={asset.id === 'hair_short' || asset.id === 'hair_undercut' ? '7' : '10'} rx="2.5" fill={c2} />
         </g>
       )}
       {asset.category === 'top' && (
@@ -249,13 +287,6 @@ export default function CharacterCreatorStudio({
     return 'top';
   }, [bottomTab, clothingSubTab, accessorySubTab]);
 
-  const activeTransformKey = useMemo(() => {
-    if (bottomTab === 'hair') return 'hair';
-    if (bottomTab === 'clothing') return clothingSubTab;
-    if (bottomTab === 'accessories') return accessorySubTab;
-    return 'top';
-  }, [bottomTab, clothingSubTab, accessorySubTab]);
-
   const currentColorValue = useMemo(() => {
     if (bottomTab === 'character') return config.skinColor;
     if (bottomTab === 'hair') return colorChannel === 'secondary' ? config.hair.secondaryColor : config.hair.color;
@@ -295,20 +326,21 @@ export default function CharacterCreatorStudio({
     onChangeConfig(next);
   };
 
-  const currentTransform: SlotTransform = config.transforms[activeTransformKey] || DEFAULT_SLOT_TRANSFORM;
+  const bodyProportions: BodyProportions = config.bodyProportions || DEFAULT_BODY_PROPORTIONS;
 
-  const updateActiveTransform = (patch: Partial<SlotTransform>) => {
+  const updateBodyProportion = (key: keyof BodyProportions, value: number) => {
     const next = cloneCharacterConfig(config);
-    const cur = next.transforms[activeTransformKey] || {
-      offset: { x: 0, y: 0, z: 0 },
-      rotation: { x: 0, y: 0, z: 0 },
-      scale: 1,
+    next.bodyProportions = {
+      ...DEFAULT_BODY_PROPORTIONS,
+      ...(next.bodyProportions || {}),
+      [key]: value,
     };
-    next.transforms[activeTransformKey] = {
-      offset: { ...cur.offset, ...(patch.offset || {}) },
-      rotation: { ...cur.rotation, ...(patch.rotation || {}) },
-      scale: patch.scale !== undefined ? patch.scale : cur.scale,
-    };
+    onChangeConfig(next);
+  };
+
+  const resetBodyProportions = () => {
+    const next = cloneCharacterConfig(config);
+    next.bodyProportions = { ...DEFAULT_BODY_PROPORTIONS };
     onChangeConfig(next);
   };
 
@@ -1146,12 +1178,20 @@ export default function CharacterCreatorStudio({
       <div className="p-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <div className="text-xs font-bold font-display text-white truncate">
-            {bottomTab === 'asset_editor' ? 'Editor Properti Asset' : 'Pengaturan Warna & Posisi'}
+            {bottomTab === 'asset_editor' ? 'Editor Properti Asset' : 'Pengaturan Warna & Proporsi'}
           </div>
           <div className="text-[11px] text-slate-400 truncate">
             {bottomTab === 'asset_editor'
               ? selectedEditorAsset?.modelPath
-              : `Slot aktif: ${activeTransformKey}`}
+              : `Slot aktif: ${
+                  bottomTab === 'hair'
+                    ? 'hair'
+                    : bottomTab === 'clothing'
+                      ? clothingSubTab
+                      : bottomTab === 'accessories'
+                        ? accessorySubTab
+                        : bottomTab
+                }`}
           </div>
         </div>
         <button
@@ -1536,104 +1576,60 @@ export default function CharacterCreatorStudio({
               </div>
             )}
 
-            {/* Slot Transform (Scale, Position, Rotation) */}
-            {(bottomTab === 'hair' || bottomTab === 'clothing' || bottomTab === 'accessories') && (
+            {/* Body Part Proportions (Gemuk / Kurus Sliders) */}
+            {(bottomTab === 'character' ||
+              bottomTab === 'face' ||
+              bottomTab === 'hair' ||
+              bottomTab === 'clothing' ||
+              bottomTab === 'accessories') && (
               <div className="space-y-2 pt-3 border-t border-white/10">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1">
                     <Sliders className="w-3.5 h-3.5 text-sky-400" />
-                    <span>Skala, Posisi & Rotasi</span>
+                    <span>Proporsi Tubuh</span>
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      updateActiveTransform({
-                        offset: { x: 0, y: 0, z: 0 },
-                        rotation: { x: 0, y: 0, z: 0 },
-                        scale: 1,
-                      })
-                    }
+                    onClick={resetBodyProportions}
                     className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
                   >
                     Reset
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-slate-400 w-10">Skala</span>
-                  <input
-                    type="range"
-                    min={0.7}
-                    max={1.35}
-                    step={0.02}
-                    value={currentTransform.scale}
-                    onChange={(e) => updateActiveTransform({ scale: parseFloat(e.target.value) })}
-                    className="flex-1 accent-amber-400"
-                  />
-                  <span className="text-[10px] font-mono-num text-slate-300 w-9 text-right">
-                    {currentTransform.scale.toFixed(2)}x
-                  </span>
+                <div className="flex items-center justify-between text-[10px] text-slate-500 px-0.5">
+                  <span>Kurus / Ramping</span>
+                  <span>Gemuk / Tebal</span>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-slate-400 w-10">Pos Y</span>
-                  <input
-                    type="range"
-                    min={-0.18}
-                    max={0.18}
-                    step={0.01}
-                    value={currentTransform.offset.y}
-                    onChange={(e) =>
-                      updateActiveTransform({
-                        offset: { ...currentTransform.offset, y: parseFloat(e.target.value) },
-                      })
-                    }
-                    className="flex-1 accent-sky-400"
-                  />
-                  <span className="text-[10px] font-mono-num text-slate-300 w-9 text-right">
-                    {currentTransform.offset.y.toFixed(2)}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-slate-400 w-10">Pos Z</span>
-                  <input
-                    type="range"
-                    min={-0.18}
-                    max={0.18}
-                    step={0.01}
-                    value={currentTransform.offset.z}
-                    onChange={(e) =>
-                      updateActiveTransform({
-                        offset: { ...currentTransform.offset, z: parseFloat(e.target.value) },
-                      })
-                    }
-                    className="flex-1 accent-sky-400"
-                  />
-                  <span className="text-[10px] font-mono-num text-slate-300 w-9 text-right">
-                    {currentTransform.offset.z.toFixed(2)}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-slate-400 w-10">Rot Y</span>
-                  <input
-                    type="range"
-                    min={-45}
-                    max={45}
-                    step={1}
-                    value={currentTransform.rotation.y}
-                    onChange={(e) =>
-                      updateActiveTransform({
-                        rotation: { ...currentTransform.rotation, y: parseFloat(e.target.value) },
-                      })
-                    }
-                    className="flex-1 accent-sky-400"
-                  />
-                  <span className="text-[10px] font-mono-num text-slate-300 w-9 text-right">
-                    {Math.round(currentTransform.rotation.y)}°
-                  </span>
-                </div>
+                {(
+                  [
+                    { key: 'headWidth', label: 'Kepala', min: 0.78, max: 1.28, accent: 'accent-amber-400' },
+                    { key: 'torsoWidth', label: 'Badan', min: 0.72, max: 1.4, accent: 'accent-sky-400' },
+                    { key: 'armThickness', label: 'Lengan', min: 0.72, max: 1.4, accent: 'accent-sky-400' },
+                    { key: 'thighThickness', label: 'Paha', min: 0.72, max: 1.4, accent: 'accent-sky-400' },
+                    { key: 'calfThickness', label: 'Betis', min: 0.72, max: 1.45, accent: 'accent-sky-400' },
+                  ] as const
+                ).map((item) => {
+                  const val = bodyProportions[item.key] ?? 1;
+                  return (
+                    <div key={item.key} className="flex items-center gap-2">
+                      <span className="text-[11px] text-slate-400 w-12 shrink-0">{item.label}</span>
+                      <input
+                        type="range"
+                        min={item.min}
+                        max={item.max}
+                        step={0.02}
+                        value={val}
+                        onChange={(e) => updateBodyProportion(item.key, parseFloat(e.target.value))}
+                        className={`flex-1 ${item.accent}`}
+                      />
+                      <span className="text-[10px] font-mono-num text-slate-300 w-10 text-right shrink-0">
+                        {val.toFixed(2)}x
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </>

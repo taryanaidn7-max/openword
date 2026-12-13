@@ -53,7 +53,7 @@ export const IDLE_POSE_LABELS: Record<IdlePoseId, string> = {
   idle_pockets: 'Tangan di Saku',
   idle_fix_hair: 'Merapikan Rambut',
   idle_look_around: 'Melihat Sekitar',
-  idle_bounce: 'Goyang Santai',
+  idle_bounce: 'Menentengkan Tangan',
 };
 
 export class CharacterAnimationController {
@@ -66,8 +66,12 @@ export class CharacterAnimationController {
   private head: THREE.Group;
   private leftArm: THREE.Group;
   private rightArm: THREE.Group;
+  private leftElbow: THREE.Group;
+  private rightElbow: THREE.Group;
   private leftLeg: THREE.Group;
   private rightLeg: THREE.Group;
+  private leftKnee: THREE.Group;
+  private rightKnee: THREE.Group;
 
   private baseTorsoY: number;
   private baseHeadY: number;
@@ -103,8 +107,12 @@ export class CharacterAnimationController {
     head: THREE.Group;
     leftArm: THREE.Group;
     rightArm: THREE.Group;
+    leftElbow: THREE.Group;
+    rightElbow: THREE.Group;
     leftLeg: THREE.Group;
     rightLeg: THREE.Group;
+    leftKnee: THREE.Group;
+    rightKnee: THREE.Group;
     face: DynamicFaceController;
     living: LivingRigHandles;
   }) {
@@ -113,8 +121,12 @@ export class CharacterAnimationController {
     this.head = params.head;
     this.leftArm = params.leftArm;
     this.rightArm = params.rightArm;
+    this.leftElbow = params.leftElbow;
+    this.rightElbow = params.rightElbow;
     this.leftLeg = params.leftLeg;
     this.rightLeg = params.rightLeg;
+    this.leftKnee = params.leftKnee;
+    this.rightKnee = params.rightKnee;
     this.face = params.face;
     this.living = params.living;
     this.baseTorsoY = params.torso.position.y;
@@ -207,13 +219,14 @@ export class CharacterAnimationController {
         this.face.setEmotion('thinking', this.idlePoseDuration);
         break;
       case 'idle_bounce':
-        this.face.setEmotion('excited', this.idlePoseDuration);
+        this.face.setEmotion('happy', this.idlePoseDuration);
         break;
     }
   }
 
   public update(dt: number, elapsed: number, ctx: CharacterMotionContext) {
-    const safeDt = Math.min(dt, 0.05);
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.05) : 0.016;
+    const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
     this.mixer.update(safeDt);
 
     // 1. Determine active animation state in gameplay vs studio preview
@@ -227,8 +240,8 @@ export class CharacterAnimationController {
         anim = 'sit';
       } else if (ctx.isInVehicle) {
         // Vehicle pose handled externally; still update face & living accessories!
-        this.face.update(safeDt, elapsed);
-        this.updateLivingAccessories(safeDt, elapsed, ctx);
+        this.face.update(safeDt, safeElapsed);
+        this.updateLivingAccessories(safeDt, safeElapsed, ctx);
         return;
       } else if (!ctx.isGrounded) {
         anim = ctx.velY > 0.35 ? 'jump' : 'fall';
@@ -294,17 +307,21 @@ export class CharacterAnimationController {
     let headRotZ = 0;
     let lArmX = 0;
     let lArmY = 0;
-    let lArmZ = 0.08;
+    let lArmZ = -0.15;
+    let lElbowX = -0.14;
     let rArmX = 0;
     let rArmY = 0;
-    let rArmZ = -0.08;
+    let rArmZ = 0.15;
+    let rElbowX = -0.14;
     let lLegX = 0;
     let lLegZ = 0;
+    let lKneeX = 0.04;
     let rLegX = 0;
     let rLegZ = 0;
+    let rKneeX = 0.04;
 
     this.animPhase += safeDt;
-    const t = elapsed;
+    const t = safeElapsed;
 
     // Personality idle nuance
     const breathSpeed = this.personality === 'calm' ? 1.8 : this.personality === 'playful' ? 3.2 : 2.4;
@@ -318,17 +335,19 @@ export class CharacterAnimationController {
 
       switch (this.activeIdlePose) {
         case 'idle_yawn': {
-          // Menguap: right hand lifts politely near mouth, head tilts gently up, mouth opens wide!
+          // Menguap: right hand lifts politely near mouth with bent elbow, head tilts gently up, mouth opens wide!
           const yawnPeak = Math.sin(Math.min(1, p / d) * Math.PI);
-          torsoY += yawnPeak * 0.03;
-          torsoRotX = -0.08 * env;
-          headRotX = -0.24 * env;
+          torsoY += yawnPeak * 0.024;
+          torsoRotX = -0.07 * env;
+          headRotX = -0.22 * env;
           headRotZ = 0.1 * env;
-          rArmX = -1.95 * env;
-          rArmY = 0.48 * env;
-          rArmZ = 0.42 * env;
+          rArmX = -1.15 * env;
+          rArmY = 0.42 * env;
+          rArmZ = 0.24 * env;
+          rElbowX = -1.25 * env;
           lArmX = 0.12 * env;
-          lArmZ = 0.16 * env;
+          lArmZ = -0.16 * env;
+          lElbowX = -0.2 * env;
           this.face.setMouthOpen(yawnPeak * 0.92);
           this.face.setEyesClosed(yawnPeak > 0.45);
           break;
@@ -336,74 +355,85 @@ export class CharacterAnimationController {
         case 'idle_stretch': {
           // Peregangan: both arms reach high above head & arch back happily!
           const stretchWave = Math.sin(Math.min(1, p / d) * Math.PI);
-          torsoY += 0.055 * stretchWave;
-          torsoRotX = -0.15 * env;
-          headRotX = -0.22 * env;
-          lArmX = -2.85 * env;
-          rArmX = -2.85 * env;
-          lArmZ = (0.35 + Math.sin(p * 3.5) * 0.08) * env;
-          rArmZ = -(0.35 + Math.sin(p * 3.5) * 0.08) * env;
-          lLegZ = 0.06 * env;
-          rLegZ = -0.06 * env;
+          torsoY += 0.045 * stretchWave;
+          torsoRotX = -0.14 * env;
+          headRotX = -0.2 * env;
+          lArmX = -2.65 * env;
+          rArmX = -2.65 * env;
+          lElbowX = -0.25 * env;
+          rElbowX = -0.25 * env;
+          lArmZ = -(0.28 + Math.sin(p * 3.5) * 0.06) * env;
+          rArmZ = (0.28 + Math.sin(p * 3.5) * 0.06) * env;
+          lLegZ = -0.06 * env;
+          rLegZ = 0.06 * env;
           this.face.setMouthOpen(0);
           this.face.setEyesClosed(stretchWave > 0.6);
           break;
         }
         case 'idle_pockets': {
-          // Memasukkan tangan ke saku: hands tuck neatly at sides/hips while glancing coolly!
+          // Memasukkan tangan ke saku: elbows bent cleanly while hands tuck near hips!
           const look = Math.sin(p * 1.9);
           torsoRotY = look * 0.12 * env;
           torsoRotX = 0.04 * env;
           headRotY = look * 0.32 * env;
           headRotZ = -look * 0.07 * env;
-          lArmX = 0.34 * env;
-          rArmX = 0.34 * env;
-          lArmZ = -0.24 * env;
-          rArmZ = 0.24 * env;
-          lArmY = -0.35 * env;
-          rArmY = 0.35 * env;
-          lLegX = 0.06 * env;
-          rLegX = -0.06 * env;
+          lArmX = 0.28 * env;
+          rArmX = 0.28 * env;
+          lElbowX = -0.78 * env;
+          rElbowX = -0.78 * env;
+          lArmZ = -0.2 * env;
+          rArmZ = 0.2 * env;
+          lArmY = -0.28 * env;
+          rArmY = 0.28 * env;
+          lLegX = 0.05 * env;
+          rLegX = -0.05 * env;
+          rKneeX = 0.12 * env;
           this.face.setGazeTarget(look * 0.8, 0);
           break;
         }
         case 'idle_fix_hair': {
-          // Merapikan rambut: right hand lifts to forehead/hair bangs and pats gently twice!
-          const pat = Math.sin(p * 7.2) * 0.18;
-          headRotZ = -0.18 * env;
+          // Merapikan rambut: right elbow bent neatly up to forehead bangs!
+          const pat = Math.sin(p * 7.2) * 0.14;
+          headRotZ = -0.16 * env;
           headRotY = 0.14 * env;
-          rArmX = (-2.35 + pat) * env;
+          rArmX = (-1.45 + pat) * env;
           rArmY = 0.32 * env;
-          rArmZ = (0.34 + pat * 0.4) * env;
-          lArmX = 0.1 * env;
-          lArmZ = 0.15 * env;
+          rArmZ = (0.26 + pat * 0.3) * env;
+          rElbowX = -1.18 * env;
+          lArmX = 0.08 * env;
+          lArmZ = -0.16 * env;
+          lElbowX = -0.22 * env;
           break;
         }
         case 'idle_look_around': {
-          // Melihat sekitar: hand shields brow / chin thinking pose while scanning left & right!
+          // Melihat sekitar: hand lifted with bent elbow near brow while scanning left & right!
           const scan = Math.sin(p * 2.0);
           torsoRotY = scan * 0.18 * env;
           headRotY = scan * 0.56 * env;
           headRotX = -0.08 * env;
-          rArmX = -2.05 * env;
-          rArmY = 0.35 * env;
-          rArmZ = 0.28 * env;
-          lArmZ = 0.24 * env;
-          lArmX = 0.22 * env;
+          rArmX = -1.25 * env;
+          rArmY = 0.32 * env;
+          rArmZ = 0.22 * env;
+          rElbowX = -1.05 * env;
+          lArmZ = -0.18 * env;
+          lArmX = 0.16 * env;
+          lElbowX = -0.24 * env;
           this.face.setGazeTarget(scan, 0.15);
           break;
         }
         case 'idle_bounce': {
-          // Goyang santai ceria
-          const groove = Math.sin(p * 6.5);
-          const hop = Math.abs(Math.sin(p * 3.25));
-          torsoY += hop * 0.06 * env;
-          torsoRotZ = groove * 0.09 * env;
-          headRotZ = -groove * 0.12 * env;
-          lArmX = -0.35 * env + groove * 0.24 * env;
-          rArmX = -0.35 * env - groove * 0.24 * env;
-          lArmZ = 0.28 * env;
-          rArmZ = -0.28 * env;
+          // Menentengkan tangan: berdiri tenang sambil mengayun-gantungkan kedua tangan secara santai
+          const dangle = Math.sin(p * 2.6);
+          torsoY += Math.sin(p * 2.2) * 0.01 * env;
+          headRotZ = Math.sin(p * 1.4) * 0.04 * env;
+          lArmX = dangle * 0.24 * env;
+          rArmX = -dangle * 0.24 * env;
+          lArmZ = -0.19 * env - 0.15 * (1 - env);
+          rArmZ = 0.19 * env + 0.15 * (1 - env);
+          lElbowX = (-0.28 - Math.max(0, dangle) * 0.18) * env;
+          rElbowX = (-0.28 - Math.max(0, -dangle) * 0.18) * env;
+          lKneeX = (0.06 + Math.max(0, dangle) * 0.08) * env;
+          rKneeX = (0.06 + Math.max(0, -dangle) * 0.08) * env;
           break;
         }
       }
@@ -412,100 +442,134 @@ export class CharacterAnimationController {
         case 'idle': {
           const b = Math.sin(t * breathSpeed);
           torsoY += b * breathAmp;
+          lLegZ = -0.045;
+          rLegZ = 0.045;
+          lElbowX = -0.16 - b * 0.025;
+          rElbowX = -0.16 - b * 0.025;
+          lKneeX = 0.04;
+          rKneeX = 0.04;
           if (this.personality === 'cheerful' || this.personality === 'playful') {
-            torsoRotZ = Math.sin(t * 1.7) * 0.035;
-            headRotZ = Math.sin(t * 1.7 + 0.5) * 0.055;
-            lArmZ = 0.1 + Math.sin(t * breathSpeed) * 0.03;
-            rArmZ = -(0.1 + Math.sin(t * breathSpeed) * 0.03);
+            torsoRotZ = Math.sin(t * 1.7) * 0.022;
+            headRotZ = Math.sin(t * 1.7 + 0.5) * 0.036;
+            lArmZ = -(0.16 + Math.sin(t * breathSpeed) * 0.025);
+            rArmZ = 0.16 + Math.sin(t * breathSpeed) * 0.025;
           } else if (this.personality === 'curious') {
-            headRotY = Math.sin(t * 1.1) * 0.22;
-            headRotZ = Math.sin(t * 0.9) * 0.08;
+            headRotY = Math.sin(t * 1.1) * 0.2;
+            headRotZ = Math.sin(t * 0.9) * 0.06;
+            lArmZ = -0.15;
+            rArmZ = 0.15;
           } else if (this.personality === 'brave') {
-            lArmZ = 0.15;
-            rArmZ = -0.15;
+            lArmZ = -0.2;
+            rArmZ = 0.2;
+            lElbowX = -0.28;
+            rElbowX = -0.28;
             torsoRotX = -0.03;
           } else if (this.personality === 'shy') {
             headRotX = 0.08;
             headRotZ = Math.sin(t * 1.2) * 0.05;
-            lArmX = -0.18;
-            rArmX = -0.18;
-            lArmZ = -0.08;
-            rArmZ = 0.08;
+            lArmX = -0.16;
+            rArmX = -0.16;
+            lElbowX = -0.34;
+            rElbowX = -0.34;
+            lArmZ = -0.04;
+            rArmZ = 0.04;
           }
           break;
         }
         case 'walk': {
           const w = t * 9.5;
-          const sw = Math.sin(w) * 0.56;
-          torsoY += Math.abs(Math.cos(w)) * 0.055;
-          torsoRotX = 0.06;
-          torsoRotY = sw * 0.12;
+          const sw = Math.sin(w) * 0.52;
+          torsoY += Math.abs(Math.cos(w)) * 0.045;
+          torsoRotX = 0.055;
+          torsoRotY = sw * 0.11;
           lLegX = sw;
           rLegX = -sw;
-          lArmX = -sw * 0.85;
-          rArmX = sw * 0.85;
-          lArmZ = 0.12;
-          rArmZ = -0.12;
-          headRotZ = -sw * 0.06;
+          lKneeX = 0.08 + Math.max(0, sw) * 0.68 + Math.max(0, -Math.cos(w)) * 0.22;
+          rKneeX = 0.08 + Math.max(0, -sw) * 0.68 + Math.max(0, Math.cos(w)) * 0.22;
+          lArmX = -sw * 0.8;
+          rArmX = sw * 0.8;
+          lElbowX = -0.22 - Math.max(0, sw) * 0.48;
+          rElbowX = -0.22 - Math.max(0, -sw) * 0.48;
+          lArmZ = -0.15;
+          rArmZ = 0.15;
+          headRotZ = -sw * 0.05;
           break;
         }
         case 'run': {
           const r = t * 15.5;
-          const sw = Math.sin(r) * 0.96;
-          torsoY += Math.abs(Math.cos(r)) * 0.11;
-          torsoRotX = 0.18;
-          torsoRotY = sw * 0.18;
+          const sw = Math.sin(r) * 0.88;
+          torsoY += Math.abs(Math.cos(r)) * 0.095;
+          torsoRotX = 0.17;
+          torsoRotY = sw * 0.16;
           headRotX = -0.1;
           lLegX = sw;
           rLegX = -sw;
-          lArmX = -sw * 1.05;
-          rArmX = sw * 1.05;
-          lArmZ = 0.22;
-          rArmZ = -0.22;
+          lKneeX = 0.16 + Math.max(0, sw) * 0.92 + Math.max(0, -Math.cos(r)) * 0.34;
+          rKneeX = 0.16 + Math.max(0, -sw) * 0.92 + Math.max(0, Math.cos(r)) * 0.34;
+          lArmX = -sw * 0.95;
+          rArmX = sw * 0.95;
+          lElbowX = -0.82 - Math.max(0, sw) * 0.42;
+          rElbowX = -0.82 - Math.max(0, -sw) * 0.42;
+          lArmZ = -0.2;
+          rArmZ = 0.2;
           break;
         }
         case 'jump': {
           torsoY += ctx.inStudio ? Math.abs(Math.sin(t * 4.5)) * 0.34 : 0.04;
           torsoRotX = -0.08;
-          lArmX = -2.15;
-          rArmX = -2.15;
-          lArmZ = 0.42;
-          rArmZ = -0.42;
-          lLegX = -0.45;
-          rLegX = 0.38;
+          lArmX = -2.05;
+          rArmX = -2.05;
+          lElbowX = -0.62;
+          rElbowX = -0.62;
+          lArmZ = -0.34;
+          rArmZ = 0.34;
+          lLegX = -0.68;
+          lKneeX = 0.95;
+          rLegX = 0.28;
+          rKneeX = 0.72;
           headRotX = -0.12;
           break;
         }
         case 'fall': {
           torsoY += ctx.inStudio ? Math.sin(t * 5) * 0.08 + 0.18 : 0;
           torsoRotX = 0.12;
-          lArmX = -2.55 + Math.sin(t * 14) * 0.18;
-          rArmX = -2.55 - Math.sin(t * 14) * 0.18;
-          lArmZ = 0.58;
-          rArmZ = -0.58;
-          lLegX = 0.3 + Math.sin(t * 11) * 0.15;
-          rLegX = -0.25 - Math.sin(t * 11) * 0.15;
+          lArmX = -2.35 + Math.sin(t * 14) * 0.16;
+          rArmX = -2.35 - Math.sin(t * 14) * 0.16;
+          lElbowX = -0.45;
+          rElbowX = -0.45;
+          lArmZ = -0.46;
+          rArmZ = 0.46;
+          lLegX = -0.25 + Math.sin(t * 11) * 0.14;
+          rLegX = 0.18 - Math.sin(t * 11) * 0.14;
+          lKneeX = 0.65;
+          rKneeX = 0.55;
           break;
         }
         case 'land': {
           const sq = ctx.inStudio ? Math.abs(Math.sin(t * 4)) : 1;
           torsoY -= 0.14 * sq;
           torsoRotX = 0.22 * sq;
-          lArmX = 0.42 * sq;
-          rArmX = 0.42 * sq;
-          lArmZ = 0.38 * sq;
-          rArmZ = -0.38 * sq;
-          lLegX = -0.34 * sq;
-          rLegX = -0.34 * sq;
+          lArmX = 0.28 * sq;
+          rArmX = 0.28 * sq;
+          lElbowX = -0.58 * sq;
+          rElbowX = -0.58 * sq;
+          lArmZ = -0.28 * sq;
+          rArmZ = 0.28 * sq;
+          lLegX = -0.48 * sq;
+          rLegX = -0.48 * sq;
+          lKneeX = 0.92 * sq;
+          rKneeX = 0.92 * sq;
           break;
         }
         case 'wave': {
           const wv = Math.sin(t * 11);
           torsoRotZ = -0.06;
           headRotZ = 0.1;
-          rArmX = -2.55;
-          rArmZ = -0.32 + wv * 0.38;
-          lArmZ = 0.16;
+          rArmX = -2.35;
+          rArmZ = 0.28 + wv * 0.34;
+          rElbowX = -0.55 - Math.abs(wv) * 0.2;
+          lArmZ = -0.16;
+          lElbowX = -0.2;
           break;
         }
         case 'celebrate': {
@@ -513,28 +577,36 @@ export class CharacterAnimationController {
           torsoY += hop * 0.26;
           torsoRotY = Math.sin(t * 3.6) * 0.22;
           headRotX = -0.14;
-          lArmX = -2.8 + Math.sin(t * 14) * 0.16;
-          rArmX = -2.8 - Math.sin(t * 14) * 0.16;
-          lArmZ = 0.45;
-          rArmZ = -0.45;
-          lLegX = -hop * 0.35;
-          rLegX = hop * 0.35;
+          lArmX = -2.65 + Math.sin(t * 14) * 0.14;
+          rArmX = -2.65 - Math.sin(t * 14) * 0.14;
+          lElbowX = -0.35;
+          rElbowX = -0.35;
+          lArmZ = -0.36;
+          rArmZ = 0.36;
+          lLegX = -hop * 0.42;
+          rLegX = hop * 0.32;
+          lKneeX = hop * 0.85;
+          rKneeX = hop * 0.55;
           break;
         }
         case 'sit': {
           if (ctx.inStudio) {
-            torsoY -= 0.26;
-            lLegX = -1.42;
-            rLegX = -1.42;
-            lArmX = -0.28;
-            rArmX = -0.28;
-            lArmZ = 0.16;
-            rArmZ = -0.16;
+            torsoY -= 0.22;
+            lLegX = -1.46;
+            rLegX = -1.46;
+            lKneeX = 1.42;
+            rKneeX = 1.42;
+            lArmX = -0.26;
+            rArmX = -0.26;
+            lElbowX = -0.54;
+            rElbowX = -0.54;
+            lArmZ = -0.18;
+            rArmZ = 0.18;
             headRotY = Math.sin(t * 1.1) * 0.14;
           } else {
             // In world gameplay, bench sitting sets exact torso/leg coordinates — preserve them!
-            this.face.update(safeDt, elapsed);
-            this.updateLivingAccessories(safeDt, elapsed, ctx);
+            this.face.update(safeDt, safeElapsed);
+            this.updateLivingAccessories(safeDt, safeElapsed, ctx);
             return;
           }
           break;
@@ -542,61 +614,81 @@ export class CharacterAnimationController {
         case 'sleep': {
           this.face.setEyesClosed(true);
           const snore = Math.sin(t * 1.6);
-          torsoY += snore * 0.025;
-          headRotX = 0.32 + snore * 0.06;
+          torsoY += snore * 0.02;
+          headRotX = 0.3 + snore * 0.06;
           headRotZ = 0.18;
           lArmX = -0.22;
           rArmX = -0.22;
-          lArmZ = 0.06;
-          rArmZ = -0.06;
+          lElbowX = -0.36;
+          rElbowX = -0.36;
+          lArmZ = -0.06;
+          rArmZ = 0.06;
+          lKneeX = 0.12;
+          rKneeX = 0.12;
           break;
         }
         case 'dance': {
           const beat = t * 7.8;
           const groove = Math.sin(beat);
-          torsoY += Math.abs(Math.sin(beat)) * 0.12;
-          torsoRotZ = groove * 0.15;
+          torsoY += Math.abs(Math.sin(beat)) * 0.1;
+          torsoRotZ = groove * 0.14;
           torsoRotY = Math.cos(beat * 0.5) * 0.28;
-          headRotZ = -groove * 0.18;
-          lArmX = -1.4 + groove * 0.95;
-          rArmX = -1.4 - groove * 0.95;
-          lArmZ = 0.42;
-          rArmZ = -0.42;
-          lLegX = groove * 0.42;
-          rLegX = -groove * 0.42;
+          headRotZ = -groove * 0.16;
+          lArmX = -1.15 + groove * 0.72;
+          rArmX = -1.15 - groove * 0.72;
+          lElbowX = -0.68 - Math.max(0, groove) * 0.4;
+          rElbowX = -0.68 - Math.max(0, -groove) * 0.4;
+          lArmZ = -0.32;
+          rArmZ = 0.32;
+          lLegX = groove * 0.38;
+          rLegX = -groove * 0.38;
+          lKneeX = 0.22 + Math.abs(groove) * 0.45;
+          rKneeX = 0.22 + Math.abs(groove) * 0.45;
           break;
         }
         case 'interact': {
           const reach = Math.sin(t * 5.2) * 0.5 + 0.5;
           torsoRotX = 0.12 * reach;
-          rArmX = -1.35 * reach;
-          rArmY = 0.25 * reach;
+          rArmX = -0.95 * reach;
+          rArmY = 0.22 * reach;
+          rElbowX = -0.58 * reach;
+          lElbowX = -0.18;
           headRotX = 0.1 * reach;
           break;
         }
         case 'pickup': {
           const bend = Math.sin(t * 3.4) * 0.5 + 0.5;
-          torsoY -= 0.22 * bend;
-          torsoRotX = 0.48 * bend;
-          lArmX = -1.15 * bend;
-          rArmX = -1.15 * bend;
+          torsoY -= 0.2 * bend;
+          torsoRotX = 0.44 * bend;
+          lArmX = -0.95 * bend;
+          rArmX = -0.95 * bend;
+          lElbowX = -0.45 * bend;
+          rElbowX = -0.45 * bend;
           lArmZ = -0.14 * bend;
           rArmZ = 0.14 * bend;
+          lLegX = -0.28 * bend;
+          rLegX = -0.28 * bend;
+          lKneeX = 0.52 * bend;
+          rKneeX = 0.52 * bend;
           headRotX = 0.22 * bend;
           break;
         }
         case 'carry': {
-          const step = ctx.isMoving || ctx.inStudio ? Math.sin(t * 8.5) * 0.42 : 0;
-          torsoY += Math.abs(step) * 0.06;
-          torsoRotX = -0.06;
-          lArmX = -1.32;
-          rArmX = -1.32;
-          lArmY = -0.22;
-          rArmY = 0.22;
-          lArmZ = -0.06;
-          rArmZ = 0.06;
+          const step = ctx.isMoving || ctx.inStudio ? Math.sin(t * 8.5) * 0.4 : 0;
+          torsoY += Math.abs(step) * 0.05;
+          torsoRotX = -0.05;
+          lArmX = -0.82;
+          rArmX = -0.82;
+          lElbowX = -0.96;
+          rElbowX = -0.96;
+          lArmY = -0.2;
+          rArmY = 0.2;
+          lArmZ = -0.12;
+          rArmZ = 0.12;
           lLegX = step;
           rLegX = -step;
+          lKneeX = 0.1 + Math.max(0, step) * 0.58;
+          rKneeX = 0.1 + Math.max(0, -step) * 0.58;
           break;
         }
       }
@@ -618,19 +710,23 @@ export class CharacterAnimationController {
       this.leftArm.rotation.x = THREE.MathUtils.damp(this.leftArm.rotation.x, lArmX, lambda, safeDt);
       this.leftArm.rotation.y = THREE.MathUtils.damp(this.leftArm.rotation.y, lArmY, lambda, safeDt);
       this.leftArm.rotation.z = THREE.MathUtils.damp(this.leftArm.rotation.z, lArmZ, lambda, safeDt);
+      this.leftElbow.rotation.x = THREE.MathUtils.damp(this.leftElbow.rotation.x, lElbowX, lambda, safeDt);
       this.rightArm.rotation.x = THREE.MathUtils.damp(this.rightArm.rotation.x, rArmX, lambda, safeDt);
       this.rightArm.rotation.y = THREE.MathUtils.damp(this.rightArm.rotation.y, rArmY, lambda, safeDt);
       this.rightArm.rotation.z = THREE.MathUtils.damp(this.rightArm.rotation.z, rArmZ, lambda, safeDt);
+      this.rightElbow.rotation.x = THREE.MathUtils.damp(this.rightElbow.rotation.x, rElbowX, lambda, safeDt);
     }
 
     this.leftLeg.rotation.x = THREE.MathUtils.damp(this.leftLeg.rotation.x, lLegX, lambda, safeDt);
     this.leftLeg.rotation.z = THREE.MathUtils.damp(this.leftLeg.rotation.z, lLegZ, lambda, safeDt);
+    this.leftKnee.rotation.x = THREE.MathUtils.damp(this.leftKnee.rotation.x, lKneeX, lambda, safeDt);
     this.rightLeg.rotation.x = THREE.MathUtils.damp(this.rightLeg.rotation.x, rLegX, lambda, safeDt);
     this.rightLeg.rotation.z = THREE.MathUtils.damp(this.rightLeg.rotation.z, rLegZ, lambda, safeDt);
+    this.rightKnee.rotation.x = THREE.MathUtils.damp(this.rightKnee.rotation.x, rKneeX, lambda, safeDt);
 
     // 5. Update Dynamic Face & Living Accessories
-    this.face.update(safeDt, elapsed);
-    this.updateLivingAccessories(safeDt, elapsed, ctx);
+    this.face.update(safeDt, safeElapsed);
+    this.updateLivingAccessories(safeDt, safeElapsed, ctx);
   }
 
   private updateLivingAccessories(dt: number, elapsed: number, ctx: CharacterMotionContext) {
