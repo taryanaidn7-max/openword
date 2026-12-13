@@ -129,9 +129,47 @@ function AssetThumbnailSvg({ asset, accentHex }: { asset: CharacterAssetDef; acc
       )}
       {asset.category === 'headwear' && (
         <g>
-          <rect x="18" y="14" width="28" height="15" rx="6" fill={c1} />
-          <rect x="24" y="17" width="16" height="8" rx="2" fill={c2} />
-          <rect x="16" y="27" width="36" height="5" rx="2.5" fill={c3} />
+          {asset.id === 'hat_cat_hoodie' ? (
+            <>
+              <polygon points="18,15 22,5 28,15" fill={c1} />
+              <polygon points="46,15 42,5 36,15" fill={c1} />
+              <polygon points="20,14 22.5,8 25.5,14" fill={c2} />
+              <polygon points="44,14 41.5,8 38.5,14" fill={c2} />
+              <rect x="17" y="13" width="30" height="23" rx="6" fill={c1} />
+              <rect x="21" y="19" width="22" height="14" rx="4" fill="#FBC99D" />
+            </>
+          ) : asset.id === 'hat_ushanka' ? (
+            <>
+              <rect x="15" y="18" width="8" height="18" rx="3" fill={c1} />
+              <rect x="41" y="18" width="8" height="18" rx="3" fill={c1} />
+              <rect x="18" y="10" width="28" height="18" rx="5" fill={c1} />
+              <rect x="17" y="14" width="30" height="10" rx="3" fill={c2} />
+              <polygon points="28,21 30,17 32,20 34,17 36,21" fill={c3} />
+            </>
+          ) : asset.id === 'hat_reverse_cap' ? (
+            <>
+              <rect x="18" y="14" width="28" height="15" rx="6" fill={c1} />
+              <rect x="10" y="25" width="14" height="5" rx="2.5" fill={c1} />
+              <rect x="25" y="22" width="14" height="5" rx="2" fill={c2} />
+            </>
+          ) : asset.id === 'hat_gentleman' ? (
+            <>
+              <rect x="20" y="11" width="24" height="15" rx="3" fill={c1} />
+              <rect x="20" y="21" width="24" height="4" fill={c2} />
+              <rect x="13" y="25" width="38" height="5" rx="2.5" fill={c1} />
+            </>
+          ) : asset.id === 'hat_street_beanie' ? (
+            <>
+              <rect x="19" y="10" width="26" height="16" rx="8" fill={c1} />
+              <rect x="17" y="22" width="30" height="7" rx="3" fill={c2} />
+            </>
+          ) : (
+            <>
+              <rect x="18" y="14" width="28" height="15" rx="6" fill={c1} />
+              <rect x="24" y="17" width="16" height="8" rx="2" fill={c2} />
+              <rect x="16" y="27" width="36" height="5" rx="2.5" fill={c3} />
+            </>
+          )}
         </g>
       )}
       {asset.category === 'hair' && (
@@ -139,7 +177,7 @@ function AssetThumbnailSvg({ asset, accentHex }: { asset: CharacterAssetDef; acc
           {asset.id === 'hair_ponytail' && (
             <path d="M44 13 Q56 12 53 33 Q47 31 45 20 Z" fill={c1} />
           )}
-          {asset.id === 'hair_twintails' && (
+          {(asset.id === 'hair_twintails') && (
             <>
               <rect x="9" y="14" width="8" height="22" rx="3" fill={c1} />
               <rect x="47" y="14" width="8" height="22" rx="3" fill={c1} />
@@ -147,37 +185,89 @@ function AssetThumbnailSvg({ asset, accentHex }: { asset: CharacterAssetDef; acc
               <circle cx="49" cy="14" r="2.5" fill={c2} />
             </>
           )}
-          {asset.id === 'hair_twin_buns' && (
+          {(asset.id === 'hair_twin_buns' || asset.id === 'hair_afro_puffs') && (
             <>
-              <circle cx="15" cy="12" r="5" fill={c1} />
-              <circle cx="49" cy="12" r="5" fill={c1} />
+              <circle cx="15" cy="12" r={asset.id === 'hair_afro_puffs' ? '6.5' : '5'} fill={c1} />
+              <circle cx="49" cy="12" r={asset.id === 'hair_afro_puffs' ? '6.5' : '5'} fill={c1} />
             </>
           )}
-          {asset.id === 'hair_braids' && (
+          {(asset.id === 'hair_braids' || asset.id === 'hair_dreadlocks') && (
             <>
-              <rect x="13" y="20" width="6" height="17" rx="2.5" fill={c1} />
-              <rect x="45" y="20" width="6" height="17" rx="2.5" fill={c1} />
-              <rect x="13" y="33" width="6" height="3" rx="1" fill={c2} />
-              <rect x="45" y="33" width="6" height="3" rx="1" fill={c2} />
+              <rect x="12" y="19" width="6" height="18" rx="2.5" fill={c1} />
+              <rect x="46" y="19" width="6" height="18" rx="2.5" fill={c1} />
+              <rect x="12" y="27" width="6" height="3" rx="1" fill={c2} />
+              <rect x="46" y="31" width="6" height="3" rx="1" fill={c3} />
             </>
           )}
-          {asset.id === 'hair_mohawk' && (
-            <polygon points="27,11 32,3 37,11" fill={c2} />
+          {(asset.id === 'hair_mohawk' || asset.id === 'hair_dino_spikes') && (
+            <polygon points="27,11 32,2 37,11" fill={asset.id === 'hair_dino_spikes' ? c1 : c2} />
           )}
-          {asset.id === 'hair_spike' && (
-            <polygon points="20,12 24,5 29,11 33,4 38,11 43,6 45,12" fill={c1} />
+          {(asset.id === 'hair_spike' || asset.id === 'hair_wild_fire' || asset.id === 'hair_frost_icy' || asset.id === 'hair_anime_spikes' || asset.id === 'hair_frosted_tips') && (
+            <polygon
+              points="18,12 23,4 28,11 32,3 37,11 42,5 46,12"
+              fill={asset.id === 'hair_wild_fire' || asset.id === 'hair_frosted_tips' ? c2 : c1}
+            />
           )}
-          <rect
-            x={asset.id === 'hair_mohawk' ? '22' : '17'}
-            y="9"
-            width={asset.id === 'hair_mohawk' ? '20' : '30'}
-            height={asset.id === 'hair_long' ? '30' : asset.id === 'hair_bob' ? '27' : '24'}
-            rx={asset.id === 'hair_curly' ? '11' : '6'}
-            fill={c1}
-          />
+          {(asset.id === 'hair_samurai_topknot' || asset.id === 'hair_dreadlock_bun' || asset.id === 'hair_half_up_bun') && (
+            <>
+              <circle cx="32" cy="7" r="5" fill={c1} />
+              <rect x="28" y="10" width="8" height="2" rx="1" fill={c2} />
+            </>
+          )}
+          {asset.id === 'hair_golden_crown' && (
+            <polygon points="23,11 25,4 29,9 32,3 35,9 39,4 41,11" fill="#FACC15" />
+          )}
+          {asset.id === 'hair_split_twotone' ? (
+            <>
+              <rect x="17" y="9" width="15" height="24" rx="4" fill={c1} />
+              <rect x="32" y="9" width="15" height="24" rx="4" fill={c2} />
+            </>
+          ) : (
+            <rect
+              x={asset.id === 'hair_mohawk' || asset.id === 'hair_dino_spikes' ? '22' : '17'}
+              y="9"
+              width={asset.id === 'hair_mohawk' || asset.id === 'hair_dino_spikes' ? '20' : '30'}
+              height={
+                asset.id === 'hair_long' || asset.id === 'hair_half_up_bun' || asset.id === 'hair_classic_mullet' || asset.id === 'hair_wolf_cut'
+                  ? '30'
+                  : asset.id === 'hair_bob'
+                    ? '27'
+                    : '24'
+              }
+              rx={asset.id === 'hair_curly' || asset.id === 'hair_curly_fade' ? '11' : '6'}
+              fill={c1}
+            />
+          )}
           <rect x="20" y="21" width="24" height="12" rx="4" fill="#FBC99D" />
-          <rect x="20" y="12" width="8" height={asset.id === 'hair_short' || asset.id === 'hair_undercut' ? '7' : '11'} rx="2.5" fill={c2} />
-          <rect x="34" y="12" width="9" height={asset.id === 'hair_short' || asset.id === 'hair_undercut' ? '7' : '10'} rx="2.5" fill={c2} />
+          {asset.id === 'hair_headband' && (
+            <>
+              <rect x="17" y="17" width="30" height="4.5" fill="#F8FAFC" />
+              <rect x="17" y="18.5" width="30" height="1.5" fill="#EF4444" />
+            </>
+          )}
+          {asset.id === 'hair_bandana' && (
+            <rect x="17" y="17" width="30" height="4.5" fill={c2} />
+          )}
+          {(asset.id === 'hair_headphones_sport' || asset.id === 'hair_tech_mecha') && (
+            <>
+              <rect x="13" y="20" width="5" height="10" rx="2" fill={c3} />
+              <rect x="46" y="20" width="5" height="10" rx="2" fill={c3} />
+              <circle cx="15.5" cy="25" r="1.5" fill={c2} />
+              <circle cx="48.5" cy="25" r="1.5" fill={c2} />
+            </>
+          )}
+          {asset.id === 'hair_cyber_glow' && (
+            <>
+              <rect x="33" y="10" width="9" height="4" rx="1" fill={c2} />
+              <rect x="22" y="11" width="8" height="3" rx="1" fill={c3} />
+            </>
+          )}
+          {asset.id !== 'hair_split_twotone' && asset.id !== 'hair_headband' && asset.id !== 'hair_bandana' && (
+            <>
+              <rect x="20" y="12" width="8" height={asset.id === 'hair_short' || asset.id === 'hair_undercut' || asset.id === 'hair_caesar' ? '7' : '11'} rx="2.5" fill={c2} />
+              <rect x="34" y="12" width="9" height={asset.id === 'hair_short' || asset.id === 'hair_undercut' || asset.id === 'hair_caesar' ? '7' : '10'} rx="2.5" fill={c2} />
+            </>
+          )}
         </g>
       )}
       {asset.category === 'top' && (
@@ -388,9 +478,72 @@ export default function CharacterCreatorStudio({
         next.face.eyeColor = '#38BDF8';
       }
     } else if (asset.category === 'hair') {
+      const specialColorHairIds = new Set([
+        'hair_split_twotone',
+        'hair_cyber_glow',
+        'hair_wild_fire',
+        'hair_dino_spikes',
+        'hair_frosted_tips',
+        'hair_golden_crown',
+        'hair_frost_icy',
+        'hair_tech_mecha',
+      ]);
+      const specialHexPool = new Set(['#DC2626', '#22C55E', '#7DD3FC', '#FACC15', '#334155', '#FDE68A', '#F8FAFC', '#22D3EE']);
+      const prevHairId = next.hair.assetId;
       next.hair.assetId = asset.id;
+
+      // Apply iconic preset colors when equipping themed hairstyles, or restore natural tone when leaving one
+      if (specialColorHairIds.has(asset.id)) {
+        next.hair.color = asset.defaultColor;
+        next.hair.secondaryColor = asset.defaultSecondary || asset.defaultColor;
+      } else if (specialColorHairIds.has(prevHairId) || specialHexPool.has(next.hair.color.toUpperCase())) {
+        next.hair.color = asset.defaultColor;
+        next.hair.secondaryColor = asset.defaultSecondary || asset.defaultColor;
+      }
+
+      // Automatically remove blocking hat when selecting expressive/crown/headgear hairstyles so they display clearly
+      const autoClearHatIds = new Set([
+        'hair_split_twotone',
+        'hair_cyber_glow',
+        'hair_wild_fire',
+        'hair_afro_puffs',
+        'hair_dino_spikes',
+        'hair_frosted_tips',
+        'hair_samurai_topknot',
+        'hair_golden_crown',
+        'hair_curly_fade',
+        'hair_headphones_sport',
+        'hair_dreadlock_bun',
+        'hair_tech_mecha',
+        'hair_frost_icy',
+        'hair_anime_spikes',
+        'hair_headband',
+        'hair_half_up_bun',
+        'hair_bandana',
+        'hair_futuristic',
+        'hair_mohawk',
+        'hair_spike',
+      ]);
+      if (autoClearHatIds.has(asset.id)) {
+        next.clothing.headwear = 'none';
+      }
     } else if (asset.category === 'headwear') {
       next.clothing.headwear = asset.id;
+      const styledHats = new Set([
+        'hat_cat_hoodie',
+        'hat_ushanka',
+        'hat_reverse_cap',
+        'hat_gentleman',
+        'hat_street_beanie',
+      ]);
+      if (styledHats.has(asset.id)) {
+        next.colors.headwear = {
+          ...next.colors.headwear,
+          primary: asset.defaultColor,
+          secondary: asset.defaultSecondary || next.colors.headwear.secondary,
+          accent: asset.defaultAccent || next.colors.headwear.accent,
+        };
+      }
     } else if (asset.category === 'top') {
       next.clothing.top = asset.id;
     } else if (asset.category === 'bottom') {
@@ -927,26 +1080,90 @@ export default function CharacterCreatorStudio({
 
         {/* HAIR / CLOTHING / ACCESSORIES ASSET GRID */}
         {(bottomTab === 'hair' || bottomTab === 'clothing' || bottomTab === 'accessories') && (
-          <div className="grid grid-cols-2 gap-2">
-            {filteredLeftAssets.map((asset) => {
-              const active = isAssetEquipped(asset);
-              return (
+          <div className="space-y-3">
+            {bottomTab === 'hair' && config.clothing.headwear !== 'none' && (
+              <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-200">
+                <span className="truncate">Topi aktif menutupi atas rambut</span>
                 <button
-                  key={`${asset.category}_${asset.id}`}
                   type="button"
-                  onClick={() => handleEquipAsset(asset)}
-                  className={`p-2 rounded-xl border text-left transition-colors cursor-pointer ${
-                    active ? 'bg-sky-500/15 border-sky-400 text-white' : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
-                  }`}
+                  onClick={() => {
+                    const next = cloneCharacterConfig(config);
+                    next.clothing.headwear = 'none';
+                    onChangeConfig(next);
+                  }}
+                  className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-bold text-[10px] shrink-0 cursor-pointer hover:bg-amber-300"
                 >
-                  <AssetThumbnailSvg asset={asset} />
-                  <div className="text-xs font-semibold mt-1.5 truncate">{asset.name}</div>
-                  <div className="text-[10px] text-slate-400 truncate">
-                    {asset.rarity} · {asset.living ? 'Hidup' : asset.slot}
-                  </div>
+                  Lepas Topi
                 </button>
-              );
-            })}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              {filteredLeftAssets.map((asset) => {
+                const active = isAssetEquipped(asset);
+                return (
+                  <button
+                    key={`${asset.category}_${asset.id}`}
+                    type="button"
+                    onClick={() => handleEquipAsset(asset)}
+                    className={`p-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                      active ? 'bg-sky-500/15 border-sky-400 text-white' : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    <AssetThumbnailSvg asset={asset} />
+                    <div className="text-xs font-semibold mt-1.5 truncate">{asset.name}</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {asset.rarity} · {asset.living ? 'Hidup' : asset.slot}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {bottomTab === 'hair' && !searchQuery.trim() && (
+              <div className="pt-2 border-t border-white/10 space-y-1.5">
+                <div className="text-[11px] font-semibold text-slate-300">Gaya Rambut + Topi & Hoodie</div>
+                <div className="grid grid-cols-2 gap-2">
+                  {allAssets
+                    .filter((a) =>
+                      a.category === 'headwear' &&
+                      ['hat_casual', 'hat_cat_hoodie', 'hat_ushanka', 'hat_reverse_cap', 'hat_gentleman', 'hat_street_beanie'].includes(a.id)
+                    )
+                    .map((hat) => {
+                      const active = config.clothing.headwear === hat.id;
+                      return (
+                        <button
+                          key={`hair_hat_${hat.id}`}
+                          type="button"
+                          onClick={() => {
+                            const next = cloneCharacterConfig(config);
+                            next.clothing.headwear = hat.id;
+                            next.hair.assetId = hat.id === 'hat_gentleman' ? 'hair_side' : 'hair_bangs';
+                            next.hair.color = '#6B3E26';
+                            next.hair.secondaryColor = '#8B5434';
+                            next.colors.headwear = {
+                              ...next.colors.headwear,
+                              primary: hat.defaultColor,
+                              secondary: hat.defaultSecondary || next.colors.headwear.secondary,
+                              accent: hat.defaultAccent || next.colors.headwear.accent,
+                            };
+                            onChangeConfig(next);
+                          }}
+                          className={`p-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                            active ? 'bg-sky-500/15 border-sky-400 text-white' : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-white/25'
+                          }`}
+                        >
+                          <AssetThumbnailSvg asset={hat} />
+                          <div className="text-xs font-semibold mt-1.5 truncate">{hat.name}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {hat.rarity} · Topi + Rambut
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
