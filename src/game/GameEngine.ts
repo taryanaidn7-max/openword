@@ -590,8 +590,8 @@ export class GameEngine {
       { type: 'citybus', x: -64, z: 49.4, rot: -Math.PI / 2, color: 0xdc2626 },
       { type: 'bus', x: 68, z: -49.6, rot: -Math.PI / 2, color: 0x0ea5e9 },
       { type: 'bus', x: 47.3, z: 92.0, rot: 0, color: 0x0284c7 },
-      { type: 'bus', x: 9.5, z: -338.6, rot: Math.PI / 2, color: 0x0ea5e9 },
-      { type: 'bus', x: 329.5, z: -38.6, rot: Math.PI / 2, color: 0x0284c7 },
+      { type: 'bus', x: 0, z: -338.6, rot: Math.PI / 2, color: 0x0ea5e9 },
+      { type: 'bus', x: 320, z: -38.6, rot: Math.PI / 2, color: 0x0284c7 },
 
       // Core City Parked Motorbikes, Scooters & Bicycles (all on green lawn edges beside white sidewalks)
       { type: 'cub', x: -13.5, z: 9.2, rot: Math.PI / 2, color: 0x0e7490 },
@@ -648,8 +648,9 @@ export class GameEngine {
       let px = sp.x;
       let pz = sp.z;
       const isWaterCraft = sp.type === 'jetski' || sp.type === 'boat';
+      const isBusBayStop = sp.type === 'bus';
       const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
-      if (!isWaterCraft) {
+      if (!isWaterCraft && !isBusBayStop) {
         const clearSpot = this.findClearParkedSpot(px, pz, sp.rot, checkRad, v, true);
         if (clearSpot) {
           px = clearSpot.x;
@@ -2741,10 +2742,17 @@ export class GameEngine {
       this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
     }
 
+    const nearDestBus = this.vehicles.find(
+      (veh) =>
+        veh.type === 'bus' &&
+        !veh.isNpcTraffic &&
+        Math.hypot(veh.group.position.x - dest.busX, veh.group.position.z - dest.busZ) < 10
+    );
     let bus =
-      this.activeVehicle?.type === 'bus'
+      nearDestBus ||
+      (this.activeVehicle?.type === 'bus'
         ? this.activeVehicle
-        : this.vehicles.find((veh) => veh.type === 'bus' && !veh.isNpcTraffic);
+        : this.vehicles.find((veh) => veh.type === 'bus' && !veh.isNpcTraffic));
 
     if (this.activeVehicle && this.activeVehicle !== bus) {
       this.exitVehicle();
@@ -4914,6 +4922,11 @@ export class GameEngine {
         const vx = v.group.position.x;
         const vz = v.group.position.z;
         if (Math.hypot(vx - this.playerPos.x, vz - this.playerPos.z) > 185) continue;
+        // Transit buses stay on their indented asphalt bus bays directly in front of haltes/terminals
+        if (v.type === 'bus') {
+          v.group.position.y = this.world.getGroundHeight(vx, vz, v.group.position.y);
+          continue;
+        }
         const parkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
         const lawnPad = Math.max(0.65, parkRad * 0.72);
         const onRoad = this.isPointOnRoadOrSidewalk(vx, vz, lawnPad);
