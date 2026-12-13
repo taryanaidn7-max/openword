@@ -4,12 +4,14 @@
 class SoundSystem {
   private ctx: AudioContext | null = null;
   private enabled: boolean = true;
+  private vehicleVolume: number = 0.5;
   private engineOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
   private engineRunning: boolean = false;
   private rainSource: AudioBufferSourceNode | null = null;
   private rainGain: GainNode | null = null;
   private rainRunning: boolean = false;
+  private rainStopTimer: number | null = null;
   private lastStepTime: number = 0;
   private lastBellTime: number = 0;
 
@@ -39,17 +41,46 @@ class SoundSystem {
     return this.enabled;
   }
 
+  public setVehicleVolume(volume: number) {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.5));
+    this.vehicleVolume = clamped;
+    if (clamped <= 0.005) {
+      if (this.engineRunning) this.stopEngine();
+    } else if (this.engineRunning && this.ctx && this.engineGain) {
+      this.engineGain.gain.setTargetAtTime(0.022 * clamped, this.ctx.currentTime, 0.08);
+    }
+  }
+
+  public getVehicleVolume(): number {
+    return this.vehicleVolume;
+  }
+
   public updateRainAmbience(intensity: number) {
-    if (!this.enabled || intensity <= 0.015) {
+    if (!this.enabled || intensity <= 0.03) {
       if (this.rainRunning) {
-        if (this.ctx && this.rainGain) {
-          this.rainGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.18);
-        }
-        if (intensity <= 0.005 || !this.enabled) {
+        if (!this.enabled || intensity <= 0.008) {
+          this.stopRainAmbience();
+        } else if (this.ctx && this.rainGain) {
+          const now = this.ctx.currentTime;
+          this.rainGain.gain.cancelScheduledValues(now);
+          this.rainGain.gain.setValueAtTime(this.rainGain.gain.value, now);
+          this.rainGain.gain.linearRampToValueAtTime(0, now + 0.16);
+          if (this.rainStopTimer === null) {
+            this.rainStopTimer = window.setTimeout(() => {
+              this.rainStopTimer = null;
+              this.stopRainAmbience();
+            }, 190);
+          }
+        } else {
           this.stopRainAmbience();
         }
       }
       return;
+    }
+
+    if (this.rainStopTimer !== null) {
+      window.clearTimeout(this.rainStopTimer);
+      this.rainStopTimer = null;
     }
 
     const ctx = this.ensureContext();
@@ -95,11 +126,24 @@ class SoundSystem {
 
     if (this.rainGain) {
       const target = Math.min(0.04, Math.max(0, intensity) * 0.036);
-      this.rainGain.gain.setTargetAtTime(target, ctx.currentTime, 0.25);
+      this.rainGain.gain.setTargetAtTime(target, ctx.currentTime, 0.2);
     }
   }
 
   public stopRainAmbience() {
+    if (this.rainStopTimer !== null) {
+      window.clearTimeout(this.rainStopTimer);
+      this.rainStopTimer = null;
+    }
+    if (this.rainGain && this.ctx) {
+      try {
+        const now = this.ctx.currentTime;
+        this.rainGain.gain.cancelScheduledValues(now);
+        this.rainGain.gain.setValueAtTime(0, now);
+      } catch {
+        // Ignore
+      }
+    }
     if (this.rainSource) {
       try {
         this.rainSource.stop();
@@ -121,19 +165,20 @@ class SoundSystem {
   }
 
   public startEngine() {
+    if (this.vehicleVolume <= 0.005) return;
     const ctx = this.ensureContext();
     if (!ctx || this.engineRunning) return;
     try {
       this.engineOsc = ctx.createOscillator();
       this.engineGain = ctx.createGain();
       this.engineOsc.type = 'sawtooth';
-      this.engineOsc.frequency.setValueAtTime(55, ctx.currentTime);
-      this.engineGain.gain.setValueAtTime(0.04, ctx.currentTime);
+      this.engineOsc.frequency.setValueAtTime(52, ctx.currentTime);
+      this.engineGain.gain.setValueAtTime(0.022 * this.vehicleVolume, ctx.currentTime);
 
-      // Lowpass filter for warm muffled engine purr
+      // Warm lowpass filter for smooth, gentle engine purr
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(240, ctx.currentTime);
+      filter.frequency.setValueAtTime(205, ctx.currentTime);
 
       this.engineOsc.connect(filter);
       filter.connect(this.engineGain);
@@ -146,7 +191,7 @@ class SoundSystem {
   }
 
   public updateEngine(speedRatio: number, isBraking: boolean) {
-    if (!this.enabled) {
+    if (!this.enabled || this.vehicleVolume <= 0.005) {
       if (this.engineRunning) this.stopEngine();
       return;
     }
@@ -155,9 +200,9 @@ class SoundSystem {
     }
     if (this.ctx && this.engineOsc && this.engineGain) {
       const now = this.ctx.currentTime;
-      const baseFreq = 52 + Math.abs(speedRatio) * 145;
+      const baseFreq = 50 + Math.abs(speedRatio) * 135;
       this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.08);
-      const targetGain = 0.035 + Math.min(Math.abs(speedRatio) * 0.05, 0.06);
+      const targetGain = (0.022 + Math.min(Math.abs(speedRatio) * 0.036, 0.042)) * this.vehicleVolume;
       this.engineGain.gain.setTargetAtTime(targetGain, now, 0.08);
 
       if (isBraking && Math.abs(speedRatio) > 0.25) {
@@ -189,6 +234,7 @@ class SoundSystem {
 
   private lastBrakeTime = 0;
   public playBrakeSqueal() {
+    if (this.vehicleVolume <= 0.005) return;
     const nowMs = performance.now();
     if (nowMs - this.lastBrakeTime < 350) return;
     this.lastBrakeTime = nowMs;
@@ -201,14 +247,89 @@ class SoundSystem {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(920, ctx.currentTime);
       osc.frequency.exponentialRampToValueAtTime(640, ctx.currentTime + 0.16);
-      gain.gain.setValueAtTime(0.025, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
+      gain.gain.setValueAtTime(0.018 * this.vehicleVolume, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0005, ctx.currentTime + 0.16);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.17);
     } catch {
       // Ignore
+    }
+  }
+
+  public playThunder(distanceNorm = 0.45) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const dist = Math.max(0, Math.min(1, distanceNorm));
+      const closeness = 1 - dist;
+      const duration = 3.4 + dist * 1.4;
+      const bufLen = Math.floor(ctx.sampleRate * duration);
+      const buffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+
+      // Rolling brown/pink thunder noise with natural echo swells
+      let b0 = 0;
+      let b1 = 0;
+      const crackLen = 0.25 + closeness * 0.18;
+      const swell1T = 0.65 + dist * 0.35;
+      const swell2T = 1.55 + dist * 0.55;
+      for (let i = 0; i < bufLen; i++) {
+        const t = i / ctx.sampleRate;
+        const white = Math.random() * 2 - 1;
+        b0 = 0.985 * b0 + white * 0.06;
+        b1 = 0.92 * b1 + white * 0.12;
+        const noiseSample = b0 * 1.85 + b1 * 0.7 + white * (0.12 * closeness * Math.exp(-t * 3.8));
+
+        // Initial sharp thunderclap + rolling atmospheric rumble echoes
+        const attack = Math.min(1, t / (0.04 + dist * 0.14));
+        const mainDecay = Math.exp(-t / (1.05 + dist * 0.75));
+        const crackBoost = closeness * 0.75 * Math.exp(-Math.pow((t - 0.08) / crackLen, 2));
+        const swell1 = 0.42 * Math.exp(-Math.pow((t - swell1T) / 0.42, 2));
+        const swell2 = 0.28 * Math.exp(-Math.pow((t - swell2T) / 0.65, 2));
+        const env = attack * (mainDecay + crackBoost + swell1 + swell2);
+        data[i] = Math.max(-1, Math.min(1, noiseSample * env));
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      const startFreq = 260 + closeness * 420;
+      filter.frequency.setValueAtTime(startFreq, now);
+      filter.frequency.exponentialRampToValueAtTime(82, now + duration * 0.78);
+      filter.Q.setValueAtTime(0.85, now);
+
+      const gain = ctx.createGain();
+      const peakGain = 0.13 + closeness * 0.14;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(peakGain, now + 0.06 + dist * 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + duration + 0.05);
+
+      // Deep sub-bass boom layer for authentic sky-rumble weight
+      const subOsc = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      subOsc.type = 'sine';
+      subOsc.frequency.setValueAtTime(66 + closeness * 16, now);
+      subOsc.frequency.exponentialRampToValueAtTime(32, now + 1.35);
+      subGain.gain.setValueAtTime(0.001, now);
+      subGain.gain.linearRampToValueAtTime(0.045 + closeness * 0.055, now + 0.08);
+      subGain.gain.exponentialRampToValueAtTime(0.0005, now + 1.45);
+      subOsc.connect(subGain);
+      subGain.connect(ctx.destination);
+      subOsc.start(now);
+      subOsc.stop(now + 1.5);
+    } catch {
+      // Ignore audio errors
     }
   }
 
@@ -425,44 +546,6 @@ class SoundSystem {
           osc.stop(now + offset + 0.25);
         });
       });
-    } catch {
-      // Ignore
-    }
-  }
-  private lastSirenTime = 0;
-  public playEmergencySirenChirp(kind: 'police' | 'ambulance' | 'firetruck', volumeScale = 1.0) {
-    const nowMs = performance.now();
-    if (nowMs - this.lastSirenTime < 1450) return;
-    this.lastSirenTime = nowMs;
-
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = kind === 'firetruck' ? 'sawtooth' : 'triangle';
-
-      const f1 = kind === 'police' ? 760 : kind === 'ambulance' ? 660 : 480;
-      const f2 = kind === 'police' ? 1080 : kind === 'ambulance' ? 880 : 620;
-      osc.frequency.setValueAtTime(f1, now);
-      osc.frequency.linearRampToValueAtTime(f2, now + 0.32);
-      osc.frequency.linearRampToValueAtTime(f1, now + 0.65);
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(1400, now);
-
-      const vol = Math.min(0.055, 0.042 * Math.max(0.12, volumeScale));
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(vol, now + 0.08);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
-
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.7);
     } catch {
       // Ignore
     }

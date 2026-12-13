@@ -41,7 +41,7 @@ import {
   Search,
 } from 'lucide-react';
 import { GameEngine } from './game/GameEngine';
-import CharacterCustomizerModal from './components/CharacterCustomizerModal';
+import CharacterCreatorStudio from './components/CharacterCreatorStudio';
 import {
   CABLE_CAR_LOOP_POINTS,
   CABLE_CAR_STATIONS,
@@ -2355,15 +2355,28 @@ export default function App() {
         );
       })()}
 
-      {/* Full-Body 3D Character Studio */}
+      {/* Full-Body 3D Character Creator & Modular Asset Studio */}
       {hud && hud.activeModal === 'character' && (
-        <CharacterCustomizerModal
-          character={hud.character}
-          onUpdate={(partial) => engineRef.current?.updateCharacterAppearance(partial)}
-          onRandomize={() => engineRef.current?.randomizeCharacterAppearance()}
-          onSetFacing={(facing) => engineRef.current?.setCharacterPreviewFacing(facing)}
+        <CharacterCreatorStudio
+          config={hud.characterConfig}
+          activeAnimation={hud.characterActiveAnim}
+          activeIdlePose={hud.characterIdlePose}
+          triangleCount={hud.characterTriangles}
+          materialCount={hud.characterMaterials}
+          onChangeConfig={(next) => engineRef.current?.loadCharacterConfiguration(next)}
+          onRandomize={() => engineRef.current?.randomizeCharacterConfig()}
+          onResetAppearance={() => engineRef.current?.resetCharacterConfig()}
+          onSetCameraPreset={(preset) => engineRef.current?.setStudioCameraPreset(preset)}
           onSetControlMode={(mode) => engineRef.current?.setStudioControlMode(mode)}
           onZoom={(factor) => engineRef.current?.zoomStudio(factor)}
+          onSetBackground={(bg) => engineRef.current?.setStudioBackground(bg)}
+          onPlayAnimation={(anim) => engineRef.current?.playCharacterAnimation(anim)}
+          onTriggerIdlePose={() => engineRef.current?.triggerCharacterIdlePose()}
+          onSetEmotion={(emotion) => engineRef.current?.changeCharacterEmotion(emotion)}
+          onExportGLB={async () => {
+            await engineRef.current?.exportStudioCharacterGLB();
+          }}
+          onCapturePreviewPNG={(download) => engineRef.current?.captureStudioPreviewPNG(download) ?? null}
           onClose={() => engineRef.current?.toggleModal('none')}
         />
       )}
@@ -2488,13 +2501,61 @@ export default function App() {
                     setSettingsState({ ...settingsState, soundEnabled: next });
                     engineRef.current?.updateSettings({ soundEnabled: next });
                   }}
-                  className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer ${
                     settingsState.soundEnabled ? 'bg-emerald-500 text-slate-950' : 'bg-slate-700 text-slate-300'
                   }`}
                 >
                   {settingsState.soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
                   <span>{settingsState.soundEnabled ? t('Aktif', 'On') : t('Mati', 'Muted')}</span>
                 </button>
+              </div>
+
+              <div className="bg-[#090d16] p-3 rounded-xl border border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-white font-medium flex items-center gap-1.5">
+                      <Car className="w-4 h-4 text-sky-400" />
+                      <span>{t('Volume Suara Kendaraan', 'Vehicle Engine Volume')}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {t(
+                        'Atur atau senyapkan suara mesin saat mengemudi',
+                        'Lower or mute engine sound while driving'
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      const currentVol = settingsState.vehicleVolume ?? 0.5;
+                      const nextVol = currentVol > 0.01 ? 0 : 0.5;
+                      setSettingsState({ ...settingsState, vehicleVolume: nextVol });
+                      engineRef.current?.updateSettings({ vehicleVolume: nextVol });
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold shrink-0 cursor-pointer ${
+                      (settingsState.vehicleVolume ?? 0.5) <= 0.01
+                        ? 'bg-slate-700 text-slate-300'
+                        : 'bg-sky-500/20 text-sky-300 border border-sky-400/30'
+                    }`}
+                  >
+                    {(settingsState.vehicleVolume ?? 0.5) <= 0.01
+                      ? t('Senyap', 'Muted')
+                      : `${Math.round((settingsState.vehicleVolume ?? 0.5) * 100)}%`}
+                  </button>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  disabled={!settingsState.soundEnabled}
+                  value={Math.round((settingsState.vehicleVolume ?? 0.5) * 100)}
+                  onChange={(e) => {
+                    const vol = Number(e.target.value) / 100;
+                    setSettingsState({ ...settingsState, vehicleVolume: vol });
+                    engineRef.current?.updateSettings({ vehicleVolume: vol });
+                  }}
+                  className="w-full accent-sky-400 cursor-pointer disabled:opacity-40"
+                />
               </div>
 
               <div className="bg-[#090d16] p-3 rounded-xl border border-white/10 space-y-2.5">
@@ -2557,6 +2618,7 @@ export default function App() {
                       <button
                         onClick={() => {
                           engineRef.current?.resetAllProgress();
+                          setSettingsState(loadGameData().settings);
                           setConfirmReset(false);
                         }}
                         className="flex-1 py-1.5 rounded-lg bg-red-500 text-white font-bold"

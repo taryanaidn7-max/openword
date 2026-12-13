@@ -42,6 +42,20 @@ import {
   updateStreetLampGlowEffects,
   VehicleInstance,
 } from './AssetBuilder';
+import {
+  buildModularCharacter,
+  disposeModularCharacterRig,
+  generateRandomCharacterConfig,
+  ModularCharacterRig,
+} from '../character/characterBuilder';
+import {
+  CharacterAnimationId,
+  CharacterConfigJSON,
+  DEFAULT_CHARACTER_CONFIG,
+  EmotionId,
+  cloneCharacterConfig,
+} from '../character/types';
+import { exportCharacterGLB } from '../character/characterIO';
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
 import {
   CABLE_CAR_STATIONS,
@@ -55,6 +69,7 @@ import {
   getActiveRoadSegmentsNear,
   getCityInfoAt,
   getMonorailLoopLength,
+  getProceduralRoadAndLakeMask,
   getRailBridgeY,
   getSnowCoverage,
   getWaterSurfaceAndDepth,
@@ -99,6 +114,7 @@ const _dayHemiSkyColor = new THREE.Color(0xdbeafe);
 const _nightHemiSkyColor = new THREE.Color(0x2b4278);
 const _dayHemiGroundColor = new THREE.Color(0x3f6212);
 const _nightHemiGroundColor = new THREE.Color(0x16223a);
+const _lightningSkyColor = new THREE.Color(0xdbeafe);
 
 interface NPCPedestrian {
   rig: CharacterRig;
@@ -183,7 +199,7 @@ export class GameEngine {
   private world!: WorldContext;
 
   // Player, Vehicles & Train Riding
-  private playerRig!: CharacterRig;
+  private playerRig!: ModularCharacterRig;
   private playerPos = new THREE.Vector3(0, 0, 14);
   private playerVelY = 0;
   private playerYaw = 0;
@@ -192,6 +208,7 @@ export class GameEngine {
   private vehicleWasInWater = false;
   private elapsedTime = 0;
   private walkAnimTime = 0;
+  private playerIsMovingNow = false;
   private distanceWalked = 0;
   private playerBlockedTimer = 0;
   private vehicleBlockedTimer = 0;
@@ -221,7 +238,6 @@ export class GameEngine {
   private stamina = 100;
   private lastSavedStamina = 100;
   private lowStaminaWarned = false;
-  private emergencySirenCooldown = 0;
 
   // NPCs & Ambient Wildlife
   private pedestrians: NPCPedestrian[] = [];
@@ -263,7 +279,11 @@ export class GameEngine {
   private studioScene!: THREE.Scene;
   private studioCamera!: THREE.PerspectiveCamera;
   private studioControls!: OrbitControls;
-  private studioRig: CharacterRig | null = null;
+  private studioRig: ModularCharacterRig | null = null;
+  private studioFloorMat: THREE.MeshStandardMaterial | null = null;
+  private studioPlinthMat: THREE.MeshStandardMaterial | null = null;
+  private studioBgMode: 'slate' | 'sky' | 'cream' | 'midnight' = 'slate';
+  private studioHudSyncTimer = 0;
 
   // Input State (shared between Keyboard & Mobile Touch)
   public input = {
@@ -303,6 +323,14 @@ export class GameEngine {
   private rainSpeeds!: Float32Array;
   private rainCount = 0;
   private rainMat!: THREE.LineBasicMaterial;
+  private lightningCooldown = 6 + Math.random() * 10;
+  private lightningAge = 99;
+  private lightningFlashIntensity = 0;
+  private pendingThunderTimer = -1;
+  private pendingThunderDist = 0.5;
+  private lightningBoltLine!: THREE.LineSegments;
+  private lightningBoltPositions!: Float32Array;
+  private lightningBoltMat!: THREE.LineBasicMaterial;
   private snowPoints!: THREE.Points;
   private snowCoords!: Float32Array;
   private snowPositions!: Float32Array;
@@ -335,6 +363,7 @@ export class GameEngine {
     this.lowStaminaWarned = this.stamina < 25;
     this.missions = hydrateMissions(this.saveData);
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
+    soundSystem.setVehicleVolume(this.saveData.settings.vehicleVolume ?? 0.5);
     setWorldSignLanguage(this.saveData.settings.language || 'id');
 
     this.hudState = {
@@ -392,6 +421,11 @@ export class GameEngine {
       trainWarning: false,
       ownedVehicles: this.saveData.ownedVehicles,
       character: { ...this.saveData.character },
+      characterConfig: cloneCharacterConfig(this.saveData.characterConfig),
+      characterActiveAnim: 'idle',
+      characterIdlePose: 'none',
+      characterTriangles: 0,
+      characterMaterials: 0,
       activeModal: 'none',
       dockCollapsed: false,
       language: this.saveData.settings.language || 'id',
@@ -520,7 +554,9 @@ export class GameEngine {
 
     this.world = buildOpenWorld(this.scene);
 
-    this.playerRig = createBlockyCharacter(this.saveData.character, 0x1e293b, 0xfcd34d, true);
+    this.playerRig = buildModularCharacter(this.saveData.characterConfig, true);
+    this.hudState.characterTriangles = this.playerRig.triangleCount;
+    this.hudState.characterMaterials = this.playerRig.materialCount;
     this.playerRig.root.position.copy(this.playerPos);
     this.scene.add(this.playerRig.root);
     this.scene.add(this.playerRig.bobber);
@@ -542,26 +578,26 @@ export class GameEngine {
 
   private spawnPlayableVehicles() {
     const initialSpawns: { type: VehicleType; x: number; z: number; rot: number; color?: number; isOuter?: boolean }[] = [
-      // Core City 4-Wheeled Cars & Box Truck (parked cleanly along curbs, 100% clear of buildings & sidewalks)
-      { type: 'sedan', x: -20, z: 8.6, rot: Math.PI / 2, color: 0x2563eb },
-      { type: 'sport', x: 22, z: 47.6, rot: Math.PI / 2, color: 0xef4444 },
+      // Core City 4-Wheeled Cars & Box Truck (parked cleanly on green grass lawns beside white sidewalks)
+      { type: 'sedan', x: -20, z: 9.0, rot: Math.PI / 2, color: 0x2563eb },
+      { type: 'sport', x: 22, z: 49.0, rot: Math.PI / 2, color: 0xef4444 },
       { type: 'suv', x: 49.4, z: 16, rot: Math.PI, color: 0x10b981 },
       { type: 'pickup', x: -82, z: -9.2, rot: -Math.PI / 2, color: 0xf59e0b },
-      { type: 'boxtruck', x: 21, z: -8.6, rot: -Math.PI / 2, color: 0x0ea5e9 },
-      { type: 'bus', x: 68, z: -43.2, rot: -Math.PI / 2, color: 0x0ea5e9 },
-      { type: 'bus', x: 54, z: 102.5, rot: -Math.PI / 2, color: 0x0284c7 },
-      { type: 'bus', x: 0, z: -345, rot: Math.PI / 2, color: 0x0ea5e9 },
-      { type: 'bus', x: 320, z: -45, rot: Math.PI / 2, color: 0x0284c7 },
+      { type: 'boxtruck', x: 21, z: -9.2, rot: -Math.PI / 2, color: 0x0ea5e9 },
+      { type: 'bus', x: 68, z: -49.5, rot: -Math.PI / 2, color: 0x0ea5e9 },
+      { type: 'bus', x: 54, z: 95.5, rot: -Math.PI / 2, color: 0x0284c7 },
+      { type: 'bus', x: 9.5, z: -345, rot: 0, color: 0x0ea5e9 },
+      { type: 'bus', x: 329.5, z: -45, rot: 0, color: 0x0284c7 },
 
-      // Core City Parked Motorbikes, Scooters & Bicycles
-      { type: 'motorbike', x: 8.8, z: 15, rot: -0.25, color: 0x06b6d4 },
-      { type: 'scooter', x: -31.8, z: -11.5, rot: 0.4, color: 0xf97316 },
-      { type: 'motorbike', x: 18, z: 97.5, rot: -Math.PI / 2, color: 0xdc2626 },
+      // Core City Parked Motorbikes, Scooters & Bicycles (all on green lawn edges beside white sidewalks)
+      { type: 'motorbike', x: 8.8, z: 15, rot: 0, color: 0x06b6d4 },
+      { type: 'scooter', x: -31.8, z: -10.5, rot: 0.4, color: 0xf97316 },
+      { type: 'motorbike', x: 18, z: 95.8, rot: -Math.PI / 2, color: 0xdc2626 },
       { type: 'scooter', x: 50.2, z: 51.5, rot: 0, color: 0xec4899 },
-      { type: 'bicycle', x: -9.4, z: 22, rot: 0, color: 0x22c55e },
-      { type: 'bicycle', x: -12, z: 99.5, rot: Math.PI / 2, color: 0x38bdf8 },
+      { type: 'bicycle', x: -9.2, z: 22, rot: 0, color: 0x22c55e },
+      { type: 'bicycle', x: -16, z: 96.0, rot: Math.PI / 2, color: 0x38bdf8 },
       { type: 'bicycle', x: -49.5, z: 24, rot: 0, color: 0xf43f5e },
-      { type: 'bicycle', x: 8.5, z: -58, rot: Math.PI / 2, color: 0xfacc15 },
+      { type: 'bicycle', x: 9.0, z: -58, rot: 0, color: 0xfacc15 },
       // Free Bicycles parked by Taman Bunga Sakura walking/cycling loop path
       { type: 'bicycle', x: 163.5, z: 134, rot: 0, color: 0xf472b6 },
       { type: 'bicycle', x: 163.5, z: 196, rot: Math.PI / 2, color: 0x22c55e },
@@ -578,7 +614,7 @@ export class GameEngine {
       { type: 'sedan', x: -220, z: -12, rot: 0, color: 0x3b82f6, isOuter: true },
       { type: 'motorbike', x: 190, z: -100, rot: 0.3, color: 0x14b8a6, isOuter: true },
       { type: 'scooter', x: 10, z: -210, rot: Math.PI, color: 0xf43f5e, isOuter: true },
-      { type: 'bicycle', x: -185, z: 8, rot: Math.PI / 2, color: 0x22c55e, isOuter: true },
+      { type: 'bicycle', x: -185, z: 10, rot: Math.PI / 2, color: 0x22c55e, isOuter: true },
       { type: 'bicycle', x: 182, z: -96, rot: 0, color: 0x06b6d4, isOuter: true },
       { type: 'suv', x: -195, z: 12, rot: Math.PI / 2, color: 0x10b981, isOuter: true },
       { type: 'motorbike', x: 245, z: -185, rot: -0.4, color: 0xa855f7, isOuter: true },
@@ -607,7 +643,7 @@ export class GameEngine {
       const isWaterCraft = sp.type === 'jetski' || sp.type === 'boat';
       const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
       if (!isWaterCraft) {
-        const clearSpot = this.findClearParkedSpot(px, pz, sp.rot, checkRad, v);
+        const clearSpot = this.findClearParkedSpot(px, pz, sp.rot, checkRad, v, true);
         if (clearSpot) {
           px = clearSpot.x;
           pz = clearSpot.z;
@@ -624,41 +660,92 @@ export class GameEngine {
     });
   }
 
+  /**
+   * Returns true if (x, z) lies on road asphalt or the white sidewalk curb in Core City or procedural outer roads.
+   * Used so automatically parked vehicles always rest cleanly on the green grass beside the white sidewalk!
+   */
+  private isPointOnRoadOrSidewalk(x: number, z: number, pad = 0.75): boolean {
+    const coreHalf = 7.35 + pad; // Core road width 12 (half 6.0) + 1.3m white sidewalk = 7.3m
+    // Core City Grid & Ring Roads ([-105..105])
+    if (x >= -114 - pad && x <= 114 + pad && z >= -114 - pad && z <= 114 + pad) {
+      const nsRoads = [-105, -40, 0, 40, 105];
+      for (let i = 0; i < nsRoads.length; i++) {
+        if (Math.abs(x - nsRoads[i]) < coreHalf) return true;
+      }
+      const ewRoads = [-105, -40, 0, 40, 105];
+      for (let i = 0; i < ewRoads.length; i++) {
+        if (Math.abs(z - ewRoads[i]) < coreHalf) return true;
+      }
+    }
+    // Core West Tunnel, East River Bridge, North Tunnel, and Grand Suspension Bridge
+    if (Math.abs(z) < coreHalf && x >= -164 && x <= 168) return true;
+    if (Math.abs(x) < coreHalf && z >= -164 && z <= -105) return true;
+    if (Math.abs(x) < 7.6 + pad && z >= 104 && z <= 368) return true;
+
+    // Procedural Infinite Road Network (asphalt half 5.7m, white shoulder/sidewalk half 6.9m, lamps at 6.85m)
+    const { roadDist } = getProceduralRoadAndLakeMask(x, z);
+    if (roadDist < 7.25 + pad) return true;
+
+    return false;
+  }
+
   private findClearParkedSpot(
     baseX: number,
     baseZ: number,
     yaw: number,
     checkRad: number,
-    excludeVehicle?: VehicleInstance
+    excludeVehicle?: VehicleInstance,
+    requireGreenLawn = true
   ): { x: number; z: number } | null {
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
     const rx = Math.cos(yaw);
     const rz = -Math.sin(yaw);
     const minVehClear = Math.max(3.6, checkRad * 2.25);
-    // Try original point first, then small tangent shifts along curb & slight lateral shifts away from poles
+    const lawnPad = Math.max(0.65, checkRad * 0.72);
+    // Prioritize original spot if already on green lawn, then step outward onto the green lawn beside white sidewalks,
+    // and also try shifts along the road to clear intersections, poles, trees, or storefronts.
     const candidates: [number, number][] = [
       [0, 0],
-      [3.0, 0],
-      [-3.0, 0],
-      [0, -1.35],
-      [0, 1.35],
-      [5.5, 0],
-      [-5.5, 0],
-      [3.2, -1.4],
-      [-3.2, -1.4],
-      [3.2, 1.4],
-      [-3.2, 1.4],
-      [0, -2.8],
-      [0, 2.8],
-      [8.0, 0],
-      [-8.0, 0],
+      [0, 2.2],
+      [0, -2.2],
+      [0, 4.2],
+      [0, -4.2],
+      [3.5, 0],
+      [-3.5, 0],
+      [3.5, 2.5],
+      [-3.5, 2.5],
+      [3.5, -2.5],
+      [-3.5, -2.5],
+      [0, 6.8],
+      [0, -6.8],
+      [7.0, 2.5],
+      [-7.0, 2.5],
+      [7.0, -2.5],
+      [-7.0, -2.5],
+      [0, 9.5],
+      [0, -9.5],
+      [10.5, 3.0],
+      [-10.5, 3.0],
+      [10.5, -3.0],
+      [-10.5, -3.0],
+      [8.5, 8.5],
+      [-8.5, 8.5],
+      [8.5, -8.5],
+      [-8.5, -8.5],
+      [11.5, 11.5],
+      [-11.5, 11.5],
+      [11.5, -11.5],
+      [-11.5, -11.5],
+      [14.0, 0],
+      [-14.0, 0],
     ];
     for (const [along, side] of candidates) {
       const tx = baseX + fx * along + rx * side;
       const tz = baseZ + fz * along + rz * side;
       if (
         !getWaterSurfaceAndDepth(tx, tz).inWater &&
+        (!requireGreenLawn || !this.isPointOnRoadOrSidewalk(tx, tz, lawnPad)) &&
         !this.checkCollision(tx, tz, checkRad) &&
         this.isVehicleSpotClear(tx, tz, minVehClear, excludeVehicle)
       ) {
@@ -1374,6 +1461,7 @@ export class GameEngine {
 
     // Sleek Character Studio Stage & Turntable Plinth (top surface flush at y=0)
     const floorMat = new THREE.MeshStandardMaterial({ color: 0x0b1120, roughness: 0.92, metalness: 0.06 });
+    this.studioFloorMat = floorMat;
     const studioFloor = new THREE.Mesh(new THREE.CircleGeometry(14, 48), floorMat);
     studioFloor.rotation.x = -Math.PI / 2;
     studioFloor.position.y = -0.042;
@@ -1381,6 +1469,7 @@ export class GameEngine {
     this.studioScene.add(studioFloor);
 
     const plinthMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.36, metalness: 0.42 });
+    this.studioPlinthMat = plinthMat;
     const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.24, 0.04, 48), plinthMat);
     plinth.position.y = -0.02;
     plinth.receiveShadow = true;
@@ -1419,35 +1508,46 @@ export class GameEngine {
     this.studioControls.enabled = false;
 
     this.rebuildStudioRig();
+    this.setStudioBackground(this.studioBgMode);
     this.resetStudioView('front');
   }
 
   private rebuildStudioRig() {
     if (!this.studioScene) return;
+    const prevAnim = this.studioRig ? this.hudState.characterActiveAnim : 'idle';
     if (this.studioRig) {
       this.studioScene.remove(this.studioRig.root);
-      disposeCharacterRig(this.studioRig);
+      disposeModularCharacterRig(this.studioRig);
       this.studioRig = null;
     }
-    this.studioRig = createBlockyCharacter(this.saveData.character, 0x1e293b, 0xfcd34d, false);
+    this.studioRig = buildModularCharacter(this.saveData.characterConfig, false);
     this.studioRig.root.position.set(0, 0, 0);
     this.studioRig.root.rotation.set(0, 0, 0);
     this.studioScene.add(this.studioRig.root);
+    this.hudState.characterTriangles = this.studioRig.triangleCount;
+    this.hudState.characterMaterials = this.studioRig.materialCount;
+    if (prevAnim && prevAnim !== 'idle') {
+      this.studioRig.controller.playAnimation(prevAnim, true);
+    }
   }
 
-  private resetStudioView(facing: 'front' | 'back' = 'front') {
+  private resetStudioView(preset: 'front' | 'side' | 'back' | 'reset' = 'front') {
     if (!this.studioCamera || !this.studioControls) return;
     const isNarrow = window.innerWidth < 768;
-    // Frame full body (shoes at y=0 to crown at y=2.05) inside the unobstructed studio area
-    const targetX = isNarrow ? 0 : 0.62;
-    const targetY = isNarrow ? 0.68 : 1.0;
-    const dist = isNarrow ? 4.35 : 4.05;
+    // Frame full body centered cleanly between the symmetric Left & Right studio panels
+    const targetX = 0;
+    const targetY = isNarrow ? 0.90 : 0.96;
+    const dist = isNarrow ? 4.3 : 3.9;
     this.studioControls.target.set(targetX, targetY, 0);
-    this.studioCamera.position.set(
-      targetX,
-      targetY + 0.18,
-      facing === 'front' ? dist : -dist
-    );
+    if (preset === 'back') {
+      this.studioCamera.position.set(targetX, targetY + 0.16, -dist);
+    } else if (preset === 'side') {
+      this.studioCamera.position.set(dist, targetY + 0.16, 0.12);
+    } else if (preset === 'reset') {
+      this.studioCamera.position.set(dist * 0.34, targetY + 0.24, dist * 0.94);
+    } else {
+      this.studioCamera.position.set(targetX, targetY + 0.16, dist);
+    }
     this.studioControls.update();
   }
 
@@ -1590,8 +1690,112 @@ export class GameEngine {
     this.emitHUD();
   }
 
-  public setCharacterPreviewFacing(facing: 'front' | 'back' | 'reset') {
-    this.resetStudioView(facing === 'back' ? 'back' : 'front');
+  public setCharacterPreviewFacing(facing: 'front' | 'side' | 'back' | 'reset') {
+    this.resetStudioView(facing);
+  }
+
+  public setStudioCameraPreset(preset: 'front' | 'side' | 'back' | 'reset') {
+    this.resetStudioView(preset);
+  }
+
+  public setStudioBackground(bg: 'slate' | 'sky' | 'cream' | 'midnight') {
+    this.studioBgMode = bg;
+    if (!this.studioScene) return;
+    const palette: Record<
+      'slate' | 'sky' | 'cream' | 'midnight',
+      { bg: number; floor: number; plinth: number }
+    > = {
+      slate: { bg: 0x0f172a, floor: 0x0b1120, plinth: 0x1e293b },
+      sky: { bg: 0x7dd3fc, floor: 0x38bdf8, plinth: 0xe0f2fe },
+      cream: { bg: 0xfef3c7, floor: 0xfde68a, plinth: 0xfffbeb },
+      midnight: { bg: 0x090b1a, floor: 0x060814, plinth: 0x171b36 },
+    };
+    const p = palette[bg];
+    this.studioScene.background = new THREE.Color(p.bg);
+    this.studioScene.fog = new THREE.FogExp2(p.bg, 0.036);
+    if (this.studioFloorMat) this.studioFloorMat.color.setHex(p.floor);
+    if (this.studioPlinthMat) this.studioPlinthMat.color.setHex(p.plinth);
+  }
+
+  public loadCharacterConfiguration(next: CharacterConfigJSON) {
+    const clean = cloneCharacterConfig(next);
+    clean.updatedAt = Date.now();
+    this.saveData.characterConfig = clean;
+    this.hudState.characterConfig = cloneCharacterConfig(clean);
+    saveGameData(this.saveData);
+    this.rebuildPlayerRig();
+    this.rebuildStudioRig();
+    this.emitHUD();
+  }
+
+  public randomizeCharacterConfig() {
+    const rnd = generateRandomCharacterConfig();
+    this.loadCharacterConfiguration(rnd);
+  }
+
+  public resetCharacterConfig() {
+    const fresh = cloneCharacterConfig(DEFAULT_CHARACTER_CONFIG);
+    this.hudState.characterActiveAnim = 'idle';
+    this.hudState.characterIdlePose = 'none';
+    this.loadCharacterConfiguration(fresh);
+  }
+
+  public playCharacterAnimation(anim: CharacterAnimationId) {
+    this.hudState.characterActiveAnim = anim;
+    this.studioRig?.controller.playAnimation(anim, true);
+    if (anim === 'wave' || anim === 'celebrate' || anim === 'dance' || anim === 'interact') {
+      this.playerRig?.controller.playAnimation(anim, false);
+    }
+    this.emitHUD();
+  }
+
+  public triggerCharacterIdlePose() {
+    this.hudState.characterActiveAnim = 'idle';
+    this.studioRig?.controller.playAnimation('idle', true);
+    this.studioRig?.controller.triggerRandomIdlePoseNow();
+    this.playerRig?.controller.triggerRandomIdlePoseNow();
+    if (this.studioRig) {
+      this.hudState.characterIdlePose = this.studioRig.controller.getActiveIdlePose();
+    }
+    this.emitHUD();
+  }
+
+  public changeCharacterEmotion(emotion: EmotionId) {
+    this.saveData.characterConfig.face.emotion = emotion;
+    this.hudState.characterConfig = cloneCharacterConfig(this.saveData.characterConfig);
+    this.studioRig?.faceController.setEmotion(emotion);
+    this.playerRig?.faceController.setEmotion(emotion);
+    saveGameData(this.saveData);
+    this.emitHUD();
+  }
+
+  public async exportStudioCharacterGLB(): Promise<void> {
+    const targetRig = this.studioRig || this.playerRig;
+    if (!targetRig) return;
+    await exportCharacterGLB(targetRig.root, this.saveData.characterConfig.name || 'character');
+    this.showNotification('Model 3D karakter berhasil diekspor ke format GLB!');
+  }
+
+  public captureStudioPreviewPNG(download: boolean): string | null {
+    if (!this.renderer || !this.studioScene || !this.studioCamera) return null;
+    // Render immediately before reading pixels so canvas buffer is fresh even without preserveDrawingBuffer
+    this.renderer.render(this.studioScene, this.studioCamera);
+    try {
+      const dataUrl = this.renderer.domElement.toDataURL('image/png');
+      if (download) {
+        const a = document.createElement('a');
+        const safe = (this.saveData.characterConfig.name || 'character').replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
+        a.href = dataUrl;
+        a.download = `${safe}_preview.png`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        this.showNotification('Screenshot PNG karakter berhasil diunduh!');
+      }
+      return dataUrl;
+    } catch {
+      return null;
+    }
   }
 
   public updateCharacterAppearance(partial: Partial<CharacterAppearance>) {
@@ -1604,47 +1808,7 @@ export class GameEngine {
   }
 
   public randomizeCharacterAppearance() {
-    const hairs: HairStyleId[] = [
-      'bald', 'short_neat', 'spiky', 'messy', 'curtain', 'side_swept', 'samurai_bun',
-      'pompadour', 'mohawk', 'bob', 'long_wavy', 'ponytail', 'twin_tails', 'afro',
-      'cap_forward', 'cap_backward', 'beanie', 'bucket_hat', 'cowboy', 'crown', 'headphones',
-    ];
-    const emojis: FaceEmojiId[] = [
-      '😀', '😎', '😁', '🥳', '😜', '🤩', '😇', '😏', '😡', '🥶',
-      '🤠', '🤓', '😴', '🤖', '👾', '🦊', '🐱', '🐶', '😈', '🥺',
-    ];
-    const patterns: ShirtPatternId[] = [
-      'solid', 'stripes_h', 'stripes_v', 'checker', 'hoodie',
-      'jacket', 'jersey', 'tuxedo', 'camo', 'gradient',
-    ];
-    const graphics: BackGraphicId[] = [
-      'none', '⚡', '🔥', '⭐', '👑', '🐉', '💀', '❤️', '🚀', '🎮',
-      '⚽', '🦋', '🌸', '💎', '🛡️', '🎵', '☀️', '🌙', '88', '99', 'PRO', 'VIP',
-    ];
-    const pants: PantsStyleId[] = ['jeans', 'cargo', 'shorts', 'sport_stripe', 'camo', 'formal'];
-    const shoes: ShoeStyleId[] = ['sneakers', 'boots', 'sport_neon', 'sandals', 'loafers', 'checker_skate'];
-    const palette = [
-      0x2563eb, 0xef4444, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xec4899,
-      0x06b6d4, 0x0f172a, 0xf8fafc, 0x14b8a6, 0xf97316, 0x84cc16,
-    ];
-    const skinPalette = [0xfcd34d, 0xfde68a, 0xfdba74, 0xd97706, 0x92400e, 0xf8fafc];
-    const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
-
-    this.updateCharacterAppearance({
-      skinColor: pick(skinPalette),
-      hairStyle: pick(hairs),
-      hairColor: pick(palette),
-      faceEmoji: pick(emojis),
-      shirtPattern: pick(patterns),
-      shirtColor: pick(palette),
-      shirtAccentColor: pick(palette),
-      backGraphic: pick(graphics),
-      backGraphicColor: pick(palette),
-      pantsStyle: pick(pants),
-      pantsColor: pick(palette),
-      shoeStyle: pick(shoes),
-      shoeColor: pick(palette),
-    });
+    this.randomizeCharacterConfig();
   }
 
   private rebuildPlayerRig() {
@@ -1657,10 +1821,12 @@ export class GameEngine {
     if (oldRig) {
       oldRig.root.parent?.remove(oldRig.root);
       this.scene.remove(oldRig.bobber);
-      disposeCharacterRig(oldRig);
+      disposeModularCharacterRig(oldRig);
     }
 
-    this.playerRig = createBlockyCharacter(this.saveData.character, 0x1e293b, 0xfcd34d, true);
+    this.playerRig = buildModularCharacter(this.saveData.characterConfig, true);
+    this.hudState.characterTriangles = this.playerRig.triangleCount;
+    this.hudState.characterMaterials = this.playerRig.materialCount;
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.y = this.playerYaw;
     this.playerRig.root.visible = wasVisible;
@@ -1853,6 +2019,7 @@ export class GameEngine {
   public updateSettings(partial: Partial<SaveData['settings']>) {
     this.saveData.settings = { ...this.saveData.settings, ...partial };
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
+    soundSystem.setVehicleVolume(this.saveData.settings.vehicleVolume ?? 0.5);
     if (partial.language) {
       setWorldSignLanguage(partial.language);
       this.hudState.language = partial.language;
@@ -1864,6 +2031,8 @@ export class GameEngine {
 
   public resetAllProgress() {
     this.saveData = resetGameData();
+    soundSystem.setEnabled(this.saveData.settings.soundEnabled);
+    soundSystem.setVehicleVolume(this.saveData.settings.vehicleVolume ?? 0.5);
     setWorldSignLanguage(this.saveData.settings.language);
     this.hudState.language = this.saveData.settings.language;
     this.applyGraphicsQuality(this.saveData.settings.graphicsQuality);
@@ -1948,23 +2117,12 @@ export class GameEngine {
       }
     } else {
       const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
-      const offsets: [number, number][] = [
-        [4.5, 2.5], [-4.5, 2.5], [4.5, -2.5], [-4.5, -2.5],
-        [0, -5.0], [0, 5.0], [5.5, 0], [-5.5, 0],
-        [0, -8.0], [0, 8.0], [8.0, 0], [-8.0, 0],
-      ];
-      for (const [ox, oz] of offsets) {
-        const tx = px + ox;
-        const tz = pz + oz;
-        if (
-          !getWaterSurfaceAndDepth(tx, tz).inWater &&
-          !this.checkCollision(tx, tz, checkRad) &&
-          this.isVehicleSpotClear(tx, tz, 4.5, v)
-        ) {
-          spawnX = tx;
-          spawnZ = tz;
-          break;
-        }
+      const lawnSpot =
+        this.findClearParkedSpot(px, pz, this.playerYaw, checkRad, v, true) ??
+        this.findClearParkedSpot(px, pz, this.playerYaw, checkRad, v, false);
+      if (lawnSpot) {
+        spawnX = lawnSpot.x;
+        spawnZ = lawnSpot.z;
       }
     }
     v.group.position.set(spawnX, isWaterCraft ? 0.04 : this.world.getGroundHeight(spawnX, spawnZ), spawnZ);
@@ -2853,9 +3011,9 @@ export class GameEngine {
     const preSitZ = this.playerPos.z;
     const yaw = zone.seatYaw ?? 0;
     // zone.y stores the exact visual top surface height (seatTopY) of the bench/log.
-    // Character hip/thigh underside when seated sits at rig.root.y + 0.51m -> place root at seatTopY - 0.50m for flush seating!
+    // Modular character seated hips sit at rig.root.y + 0.43m -> place root at seatTopY - 0.42m for flush seating!
     const seatTopY = zone.y ?? 0.70;
-    const rootSitY = seatTopY - 0.50;
+    const rootSitY = seatTopY - 0.42;
     const sx = zone.x + Math.sin(yaw) * 0.05;
     const sz = zone.z + Math.cos(yaw) * 0.05;
     this.sittingBench = {
@@ -3748,6 +3906,7 @@ export class GameEngine {
     const staminaMult = this.getStaminaSpeedMultiplier(false);
     const moveSpeed = (this.effectiveSprint ? 15.0 : 6.8) * boostMult * staminaMult * (inWaterNow ? 0.75 : 1.0);
     const hasMoveInput = Math.abs(this.effectiveForward) > 0.05 || Math.abs(this.effectiveRight) > 0.05;
+    this.playerIsMovingNow = hasMoveInput;
 
     if (hasMoveInput) {
       _forward.set(Math.sin(this.camYaw), 0, Math.cos(this.camYaw)).normalize();
@@ -3820,22 +3979,11 @@ export class GameEngine {
       while (diff < -Math.PI) diff += Math.PI * 2;
       this.playerYaw += diff * Math.min(1, dt * 12);
 
-      this.walkAnimTime += dt * (this.effectiveSprint ? 17.5 : 9.5) * staminaMult;
-      const swing = Math.sin(this.walkAnimTime) * (this.effectiveSprint ? 0.88 : 0.52);
-      this.playerRig.leftLegPivot.rotation.x = swing;
-      this.playerRig.rightLegPivot.rotation.x = -swing;
-      this.playerRig.leftArmPivot.rotation.x = -swing * 0.85;
-      this.playerRig.rightArmPivot.rotation.x = swing * 0.85;
-
       if (this.isGrounded && !inWaterNow) {
         soundSystem.playFootstep(this.effectiveSprint);
       }
     } else {
       this.playerBlockedTimer = 0;
-      this.playerRig.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftLegPivot.rotation.x, 0, 10, dt);
-      this.playerRig.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightLegPivot.rotation.x, 0, 10, dt);
-      this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.x, 0, 10, dt);
-      this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, 0, 10, dt);
     }
 
     const updatedGroundY = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z, this.playerPos.y);
@@ -4588,11 +4736,12 @@ export class GameEngine {
           if (pt) {
             const rx = -Math.cos(pt.yaw);
             const rz = Math.sin(pt.yaw);
-            // Park cleanly along outer road curb (5.75m off centerline — clear of moving lanes AND 6.85m streetlamp poles!)
-            const sideX = pt.x + rx * 5.75;
-            const sideZ = pt.z + rz * 5.75;
-            const parkRad = Math.max(pv.halfWidth, pv.halfLength * 0.72) + 0.65;
-            const clearSpot = this.findClearParkedSpot(sideX, sideZ, pt.yaw, parkRad, pv);
+            const parkRad = Math.max(pv.halfWidth, pv.halfLength * 0.72) + 0.55;
+            // Target green grass area right beside the white sidewalk (8.8m from road centerline — clear of 5.7m asphalt, 6.9m sidewalk & 6.85m lamp poles!)
+            let clearSpot = this.findClearParkedSpot(pt.x + rx * 8.8, pt.z + rz * 8.8, pt.yaw, parkRad, pv, true);
+            if (!clearSpot) {
+              clearSpot = this.findClearParkedSpot(pt.x - rx * 8.8, pt.z - rz * 8.8, pt.yaw, parkRad, pv, true);
+            }
             if (clearSpot) {
               pv.group.position.set(clearSpot.x, this.world.getGroundHeight(clearSpot.x, clearSpot.z), clearSpot.z);
               pv.group.rotation.y = pt.yaw;
@@ -4601,16 +4750,27 @@ export class GameEngine {
         }
       }
 
-      // Late-chunk-load anti-overlap guard: ensure NO nearby parked vehicle overlaps newly streamed streetlamps/props
+      // Automatic green-lawn & anti-overlap guard: ensure NO nearby parked vehicle sits on road asphalt/sidewalk or overlaps newly streamed poles/props
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
-        if (v.isNpcTraffic || v === this.activeVehicle || v.type === 'boat' || v.type === 'jetski') continue;
+        if (
+          v.isNpcTraffic ||
+          v === this.activeVehicle ||
+          v.awaitingAutoReturn ||
+          v.type === 'boat' ||
+          v.type === 'jetski'
+        ) {
+          continue;
+        }
         const vx = v.group.position.x;
         const vz = v.group.position.z;
-        if (Math.hypot(vx - this.playerPos.x, vz - this.playerPos.z) > 165) continue;
-        const parkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.42;
-        if (this.checkCollision(vx, vz, parkRad)) {
-          const clearSpot = this.findClearParkedSpot(vx, vz, v.group.rotation.y, parkRad + 0.15, v);
+        if (Math.hypot(vx - this.playerPos.x, vz - this.playerPos.z) > 185) continue;
+        const parkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
+        const lawnPad = Math.max(0.65, parkRad * 0.72);
+        const onRoad = this.isPointOnRoadOrSidewalk(vx, vz, lawnPad);
+        const colliding = this.checkCollision(vx, vz, parkRad);
+        if (onRoad || colliding) {
+          const clearSpot = this.findClearParkedSpot(vx, vz, v.group.rotation.y, parkRad + 0.1, v, true);
           if (clearSpot) {
             v.group.position.set(clearSpot.x, this.world.getGroundHeight(clearSpot.x, clearSpot.z), clearSpot.z);
           }
@@ -5329,25 +5489,13 @@ export class GameEngine {
       }
     }
 
-    // 4. Flash Emergency Vehicle Roof Beacons & Play Occasional Gentle Siren Chirps Nearby
-    if (this.emergencySirenCooldown > 0) {
-      this.emergencySirenCooldown = Math.max(0, this.emergencySirenCooldown - dt);
-    }
+    // 4. Flash Emergency Vehicle Roof Beacons (visual only, no intrusive ambient siren chirps)
     const beaconPhase = Math.floor(this.elapsedTime * 8.0) % 2;
     for (let i = 0; i < this.npcCars.length; i++) {
       const ev = this.npcCars[i].vehicle;
       if (!ev.emergencyLights || ev.emergencyLights.length === 0 || !ev.group.visible) continue;
       for (let li = 0; li < ev.emergencyLights.length; li++) {
         ev.emergencyLights[li].emissiveIntensity = li % 2 === beaconPhase ? 2.8 : 0.15;
-      }
-      const dEv = Math.hypot(ev.group.position.x - this.playerPos.x, ev.group.position.z - this.playerPos.z);
-      if (
-        dEv < 56 &&
-        this.emergencySirenCooldown <= 0 &&
-        (ev.type === 'police' || ev.type === 'ambulance' || ev.type === 'firetruck')
-      ) {
-        this.emergencySirenCooldown = 4.8;
-        soundSystem.playEmergencySirenChirp(ev.type, Math.max(0.15, 1 - dEv / 56));
       }
     }
   }
@@ -5502,17 +5650,26 @@ export class GameEngine {
       _skyColor.lerp(_overcastTarget, this.weatherIntensity * 0.65);
     }
 
+    // Atmospheric night lighting — clearly distinct from daytime, slightly lifted for crisp visibility
+    const nightFactor = 1 - dayFactor;
+    const flash = this.lightningFlashIntensity;
+    if (flash > 0.005) {
+      _skyColor.lerp(_lightningSkyColor, flash * (0.45 + 0.36 * nightFactor));
+    }
+
     this.scene.background = _skyColor;
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(_skyColor);
       this.scene.fog.density = this.baseFogDensity * (1 + this.weatherIntensity * (0.48 + snowCov * 0.25));
     }
 
-    // Atmospheric night lighting — clearly distinct from daytime, slightly lifted for crisp visibility
-    const nightFactor = 1 - dayFactor;
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.28, 1.0, dayFactor);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.28, 1.0, dayFactor) + flash * 0.55;
     this.sunLight.color.lerpColors(_moonSunColor, _daySunColor, dayFactor);
-    this.sunLight.intensity = THREE.MathUtils.lerp(0.38, 1.95, dayFactor) * (1 - this.weatherIntensity * 0.42);
+    if (flash > 0.005) {
+      this.sunLight.color.lerp(_lightningSkyColor, flash * 0.65);
+    }
+    this.sunLight.intensity =
+      THREE.MathUtils.lerp(0.38, 1.95, dayFactor) * (1 - this.weatherIntensity * 0.42) + flash * 1.85;
     this.sunLight.position.set(
       this.playerPos.x + Math.cos(dayAngle) * 85,
       Math.max(15, Math.sin(dayAngle) * 95),
@@ -5522,8 +5679,12 @@ export class GameEngine {
     this.sunLight.target.updateMatrixWorld();
 
     this.hemiLight.color.lerpColors(_nightHemiSkyColor, _dayHemiSkyColor, dayFactor);
+    if (flash > 0.005) {
+      this.hemiLight.color.lerp(_lightningSkyColor, flash * 0.72);
+    }
     this.hemiLight.groundColor.lerpColors(_nightHemiGroundColor, _dayHemiGroundColor, dayFactor);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.32, 0.78, dayFactor) + this.weatherIntensity * snowCov * 0.08;
+    this.hemiLight.intensity =
+      THREE.MathUtils.lerp(0.32, 0.78, dayFactor) + this.weatherIntensity * snowCov * 0.08 + flash * 1.45;
 
     // Warm interior, window, bus stop, station, shop & house lamp lighting at night
     this.lastNightFactor = nightFactor;
@@ -5778,6 +5939,24 @@ export class GameEngine {
     this.snowPoints.frustumCulled = false;
     this.snowPoints.visible = false;
     this.scene.add(this.snowPoints);
+
+    // Pre-allocated 3D Jagged Sky Lightning Bolt (7 main segments + 2 forked branch segments = 18 vertices)
+    this.lightningBoltPositions = new Float32Array(18 * 3);
+    const boltGeo = new THREE.BufferGeometry();
+    const boltAttr = new THREE.BufferAttribute(this.lightningBoltPositions, 3);
+    boltAttr.setUsage(THREE.DynamicDrawUsage);
+    boltGeo.setAttribute('position', boltAttr);
+    this.lightningBoltMat = new THREE.LineBasicMaterial({
+      color: 0xf0f8ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.lightningBoltLine = new THREE.LineSegments(boltGeo, this.lightningBoltMat);
+    this.lightningBoltLine.frustumCulled = false;
+    this.lightningBoltLine.visible = false;
+    this.scene.add(this.lightningBoltLine);
   }
 
   private initSakuraPetals(isMobile: boolean) {
@@ -5935,10 +6114,11 @@ export class GameEngine {
     }
 
     const targetIntensity = this.weatherMode === 'rain' ? 1 : 0;
-    const blendRate = this.weatherMode === 'rain' ? 0.45 : 0.35;
+    const blendRate = this.weatherMode === 'rain' ? 0.45 : 0.9;
     this.weatherIntensity += (targetIntensity - this.weatherIntensity) * Math.min(1, dt * blendRate);
-    if (this.weatherMode === 'clear' && this.weatherIntensity < 0.004) {
-      this.weatherIntensity = 0;
+    if (this.weatherMode === 'clear') {
+      // Clean linear tail decay so rain visuals and audio finish promptly without lingering
+      this.weatherIntensity = Math.max(0, this.weatherIntensity - dt * 0.12);
     }
 
     const rainStrength = this.weatherIntensity * (1 - snowCov);
@@ -5948,19 +6128,219 @@ export class GameEngine {
     this.hudState.weather =
       this.weatherIntensity < 0.08 ? 'clear' : snowStrength >= rainStrength ? 'snow' : 'rain';
 
-    soundSystem.updateRainAmbience(this.hudState.started && !this.hudState.paused ? rainStrength : 0);
+    const rainAudioLevel =
+      this.hudState.started &&
+      !this.hudState.paused &&
+      this.sleepTimer <= 0 &&
+      this.hudState.weather === 'rain' &&
+      rainStrength > 0.05
+        ? rainStrength
+        : 0;
+    soundSystem.updateRainAmbience(rainAudioLevel);
 
-    // Find active indoor ceiling room so rain/snow stays outside transparent windows without clipping indoors
-    let indoorRoom: { minX: number; maxX: number; minZ: number; maxZ: number; ceilingY: number } | null = null;
-    const interiors = this.world.chunkManager.getActiveInteriors();
-    for (let i = 0; i < interiors.length; i++) {
-      const r = interiors[i];
-      const fY = r.floorY ?? -1;
-      if (px >= r.minX && px <= r.maxX && pz >= r.minZ && pz <= r.maxZ && py >= fY - 0.5 && py < r.ceilingY) {
-        indoorRoom = r;
-        break;
+    // Occasional Lightning Flashes in the Sky & Delayed Thunder during Rainstorms (never during snow)
+    if (this.hudState.started && !this.hudState.paused && this.sleepTimer <= 0) {
+      if (rainStrength > 0.35) {
+        this.lightningCooldown -= dt;
+        if (this.lightningCooldown <= 0) {
+          this.lightningCooldown = 8.5 + Math.random() * 13.5; // Occasional strike every ~8.5-22s during rain
+          this.lightningAge = 0;
+
+          // Place jagged bolt in distant stormy sky roughly ahead of camera view so player catches the flash
+          const strikeAng = this.camYaw + (Math.random() - 0.5) * 1.9;
+          const strikeDist = 92 + Math.random() * 82;
+          const baseX = px + Math.sin(strikeAng) * strikeDist;
+          const baseZ = pz + Math.cos(strikeAng) * strikeDist;
+          const topY = py + 86 + Math.random() * 20;
+          const botY = py + 12 + Math.random() * 14;
+          const perpX = Math.cos(strikeAng);
+          const perpZ = -Math.sin(strikeAng);
+
+          // Build 7-segment jagged main trunk + 2-segment forked side branch
+          let prevX = baseX;
+          let prevY = topY;
+          let prevZ = baseZ;
+          let branchStartX = baseX;
+          let branchStartY = (topY + botY) * 0.55;
+          let branchStartZ = baseZ;
+          let ptr = 0;
+          for (let s = 1; s <= 7; s++) {
+            const frac = s / 7;
+            const jitter = (Math.random() - 0.5) * 18;
+            const nx = baseX + perpX * jitter;
+            const ny = THREE.MathUtils.lerp(topY, botY, frac);
+            const nz = baseZ + perpZ * jitter;
+            this.lightningBoltPositions[ptr++] = prevX;
+            this.lightningBoltPositions[ptr++] = prevY;
+            this.lightningBoltPositions[ptr++] = prevZ;
+            this.lightningBoltPositions[ptr++] = nx;
+            this.lightningBoltPositions[ptr++] = ny;
+            this.lightningBoltPositions[ptr++] = nz;
+            if (s === 3) {
+              branchStartX = nx;
+              branchStartY = ny;
+              branchStartZ = nz;
+            }
+            prevX = nx;
+            prevY = ny;
+            prevZ = nz;
+          }
+          const branchDir = Math.random() > 0.5 ? 1 : -1;
+          const bMidX = branchStartX + perpX * (branchDir * (9 + Math.random() * 6));
+          const bMidY = branchStartY - 11;
+          const bMidZ = branchStartZ + perpZ * (branchDir * (9 + Math.random() * 6));
+          const bEndX = bMidX + perpX * (branchDir * (7 + Math.random() * 5));
+          const bEndY = bMidY - 12;
+          const bEndZ = bMidZ + perpZ * (branchDir * (7 + Math.random() * 5));
+          this.lightningBoltPositions[ptr++] = branchStartX;
+          this.lightningBoltPositions[ptr++] = branchStartY;
+          this.lightningBoltPositions[ptr++] = branchStartZ;
+          this.lightningBoltPositions[ptr++] = bMidX;
+          this.lightningBoltPositions[ptr++] = bMidY;
+          this.lightningBoltPositions[ptr++] = bMidZ;
+          this.lightningBoltPositions[ptr++] = bMidX;
+          this.lightningBoltPositions[ptr++] = bMidY;
+          this.lightningBoltPositions[ptr++] = bMidZ;
+          this.lightningBoltPositions[ptr++] = bEndX;
+          this.lightningBoltPositions[ptr++] = bEndY;
+          this.lightningBoltPositions[ptr++] = bEndZ;
+          (this.lightningBoltLine.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+
+          // Speed-of-sound delay: thunder follows the flash after 0.75s - 2.65s
+          const distNorm = THREE.MathUtils.clamp((strikeDist - 92) / 82, 0, 1);
+          this.pendingThunderDist = distNorm;
+          this.pendingThunderTimer = 0.75 + distNorm * 1.9;
+        }
+      } else if (this.lightningCooldown > 7) {
+        // Keep initial strike fairly timely when a new rainstorm rolls in
+        this.lightningCooldown = 3.5 + Math.random() * 5.5;
+      }
+
+      if (this.pendingThunderTimer > 0) {
+        this.pendingThunderTimer -= dt;
+        if (this.pendingThunderTimer <= 0) {
+          this.pendingThunderTimer = -1;
+          soundSystem.playThunder(this.pendingThunderDist);
+        }
       }
     }
+
+    // Animate multi-flicker sky flash envelope (~0.44s duration)
+    if (this.lightningAge < 0.44) {
+      this.lightningAge += dt;
+      const a = this.lightningAge;
+      if (a < 0.06) {
+        this.lightningFlashIntensity = 1.0;
+      } else if (a < 0.11) {
+        this.lightningFlashIntensity = 0.22;
+      } else if (a < 0.18) {
+        this.lightningFlashIntensity = 0.85;
+      } else if (a < 0.44) {
+        this.lightningFlashIntensity = Math.max(0, (1 - (a - 0.18) / 0.26) * 0.72);
+      } else {
+        this.lightningFlashIntensity = 0;
+      }
+      this.lightningBoltLine.visible = this.lightningFlashIntensity > 0.05;
+      this.lightningBoltMat.opacity = Math.min(1, this.lightningFlashIntensity * 1.15);
+    } else if (this.lightningFlashIntensity !== 0) {
+      this.lightningFlashIntensity = 0;
+      this.lightningBoltLine.visible = false;
+      this.lightningBoltMat.opacity = 0;
+    }
+
+    // Gather ALL nearby roofed interiors (Core City + procedural chunks + houses + skyscrapers + tents)
+    // and roofed public shelters (gas station, bus stops, stations, shops) so rain/snow NEVER falls indoors!
+    const allInteriors = this.world.getAllActiveInteriors();
+    const shelterMinX: number[] = [];
+    const shelterMaxX: number[] = [];
+    const shelterMinZ: number[] = [];
+    const shelterMaxZ: number[] = [];
+    const shelterCeilY: number[] = [];
+    const cullSpan = 28;
+
+    for (let i = 0; i < allInteriors.length; i++) {
+      const r = allInteriors[i];
+      if (
+        r.maxX + 1.0 < px - cullSpan ||
+        r.minX - 1.0 > px + cullSpan ||
+        r.maxZ + 1.0 < pz - cullSpan ||
+        r.minZ - 1.0 > pz + cullSpan
+      ) {
+        continue;
+      }
+      // Expand XZ by wall thickness (+0.65m) and ceiling by drop length (+1.15m) so angled drops never clip walls/ceilings
+      shelterMinX.push(r.minX - 0.65);
+      shelterMaxX.push(r.maxX + 0.65);
+      shelterMinZ.push(r.minZ - 0.65);
+      shelterMaxZ.push(r.maxZ + 0.65);
+      shelterCeilY.push(r.ceilingY + 1.15);
+    }
+
+    // Also include roofed public canopies (Gas Station, Bus Stops, Stations, Retail Shops, Tunnels)
+    const activeZones = this.world.getAllActiveInteractZones();
+    for (let i = 0; i < activeZones.length; i++) {
+      const z = activeZones[i];
+      if (Math.abs(z.x - px) > cullSpan + 10 || Math.abs(z.z - pz) > cullSpan + 10) continue;
+      let halfX = 0;
+      let halfZ = 0;
+      let ceilH = 0;
+      if (z.type === 'gas_station') {
+        halfX = 7.2;
+        halfZ = 5.4;
+        ceilH = 6.2;
+      } else if (z.type === 'bus_stop' || z.type === 'bus_terminal') {
+        halfX = 3.4;
+        halfZ = 2.4;
+        ceilH = 4.2;
+      } else if (z.type === 'train_station' || z.type === 'cable_car_station') {
+        halfX = 8.5;
+        halfZ = 4.8;
+        ceilH = (z.y ?? 0) + 5.6;
+      } else if (z.type === 'retail_shop' || z.type === 'fish_market') {
+        halfX = 4.2;
+        halfZ = 3.6;
+        ceilH = (z.y ?? 0) + 4.8;
+      }
+      if (halfX > 0) {
+        shelterMinX.push(z.x - halfX);
+        shelterMaxX.push(z.x + halfX);
+        shelterMinZ.push(z.z - halfZ);
+        shelterMaxZ.push(z.z + halfZ);
+        shelterCeilY.push(ceilH);
+      }
+    }
+
+    // Core City West Tunnel (X = -135..-112, Z = 0) & North Tunnel (X = 0, Z = -135..-112)
+    if (px < -82 && Math.abs(pz) < 36) {
+      shelterMinX.push(-138);
+      shelterMaxX.push(-109);
+      shelterMinZ.push(-7.5);
+      shelterMaxZ.push(7.5);
+      shelterCeilY.push(7.8);
+    }
+    if (pz < -82 && Math.abs(px) < 36) {
+      shelterMinX.push(-7.5);
+      shelterMaxX.push(7.5);
+      shelterMinZ.push(-138);
+      shelterMaxZ.push(-109);
+      shelterCeilY.push(7.8);
+    }
+
+    const shelterCount = shelterMinX.length;
+    const isSheltered = (x: number, y: number, z: number): boolean => {
+      for (let s = 0; s < shelterCount; s++) {
+        if (
+          x > shelterMinX[s] &&
+          x < shelterMaxX[s] &&
+          z > shelterMinZ[s] &&
+          z < shelterMaxZ[s] &&
+          y < shelterCeilY[s]
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
 
     const minY = py - 2.0;
     const maxY = minY + 26.0;
@@ -5989,13 +6369,7 @@ export class GameEngine {
         this.rainPositions[idx + 1] = ry;
         this.rainPositions[idx + 2] = rz;
 
-        const inside =
-          indoorRoom !== null &&
-          rx > indoorRoom.minX &&
-          rx < indoorRoom.maxX &&
-          rz > indoorRoom.minZ &&
-          rz < indoorRoom.maxZ &&
-          ry < indoorRoom.ceilingY + 0.35;
+        const inside = shelterCount > 0 && isSheltered(rx, ry, rz);
         if (inside) {
           this.rainPositions[idx + 3] = rx;
           this.rainPositions[idx + 4] = ry;
@@ -6034,13 +6408,7 @@ export class GameEngine {
         this.snowCoords[idx + 1] = sy;
         this.snowCoords[idx + 2] = sz;
 
-        const inside =
-          indoorRoom !== null &&
-          sx > indoorRoom.minX &&
-          sx < indoorRoom.maxX &&
-          sz > indoorRoom.minZ &&
-          sz < indoorRoom.maxZ &&
-          sy < indoorRoom.ceilingY + 0.35;
+        const inside = shelterCount > 0 && isSheltered(sx, sy, sz);
 
         this.snowPositions[idx] = sx;
         this.snowPositions[idx + 1] = inside ? -500 : sy;
@@ -6349,10 +6717,38 @@ export class GameEngine {
           this.hudState.activeModal !== 'fish_market'
         ) {
           if (this.activeVehicle) {
+            this.playerIsMovingNow = false;
             this.updateActiveVehicle(dt);
           } else {
             this.updatePlayer(dt);
           }
+        } else {
+          this.playerIsMovingNow = false;
+        }
+
+        // Drive modular character animations, face blinking/emotions, living accessories & 5-second auto idle poses
+        if (this.hudState.activeModal !== 'character' && this.playerRig) {
+          const isFishingActive =
+            this.hudState.fishingState === 'waiting' || this.hudState.fishingState === 'biting';
+          const isInAnyRide =
+            !!this.activeVehicle ||
+            this.inTrain ||
+            this.inCableCar ||
+            this.inFerrisWheel ||
+            !!this.activeParkRide;
+          this.playerRig.controller.update(dt, elapsed, {
+            isMoving: this.playerIsMovingNow && !isInAnyRide && !this.sittingBench && !isFishingActive,
+            isSprinting: this.effectiveSprint,
+            isGrounded: this.isGrounded,
+            velY: this.playerVelY,
+            isSitting: !!this.sittingBench,
+            isSleeping: this.sleepTimer > 0,
+            isCarrying: this.saveData.hasDeliveryPackage || !!this.activeCourierJob?.pickedUp,
+            isInVehicle: isInAnyRide,
+            isFishing: isFishingActive,
+            speedRatio: this.playerIsMovingNow ? (this.effectiveSprint ? 1 : 0.55) : 0,
+            inStudio: false,
+          });
         }
 
         // Infinite Minecraft-style Chunk Streaming around player (or riding train/cable car)
@@ -6400,6 +6796,9 @@ export class GameEngine {
             x: Number(this.world.cableCar.leadX.toFixed(1)),
             z: Number(this.world.cableCar.leadZ.toFixed(1)),
           };
+          if (this.hudState.activeModal !== 'character' && this.playerRig) {
+            this.hudState.characterIdlePose = this.playerRig.controller.getActiveIdlePose();
+          }
           this.emitHUD();
         }
       } else if (!this.hudState.started) {
@@ -6414,9 +6813,48 @@ export class GameEngine {
         this.updateDayNightAndWater(dt, elapsed);
         this.updateWeather(dt, elapsed);
         this.updateSakuraAndCampfires(dt, elapsed);
+        if (this.playerRig) {
+          this.playerRig.controller.update(dt, elapsed, {
+            isMoving: false,
+            isSprinting: false,
+            isGrounded: true,
+            velY: 0,
+            isSitting: false,
+            isSleeping: false,
+            isCarrying: false,
+            isInVehicle: false,
+            isFishing: false,
+            speedRatio: 0,
+            inStudio: false,
+          });
+        }
       }
 
       if (this.hudState.activeModal === 'character') {
+        if (this.studioRig) {
+          this.studioRig.controller.update(dt, elapsed, {
+            isMoving: false,
+            isSprinting: false,
+            isGrounded: true,
+            velY: 0,
+            isSitting: false,
+            isSleeping: false,
+            isCarrying: false,
+            isInVehicle: false,
+            isFishing: false,
+            speedRatio: 0,
+            inStudio: true,
+          });
+          this.studioHudSyncTimer += dt;
+          if (this.studioHudSyncTimer >= 0.2) {
+            this.studioHudSyncTimer = 0;
+            const pose = this.studioRig.controller.getActiveIdlePose();
+            if (pose !== this.hudState.characterIdlePose) {
+              this.hudState.characterIdlePose = pose;
+              this.emitHUD();
+            }
+          }
+        }
         this.studioControls.update();
         this.studioControls.target.x = THREE.MathUtils.clamp(this.studioControls.target.x, -2.2, 2.2);
         this.studioControls.target.y = THREE.MathUtils.clamp(this.studioControls.target.y, 0.05, 2.25);
@@ -6455,6 +6893,8 @@ export class GameEngine {
     soundSystem.stopRainAmbience();
     this.rainLines?.geometry.dispose();
     this.rainMat?.dispose();
+    this.lightningBoltLine?.geometry.dispose();
+    this.lightningBoltMat?.dispose();
     this.snowPoints?.geometry.dispose();
     this.snowMat?.dispose();
     this.snowSpriteTex?.dispose();
@@ -6466,8 +6906,11 @@ export class GameEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     this.studioControls?.dispose();
     if (this.studioRig) {
-      disposeCharacterRig(this.studioRig);
+      disposeModularCharacterRig(this.studioRig);
       this.studioRig = null;
+    }
+    if (this.playerRig) {
+      disposeModularCharacterRig(this.playerRig);
     }
     if (this.renderer) {
       this.renderer.dispose();

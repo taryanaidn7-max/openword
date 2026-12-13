@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { CharacterAnimationId, CharacterConfigJSON, IdlePoseId } from '../character/types';
 
 export type VehicleType =
   | 'sedan'
@@ -279,9 +280,11 @@ export interface SaveData {
   courierJobActive: boolean;
   missionsActive: boolean;
   character: CharacterAppearance;
+  characterConfig: CharacterConfigJSON;
   settings: {
     soundEnabled: boolean;
     musicVolume: number;
+    vehicleVolume: number;
     graphicsQuality: 'low' | 'medium' | 'high';
     timeSpeed: number;
     language: AppLanguage;
@@ -439,6 +442,11 @@ export interface GameHUDState {
   trainWarning: boolean;
   ownedVehicles: VehicleType[];
   character: CharacterAppearance;
+  characterConfig: CharacterConfigJSON;
+  characterActiveAnim: CharacterAnimationId;
+  characterIdlePose: IdlePoseId;
+  characterTriangles: number;
+  characterMaterials: number;
   activeModal:
     | 'none'
     | 'map'

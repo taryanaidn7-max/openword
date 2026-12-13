@@ -1,4 +1,6 @@
 import { SaveData, INITIAL_MISSIONS, VehicleType, DEFAULT_CHARACTER_APPEARANCE } from './types';
+import { DEFAULT_CHARACTER_CONFIG, cloneCharacterConfig } from '../character/types';
+import { validateAndNormalizeCharacterJSON } from '../character/characterIO';
 
 const STORAGE_KEY = 'mini_life_city_save_v1';
 
@@ -14,9 +16,11 @@ export const DEFAULT_SAVE_DATA: SaveData = {
   courierJobActive: false,
   missionsActive: true,
   character: { ...DEFAULT_CHARACTER_APPEARANCE },
+  characterConfig: cloneCharacterConfig(DEFAULT_CHARACTER_CONFIG),
   settings: {
     soundEnabled: true,
     musicVolume: 0.5,
+    vehicleVolume: 0.5,
     graphicsQuality: 'high',
     timeSpeed: 1,
     language: 'id',
@@ -32,6 +36,9 @@ export function loadGameData(): SaveData {
       ? Array.from(new Set([...parsed.ownedVehicles, 'bicycle', 'boat']))
       : [...DEFAULT_SAVE_DATA.ownedVehicles];
     const rawStamina = typeof parsed.stamina === 'number' && Number.isFinite(parsed.stamina) ? parsed.stamina : 100;
+    const normalizedCharCfg = parsed.characterConfig
+      ? validateAndNormalizeCharacterJSON(parsed.characterConfig)
+      : null;
     return {
       ...structuredClone(DEFAULT_SAVE_DATA),
       ...parsed,
@@ -41,9 +48,17 @@ export function loadGameData(): SaveData {
         ...DEFAULT_CHARACTER_APPEARANCE,
         ...(parsed.character || {}),
       },
+      characterConfig:
+        normalizedCharCfg && normalizedCharCfg.valid && normalizedCharCfg.config
+          ? normalizedCharCfg.config
+          : cloneCharacterConfig(DEFAULT_CHARACTER_CONFIG),
       settings: {
         ...DEFAULT_SAVE_DATA.settings,
         ...(parsed.settings || {}),
+        vehicleVolume:
+          typeof parsed.settings?.vehicleVolume === 'number' && Number.isFinite(parsed.settings.vehicleVolume)
+            ? Math.max(0, Math.min(1, parsed.settings.vehicleVolume))
+            : DEFAULT_SAVE_DATA.settings.vehicleVolume,
       },
     };
   } catch {
