@@ -169,7 +169,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const dl = Math.hypot(lx - 2, lz); // offset relative to water center (108 vs sand 106)
     const t = Math.max(0, Math.min(1, (36 - dl) / 10.5));
     const smooth = t * t * (3 - 2 * t);
-    lakeSandPos.setY(i, 0.02 - 0.6 * smooth);
+    lakeSandPos.setY(i, 0.02 - 0.96 * smooth);
   }
   sandShoreGeo.computeVertexNormals();
   const sandMat = getPBRMat('sand', 0xe2c792, 0.85, 0.05);
@@ -1174,11 +1174,25 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       addRotatedStationCollider(st.x, st.z, st.rotY, px, -1.8, 0.32, 0.32, 'station_pillar');
     }
 
+    const stCos = Math.cos(st.rotY);
+    const stSin = Math.sin(st.rotY);
     for (const bx of [1.5, 6.0]) {
       const bench = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.48, 0.9), woodMat);
       bench.position.set(bx, 0.79, -1.2);
       stGroup.add(bench);
       addRotatedStationCollider(st.x, st.z, st.rotY, bx, -1.2, 1.35, 0.52, 'station_bench');
+      const bwx = st.x + bx * stCos + -1.2 * stSin;
+      const bwz = st.z - bx * stSin + -1.2 * stCos;
+      interactZones.push({
+        id: `zone_${st.id}_bench_${bx > 3 ? 2 : 1}`,
+        label: `Bangku Stasiun ${st.name} - Tekan (E) untuk Duduk`,
+        type: 'park_bench',
+        x: bwx,
+        y: 0.67,
+        z: bwz,
+        seatYaw: st.rotY,
+        radius: 3.2,
+      });
     }
 
     stGroup.add(platform, step1, step2, canopy, signBar, stSignFront, stSignBack, stCitySign, kiosk, kioskWindow);
@@ -1512,10 +1526,31 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       const fBaseY = f * floorH;
       const fTopY = fBaseY + floorTopOffset;
 
-      const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w - 0.2, 0.24, d - 0.2), floorMat);
+      const floorMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(w - wallT * 1.15, 0.24, d - wallT * 1.15),
+        floorMat
+      );
       floorMesh.position.y = fBaseY + floorTopOffset - 0.12;
       floorMesh.receiveShadow = true;
       bGroup.add(floorMesh);
+      if (f === 0) {
+        const isDoorNS = doorSide === 'north' || doorSide === 'south';
+        const dCoord =
+          doorSide === 'north'
+            ? -d / 2 + wallT / 2
+            : doorSide === 'south'
+              ? d / 2 - wallT / 2
+              : doorSide === 'west'
+                ? -w / 2 + wallT / 2
+                : w / 2 - wallT / 2;
+        const thresh = new THREE.Mesh(
+          new THREE.BoxGeometry(isDoorNS ? doorW - 0.08 : wallT + 0.14, 0.24, isDoorNS ? wallT + 0.14 : doorW - 0.08),
+          floorMat
+        );
+        thresh.position.set(isDoorNS ? 0 : dCoord, fBaseY + floorTopOffset - 0.12, isDoorNS ? dCoord : 0);
+        thresh.receiveShadow = true;
+        bGroup.add(thresh);
+      }
 
       walkables.push({
         minX: f === 0 ? x - w / 2 - 0.8 : x - w / 2 + 0.25,
@@ -1525,7 +1560,10 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
         topY: fTopY,
       });
 
-      const ceilSlab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.3, d), innerWallMat);
+      const ceilSlab = new THREE.Mesh(
+        new THREE.BoxGeometry(w - wallT * 1.15, 0.3, d - wallT * 1.15),
+        innerWallMat
+      );
       ceilSlab.position.y = fBaseY + floorH - 0.05;
       bGroup.add(ceilSlab);
 
@@ -1537,7 +1575,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
       const buildFloorWall = (side: 'north' | 'south' | 'east' | 'west') => {
         const isNS = side === 'north' || side === 'south';
-        const span = isNS ? w : d;
+        const span = isNS ? w : d - wallT * 2;
         const offsetCoord =
           side === 'north'
             ? -d / 2 + wallT / 2
@@ -1799,28 +1837,33 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       return { minX, maxX, minZ, maxZ };
     };
 
-    // 1. Raised Interior Tiled Floor, Front Porch Terrace, Split Ceiling & Walkable Wooden Staircase
-    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w - 0.15, 0.24, d - 0.15), floorMat);
+    // 1. Raised Interior Tiled Floor, Front Porch Terrace, Split Ceiling (strictly inset inside outer walls — zero Z-fighting!)
+    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w - wallT * 1.15, 0.24, d - wallT * 1.15), floorMat);
     floorMesh.position.set(0, floorTopY - 0.12, 0);
     floorMesh.receiveShadow = true;
 
+    const doorThreshMesh = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.08, 0.24, wallT + 0.14), floorMat);
+    doorThreshMesh.position.set(0, floorTopY - 0.12, d / 2 - wallT * 0.5);
+    doorThreshMesh.receiveShadow = true;
+
     const porchMesh = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.24, 2.6), floorMat);
-    porchMesh.position.set(0, floorTopY - 0.12, d / 2 + 1.25);
+    porchMesh.position.set(0, floorTopY - 0.12, d / 2 + 1.32);
     porchMesh.receiveShadow = true;
 
     const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.12, 0.75), sidewalkMat);
     stepMesh.position.set(0, 0.05, d / 2 + 2.85);
 
-    // Split ceiling leaving open stairwell on East side (localX: +2.1 .. +4.8, localZ: -2.6 .. +3.2)
-    const ceilLeft = new THREE.Mesh(new THREE.BoxGeometry(w - 2.9, 0.25, d), archFrameMat);
-    ceilLeft.position.set(-1.45, h, 0);
-    const ceilBack = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.25, 2.4), archFrameMat);
-    ceilBack.position.set(w / 2 - 1.45, h, -d / 2 + 1.2);
+    // Split ceiling inset cleanly from outer walls so no ceiling band flickers on exterior facade
+    const ceilInset = wallT * 0.6;
+    const ceilLeft = new THREE.Mesh(new THREE.BoxGeometry(w - 2.9 - ceilInset, 0.25, d - ceilInset * 2), archFrameMat);
+    ceilLeft.position.set(-1.45 + ceilInset * 0.5, h, 0);
+    const ceilBack = new THREE.Mesh(new THREE.BoxGeometry(2.9 - ceilInset, 0.25, 2.4 - ceilInset), archFrameMat);
+    ceilBack.position.set(w / 2 - 1.45 - ceilInset * 0.5, h, -d / 2 + 1.2 + ceilInset * 0.5);
     const lamp = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.1, 2.0), ceilLampMat);
     lamp.position.set(-1.0, h - 0.15, 0);
     const porchLamp = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.45), ceilLampMat);
     porchLamp.position.set(0, h - 0.18, d / 2 + 1.05);
-    hGroup.add(floorMesh, porchMesh, stepMesh, ceilLeft, ceilBack, lamp, porchLamp);
+    hGroup.add(floorMesh, doorThreshMesh, porchMesh, stepMesh, ceilLeft, ceilBack, lamp, porchLamp);
 
     // Walkable Wooden Staircase (Tangga Dalam) climbing from localZ=+2.6 to localZ=-2.2!
     const floor2TopY = h + 0.14;
@@ -1875,8 +1918,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     northWall.position.set(0, h / 2, -d / 2 + wallT / 2);
     northWall.castShadow = true;
 
-    // West & East Side Walls pierced with open center window (width 2.2m, y = 1.55..3.05)
-    const sideEndLen = (d - 2.2) / 2;
+    // West & East Side Walls tucked cleanly between north/south walls (zero corner Z-fighting!)
+    const sideEndLen = (d - wallT * 2 - 2.2) / 2;
     for (const sx of [-w / 2 + wallT / 2, w / 2 - wallT / 2]) {
       for (const zSign of [-1, 1]) {
         const seg = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, sideEndLen), wallMat);
@@ -1943,9 +1986,9 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const uDoorH = 2.45;
     const uBack = new THREE.Mesh(new THREE.BoxGeometry(w, upperH, wallT), wallMat);
     uBack.position.set(0, h + upperH / 2, -d / 2 + wallT / 2);
-    const uWest = new THREE.Mesh(new THREE.BoxGeometry(wallT, upperH, d), wallMat);
+    const uWest = new THREE.Mesh(new THREE.BoxGeometry(wallT, upperH, d - wallT * 2), wallMat);
     uWest.position.set(-w / 2 + wallT / 2, h + upperH / 2, 0);
-    const uEast = new THREE.Mesh(new THREE.BoxGeometry(wallT, upperH, d), wallMat);
+    const uEast = new THREE.Mesh(new THREE.BoxGeometry(wallT, upperH, d - wallT * 2), wallMat);
     uEast.position.set(w / 2 - wallT / 2, h + upperH / 2, 0);
     hGroup.add(uBack, uWest, uEast);
 
@@ -2942,7 +2985,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     { tx: 211, tz: 103, rotY: 2.75, fx: 207, fz: 97, color: 0xd97706, trim: 0xfef3c7 },
   ];
 
-  campSites.forEach((cs) => {
+  campSites.forEach((cs, csIdx) => {
     const pad = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.2, 0.12, 16), campPadMat);
     pad.position.set((cs.tx + cs.fx) * 0.5, 0.06, (cs.tz + cs.fz) * 0.5);
     pad.receiveShadow = true;
@@ -2953,11 +2996,24 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     tent.rotation.y = cs.rotY;
     campGroup.add(tent);
     colliders.push({
-      minX: cs.tx - 2.3,
-      maxX: cs.tx + 2.3,
-      minZ: cs.tz - 2.3,
-      maxZ: cs.tz + 2.3,
+      minX: cs.tx - 1.85,
+      maxX: cs.tx + 1.85,
+      minZ: cs.tz - 1.85,
+      maxZ: cs.tz + 1.85,
       tag: 'camping_tent',
+    });
+
+    // Interactive Sleeping Zone at each camping tent entrance!
+    const tentDoorX = cs.tx + Math.sin(cs.rotY) * 1.45;
+    const tentDoorZ = cs.tz + Math.cos(cs.rotY) * 1.45;
+    interactZones.push({
+      id: `zone_camp_tent_bed_${csIdx + 1}`,
+      label: `Tenda Kemah #${csIdx + 1} - Tekan (E) untuk Tidur Malam -> Pagi`,
+      type: 'bed',
+      x: tentDoorX,
+      y: 0.1,
+      z: tentDoorZ,
+      radius: 4.0,
     });
 
     const fireRes = createCampfireGroup();
@@ -2972,7 +3028,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       tag: 'campfire',
     });
 
-    // Two rustic log seats flanking each campfire
+    // Two interactive rustic wooden tree-log seats flanking each campfire!
     for (const side of [-1, 1]) {
       const lx = cs.fx + side * 2.35;
       const lz = cs.fz + (side > 0 ? 0.5 : -0.5);
@@ -2981,6 +3037,17 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       seat.position.set(lx, 0.28, lz);
       seat.castShadow = true;
       campGroup.add(seat);
+
+      interactZones.push({
+        id: `zone_camp_log_${csIdx + 1}_${side > 0 ? 'r' : 'l'}`,
+        label: `Batang Kayu Api Unggun - Tekan (E) untuk Duduk`,
+        type: 'park_bench',
+        x: lx,
+        y: 0.17,
+        z: lz,
+        seatYaw: Math.atan2(cs.fx - lx, cs.fz - lz),
+        radius: 2.8,
+      });
     }
   });
   scene.add(campGroup);
@@ -3444,6 +3511,33 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
         maxZ: kMaxZ,
         topY: groundY + 0.3,
       });
+      // Passenger waiting benches on the ground-level KRL station concourse plaza
+      const krlBenchMat = getPBRMat('busBenchWood', 0xb45309, 0.68, 0.08);
+      for (const bz of [-4.2, 4.2]) {
+        const kBench = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.12, 2.4), krlBenchMat);
+        kBench.position.set(7.6, 0.76, bz);
+        const kLeg1 = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.44, 0.12), monoSteelMat);
+        kLeg1.position.set(7.6, 0.52, bz - 0.85);
+        const kLeg2 = kLeg1.clone();
+        kLeg2.position.z = bz + 0.85;
+        pierGroup.add(kBench, kLeg1, kLeg2);
+
+        const cosKB = Math.cos(yaw);
+        const sinKB = Math.sin(yaw);
+        const bwx = sp.x + 7.6 * cosKB + bz * sinKB;
+        const bwz = sp.z - 7.6 * sinKB + bz * cosKB;
+        interactZones.push({
+          id: `zone_${t.stationId}_bench_${bz > 0 ? 2 : 1}`,
+          label: `Bangku Stasiun ${t.stationName} - Tekan (E) untuk Duduk`,
+          type: 'park_bench',
+          x: bwx,
+          y: groundY + 0.46,
+          z: bwz,
+          seatYaw: yaw - Math.PI / 2,
+          radius: 3.6,
+        });
+      }
+
       interactZones.push({
         id: `zone_${t.stationId}`,
         label: `${t.stationName} - Tekan (E) untuk Naik Monorel / KRL Gantung`,
@@ -3637,6 +3731,23 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       y: 0.18,
       z: dest.z,
       radius: 8.5,
+    });
+    // Interactive passenger waiting bench(es) at each Halte / Terminal Bus
+    const coreBenchLocalZ = -(isTerm ? 3.8 : 2.6) * 0.5 + 0.85;
+    const coreBenchOffsets = isTerm ? [-2.0, 2.0] : [0];
+    coreBenchOffsets.forEach((bxOff, bIdx) => {
+      const bwx = dest.x + bxOff * cosB + coreBenchLocalZ * sinB;
+      const bwz = dest.z - bxOff * sinB + coreBenchLocalZ * cosB;
+      interactZones.push({
+        id: `zone_bus_bench_${dest.id}_${bIdx}`,
+        label: `Bangku Halte ${dest.name} - Tekan (E) untuk Duduk`,
+        type: 'park_bench',
+        x: bwx,
+        y: 0.34,
+        z: bwz,
+        seatYaw: rotY,
+        radius: 3.4,
+      });
     });
   }
 

@@ -1795,6 +1795,9 @@ export class GameEngine {
       case 'elevator':
         return isEn ? `Use Elevator (${cleanHead.replace(/^Lift\s+/i, '')})` : `Naik ${cleanHead}`;
       case 'bed':
+        if (/tenda/i.test(zone.label)) {
+          return isEn ? 'Sleep in Camping Tent (Until Morning)' : 'Tidur di Tenda Kemah';
+        }
         return isEn ? 'Sleep in Bed (Until Morning)' : 'Tidur di Tempat Tidur';
       case 'retail_shop':
         return isEn ? `Shop at ${cleanHead}` : `Belanja di ${cleanHead}`;
@@ -1814,6 +1817,15 @@ export class GameEngine {
       case 'cable_car_station':
         return isEn ? `Board Sky Monorail ($${TRANSIT_FARES.cable_car})` : `Naik KRL Gantung ($${TRANSIT_FARES.cable_car})`;
       case 'park_bench':
+        if (/batang kayu|api unggun/i.test(zone.label)) {
+          return isEn ? 'Sit on Campfire Log' : 'Duduk di Batang Kayu';
+        }
+        if (/halte|terminal|bus/i.test(zone.label)) {
+          return isEn ? 'Sit at Bus Stop Bench' : 'Duduk di Bangku Halte';
+        }
+        if (/stasiun|krl|monorel/i.test(zone.label)) {
+          return isEn ? 'Sit on Station Bench' : 'Duduk di Bangku Stasiun';
+        }
         return isEn ? 'Sit on Park Bench' : 'Duduk di Bangku Taman';
       case 'ferris_wheel':
         return isEn ? `Ride Ferris Wheel ($${TRANSIT_FARES.park_ride})` : `Naik Bianglala ($${TRANSIT_FARES.park_ride})`;
@@ -2665,7 +2677,24 @@ export class GameEngine {
     rig.rightLegPivot.rotation.set(-1.35, 0, -0.06);
     rig.leftArmPivot.rotation.set(-0.22, 0, 0.14);
     rig.rightArmPivot.rotation.set(-0.22, 0, -0.14);
-    this.showNotification('Duduk santai menikmati Taman Bunga Sakura. Tekan E atau bergerak untuk berdiri.');
+    const isEn = (this.saveData.settings.language ?? 'id') === 'en';
+    let sitMsg = isEn
+      ? 'Relaxing on the park bench. Press E or move to stand up.'
+      : 'Duduk santai menikmati Taman Bunga Sakura. Tekan E atau bergerak untuk berdiri.';
+    if (/batang kayu|api unggun/i.test(zone.label)) {
+      sitMsg = isEn
+        ? 'Warming up on the campfire log. Press E or move to stand up.'
+        : 'Duduk santai di batang pohon dekat api unggun. Tekan E atau bergerak untuk berdiri.';
+    } else if (/halte|terminal|bus/i.test(zone.label)) {
+      sitMsg = isEn
+        ? 'Waiting on the bus stop bench. Press E or move to stand up.'
+        : 'Duduk menunggu di bangku halte bus. Tekan E atau bergerak untuk berdiri.';
+    } else if (/stasiun|krl|monorel/i.test(zone.label)) {
+      sitMsg = isEn
+        ? 'Waiting on the station bench. Press E or move to stand up.'
+        : 'Duduk menunggu di bangku stasiun. Tekan E atau bergerak untuk berdiri.';
+    }
+    this.showNotification(sitMsg);
     this.emitHUD();
   }
 
@@ -2675,7 +2704,7 @@ export class GameEngine {
     this.sittingBench = null;
     const frontX = b.x + Math.sin(b.yaw) * 1.18;
     const frontZ = b.z + Math.cos(b.yaw) * 1.18;
-    const groundY = this.world.getGroundHeight(frontX, frontZ, b.y);
+    const groundY = this.world.getGroundHeight(frontX, frontZ, b.y + 0.6);
     this.playerPos.set(frontX, groundY, frontZ);
     this.playerYaw = b.yaw;
     this.playerVelY = 0;

@@ -2076,20 +2076,38 @@ export function createVehicleMesh(
     emissive: 0xf59e0b,
     emissiveIntensity: 0.06,
   });
-  const headlightBeamMat = getPBRMat('headlightBeam_shared', 0xfef9c3, 1, 0) as THREE.Material;
   let sharedBeamMat = matCache.get('vehicle_headlight_beam_basic') as THREE.MeshBasicMaterial | undefined;
   if (!sharedBeamMat) {
+    const bCanvas = document.createElement('canvas');
+    bCanvas.width = 64;
+    bCanvas.height = 128;
+    const bCtx = bCanvas.getContext('2d');
+    if (bCtx) {
+      // ConeGeometry UV v=1 is at apex (near lens), v=0 is at wide far base.
+      // Canvas y=0 maps to v=1 (near lens), y=128 maps to v=0 (far end).
+      const grad = bCtx.createLinearGradient(0, 0, 0, 128);
+      grad.addColorStop(0.0, 'rgba(255,255,255,0.35)');
+      grad.addColorStop(0.12, 'rgba(255,255,255,0.92)');
+      grad.addColorStop(0.45, 'rgba(255,255,255,0.42)');
+      grad.addColorStop(0.78, 'rgba(255,255,255,0.12)');
+      grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+      bCtx.fillStyle = grad;
+      bCtx.fillRect(0, 0, 64, 128);
+    }
+    const beamAlphaTex = new THREE.CanvasTexture(bCanvas);
+    beamAlphaTex.needsUpdate = true;
+
     sharedBeamMat = new THREE.MeshBasicMaterial({
       color: 0xfef9c3,
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.085,
+      alphaMap: beamAlphaTex,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     });
     matCache.set('vehicle_headlight_beam_basic', sharedBeamMat);
   }
-  void headlightBeamMat;
 
   const wheels: THREE.Object3D[] = [];
   const frontWheelPivots: THREE.Group[] = [];
@@ -2098,7 +2116,7 @@ export function createVehicleMesh(
   const tireMat = getPBRMat('tire', 0x111827, 0.85, 0.08);
 
   const addHeadlightBeam = (xPos: number, yPos: number, zPos: number, length = 7.2, spread = 1.65) => {
-    const beam = new THREE.Mesh(new THREE.ConeGeometry(spread, length, 8, 1, true), sharedBeamMat!);
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(spread, length, 16, 1, true), sharedBeamMat!);
     beam.rotation.x = -Math.PI / 2 - 0.06;
     beam.position.set(xPos, Math.max(0.28, yPos - 0.14), zPos + length * 0.5);
     beam.visible = false;
@@ -4704,10 +4722,10 @@ export function createEnterableSkyscraper(opts: {
     return { minX, maxX, minZ, maxZ };
   };
 
-  // Exterior corner structural columns spanning full height
+  // Exterior corner structural columns spanning full height (protrude cleanly 0.04m beyond facade walls)
   for (const sx of [-width / 2 + 0.45, width / 2 - 0.45]) {
     for (const sz of [-depth / 2 + 0.45, depth / 2 - 0.45]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.95, totalH + 0.5, 0.95), accMat);
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.98, totalH + 0.5, 0.98), accMat);
       col.position.set(sx, totalH * 0.5, sz);
       col.castShadow = true;
       group.add(col);
@@ -4741,16 +4759,30 @@ export function createEnterableSkyscraper(opts: {
     const fBaseY = f * floorHeight;
     const fTopY = fBaseY + 0.22;
 
-    // Floor slab
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(width, 0.26, depth), floorMat);
+    // Floor slab strictly inset inside wall core so exterior wall faces NEVER Z-fight with floor edges!
+    const slab = new THREE.Mesh(
+      new THREE.BoxGeometry(width - wallT * 1.15, 0.26, depth - wallT * 1.15),
+      floorMat
+    );
     slab.position.set(0, fBaseY + 0.09, 0);
     slab.receiveShadow = true;
     group.add(slab);
+    if (f === 0) {
+      const doorThreshold = new THREE.Mesh(
+        new THREE.BoxGeometry(doorW - 0.08, 0.26, wallT + 0.14),
+        floorMat
+      );
+      doorThreshold.position.set(0, fBaseY + 0.09, depth / 2 - wallT * 0.5);
+      doorThreshold.receiveShadow = true;
+      group.add(doorThreshold);
+    }
 
-    // Exterior horizontal architectural trim band
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(width + 0.45, 0.38, depth + 0.45), accMat);
-    trim.position.set(0, fBaseY + floorHeight - 0.06, 0);
-    group.add(trim);
+    // Exterior horizontal architectural trim band (between floors; top edge is cleanly capped by roofSlab)
+    if (f < numFloors - 1) {
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(width + 0.45, 0.38, depth + 0.45), accMat);
+      trim.position.set(0, fBaseY + floorHeight - 0.06, 0);
+      group.add(trim);
+    }
 
     // Bright dual interior ceiling light panels (glow warmly at night!)
     for (const lz of [-depth * 0.16, depth * 0.22]) {
@@ -5201,61 +5233,108 @@ export function createFishMarketStallGroup(title: string, accentColor = 0x0284c7
 export function createCampingTentMesh(tentColor: number, stripeColor = 0xfef3c7): THREE.Group {
   const grp = new THREE.Group();
   const tentMat = getPBRMat(`tent_${tentColor}`, tentColor, 0.78, 0.04);
+  const innerCanvasMat = getPBRMat(`tentInner_${tentColor}`, tentColor, 0.88, 0.02);
   const trimMat = getPBRMat(`tentTrim_${stripeColor}`, stripeColor, 0.72, 0.05);
-  const floorMat = getPBRMat('tentFloor', 0x334155, 0.9, 0.05);
-  const poleMat = getPBRMat('tentPole', 0xd1d5db, 0.4, 0.65);
-  const innerDarkMat = getPBRMat('tentInner', 0x0f172a, 0.95, 0.02);
+  const floorMat = getPBRMat('tentFloor', 0x334155, 0.88, 0.05);
+  const poleMat = getPBRMat('tentPole', 0xd1d5db, 0.38, 0.65);
+  const sleepingBagMat = getPBRMat(`tentBag_${tentColor}`, 0x1d4ed8, 0.82, 0.04);
+  const pillowMat = getPBRMat('tentPillow', 0xf8fafc, 0.85, 0.02);
   const lanternMat = getPBRMat('tentLantern', 0xfef08a, 0.25, 0.1, 0xfacc15, 1.4);
 
-  // Ground tarp mat
-  const tarp = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.1, 4.8), floorMat);
-  tarp.position.y = 0.05;
+  const halfW = 1.82;
+  const baseY = 0.1;
+  const peakH = 2.38;
+  const peakY = baseY + peakH; // 2.48m
+  const tentLen = 4.24;
+
+  // 1. Tidy fitted dark-slate waterproof groundsheet tucked cleanly inside the A-frame base
+  const tarp = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 - 0.08, 0.08, tentLen - 0.1), floorMat);
+  tarp.position.set(0, 0.05, 0);
   tarp.receiveShadow = true;
   grp.add(tarp);
 
-  // Spacious A-Frame tent roof slopes (width 3.8m, height 2.55m, length 4.4m)
-  const slopeLen = Math.hypot(1.9, 2.5);
-  const slopeAngle = Math.atan2(1.9, 2.5);
+  // Cozy sleeping pad + sleeping bag + pillow neatly arranged inside the tent!
+  const sleepPad = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.08, 2.35), trimMat);
+  sleepPad.position.set(0, 0.13, -0.35);
+  sleepPad.receiveShadow = true;
+  const sleepBag = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.12, 1.85), sleepingBagMat);
+  sleepBag.position.set(0, 0.21, -0.15);
+  const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, 0.45), pillowMat);
+  pillow.position.set(0, 0.24, -1.25);
+  grp.add(sleepPad, sleepBag, pillow);
+
+  // 2. Exact A-Frame canvas roof slopes meeting flush at the ridge apex (atan2(rise, run)!)
+  const slopeLen = Math.hypot(halfW, peakH) + 0.06;
+  const slopeAngle = Math.atan2(peakH, halfW); // ~52.6 deg from horizontal
   for (const side of [-1, 1]) {
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.12, 4.4), tentMat);
-    panel.position.set(side * 0.95, 1.32, 0);
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.1, tentLen + 0.08), tentMat);
+    panel.position.set(side * (halfW * 0.5), baseY + peakH * 0.5, 0);
     panel.rotation.z = -side * slopeAngle;
     panel.castShadow = true;
     panel.receiveShadow = true;
     grp.add(panel);
 
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 4.42), trimMat);
-    stripe.position.set(side * 0.6, 1.78, 0);
+    // Clean contrasting roof trim stripe flush along the outer surface of each roof panel
+    const nx = side * Math.sin(slopeAngle);
+    const ny = Math.cos(slopeAngle);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, tentLen + 0.1), trimMat);
+    stripe.position.set(side * (halfW * 0.42) + nx * 0.06, baseY + peakH * 0.58 + ny * 0.06, 0);
     stripe.rotation.z = -side * slopeAngle;
     grp.add(stripe);
   }
 
-  // Back gable triangle wall & dark interior backdrop
-  const backWall = new THREE.Mesh(new THREE.ConeGeometry(2.15, 2.5, 4), tentMat);
-  backWall.scale.set(1.25, 1.0, 0.15);
-  backWall.rotation.y = Math.PI / 4;
-  backWall.position.set(0, 1.32, -2.05);
-  grp.add(backWall);
+  // 3. Exact extruded triangular Back Gable Wall (flush inside roof eaves, zero poking!)
+  const backShape = new THREE.Shape();
+  backShape.moveTo(-halfW + 0.05, 0);
+  backShape.lineTo(halfW - 0.05, 0);
+  backShape.lineTo(0, peakH - 0.04);
+  backShape.closePath();
+  const backGableGeo = new THREE.ExtrudeGeometry(backShape, { depth: 0.1, bevelEnabled: false });
+  const backGable = new THREE.Mesh(backGableGeo, innerCanvasMat);
+  backGable.position.set(0, baseY, -tentLen * 0.5 + 0.02);
+  backGable.castShadow = true;
+  grp.add(backGable);
 
-  const innerShade = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.65, 0.2), innerDarkMat);
-  innerShade.position.set(0, 0.88, -1.6);
-  grp.add(innerShade);
+  // 4. Clean parted Front Entrance Flaps (framing a neat open walk-up doorway at +Z!)
+  const doorHalfW = 0.72;
+  const doorTopH = peakH * (1 - doorHalfW / halfW); // exact roof height at x = ±doorHalfW
+  for (const side of [-1, 1]) {
+    const flapShape = new THREE.Shape();
+    flapShape.moveTo(side * (halfW - 0.06), 0);
+    flapShape.lineTo(side * doorHalfW, 0);
+    flapShape.lineTo(side * doorHalfW, doorTopH - 0.03);
+    flapShape.closePath();
+    const flapGeo = new THREE.ExtrudeGeometry(flapShape, { depth: 0.08, bevelEnabled: false });
+    const flap = new THREE.Mesh(flapGeo, trimMat);
+    flap.position.set(0, baseY, tentLen * 0.5 - 0.1);
+    grp.add(flap);
+  }
+  // Small top valance triangle above doorway
+  const topValanceShape = new THREE.Shape();
+  topValanceShape.moveTo(-doorHalfW, doorTopH - 0.03);
+  topValanceShape.lineTo(doorHalfW, doorTopH - 0.03);
+  topValanceShape.lineTo(0, peakH - 0.04);
+  topValanceShape.closePath();
+  const topValanceGeo = new THREE.ExtrudeGeometry(topValanceShape, { depth: 0.08, bevelEnabled: false });
+  const topValance = new THREE.Mesh(topValanceGeo, tentMat);
+  topValance.position.set(0, baseY, tentLen * 0.5 - 0.1);
+  grp.add(topValance);
 
-  // Ridge pole & vertical front/back poles
-  const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 4.7, 6), poleMat);
+  // 5. Ridge pole, vertical front/rear poles & corner pegs
+  const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, tentLen + 0.36, 8), poleMat);
   ridge.rotation.x = Math.PI / 2;
-  ridge.position.set(0, 2.55, 0);
+  ridge.position.set(0, peakY + 0.02, 0);
   grp.add(ridge);
 
-  for (const pz of [-2.25, 2.25]) {
-    const vPole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6), poleMat);
-    vPole.position.set(0, 1.3, pz);
+  for (const pz of [-tentLen * 0.5 - 0.08, tentLen * 0.5 + 0.08]) {
+    const vPole = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.055, peakY + 0.04, 8), poleMat);
+    vPole.position.set(0, (peakY + 0.04) * 0.5, pz);
     grp.add(vPole);
   }
 
-  // Warm hanging camp lantern near front peak
-  const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.28, 8), lanternMat);
-  lantern.position.set(0, 2.25, 2.05);
+  // Warm hanging camp lantern right inside front peak
+  const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.26, 8), lanternMat);
+  lantern.position.set(0, peakY - 0.3, tentLen * 0.5 - 0.25);
   grp.add(lantern);
 
   return grp;

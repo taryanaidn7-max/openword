@@ -1755,7 +1755,7 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
   // 1. Core Eastern Lake (center 108, 20, radius 36) excluding East Ring Ave asphalt (|x - 105| <= 6.2)
   const dl = Math.hypot(x - 108, z - 20);
   if (dl < 35.8 && Math.abs(x - 105) > 6.2) {
-    const bedY = 0.02 - 0.58 * smoothstep(35.8, 25.5, dl);
+    const bedY = 0.02 - 0.94 * smoothstep(35.8, 25.5, dl);
     return {
       inWater: bedY < WATER_SURFACE_Y - 0.04,
       waterSurfaceY: WATER_SURFACE_Y,
@@ -1766,8 +1766,8 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
 
   // 2. Dedicated Inter-City Navigable River ("Sungai Lintas Kota") — remains navigable RIGHT UNDER high bridges!
   const riverDepth = getInterCityRiverDepth(x, z);
-  if (riverDepth > 0.14) {
-    const bedY = 0.02 - 0.7 * riverDepth;
+  if (riverDepth > 0.08) {
+    const bedY = 0.02 - 0.96 * riverDepth;
     return {
       inWater: bedY < WATER_SURFACE_Y - 0.04,
       waterSurfaceY: WATER_SURFACE_Y,
@@ -1788,7 +1788,7 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
     const westEdge = smoothstep(GRAND_LAKE_BOUNDS.minX, GRAND_LAKE_BOUNDS.minX + 12.0, x);
     const eastEdge = smoothstep(GRAND_LAKE_BOUNDS.maxX, GRAND_LAKE_BOUNDS.maxX - 12.0, x);
     const basinFactor = northEdge * southEdge * westEdge * eastEdge;
-    const bedY = 0.02 - 0.72 * basinFactor;
+    const bedY = 0.02 - 0.98 * basinFactor;
     return {
       inWater: bedY < WATER_SURFACE_Y - 0.04,
       waterSurfaceY: WATER_SURFACE_Y,
@@ -1804,7 +1804,7 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
   }
   const { roadDist, lakeDepth, bridgeHeight } = getProceduralRoadAndLakeMask(x, z);
   if (lakeDepth > 0.14 && (bridgeHeight > 1.8 || roadDist > 10.5)) {
-    const bedY = -0.58 * lakeDepth;
+    const bedY = -0.92 * lakeDepth;
     return {
       inWater: bedY < WATER_SURFACE_Y - 0.04,
       waterSurfaceY: WATER_SURFACE_Y,
@@ -1832,7 +1832,7 @@ export function getTerrainHeight(x: number, z: number): number {
       const southEdge = smoothstep(GRAND_LAKE_BOUNDS.maxZ, GRAND_LAKE_BOUNDS.maxZ - 10.5, z);
       const westEdge = smoothstep(GRAND_LAKE_BOUNDS.minX, GRAND_LAKE_BOUNDS.minX + 12.0, x);
       const eastEdge = smoothstep(GRAND_LAKE_BOUNDS.maxX, GRAND_LAKE_BOUNDS.maxX - 12.0, x);
-      return 0.02 - 0.72 * northEdge * southEdge * westEdge * eastEdge;
+      return 0.02 - 0.98 * northEdge * southEdge * westEdge * eastEdge;
     }
     // Flat dry sandy shore perimeter around the Grand Lake + South Landmass landing apron
     if (z <= 125.5 && Math.abs(x) <= 154) {
@@ -1861,7 +1861,7 @@ export function getTerrainHeight(x: number, z: number): number {
   // Carve dedicated Inter-City Navigable River channel cleanly across ALL biomes & under bridges
   const riverDepthHere = getInterCityRiverDepth(x, z);
   if (riverDepthHere > 0.04) {
-    return 0.02 - 0.72 * riverDepthHere;
+    return 0.02 - 0.96 * riverDepthHere;
   }
 
   // Keep Bumi Perkemahan Sungai & Taman Bunga Sakura smoothly flat on the river's East bank
@@ -1889,7 +1889,7 @@ export function getTerrainHeight(x: number, z: number): number {
   const { roadDist, lakeDepth, biome, bridgeHeight } = getProceduralRoadAndLakeMask(x, z);
   // Keep lakebed smoothly depressed underneath elevated bridges so water flows visibly under bridge decks
   if (lakeDepth > 0.08 && (bridgeHeight > 0.05 || roadDist > 13.5)) {
-    return -0.58 * lakeDepth;
+    return -0.92 * lakeDepth;
   }
   // Wide flat road corridor (13.5m) depressed slightly beneath asphalt so terrain triangles never poke through road curves
   if (roadDist < 8.0) return -0.06;
@@ -1904,9 +1904,9 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // Gentle shallow basin under procedural lake water (submerges user slightly while remaining drivable/walkable)
+  // Gentle wading basin under procedural lake water (submerges character halfway while remaining walkable)
   if (lakeDepth > 0.05 && roadDist > 13.5) {
-    return -0.58 * lakeDepth;
+    return -0.92 * lakeDepth;
   }
 
   const roadMask = smoothstep(13.5, 29, roadDist);
@@ -2534,7 +2534,7 @@ export class ChunkManager {
               const sz = sAttr.getZ(si);
               const dl = Math.hypot(sx, sz);
               const dDepth = smoothstep(nc.lake.r + 6, nc.lake.r - 4, dl);
-              sAttr.setY(si, 0.01 - 0.62 * dDepth);
+              sAttr.setY(si, 0.01 - 0.94 * dDepth);
             }
             sandGeo.computeVertexNormals();
 
@@ -2584,7 +2584,7 @@ export class ChunkManager {
         const czP = a0z + (b0z - a0z) * t;
         for (let j = 0; j <= wSegs; j++) {
           const s = (j / wSegs) * 2 - 1;
-          positions.push(cxP + rx * s * halfW, WATER_SURFACE_Y - 0.004, czP + rz * s * halfW);
+          positions.push(cxP + rx * s * halfW, WATER_SURFACE_Y - 0.002, czP + rz * s * halfW);
           uvs.push(j / wSegs, t);
         }
       }
@@ -2595,7 +2595,8 @@ export class ChunkManager {
           const v1 = v0 + 1;
           const v2 = (i + 1) * stride + j;
           const v3 = v2 + 1;
-          indices.push(v0, v2, v1, v1, v2, v3);
+          // Winding (v0, v1, v2) yields upward (+Y) normal so animated blue river water renders visibly from above!
+          indices.push(v0, v1, v2, v1, v3, v2);
         }
       }
       const geo = new THREE.BufferGeometry();
@@ -3455,6 +3456,23 @@ export class ChunkManager {
             z: dest.z,
             radius: 8.5,
           });
+          // Register interactive waiting bench(es) at this Halte / Terminal Bus
+          const benchLocalZ = -(isTerm ? 3.8 : 2.6) * 0.5 + 0.85;
+          const benchOffsets = isTerm ? [-2.0, 2.0] : [0];
+          benchOffsets.forEach((bxOff, bIdx) => {
+            const bwx = dest.x + bxOff * cosB + benchLocalZ * sinB;
+            const bwz = dest.z - bxOff * sinB + benchLocalZ * cosB;
+            interactZones.push({
+              id: `zone_bus_bench_${dest.id}_${bIdx}`,
+              label: `Bangku Halte ${dest.name} - Tekan (E) untuk Duduk`,
+              type: 'park_bench',
+              x: bwx,
+              y: by + 0.34,
+              z: bwz,
+              seatYaw: rotY,
+              radius: 3.4,
+            });
+          });
         }
       }
 
@@ -3553,6 +3571,22 @@ export class ChunkManager {
             y: by + 0.18,
             z: hz,
             radius: 8.5,
+          });
+          const dynBenchLocalZ = -(isTerm ? 3.8 : 2.6) * 0.5 + 0.85;
+          const dynBenchOffsets = isTerm ? [-2.0, 2.0] : [0];
+          dynBenchOffsets.forEach((bxOff, bIdx) => {
+            const bwx = hx + bxOff * cosB + dynBenchLocalZ * sinB;
+            const bwz = hz - bxOff * sinB + dynBenchLocalZ * cosB;
+            interactZones.push({
+              id: `zone_bus_bench_dyn_${mx}_${mz}_${bIdx}`,
+              label: `Bangku Halte ${stopName} - Tekan (E) untuk Duduk`,
+              type: 'park_bench',
+              x: bwx,
+              y: by + 0.34,
+              z: bwz,
+              seatYaw: rotY,
+              radius: 3.4,
+            });
           });
         }
       }
@@ -4062,37 +4096,43 @@ export class ChunkManager {
     hGroup.position.set(x, y, z);
     hGroup.rotation.y = rotY;
 
-    // 1. Raised Interior Tiled Floor, Front Porch Terrace & Split Ceiling with Walkable Stairwell Opening
-    const floorGeo = new THREE.BoxGeometry(w - 0.15, 0.24, d - 0.15);
+    // 1. Raised Interior Tiled Floor, Front Porch Terrace & Split Ceiling strictly inset inside exterior walls (zero Z-fighting!)
+    const floorGeo = new THREE.BoxGeometry(w - wallT * 1.15, 0.24, d - wallT * 1.15);
+    const doorThreshGeo = new THREE.BoxGeometry(doorW - 0.08, 0.24, wallT + 0.12);
     const porchGeo = new THREE.BoxGeometry(w * 0.85, 0.24, 2.6);
     const stepGeo = new THREE.BoxGeometry(3.8, 0.12, 0.75);
-    // Split ceiling slab leaves an open stairwell along East side (localX: +2.1 .. +4.8, localZ: -2.6 .. +3.2)
-    const ceilLeftGeo = new THREE.BoxGeometry(w - 2.9, 0.25, d);
-    const ceilBackGeo = new THREE.BoxGeometry(2.9, 0.25, 2.4);
+    // Split ceiling slab inset by wallT * 0.6 from exterior wall edges so it never flickers on outer facade
+    const ceilInset = wallT * 0.6;
+    const ceilLeftGeo = new THREE.BoxGeometry(w - 2.9 - ceilInset, 0.25, d - ceilInset * 2);
+    const ceilBackGeo = new THREE.BoxGeometry(2.9 - ceilInset, 0.25, 2.4 - ceilInset);
     const lampGeo = new THREE.BoxGeometry(1.4, 0.1, 1.4);
-    disposables.push(floorGeo, porchGeo, stepGeo, ceilLeftGeo, ceilBackGeo, lampGeo);
+    disposables.push(floorGeo, doorThreshGeo, porchGeo, stepGeo, ceilLeftGeo, ceilBackGeo, lampGeo);
 
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.position.set(0, floorTopOffset - 0.12, 0);
     floorMesh.receiveShadow = true;
 
+    const doorThreshMesh = new THREE.Mesh(doorThreshGeo, floorMat);
+    doorThreshMesh.position.set(0, floorTopOffset - 0.12, d / 2 - wallT * 0.5);
+    doorThreshMesh.receiveShadow = true;
+
     const porchMesh = new THREE.Mesh(porchGeo, floorMat);
-    porchMesh.position.set(0, floorTopOffset - 0.12, d / 2 + 1.25);
+    porchMesh.position.set(0, floorTopOffset - 0.12, d / 2 + 1.32);
     porchMesh.receiveShadow = true;
 
     const stepMesh = new THREE.Mesh(stepGeo, this.shoulderMat);
     stepMesh.position.set(0, 0.05, d / 2 + 2.85);
 
     const ceilLeft = new THREE.Mesh(ceilLeftGeo, this.frameWhiteMat);
-    ceilLeft.position.set(-1.45, h, 0);
+    ceilLeft.position.set(-1.45 + ceilInset * 0.5, h, 0);
     const ceilBack = new THREE.Mesh(ceilBackGeo, this.frameWhiteMat);
-    ceilBack.position.set(w / 2 - 1.45, h, -d / 2 + 1.2);
+    ceilBack.position.set(w / 2 - 1.45 - ceilInset * 0.5, h, -d / 2 + 1.2 + ceilInset * 0.5);
     const lamp = new THREE.Mesh(lampGeo, this.tunnelLightMat);
     lamp.position.set(-1.0, h - 0.15, 0);
     const porchLamp = new THREE.Mesh(lampGeo, this.tunnelLightMat);
     porchLamp.scale.set(0.95, 1, 0.35);
     porchLamp.position.set(0, h - 0.18, d / 2 + 1.05);
-    hGroup.add(floorMesh, porchMesh, stepMesh, ceilLeft, ceilBack, lamp, porchLamp);
+    hGroup.add(floorMesh, doorThreshMesh, porchMesh, stepMesh, ceilLeft, ceilBack, lamp, porchLamp);
 
     // Interior Wooden Staircase (Tangga Dalam) along East wall climbing from localZ=+2.6 to localZ=-2.2!
     const stairSteps = 10;
@@ -4125,7 +4165,7 @@ export class ChunkManager {
 
     // 2. Hollow Walls with Pierced Side Windows + Open South Doorway with Pierced Front Windows
     const backWallGeo = new THREE.BoxGeometry(w, h, wallT);
-    const sideEndLen = (d - 2.1) / 2;
+    const sideEndLen = (d - wallT * 2 - 2.1) / 2;
     const sideSegGeo = new THREE.BoxGeometry(wallT, h, sideEndLen);
     const sideSillGeo = new THREE.BoxGeometry(wallT, 1.55, 2.1);
     const sideHeadGeo = new THREE.BoxGeometry(wallT, h - 3.05, 2.1);
@@ -4235,7 +4275,7 @@ export class ChunkManager {
     const uDoorH = 2.45;
     const upperWallMat = wallMat;
     const uBackGeo = new THREE.BoxGeometry(w, upperH, wallT);
-    const uSideGeo = new THREE.BoxGeometry(wallT, upperH, d);
+    const uSideGeo = new THREE.BoxGeometry(wallT, upperH, d - wallT * 2);
     const uPierSpan = (w - uDoorW) / 2;
     const uWinW = 1.75;
     const uPierSubSpan = (uPierSpan - uWinW) / 2;
