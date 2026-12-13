@@ -2044,7 +2044,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[65vh] overflow-y-auto pr-1">
               {(Object.keys(VEHICLE_SPECS) as VehicleType[]).map((vKey) => {
                 const spec = VEHICLE_SPECS[vKey];
                 const isOwned = hud.ownedVehicles.includes(vKey);
@@ -2054,7 +2054,17 @@ export default function App() {
                     className="bg-[#090d16] border border-white/10 rounded-xl p-3.5 flex flex-col justify-between gap-3"
                   >
                     <div>
-                      <div className="font-bold text-sm text-white">{spec.name}</div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-bold text-sm text-white">{spec.name}</div>
+                        {spec.tierLabel && (
+                          <span
+                            className="shrink-0 px-2 py-0.5 rounded text-[10px] font-bold tracking-wide text-slate-950 uppercase"
+                            style={{ backgroundColor: spec.tierBadgeColor || '#38bdf8' }}
+                          >
+                            {spec.tierLabel}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-slate-400 mt-1 font-mono-num">
                         Kecepatan Maks: {spec.maxSpeed} KM/H
                       </div>

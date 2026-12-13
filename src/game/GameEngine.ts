@@ -582,18 +582,23 @@ export class GameEngine {
     const initialSpawns: { type: VehicleType; x: number; z: number; rot: number; color?: number; isOuter?: boolean }[] = [
       // Core City 4-Wheeled Cars & Box Truck (parked cleanly on green grass lawns beside white sidewalks)
       { type: 'sedan', x: -20, z: 9.0, rot: Math.PI / 2, color: 0x2563eb },
+      { type: 'terios', x: -29, z: 9.2, rot: Math.PI / 2, color: 0xf8fafc },
       { type: 'sport', x: 22, z: 49.0, rot: Math.PI / 2, color: 0xef4444 },
       { type: 'suv', x: 49.4, z: 16, rot: Math.PI, color: 0x10b981 },
       { type: 'pickup', x: -82, z: -9.2, rot: -Math.PI / 2, color: 0xf59e0b },
-      { type: 'boxtruck', x: 21, z: -9.2, rot: -Math.PI / 2, color: 0x0ea5e9 },
+      { type: 'boxtruck', x: 21, z: -9.2, rot: -Math.PI / 2, color: 0xeab308 },
+      { type: 'citybus', x: -64, z: 49.4, rot: -Math.PI / 2, color: 0xdc2626 },
       { type: 'bus', x: 68, z: -49.6, rot: -Math.PI / 2, color: 0x0ea5e9 },
       { type: 'bus', x: 47.3, z: 92.0, rot: 0, color: 0x0284c7 },
       { type: 'bus', x: 9.5, z: -338.6, rot: Math.PI / 2, color: 0x0ea5e9 },
       { type: 'bus', x: 329.5, z: -38.6, rot: Math.PI / 2, color: 0x0284c7 },
 
       // Core City Parked Motorbikes, Scooters & Bicycles (all on green lawn edges beside white sidewalks)
+      { type: 'cub', x: -13.5, z: 9.2, rot: Math.PI / 2, color: 0x0e7490 },
       { type: 'motorbike', x: 8.8, z: 15, rot: 0, color: 0x06b6d4 },
-      { type: 'scooter', x: -31.8, z: -10.5, rot: 0.4, color: 0xf97316 },
+      { type: 'scooter', x: -31.8, z: -10.5, rot: 0.4, color: 0xeab308 },
+      { type: 'street_naked', x: 9.2, z: 24, rot: 0, color: 0xdc2626 },
+      { type: 'motorsport', x: -9.2, z: -22, rot: Math.PI, color: 0x22c55e },
       { type: 'motorbike', x: 18, z: 95.8, rot: -Math.PI / 2, color: 0xdc2626 },
       { type: 'scooter', x: 50.2, z: 51.5, rot: 0, color: 0xec4899 },
       { type: 'bicycle', x: -9.2, z: 22, rot: 0, color: 0x22c55e },
@@ -605,23 +610,23 @@ export class GameEngine {
       { type: 'bicycle', x: 163.5, z: 196, rot: Math.PI / 2, color: 0x22c55e },
 
       // Parked Cars & Motorbikes at Satellite City Stations
-      { type: 'sedan', x: 318, z: -226, rot: Math.PI / 2, color: 0x0ea5e9 },
-      { type: 'motorbike', x: 322, z: -252, rot: 0, color: 0xf97316 },
+      { type: 'terios', x: 318, z: -226, rot: Math.PI / 2, color: 0xf8fafc },
+      { type: 'street_naked', x: 322, z: -252, rot: 0, color: 0xdc2626 },
       { type: 'suv', x: 14, z: -535, rot: 0, color: 0x22c55e },
-      { type: 'scooter', x: -12, z: -536, rot: Math.PI / 2, color: 0x8b5cf6 },
+      { type: 'cub', x: -12, z: -536, rot: Math.PI / 2, color: 0x0e7490 },
       { type: 'pickup', x: -318, z: -226, rot: -Math.PI / 2, color: 0xeab308 },
-      { type: 'motorbike', x: -322, z: -252, rot: 0.4, color: 0xef4444 },
+      { type: 'motorsport', x: -322, z: -252, rot: 0.4, color: 0x22c55e },
 
       // Dynamic Outer Parked Vehicles that stream around the player in infinite districts
-      { type: 'sedan', x: -220, z: -12, rot: 0, color: 0x3b82f6, isOuter: true },
-      { type: 'motorbike', x: 190, z: -100, rot: 0.3, color: 0x14b8a6, isOuter: true },
-      { type: 'scooter', x: 10, z: -210, rot: Math.PI, color: 0xf43f5e, isOuter: true },
+      { type: 'terios', x: -220, z: -12, rot: 0, color: 0xf8fafc, isOuter: true },
+      { type: 'cub', x: 190, z: -100, rot: 0.3, color: 0x0e7490, isOuter: true },
+      { type: 'scooter', x: 10, z: -210, rot: Math.PI, color: 0xeab308, isOuter: true },
       { type: 'bicycle', x: -185, z: 10, rot: Math.PI / 2, color: 0x22c55e, isOuter: true },
       { type: 'bicycle', x: 182, z: -96, rot: 0, color: 0x06b6d4, isOuter: true },
       { type: 'suv', x: -195, z: 12, rot: Math.PI / 2, color: 0x10b981, isOuter: true },
-      { type: 'motorbike', x: 245, z: -185, rot: -0.4, color: 0xa855f7, isOuter: true },
-      { type: 'pickup', x: -245, z: -195, rot: 0, color: 0xf59e0b, isOuter: true },
-      { type: 'boxtruck', x: 215, z: -105, rot: Math.PI / 2, color: 0x3b82f6, isOuter: true },
+      { type: 'motorsport', x: 245, z: -185, rot: -0.4, color: 0x22c55e, isOuter: true },
+      { type: 'street_naked', x: -245, z: -195, rot: 0, color: 0xdc2626, isOuter: true },
+      { type: 'boxtruck', x: 215, z: -105, rot: Math.PI / 2, color: 0xeab308, isOuter: true },
 
       // Grand Lake (Danau Raya), Eastern Blue Lake & River JetSkis & Fishing Boats — parked right at the water's edge!
       { type: 'jetski', x: 29.5, z: 127.8, rot: Math.PI, color: 0x06b6d4 },
@@ -869,8 +874,8 @@ export class GameEngine {
         waypoints: [[-102, 102], [-102, -37], [-3, -37], [-3, 102]],
       },
       {
-        type: 'suv',
-        color: 0x0284c7,
+        type: 'terios',
+        color: 0xf8fafc,
         speed: 10.4,
         startX: 3,
         startZ: 35,
@@ -888,7 +893,7 @@ export class GameEngine {
       },
       {
         type: 'boxtruck',
-        color: 0xef4444,
+        color: 0xeab308,
         speed: 9.0,
         startX: 37,
         startZ: -45,
@@ -896,9 +901,9 @@ export class GameEngine {
         waypoints: [[3, 37], [3, -102], [37, -102], [37, 37]],
       },
       {
-        type: 'sedan',
-        color: 0x7c3aed,
-        speed: 10.3,
+        type: 'citybus',
+        color: 0xdc2626,
+        speed: 9.2,
         startX: -62,
         startZ: 3,
         startIdx: 2,
@@ -959,7 +964,7 @@ export class GameEngine {
 
     // Core City NPC Riding Motorbikes, Scooters & Bicycles (Bonceng-capable closed-loop circuits!)
     const coreBikeLoops: {
-      type: 'motorbike' | 'scooter' | 'bicycle';
+      type: 'motorbike' | 'cub' | 'street_naked' | 'motorsport' | 'scooter' | 'bicycle';
       color: number;
       shirt: number;
       helmet: number;
@@ -970,11 +975,11 @@ export class GameEngine {
       waypoints: [number, number][];
     }[] = [
       {
-        type: 'motorbike',
-        color: 0xef4444,
+        type: 'street_naked',
+        color: 0xdc2626,
         shirt: 0x10b981,
         helmet: 0xf8fafc,
-        speed: 10.2,
+        speed: 10.4,
         startX: -43,
         startZ: -10,
         startIdx: 1,
@@ -982,8 +987,8 @@ export class GameEngine {
       },
       {
         type: 'scooter',
-        color: 0x38bdf8,
-        shirt: 0xf59e0b,
+        color: 0xeab308,
+        shirt: 0x2563eb,
         helmet: 0x0f172a,
         speed: 9.2,
         startX: 18,
@@ -992,22 +997,22 @@ export class GameEngine {
         waypoints: [[-37, -3], [-37, -37], [37, -37], [37, -3]],
       },
       {
-        type: 'motorbike',
-        color: 0xa855f7,
-        shirt: 0xec4899,
-        helmet: 0xfacc15,
-        speed: 10.6,
+        type: 'motorsport',
+        color: 0x22c55e,
+        shirt: 0x1e293b,
+        helmet: 0xf8fafc,
+        speed: 11.4,
         startX: 37,
         startZ: 72,
         startIdx: 3,
         waypoints: [[-37, 102], [-37, 43], [37, 43], [37, 102]],
       },
       {
-        type: 'scooter',
-        color: 0x14b8a6,
+        type: 'cub',
+        color: 0x0e7490,
         shirt: 0x6366f1,
         helmet: 0xe2e8f0,
-        speed: 9.4,
+        speed: 8.8,
         startX: 43,
         startZ: -25,
         startIdx: 3,
@@ -1025,11 +1030,11 @@ export class GameEngine {
         waypoints: [[3, -43], [-43, -43], [-43, 3], [3, 3]],
       },
       {
-        type: 'motorbike',
-        color: 0x22c55e,
+        type: 'cub',
+        color: 0x0284c7,
         shirt: 0xf43f5e,
         helmet: 0xf8fafc,
-        speed: 10.4,
+        speed: 8.9,
         startX: -12,
         startZ: 37,
         startIdx: 1,
@@ -1124,10 +1129,10 @@ export class GameEngine {
 
     // Dynamic Infinite-World Traffic Pool (lively mix of motorbikes, scooters, cyclists & cars!)
     const outerTypes: VehicleType[] = [
-      'motorbike', 'bicycle', 'sedan', 'scooter', 'motorbike', 'bicycle',
-      'suv', 'police', 'scooter', 'bicycle', 'pickup', 'motorbike',
-      'scooter', 'boxtruck', 'ambulance', 'bicycle', 'sedan', 'motorbike',
-      'scooter', 'sport', 'motorbike', 'bicycle', 'scooter', 'motorbike',
+      'cub', 'bicycle', 'sedan', 'scooter', 'street_naked', 'bicycle',
+      'terios', 'police', 'scooter', 'bicycle', 'pickup', 'motorsport',
+      'scooter', 'boxtruck', 'ambulance', 'bicycle', 'citybus', 'motorbike',
+      'scooter', 'sport', 'cub', 'bicycle', 'street_naked', 'motorsport',
     ];
     const outerColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf97316, 0x8b5cf6, 0xeab308, 0x06b6d4, 0xec4899];
     const seedRoadSegs = [
@@ -1139,8 +1144,28 @@ export class GameEngine {
 
     outerTypes.forEach((vType, idx) => {
       const isBicycle = vType === 'bicycle';
-      const isBike = vType === 'motorbike' || vType === 'scooter' || isBicycle;
-      const v = createVehicleMesh(vType, outerColors[idx % outerColors.length], `dyn_npc_${idx}`, {
+      const isBike =
+        vType === 'motorbike' ||
+        vType === 'cub' ||
+        vType === 'street_naked' ||
+        vType === 'motorsport' ||
+        vType === 'scooter' ||
+        isBicycle;
+      const npcColor =
+        vType === 'terios'
+          ? 0xf8fafc
+          : vType === 'citybus'
+          ? 0xdc2626
+          : vType === 'boxtruck' || vType === 'scooter'
+          ? 0xeab308
+          : vType === 'motorsport'
+          ? 0x22c55e
+          : vType === 'cub'
+          ? 0x0e7490
+          : vType === 'street_naked'
+          ? 0xdc2626
+          : outerColors[idx % outerColors.length];
+      const v = createVehicleMesh(vType, npcColor, `dyn_npc_${idx}`, {
         hasNpcRider: isBike,
         npcShirtColor: shirtPalette[idx % shirtPalette.length],
         npcHelmetColor: idx % 3 === 0 ? 0xf8fafc : idx % 3 === 1 ? 0xfacc15 : 0xef4444,
@@ -1271,10 +1296,18 @@ export class GameEngine {
   }
 
   private getVehicleCapsuleSpec(v: VehicleInstance): { axle: number; radius: number } {
-    if (v.type === 'bus') return { axle: 2.35, radius: 1.48 };
+    if (v.type === 'bus' || v.type === 'citybus') return { axle: 2.35, radius: 1.48 };
     if (v.type === 'boxtruck') return { axle: 1.65, radius: 1.45 };
     if (v.type === 'bicycle') return { axle: 0.52, radius: 0.62 };
-    if (v.type === 'motorbike' || v.type === 'scooter') return { axle: 0.65, radius: 0.78 };
+    if (
+      v.type === 'motorbike' ||
+      v.type === 'cub' ||
+      v.type === 'street_naked' ||
+      v.type === 'motorsport' ||
+      v.type === 'scooter'
+    ) {
+      return { axle: 0.65, radius: 0.78 };
+    }
     if (v.type === 'jetski') return { axle: 0.8, radius: 0.85 };
     if (v.type === 'boat') return { axle: 1.35, radius: 1.05 };
     return { axle: 1.15, radius: 1.32 };
@@ -3198,8 +3231,12 @@ export class GameEngine {
     rig.root.rotation.set(0, 0, 0);
 
     const isPillion = vehicle.hasNpcRider;
-    if (vehicle.type === 'motorbike') {
+    if (vehicle.type === 'motorbike' || vehicle.type === 'street_naked') {
       rig.root.position.set(0, isPillion ? 0.42 : 0.38, isPillion ? -0.58 : -0.06);
+    } else if (vehicle.type === 'motorsport') {
+      rig.root.position.set(0, isPillion ? 0.43 : 0.37, isPillion ? -0.58 : -0.03);
+    } else if (vehicle.type === 'cub') {
+      rig.root.position.set(0, isPillion ? 0.42 : 0.39, isPillion ? -0.56 : -0.10);
     } else if (vehicle.type === 'scooter') {
       rig.root.position.set(0, isPillion ? 0.43 : 0.41, isPillion ? -0.56 : -0.14);
     } else if (vehicle.type === 'bicycle') {
@@ -3239,6 +3276,15 @@ export class GameEngine {
       rig.rightLegPivot.rotation.set(-1.15, 0, 0.12);
       rig.leftKneePivot.rotation.set(1.18, 0, 0);
       rig.rightKneePivot.rotation.set(1.18, 0, 0);
+    } else if (vehicle.type === 'motorsport') {
+      rig.leftArmPivot.rotation.set(-0.96, 0, -0.12);
+      rig.rightArmPivot.rotation.set(-0.96, 0, 0.12);
+      rig.leftElbowPivot.rotation.set(-0.42, 0, 0);
+      rig.rightElbowPivot.rotation.set(-0.42, 0, 0);
+      rig.leftLegPivot.rotation.set(-0.98, 0, -0.22);
+      rig.rightLegPivot.rotation.set(-0.98, 0, 0.22);
+      rig.leftKneePivot.rotation.set(1.14, 0, 0);
+      rig.rightKneePivot.rotation.set(1.14, 0, 0);
     } else {
       rig.leftArmPivot.rotation.set(-0.88, 0, -0.12);
       rig.rightArmPivot.rotation.set(-0.88, 0, 0.12);
@@ -4359,7 +4405,15 @@ export class GameEngine {
       slopePitch = THREE.MathUtils.clamp(-Math.atan2(aheadY - behindY, sampleDist * 2), -0.45, 0.45);
     }
 
-    const leanMult = v.type === 'motorbike' || v.type === 'scooter' || isBicycle ? 0.25 : 0.065;
+    const leanMult =
+      v.type === 'motorbike' ||
+      v.type === 'cub' ||
+      v.type === 'street_naked' ||
+      v.type === 'motorsport' ||
+      v.type === 'scooter' ||
+      isBicycle
+        ? 0.25
+        : 0.065;
     const targetPitch = slopePitch - throttle * 0.035;
     const targetRoll = -steerInput * (v.speed / v.maxSpeed) * leanMult;
     v.bodyGroup.rotation.x = THREE.MathUtils.damp(v.bodyGroup.rotation.x, targetPitch, 8, dt);
@@ -4533,7 +4587,7 @@ export class GameEngine {
     if (this.activeVehicle && this.cameraMode === 'hood') {
       const heading = this.activeVehicle.group.rotation.y;
       const isBox = this.activeVehicle.type === 'boxtruck';
-      const isBus = this.activeVehicle.type === 'bus';
+      const isBus = this.activeVehicle.type === 'bus' || this.activeVehicle.type === 'citybus';
       const hoodForward = isBus ? 3.55 : isBox ? 2.18 : 0.8;
       const hoodHeight = isBus ? 2.18 : isBox ? 1.98 : 1.65;
       _desiredCamPos.set(
@@ -4562,7 +4616,7 @@ export class GameEngine {
         targetObjPos.y < room.ceilingY - 0.1
     );
 
-    const isBus = this.activeVehicle?.type === 'bus';
+    const isBus = this.activeVehicle?.type === 'bus' || this.activeVehicle?.type === 'citybus';
     const baseDist = this.activeVehicle
       ? this.cameraMode === 'far_chase'
         ? isBus

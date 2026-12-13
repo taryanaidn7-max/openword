@@ -3,19 +3,24 @@ import type { CharacterAnimationId, CharacterConfigJSON, IdlePoseId } from '../c
 
 export type VehicleType =
   | 'sedan'
+  | 'terios'
   | 'sport'
   | 'suv'
   | 'pickup'
   | 'boxtruck'
-  | 'motorbike'
+  | 'cub'
   | 'scooter'
+  | 'street_naked'
+  | 'motorbike'
+  | 'motorsport'
   | 'bicycle'
   | 'jetski'
   | 'boat'
   | 'ambulance'
   | 'firetruck'
   | 'police'
-  | 'bus';
+  | 'bus'
+  | 'citybus';
 
 export interface ShopItem {
   id: string;
@@ -95,6 +100,8 @@ export interface VehicleSpec {
   color: number;
   price: number;
   isWaterVehicle?: boolean;
+  tierLabel?: string;
+  tierBadgeColor?: string;
 }
 
 export type FishSize = 'Kecil' | 'Sedang' | 'Cukup Besar' | 'Besar' | 'Sangat Besar';
@@ -465,15 +472,111 @@ export interface GameHUDState {
 }
 
 export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
+  cub: {
+    id: 'cub',
+    name: 'Motor Cub / Bebek',
+    type: 'cub',
+    maxSpeed: 84,
+    acceleration: 38,
+    handling: 4.3,
+    color: 0x0e7490,
+    price: 90,
+    tierLabel: 'TIER 1 - CUB',
+    tierBadgeColor: '#0284c7',
+  },
+  scooter: {
+    id: 'scooter',
+    name: 'Scooter / Matic VeloCity',
+    type: 'scooter',
+    maxSpeed: 96,
+    acceleration: 42,
+    handling: 4.1,
+    color: 0xeab308,
+    price: 140,
+    tierLabel: 'TIER 2 - SCOOTER',
+    tierBadgeColor: '#eab308',
+  },
+  street_naked: {
+    id: 'street_naked',
+    name: 'Street Naked 400',
+    type: 'street_naked',
+    maxSpeed: 126,
+    acceleration: 47,
+    handling: 3.8,
+    color: 0xdc2626,
+    price: 260,
+    tierLabel: 'TIER 3 - STREET',
+    tierBadgeColor: '#ef4444',
+  },
+  motorsport: {
+    id: 'motorsport',
+    name: 'Motor Sport #04 RR',
+    type: 'motorsport',
+    maxSpeed: 152,
+    acceleration: 55,
+    handling: 3.9,
+    color: 0x22c55e,
+    price: 390,
+    tierLabel: 'TIER 4 - SPORT',
+    tierBadgeColor: '#22c55e',
+  },
   sedan: {
     id: 'sedan',
-    name: 'Civic Cruiser Sedan',
+    name: 'Sedan Civic Cruiser',
     type: 'sedan',
     maxSpeed: 98,
     acceleration: 30,
     handling: 2.6,
     color: 0x2563eb,
     price: 0,
+    tierLabel: 'TIER 1 - SEDAN',
+    tierBadgeColor: '#0284c7',
+  },
+  terios: {
+    id: 'terios',
+    name: 'Terios Crossover SUV',
+    type: 'terios',
+    maxSpeed: 114,
+    acceleration: 34,
+    handling: 2.6,
+    color: 0xf8fafc,
+    price: 230,
+    tierLabel: 'TIER 2 - TERIOS',
+    tierBadgeColor: '#eab308',
+  },
+  boxtruck: {
+    id: 'boxtruck',
+    name: 'Mobil Box Express',
+    type: 'boxtruck',
+    maxSpeed: 88,
+    acceleration: 25,
+    handling: 2.1,
+    color: 0xeab308,
+    price: 280,
+    tierLabel: 'TIER 3 - MOBIL BOX',
+    tierBadgeColor: '#ef4444',
+  },
+  citybus: {
+    id: 'citybus',
+    name: 'Bus Kota Merah',
+    type: 'citybus',
+    maxSpeed: 90,
+    acceleration: 24,
+    handling: 2.0,
+    color: 0xdc2626,
+    price: 360,
+    tierLabel: 'TIER 4 - BUS',
+    tierBadgeColor: '#22c55e',
+  },
+  motorbike: {
+    id: 'motorbike',
+    name: 'StreetPulse 600 Moto',
+    type: 'motorbike',
+    maxSpeed: 135,
+    acceleration: 50,
+    handling: 3.7,
+    color: 0x06b6d4,
+    price: 300,
   },
   sport: {
     id: 'sport',
@@ -504,36 +607,6 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 2.3,
     color: 0xf59e0b,
     price: 180,
-  },
-  boxtruck: {
-    id: 'boxtruck',
-    name: 'CargoBox Express (Mobil Box)',
-    type: 'boxtruck',
-    maxSpeed: 88,
-    acceleration: 25,
-    handling: 2.1,
-    color: 0xf8fafc,
-    price: 280,
-  },
-  motorbike: {
-    id: 'motorbike',
-    name: 'StreetPulse 600 Moto',
-    type: 'motorbike',
-    maxSpeed: 135,
-    acceleration: 50,
-    handling: 3.7,
-    color: 0x06b6d4,
-    price: 300,
-  },
-  scooter: {
-    id: 'scooter',
-    name: 'VeloCity 150 Matic',
-    type: 'scooter',
-    maxSpeed: 92,
-    acceleration: 42,
-    handling: 4.1,
-    color: 0xf97316,
-    price: 120,
   },
   bicycle: {
     id: 'bicycle',
