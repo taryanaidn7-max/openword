@@ -38,6 +38,8 @@ import {
   PetAnimalInstance,
   setWorldNightLighting,
   setWorldSignLanguage,
+  updateNightLandmarkLights,
+  updateStreetLampGlowEffects,
   VehicleInstance,
 } from './AssetBuilder';
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
@@ -175,6 +177,8 @@ export class GameEngine {
   private playerHeadlightSpot!: THREE.SpotLight;
   private playerHeadlightTarget!: THREE.Object3D;
   private interiorWarmLight!: THREE.PointLight;
+  private amusementNightLight!: THREE.PointLight;
+  private lastNightFactor = 0;
   private cachedNearbyActions: Array<NearbyInteractionOption & { execute: () => void }> = [];
   private world!: WorldContext;
 
@@ -509,6 +513,11 @@ export class GameEngine {
     this.interiorWarmLight.castShadow = false;
     this.scene.add(this.interiorWarmLight);
 
+    // Reusable festive landmark PointLight for colorful Amusement Park / golden Grand Bridge night glow
+    this.amusementNightLight = new THREE.PointLight(0xff66cc, 0, 64, 1.15);
+    this.amusementNightLight.castShadow = false;
+    this.scene.add(this.amusementNightLight);
+
     this.world = buildOpenWorld(this.scene);
 
     this.playerRig = createBlockyCharacter(this.saveData.character, 0x1e293b, 0xfcd34d, true);
@@ -596,19 +605,12 @@ export class GameEngine {
       let px = sp.x;
       let pz = sp.z;
       const isWaterCraft = sp.type === 'jetski' || sp.type === 'boat';
-      const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.35;
-      if (!isWaterCraft && this.checkCollision(px, pz, checkRad)) {
-        // Nudge parked vehicle cleanly out of any collider so it never overlaps a building
-        const dirs = [
-          [0, -2.5], [0, 2.5], [2.5, 0], [-2.5, 0],
-          [0, -4.5], [0, 4.5], [4.5, 0], [-4.5, 0],
-        ];
-        for (const [ox, oz] of dirs) {
-          if (!this.checkCollision(px + ox, pz + oz, checkRad)) {
-            px += ox;
-            pz += oz;
-            break;
-          }
+      const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
+      if (!isWaterCraft) {
+        const clearSpot = this.findClearParkedSpot(px, pz, sp.rot, checkRad, v);
+        if (clearSpot) {
+          px = clearSpot.x;
+          pz = clearSpot.z;
         }
       }
       const y = isWaterCraft ? 0.04 : this.world.getGroundHeight(px, pz);
@@ -620,6 +622,50 @@ export class GameEngine {
         this.dynamicParkedVehicles.push(v);
       }
     });
+  }
+
+  private findClearParkedSpot(
+    baseX: number,
+    baseZ: number,
+    yaw: number,
+    checkRad: number,
+    excludeVehicle?: VehicleInstance
+  ): { x: number; z: number } | null {
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+    const minVehClear = Math.max(3.6, checkRad * 2.25);
+    // Try original point first, then small tangent shifts along curb & slight lateral shifts away from poles
+    const candidates: [number, number][] = [
+      [0, 0],
+      [3.0, 0],
+      [-3.0, 0],
+      [0, -1.35],
+      [0, 1.35],
+      [5.5, 0],
+      [-5.5, 0],
+      [3.2, -1.4],
+      [-3.2, -1.4],
+      [3.2, 1.4],
+      [-3.2, 1.4],
+      [0, -2.8],
+      [0, 2.8],
+      [8.0, 0],
+      [-8.0, 0],
+    ];
+    for (const [along, side] of candidates) {
+      const tx = baseX + fx * along + rx * side;
+      const tz = baseZ + fz * along + rz * side;
+      if (
+        !getWaterSurfaceAndDepth(tx, tz).inWater &&
+        !this.checkCollision(tx, tz, checkRad) &&
+        this.isVehicleSpotClear(tx, tz, minVehClear, excludeVehicle)
+      ) {
+        return { x: tx, z: tz };
+      }
+    }
+    return null;
   }
 
   private spawnCitySimulation() {
@@ -1271,7 +1317,7 @@ export class GameEngine {
 
   public rotateCameraByDelta(dx: number, dy: number) {
     this.camYaw -= dx * 0.0055;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, 0.12, 1.25);
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, -0.58, 1.25);
   }
 
   public startGame() {
@@ -1801,6 +1847,7 @@ export class GameEngine {
     if (this.sakuraPoints?.geometry) {
       this.sakuraPoints.geometry.setDrawRange(0, Math.floor(this.sakuraCount * particleScale));
     }
+    updateStreetLampGlowEffects(this.lastNightFactor, quality === 'high');
   }
 
   public updateSettings(partial: Partial<SaveData['settings']>) {
@@ -1910,6 +1957,7 @@ export class GameEngine {
         const tx = px + ox;
         const tz = pz + oz;
         if (
+          !getWaterSurfaceAndDepth(tx, tz).inWater &&
           !this.checkCollision(tx, tz, checkRad) &&
           this.isVehicleSpotClear(tx, tz, 4.5, v)
         ) {
@@ -4123,8 +4171,9 @@ export class GameEngine {
       const dist = isNarrow ? 3.25 : 2.95;
       // Offset look target slightly lower on mobile (drawer at bottom) or right on desktop (drawer on right)
       const targetY = this.playerPos.y + (isNarrow ? 0.58 : 1.08);
-      const horizDist = dist * Math.cos(this.camPitch);
-      const vertDist = dist * Math.sin(this.camPitch);
+      const charPitch = Math.max(0.05, this.camPitch);
+      const horizDist = dist * Math.cos(charPitch);
+      const vertDist = dist * Math.sin(charPitch);
       _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
 
       if (!isNarrow) {
@@ -4177,9 +4226,14 @@ export class GameEngine {
       const horizDist = dist * Math.cos(this.camPitch);
       const vertDist = dist * Math.sin(this.camPitch);
       _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
+      const rawTrainCamY = _camTarget.y + _camOffset.y;
+      const minTrainCamY = trainTarget.y + 1.1;
+      if (rawTrainCamY < minTrainCamY) {
+        _camTarget.y += (minTrainCamY - rawTrainCamY) * 1.15;
+      }
       this.camera.position.set(
         _camTarget.x + _camOffset.x,
-        Math.max(trainTarget.y + 1.9, _camTarget.y + _camOffset.y),
+        Math.max(minTrainCamY, rawTrainCamY),
         _camTarget.z + _camOffset.z
       );
       this.camera.lookAt(_camTarget);
@@ -4204,9 +4258,14 @@ export class GameEngine {
       const horizDist = dist * Math.cos(this.camPitch);
       const vertDist = dist * Math.sin(this.camPitch);
       _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
+      const rawCcCamY = _camTarget.y + _camOffset.y;
+      const minCcCamY = 3.2;
+      if (rawCcCamY < minCcCamY) {
+        _camTarget.y += (minCcCamY - rawCcCamY) * 1.15;
+      }
       this.camera.position.set(
         _camTarget.x + _camOffset.x,
-        Math.max(4.5, _camTarget.y + _camOffset.y),
+        Math.max(minCcCamY, rawCcCamY),
         _camTarget.z + _camOffset.z
       );
       this.camera.lookAt(_camTarget);
@@ -4226,10 +4285,14 @@ export class GameEngine {
       const horizDist = dist * Math.cos(this.camPitch);
       const vertDist = dist * Math.sin(this.camPitch);
       _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
-      const parkFloorY = (this.activeFerrisPark?.worldOrigin.y ?? 0) + 1.1;
+      const parkFloorY = (this.activeFerrisPark?.worldOrigin.y ?? 0) + 0.85;
+      const rawRideCamY = _camTarget.y + _camOffset.y;
+      if (rawRideCamY < parkFloorY) {
+        _camTarget.y += (parkFloorY - rawRideCamY) * 1.25;
+      }
       this.camera.position.set(
         _camTarget.x + _camOffset.x,
-        Math.max(parkFloorY, _camTarget.y + _camOffset.y),
+        Math.max(parkFloorY, rawRideCamY),
         _camTarget.z + _camOffset.z
       );
       this.camera.lookAt(_camTarget);
@@ -4285,7 +4348,9 @@ export class GameEngine {
       ? 9.5
       : 6.4;
     const dist = activeInterior ? 3.5 : baseDist;
-    const effectivePitch = activeInterior ? Math.min(this.camPitch, 0.34) : this.camPitch;
+    const effectivePitch = activeInterior
+      ? THREE.MathUtils.clamp(this.camPitch, -0.22, 0.34)
+      : this.camPitch;
 
     const heightOffset = this.activeVehicle
       ? isBus
@@ -4312,11 +4377,20 @@ export class GameEngine {
     if (activeInterior) {
       _desiredCamPos.x = THREE.MathUtils.clamp(_desiredCamPos.x, activeInterior.minX + 0.55, activeInterior.maxX - 0.55);
       _desiredCamPos.z = THREE.MathUtils.clamp(_desiredCamPos.z, activeInterior.minZ + 0.55, activeInterior.maxZ - 0.55);
-      _desiredCamPos.y = THREE.MathUtils.clamp(_desiredCamPos.y, targetObjPos.y + 1.0, activeInterior.ceilingY - 0.45);
+      const minInY = targetObjPos.y + 0.78;
+      if (_desiredCamPos.y < minInY) {
+        const lift = minInY - _desiredCamPos.y;
+        _desiredCamPos.y = minInY;
+        _camTarget.y = Math.min(activeInterior.ceilingY - 0.35, _camTarget.y + lift * 1.1);
+      }
+      _desiredCamPos.y = Math.min(_desiredCamPos.y, activeInterior.ceilingY - 0.45);
     } else {
-      const minGroundAtCam = this.world.getGroundHeight(_desiredCamPos.x, _desiredCamPos.z, targetObjPos.y) + 0.85;
+      const minGroundAtCam = this.world.getGroundHeight(_desiredCamPos.x, _desiredCamPos.z, targetObjPos.y) + 0.52;
       if (_desiredCamPos.y < minGroundAtCam) {
+        // When tilting upward toward the sky, keep camera safely above ground and smoothly lift the look target skyward
+        const skyDeficit = minGroundAtCam - _desiredCamPos.y;
         _desiredCamPos.y = minGroundAtCam;
+        _camTarget.y += skyDeficit * 1.38;
       }
     }
 
@@ -4514,18 +4588,31 @@ export class GameEngine {
           if (pt) {
             const rx = -Math.cos(pt.yaw);
             const rz = Math.sin(pt.yaw);
-            // Park well off the driving lane (6.8m from road centerline) so parked vehicles NEVER block moving traffic
-            const sideX = pt.x + rx * 6.8;
-            const sideZ = pt.z + rz * 6.8;
-            const parkRad = Math.max(pv.halfWidth, pv.halfLength * 0.72) + 0.55;
-            if (
-              !getWaterSurfaceAndDepth(sideX, sideZ).inWater &&
-              !this.checkCollision(sideX, sideZ, parkRad) &&
-              this.isVehicleSpotClear(sideX, sideZ, 12, pv)
-            ) {
-              pv.group.position.set(sideX, this.world.getGroundHeight(sideX, sideZ), sideZ);
+            // Park cleanly along outer road curb (5.75m off centerline — clear of moving lanes AND 6.85m streetlamp poles!)
+            const sideX = pt.x + rx * 5.75;
+            const sideZ = pt.z + rz * 5.75;
+            const parkRad = Math.max(pv.halfWidth, pv.halfLength * 0.72) + 0.65;
+            const clearSpot = this.findClearParkedSpot(sideX, sideZ, pt.yaw, parkRad, pv);
+            if (clearSpot) {
+              pv.group.position.set(clearSpot.x, this.world.getGroundHeight(clearSpot.x, clearSpot.z), clearSpot.z);
               pv.group.rotation.y = pt.yaw;
             }
+          }
+        }
+      }
+
+      // Late-chunk-load anti-overlap guard: ensure NO nearby parked vehicle overlaps newly streamed streetlamps/props
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        if (v.isNpcTraffic || v === this.activeVehicle || v.type === 'boat' || v.type === 'jetski') continue;
+        const vx = v.group.position.x;
+        const vz = v.group.position.z;
+        if (Math.hypot(vx - this.playerPos.x, vz - this.playerPos.z) > 165) continue;
+        const parkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.42;
+        if (this.checkCollision(vx, vz, parkRad)) {
+          const clearSpot = this.findClearParkedSpot(vx, vz, v.group.rotation.y, parkRad + 0.15, v);
+          if (clearSpot) {
+            v.group.position.set(clearSpot.x, this.world.getGroundHeight(clearSpot.x, clearSpot.z), clearSpot.z);
           }
         }
       }
@@ -5439,7 +5526,10 @@ export class GameEngine {
     this.hemiLight.intensity = THREE.MathUtils.lerp(0.32, 0.78, dayFactor) + this.weatherIntensity * snowCov * 0.08;
 
     // Warm interior, window, bus stop, station, shop & house lamp lighting at night
+    this.lastNightFactor = nightFactor;
     setWorldNightLighting(nightFactor);
+    updateStreetLampGlowEffects(nightFactor, this.saveData.settings.graphicsQuality === 'high');
+    updateNightLandmarkLights(nightFactor, elapsed);
 
     const isNight = hour < 6.2 || hour > 18.2;
     if (isNight !== this.lastIsNight) {
@@ -5505,6 +5595,42 @@ export class GameEngine {
       this.interiorWarmLight.intensity = insideOrSheltered ? 12 * nightFactor : 0;
     } else if (this.interiorWarmLight.intensity !== 0) {
       this.interiorWarmLight.intensity = 0;
+    }
+
+    // Colorful festive PointLight over nearest Amusement Park or warm golden wash over Grand Suspension Bridge at night
+    if (nightFactor > 0.12) {
+      const px = this.playerPos.x;
+      const pz = this.playerPos.z;
+      let nearestParkDist = 92;
+      let targetPark: AmusementParkAnimRefs | null = null;
+      const allParks = [this.world.amusementPark, ...this.world.chunkManager.getActiveAmusementParks()];
+      for (let i = 0; i < allParks.length; i++) {
+        const pk = allParks[i];
+        const d = Math.hypot(px - pk.worldOrigin.x, pz - pk.worldOrigin.z);
+        if (d < nearestParkDist) {
+          nearestParkDist = d;
+          targetPark = pk;
+        }
+      }
+      if (targetPark) {
+        this.amusementNightLight.position.set(
+          targetPark.worldOrigin.x,
+          targetPark.worldOrigin.y + 12.5,
+          targetPark.worldOrigin.z
+        );
+        this.amusementNightLight.color.setHSL((elapsed * 0.085) % 1, 0.88, 0.62);
+        this.amusementNightLight.intensity = 34 * nightFactor;
+      } else if (Math.abs(px) < 42 && pz > 96 && pz < 380) {
+        const bridgeZ = THREE.MathUtils.clamp(pz, 118, 355);
+        const bridgeY = this.world.getGroundHeight(0, bridgeZ);
+        this.amusementNightLight.position.set(0, bridgeY + 9.5, bridgeZ);
+        this.amusementNightLight.color.setHex(0xfde68a);
+        this.amusementNightLight.intensity = 26 * nightFactor;
+      } else if (this.amusementNightLight.intensity !== 0) {
+        this.amusementNightLight.intensity = 0;
+      }
+    } else if (this.amusementNightLight.intensity !== 0) {
+      this.amusementNightLight.intensity = 0;
     }
 
     // Real-time road-illuminating headlight SpotLight on player's active motorized vehicle at night

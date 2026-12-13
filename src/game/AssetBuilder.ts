@@ -39,6 +39,7 @@ const NIGHT_LAMP_KEYS = new Set([
   'trainIntLamp',
   'tentLantern',
   'kioskWin',
+  'chunkLamp',
 ]);
 
 const NIGHT_INTERIOR_FLOOR_KEYS = new Set([
@@ -100,6 +101,198 @@ export function setWorldNightLighting(nightFactor: number): void {
   shopSignMatCache.forEach((m) => {
     m.emissiveIntensity = signIntensity;
   });
+}
+
+// =========================================================================
+// WIDE-RADIUS VOLUMETRIC STREETLIGHT GLOW (HIGH GRAPHICS MODE AT NIGHT)
+// =========================================================================
+let _streetLampConeGeo: THREE.BufferGeometry | null = null;
+let _streetLampPoolGeo: THREE.BufferGeometry | null = null;
+let _streetLampConeMat: THREE.MeshBasicMaterial | null = null;
+let _streetLampPoolMat: THREE.MeshBasicMaterial | null = null;
+
+function createStreetLampConeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0.0, 'rgba(255, 248, 210, 0.92)');
+    grad.addColorStop(0.22, 'rgba(255, 236, 170, 0.52)');
+    grad.addColorStop(0.62, 'rgba(255, 224, 130, 0.16)');
+    grad.addColorStop(1.0, 'rgba(255, 214, 102, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 128);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createStreetLampPoolTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+    grad.addColorStop(0.0, 'rgba(255, 246, 200, 0.88)');
+    grad.addColorStop(0.32, 'rgba(255, 232, 155, 0.48)');
+    grad.addColorStop(0.68, 'rgba(255, 216, 115, 0.14)');
+    grad.addColorStop(1.0, 'rgba(255, 204, 90, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function getStreetLampConeGeometry(): THREE.BufferGeometry {
+  if (!_streetLampConeGeo) {
+    const geo = new THREE.CylinderGeometry(0.32, 5.4, 4.9, 14, 1, true);
+    // Shift origin to the lamp bulb at top (y = 0) extending down to y = -4.9
+    geo.translate(0, -2.45, 0);
+    _streetLampConeGeo = geo;
+  }
+  return _streetLampConeGeo;
+}
+
+export function getStreetLampPoolGeometry(): THREE.BufferGeometry {
+  if (!_streetLampPoolGeo) {
+    const geo = new THREE.CircleGeometry(7.2, 20);
+    geo.rotateX(-Math.PI / 2);
+    _streetLampPoolGeo = geo;
+  }
+  return _streetLampPoolGeo;
+}
+
+export function getStreetLampGlowMaterials(): {
+  coneMat: THREE.MeshBasicMaterial;
+  poolMat: THREE.MeshBasicMaterial;
+} {
+  if (!_streetLampConeMat) {
+    _streetLampConeMat = new THREE.MeshBasicMaterial({
+      map: createStreetLampConeTexture(),
+      color: 0xffeba8,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    _streetLampConeMat.visible = false;
+  }
+  if (!_streetLampPoolMat) {
+    _streetLampPoolMat = new THREE.MeshBasicMaterial({
+      map: createStreetLampPoolTexture(),
+      color: 0xffe49a,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    _streetLampPoolMat.visible = false;
+  }
+  return { coneMat: _streetLampConeMat, poolMat: _streetLampPoolMat };
+}
+
+export function updateStreetLampGlowEffects(nightFactor: number, isHighQuality: boolean): void {
+  const { coneMat, poolMat } = getStreetLampGlowMaterials();
+  const active = isHighQuality && nightFactor > 0.04;
+  coneMat.visible = active;
+  poolMat.visible = active;
+  if (active) {
+    const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
+    coneMat.opacity = nf * 0.16;
+    poolMat.opacity = nf * 0.34;
+  } else {
+    coneMat.opacity = 0;
+    poolMat.opacity = 0;
+  }
+}
+
+// =========================================================================
+// COLORFUL AMUSEMENT PARK & GRAND BRIDGE ARCHITECTURAL NIGHT LIGHTS
+// =========================================================================
+const AMUSEMENT_NIGHT_PALETTE = [
+  0xff3b9a, // Vibrant Magenta Pink
+  0x00e5ff, // Electric Cyan
+  0xffe135, // Carnival Gold Yellow
+  0x4ade80, // Neon Mint Green
+  0xc084fc, // Vivid Violet
+  0xff6b35, // Warm Fiesta Coral
+];
+
+const BRIDGE_NIGHT_PALETTE = [
+  0xfde047, // Warm Golden Bridge Ribbon
+  0x38bdf8, // Crisp Sky-Cyan Tower Accent
+  0xfb923c, // Warm Amber Cable Fairy Lights
+];
+
+const amusementNightColorMats: THREE.MeshStandardMaterial[] = [];
+const bridgeNightAccentMats: THREE.MeshStandardMaterial[] = [];
+
+export function getAmusementColorMat(index: number): THREE.MeshStandardMaterial {
+  if (amusementNightColorMats.length === 0) {
+    for (let i = 0; i < AMUSEMENT_NIGHT_PALETTE.length; i++) {
+      const hex = AMUSEMENT_NIGHT_PALETTE[i];
+      amusementNightColorMats.push(
+        new THREE.MeshStandardMaterial({
+          color: hex,
+          emissive: hex,
+          emissiveIntensity: 0.12,
+          roughness: 0.22,
+          metalness: 0.12,
+        })
+      );
+    }
+  }
+  const safeIdx = ((index % amusementNightColorMats.length) + amusementNightColorMats.length) % amusementNightColorMats.length;
+  return amusementNightColorMats[safeIdx];
+}
+
+export function getBridgeAccentMat(index: number): THREE.MeshStandardMaterial {
+  if (bridgeNightAccentMats.length === 0) {
+    for (let i = 0; i < BRIDGE_NIGHT_PALETTE.length; i++) {
+      const hex = BRIDGE_NIGHT_PALETTE[i];
+      bridgeNightAccentMats.push(
+        new THREE.MeshStandardMaterial({
+          color: hex,
+          emissive: hex,
+          emissiveIntensity: 0.1,
+          roughness: 0.24,
+          metalness: 0.18,
+        })
+      );
+    }
+  }
+  const safeIdx = ((index % bridgeNightAccentMats.length) + bridgeNightAccentMats.length) % bridgeNightAccentMats.length;
+  return bridgeNightAccentMats[safeIdx];
+}
+
+export function updateNightLandmarkLights(nightFactor: number, elapsed: number): void {
+  const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
+  for (let i = 0; i < amusementNightColorMats.length; i++) {
+    if (nf <= 0.03) {
+      amusementNightColorMats[i].emissiveIntensity = 0.08;
+    } else {
+      const wave = 0.5 + 0.5 * Math.sin(elapsed * 3.0 + i * 1.12);
+      amusementNightColorMats[i].emissiveIntensity = nf * (1.75 + wave * 1.25);
+    }
+  }
+  for (let i = 0; i < bridgeNightAccentMats.length; i++) {
+    if (nf <= 0.03) {
+      bridgeNightAccentMats[i].emissiveIntensity = 0.08;
+    } else {
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 1.5 + i * 1.7);
+      bridgeNightAccentMats[i].emissiveIntensity = nf * (1.95 + pulse * 0.55);
+    }
+  }
 }
 
 export function getPBRMat(
@@ -3782,11 +3975,7 @@ export function createAmusementParkRides(
   const bluePaint = getPBRMat('apBlue', 0x0284c7, 0.3, 0.3);
   const darkSteel = getPBRMat('apDark', 0x1e293b, 0.45, 0.65);
   const woodMat = getPBRMat('apWood', 0xb45309, 0.72, 0.08);
-  const festLightMat = new THREE.MeshStandardMaterial({
-    color: 0xfef08a,
-    emissive: 0xfacc15,
-    emissiveIntensity: 1.9,
-  });
+  const festLightMat = getAmusementColorMat(2);
 
   // ---------------------------------------------------------------------
   // 1. BIANGLALA RAKSASA (24m GIANT FERRIS WHEEL at local +11, 0, -1)
@@ -3805,14 +3994,18 @@ export function createAmusementParkRides(
   fwBase.receiveShadow = true;
   fwGroup.add(fwBase);
 
-  // Twin A-frame structural support legs (front & back of wheel plane Z = ±2.1)
+  // Twin A-frame structural support legs (front & back of wheel plane Z = ±2.1) + colorful tower LED strips
+  const legStripGeo = new THREE.BoxGeometry(0.14, 11.2, 0.14);
   for (const lz of [-2.1, 2.1]) {
     for (const side of [-1, 1]) {
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 14.5, 8), whiteSteel);
       leg.position.set(side * 2.55, fwHubY * 0.5, lz);
       leg.rotation.z = side * 0.34;
       leg.castShadow = true;
-      fwGroup.add(leg);
+      const strip = new THREE.Mesh(legStripGeo, getAmusementColorMat(side > 0 ? 1 : 0));
+      strip.position.set(side * 2.55, fwHubY * 0.5, lz + (lz > 0 ? 0.32 : -0.32));
+      strip.rotation.z = side * 0.34;
+      fwGroup.add(leg, strip);
     }
   }
   const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 5.2, 12), goldPaint);
@@ -3829,16 +4022,34 @@ export function createAmusementParkRides(
     outerRim.position.z = rz;
     const innerRim = new THREE.Mesh(new THREE.TorusGeometry(fwRadius * 0.64, 0.14, 6, 28), redPaint);
     innerRim.position.z = rz;
-    ferrisWheelHub.add(outerRim, innerRim);
+    // Glowing central hub star ring on both faces
+    const hubGlowRing = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.12, 6, 18), getAmusementColorMat(rz > 0 ? 2 : 1));
+    hubGlowRing.position.z = rz > 0 ? rz + 0.22 : rz - 0.22;
+    ferrisWheelHub.add(outerRim, innerRim, hubGlowRing);
   }
 
   const cabinPalette = [0xef4444, 0xf59e0b, 0x10b981, 0x0ea5e9, 0x8b5cf6, 0xec4899];
   const ferrisCabins: THREE.Group[] = [];
   const cabinRoofGeo = new THREE.BoxGeometry(1.75, 0.16, 1.75);
+  const cabinLightBarGeo = new THREE.BoxGeometry(1.82, 0.12, 1.82);
   const cabinBodyGeo = new THREE.BoxGeometry(1.7, 1.05, 1.7);
   const cabinBarGeo = new THREE.CylinderGeometry(0.08, 0.08, 2.7, 6);
   const spokeGeo = new THREE.CylinderGeometry(0.09, 0.09, fwRadius * 2, 6);
-  const ledBulbGeo = new THREE.SphereGeometry(0.22, 6, 6);
+  const ledBulbGeo = new THREE.SphereGeometry(0.24, 6, 6);
+  const midLedGeo = new THREE.SphereGeometry(0.18, 6, 6);
+
+  // 24 multi-colored outer rim fairy lights on BOTH sides of the Ferris Wheel
+  for (let b = 0; b < 24; b++) {
+    const bAng = (b / 24) * Math.PI * 2;
+    const bx = Math.cos(bAng) * fwRadius;
+    const by = Math.sin(bAng) * fwRadius;
+    const colMat = getAmusementColorMat(b);
+    for (const sideZ of [-1.48, 1.48]) {
+      const bulb = new THREE.Mesh(ledBulbGeo, colMat);
+      bulb.position.set(bx, by, sideZ);
+      ferrisWheelHub.add(bulb);
+    }
+  }
 
   for (let i = 0; i < 12; i++) {
     const angle = (i / 12) * Math.PI * 2;
@@ -3854,10 +4065,15 @@ export function createAmusementParkRides(
     const cx = Math.cos(angle) * fwRadius;
     const cy = Math.sin(angle) * fwRadius;
 
-    // Glowing rim LED at each gondola vertex
-    const bulb = new THREE.Mesh(ledBulbGeo, festLightMat);
-    bulb.position.set(cx, cy, 1.48);
-    ferrisWheelHub.add(bulb);
+    // Colorful inner-rim jewel lights on both sides
+    const ix = Math.cos(angle) * (fwRadius * 0.64);
+    const iy = Math.sin(angle) * (fwRadius * 0.64);
+    const innerMat = getAmusementColorMat(i + 2);
+    for (const sideZ of [-1.42, 1.42]) {
+      const innerBulb = new THREE.Mesh(midLedGeo, innerMat);
+      innerBulb.position.set(ix, iy, sideZ);
+      ferrisWheelHub.add(innerBulb);
+    }
 
     // Self-leveling hanging gondola pivot
     const cabPivot = new THREE.Group();
@@ -3873,11 +4089,13 @@ export function createAmusementParkRides(
     const cabMat = getPBRMat(`fwCab_${i % cabinPalette.length}`, cabinPalette[i % cabinPalette.length], 0.3, 0.25);
     const cabRoof = new THREE.Mesh(cabinRoofGeo, whiteSteel);
     cabRoof.position.set(0, -0.9, 0);
+    const cabLightStrip = new THREE.Mesh(cabinLightBarGeo, getAmusementColorMat(i));
+    cabLightStrip.position.set(0, -1.04, 0);
     const cabBody = new THREE.Mesh(cabinBodyGeo, cabMat);
     cabBody.position.set(0, -1.95, 0);
     cabBody.castShadow = true;
 
-    cabPivot.add(crossBar, hangerL, hangerR, cabRoof, cabBody);
+    cabPivot.add(crossBar, hangerL, hangerR, cabRoof, cabLightStrip, cabBody);
     ferrisWheelHub.add(cabPivot);
     ferrisCabins.push(cabPivot);
   }
@@ -3911,6 +4129,27 @@ export function createAmusementParkRides(
   const finial = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), festLightMat);
   finial.position.y = 7.05;
   carouselDeck.add(deckFloor, centerCore, canopyCone, canopyTrim, finial);
+
+  // Colorful carousel marquee bulbs around canopy rim + glowing roof rib accents
+  const crBulbGeo = new THREE.SphereGeometry(0.2, 6, 6);
+  for (let b = 0; b < 16; b++) {
+    const bang = (b / 16) * Math.PI * 2;
+    const bx = Math.cos(bang) * 6.52;
+    const bz = Math.sin(bang) * 6.52;
+    const crBulb = new THREE.Mesh(crBulbGeo, getAmusementColorMat(b));
+    crBulb.position.set(bx, 4.35, bz);
+    carouselDeck.add(crBulb);
+  }
+  const ribBulbGeo = new THREE.BoxGeometry(0.14, 0.14, 5.9);
+  for (let r = 0; r < 8; r++) {
+    const rang = (r / 8) * Math.PI * 2;
+    const rib = new THREE.Mesh(ribBulbGeo, getAmusementColorMat(r + 1));
+    rib.position.set(Math.cos(rang) * 3.2, 5.72, Math.sin(rang) * 3.2);
+    rib.rotation.order = 'YXZ';
+    rib.rotation.y = -rang + Math.PI / 2;
+    rib.rotation.x = 0.38;
+    carouselDeck.add(rib);
+  }
 
   const carouselHorses: { group: THREE.Group; baseY: number; phase: number }[] = [];
   const horseColors = [0xf8fafc, 0xfbbf24, 0xf472b6, 0x38bdf8, 0xa78bfa, 0x34d399, 0xfb923c, 0xfef08a];
@@ -3961,6 +4200,13 @@ export function createAmusementParkRides(
   topBar.position.set(0, 3.85, 0);
   swingFrame.add(topBar);
 
+  // Colorful fairy bulbs along swing crossbar
+  for (let b = 0; b < 7; b++) {
+    const swBulb = new THREE.Mesh(midLedGeo, getAmusementColorMat(b));
+    swBulb.position.set(-2.7 + b * 0.9, 4.02, 0);
+    swingFrame.add(swBulb);
+  }
+
   for (const sx of [-2.9, 2.9]) {
     for (const sz of [-1, 1]) {
       const aLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 4.2, 8), bluePaint);
@@ -3999,6 +4245,9 @@ export function createAmusementParkRides(
       kLeg.rotation.z = side * 0.36;
       koraGroup.add(kLeg);
     }
+    const kCrownBulb = new THREE.Mesh(ledBulbGeo, getAmusementColorMat(kz > 0 ? 0 : 1));
+    kCrownBulb.position.set(0, 6.62, kz);
+    koraGroup.add(kCrownBulb);
   }
   const kAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 4.2, 10), goldPaint);
   kAxle.rotation.x = Math.PI / 2;
@@ -4024,20 +4273,58 @@ export function createAmusementParkRides(
   bowR.rotation.z = -Math.PI / 2 + 0.35;
   bowR.position.set(3.2, -3.95, 0);
   pirateShipPivot.add(shipHull, shipTrim, bowL, bowR);
+
+  // Colorful fairy bulbs tracing both sides of the Pirate Ship hull
+  for (let b = 0; b < 7; b++) {
+    const bx = -2.55 + b * 0.85;
+    const cMat = getAmusementColorMat(b + 3);
+    for (const sz of [-1.18, 1.18]) {
+      const sBulb = new THREE.Mesh(midLedGeo, cMat);
+      sBulb.position.set(bx, -4.08, sz);
+      pirateShipPivot.add(sBulb);
+    }
+  }
   koraGroup.add(pirateShipPivot);
   group.add(koraGroup);
 
-  // Entrance Arch Sign ("TAMAN WAHANA") facing South Boulevard (local 0, 0, +15.5)
+  // Entrance Arch Sign ("TAMAN WAHANA") facing South Boulevard (local 0, 0, +15.5) with colorful marquee lights
   for (const gx of [-3.6, 3.6]) {
     const gPost = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 5.2, 8), redPaint);
     gPost.position.set(gx, 2.6, 15.5);
-    group.add(gPost);
+    const postTopGlobe = new THREE.Mesh(ledBulbGeo, getAmusementColorMat(gx > 0 ? 1 : 0));
+    postTopGlobe.position.set(gx, 5.75, 15.5);
+    group.add(gPost, postTopGlobe);
   }
   const gArch = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.05, 0.55), goldPaint);
   gArch.position.set(0, 5.1, 15.5);
   const gGlow = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.36, 0.65), festLightMat);
   gGlow.position.set(0, 5.1, 15.5);
   group.add(gArch, gGlow);
+  for (let b = 0; b < 9; b++) {
+    const bx = -3.4 + b * 0.85;
+    const archBulb = new THREE.Mesh(midLedGeo, getAmusementColorMat(b));
+    archBulb.position.set(bx, 5.72, 15.5);
+    group.add(archBulb);
+  }
+
+  // 4 Colorful Carnival Plaza Lantern Poles lighting the park corners at night
+  const festPoleGeo = new THREE.CylinderGeometry(0.11, 0.14, 4.4, 6);
+  const festGlobeGeo = new THREE.SphereGeometry(0.34, 8, 8);
+  const cornerPoles: [number, number, number][] = [
+    [-18.5, -13.5, 0],
+    [18.5, -13.5, 1],
+    [-18.5, 14.5, 3],
+    [18.5, 14.5, 4],
+  ];
+  for (const [px, pz, ci] of cornerPoles) {
+    const cp = new THREE.Mesh(festPoleGeo, darkSteel);
+    cp.position.set(px, 2.2, pz);
+    const globeA = new THREE.Mesh(festGlobeGeo, getAmusementColorMat(ci));
+    globeA.position.set(px, 4.6, pz);
+    const globeB = new THREE.Mesh(midLedGeo, getAmusementColorMat(ci + 2));
+    globeB.position.set(px, 3.6, pz + (pz > 0 ? -0.35 : 0.35));
+    group.add(cp, globeA, globeB);
+  }
 
   return {
     group,

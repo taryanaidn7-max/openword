@@ -14,6 +14,9 @@ import {
   createTunnelEarthMoundGroup,
   getArchGlassMat,
   getPBRMat,
+  getStreetLampConeGeometry,
+  getStreetLampGlowMaterials,
+  getStreetLampPoolGeometry,
 } from './AssetBuilder';
 
 export const CHUNK_SIZE = 64;
@@ -3092,6 +3095,8 @@ export class ChunkManager {
       }
     };
 
+    const lampGlowSpots: { bx: number; by: number; bz: number; px: number; py: number; pz: number }[] = [];
+
     for (let si = 0; si < nearbySegs.length; si++) {
       const s = nearbySegs[si];
       // Add seamless circular road/bridge joint discs at every vertex owned by this chunk
@@ -3248,8 +3253,27 @@ export class ChunkManager {
           const pole = new THREE.Mesh(poleGeo, this.poleMat);
           pole.position.set(lx, roadY + 2.4, lz);
           const bulb = new THREE.Mesh(bulbGeo, this.lampBulbMat);
-          bulb.position.set(lx - rx * 0.3, roadY + 4.8, lz - rz * 0.3);
+          const bx = lx - rx * 0.3;
+          const bz = lz - rz * 0.3;
+          bulb.position.set(bx, roadY + 4.8, bz);
           group.add(pole, bulb);
+          colliders.push({
+            minX: lx - 0.48,
+            maxX: lx + 0.48,
+            minZ: lz - 0.48,
+            maxZ: lz + 0.48,
+            minY: roadY,
+            maxY: roadY + 5.2,
+            tag: 'street_lamp',
+          });
+          lampGlowSpots.push({
+            bx,
+            by: roadY + 4.72,
+            bz,
+            px: lx - rx * 1.15,
+            py: roadY + 0.08,
+            pz: lz - rz * 1.15,
+          });
         }
       }
 
@@ -3312,6 +3336,32 @@ export class ChunkManager {
           group.add(portal);
         }
       }
+    }
+
+    // Wide-radius volumetric streetlight cones & ground pools (2 shared InstancedMeshes, visible only in High mode at night)
+    if (lampGlowSpots.length > 0) {
+      const { coneMat, poolMat } = getStreetLampGlowMaterials();
+      const coneInst = new THREE.InstancedMesh(getStreetLampConeGeometry(), coneMat, lampGlowSpots.length);
+      const poolInst = new THREE.InstancedMesh(getStreetLampPoolGeometry(), poolMat, lampGlowSpots.length);
+      const lampDummy = new THREE.Object3D();
+      for (let li = 0; li < lampGlowSpots.length; li++) {
+        const spot = lampGlowSpots[li];
+        lampDummy.position.set(spot.bx, spot.by, spot.bz);
+        lampDummy.rotation.set(0, 0, 0);
+        lampDummy.scale.set(1.0, 4.6 / 4.9, 1.0);
+        lampDummy.updateMatrix();
+        coneInst.setMatrixAt(li, lampDummy.matrix);
+
+        lampDummy.position.set(spot.px, spot.py, spot.pz);
+        lampDummy.scale.set(1.0, 1.0, 1.0);
+        lampDummy.updateMatrix();
+        poolInst.setMatrixAt(li, lampDummy.matrix);
+      }
+      coneInst.instanceMatrix.needsUpdate = true;
+      poolInst.instanceMatrix.needsUpdate = true;
+      coneInst.computeBoundingSphere();
+      poolInst.computeBoundingSphere();
+      group.add(coneInst, poolInst);
     }
 
     // Core Tunnel Connector Stubs (strictly midpoint-owned so rendered exactly once with seamless border link)

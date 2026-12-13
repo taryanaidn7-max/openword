@@ -24,6 +24,11 @@ import {
   createOuterFoliageLeafMaterial,
   createDetailedPalmTreeGroup,
   createTunnelEarthMoundGroup,
+  getAmusementColorMat,
+  getBridgeAccentMat,
+  getStreetLampConeGeometry,
+  getStreetLampPoolGeometry,
+  getStreetLampGlowMaterials,
 } from './AssetBuilder';
 import {
   CABLE_CAR_TOWERS,
@@ -470,8 +475,18 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   buildBridgeRibbon(1.2, 0.2, 0.14, 6.3, gbSidewalkMat);
   buildBridgeRibbon(0.26, 0.22, 1.05, -6.82, gbTowerMat);
   buildBridgeRibbon(0.26, 0.22, 1.05, 6.82, gbTowerMat);
+  // Glowing golden architectural accent ribbons running along both outer edges of the Grand Bridge at night
+  const bridgeGoldGlow = getBridgeAccentMat(0);
+  const bridgeCyanGlow = getBridgeAccentMat(1);
+  const bridgeAmberGlow = getBridgeAccentMat(2);
+  buildBridgeRibbon(0.16, 0.16, 0.72, -6.96, bridgeGoldGlow);
+  buildBridgeRibbon(0.16, 0.16, 0.72, 6.96, bridgeGoldGlow);
 
-  // Dashed yellow centerline & guardrail posts + streetlamps
+  const lampConeGeo = getStreetLampConeGeometry();
+  const lampPoolGeo = getStreetLampPoolGeometry();
+  const { coneMat: lampConeMat, poolMat: lampPoolMat } = getStreetLampGlowMaterials();
+
+  // Dashed yellow centerline & guardrail posts + streetlamps (with High-mode wide volumetric glow)
   for (let z = 116; z <= 358; z += 10) {
     const y = getGrandBridgeHeight(0, z);
     const yNext = getGrandBridgeHeight(0, z + 4.5);
@@ -492,9 +507,26 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       for (const sx of [-6.5, 6.5]) {
         const lPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 4.2, 6), gbConcMat);
         lPole.position.set(sx, y + 2.1, z);
+        const bulbX = sx > 0 ? sx - 0.35 : sx + 0.35;
         const lBulb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.35), gbLampMat);
-        lBulb.position.set(sx > 0 ? sx - 0.35 : sx + 0.35, y + 4.2, z);
-        bridgeGroup.add(lPole, lBulb);
+        lBulb.position.set(bulbX, y + 4.2, z);
+        const bCone = new THREE.Mesh(lampConeGeo, lampConeMat);
+        bCone.position.set(bulbX, y + 4.12, z);
+        bCone.scale.set(0.95, 4.05 / 4.9, 0.95);
+        const bPool = new THREE.Mesh(lampPoolGeo, lampPoolMat);
+        bPool.position.set(sx > 0 ? sx - 1.2 : sx + 1.2, y + 0.08, z);
+        bPool.rotation.x = pitch;
+        bPool.scale.set(0.88, 1, 0.88);
+        bridgeGroup.add(lPole, lBulb, bCone, bPool);
+        colliders.push({
+          minX: sx - 0.36,
+          maxX: sx + 0.36,
+          minZ: z - 0.36,
+          maxZ: z + 0.36,
+          minY: y,
+          maxY: y + 4.5,
+          tag: 'street_lamp',
+        });
       }
     }
   }
@@ -518,7 +550,9 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     }
   }
 
-  // Twin Majestic Suspension Bridge Towers at Z = 185 and Z = 285
+  // Twin Majestic Suspension Bridge Towers at Z = 185 and Z = 285 with architectural night LED illumination
+  const towerStripGeo = new THREE.BoxGeometry(0.18, 22.0, 0.18);
+  const crossStripGeo = new THREE.BoxGeometry(13.6, 0.22, 0.22);
   for (const tz of [185, 285]) {
     for (const sx of [-6.7, 6.7]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(1.35, 28.5, 1.65), gbTowerMat);
@@ -531,18 +565,32 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
         new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.2 })
       );
       beacon.position.set(sx, 28.65, tz);
-      bridgeGroup.add(leg, cap, beacon);
+      // Vertical architectural uplight bars along front & back tower leg corners
+      for (const zFace of [-0.88, 0.88]) {
+        const legGlow = new THREE.Mesh(towerStripGeo, bridgeGoldGlow);
+        legGlow.position.set(sx, 16.5, tz + zFace);
+        bridgeGroup.add(legGlow);
+      }
+      const outerStrip = new THREE.Mesh(towerStripGeo, bridgeCyanGlow);
+      outerStrip.position.set(sx + (sx > 0 ? 0.74 : -0.74), 16.5, tz);
+      bridgeGroup.add(leg, cap, beacon, outerStrip);
     }
-    // Upper & Middle Portal Cross-Beams
+    // Upper & Middle Portal Cross-Beams with glowing horizontal accent strips
     for (const cy of [15.5, 21.5, 26.8]) {
       const beam = new THREE.Mesh(new THREE.BoxGeometry(14.2, 1.1, 1.15), gbTowerMat);
       beam.position.set(0, cy, tz);
       beam.castShadow = true;
       bridgeGroup.add(beam);
+      for (const zFace of [-0.62, 0.62]) {
+        const beamGlow = new THREE.Mesh(crossStripGeo, cy > 25 ? bridgeGoldGlow : bridgeCyanGlow);
+        beamGlow.position.set(0, cy, tz + zFace);
+        bridgeGroup.add(beamGlow);
+      }
     }
   }
 
-  // Parabolic Main Suspension Cables + Vertical Suspender Rods on both sides
+  // Parabolic Main Suspension Cables + Vertical Suspender Rods + Glowing Night Cable Lights on both sides
+  const cableOrbGeo = new THREE.SphereGeometry(0.24, 6, 6);
   for (const sx of [-6.7, 6.7]) {
     const cablePts = [
       new THREE.Vector3(sx, 4.2, 126),
@@ -559,6 +607,15 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const cableGeo = new THREE.TubeGeometry(curve, 48, 0.22, 6, false);
     const cableMesh = new THREE.Mesh(cableGeo, gbCableMat);
     bridgeGroup.add(cableMesh);
+
+    // Sweeping necklace of warm amber & gold fairy-lights along the suspension cable
+    for (let i = 1; i < 36; i++) {
+      const u = i / 36;
+      const cp = curve.getPoint(u);
+      const orb = new THREE.Mesh(cableOrbGeo, i % 2 === 0 ? bridgeGoldGlow : bridgeAmberGlow);
+      orb.position.set(cp.x, cp.y + 0.28, cp.z);
+      bridgeGroup.add(orb);
+    }
 
     for (let i = 1; i < 24; i++) {
       const u = i / 24;
@@ -937,6 +994,15 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
       tlGroup.add(pole, arm, housing, rBulb, yBulb, gBulb);
       scene.add(tlGroup);
+      colliders.push({
+        minX: inter.x + c.dx - 0.44,
+        maxX: inter.x + c.dx + 0.44,
+        minZ: inter.z + c.dz - 0.44,
+        maxZ: inter.z + c.dz + 0.44,
+        minY: 0,
+        maxY: 5.4,
+        tag: 'traffic_light_pole',
+      });
     });
 
     trafficLights.push({
@@ -2828,6 +2894,35 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   parkArchFaceE.rotation.y = Math.PI / 2;
   scene.add(parkArchPostL, parkArchPostR, parkArchBoard, parkArchFaceW, parkArchFaceE);
 
+  // Colorful carnival marquee bulbs along the Taman Wahana West Entrance Archway
+  const parkArchBulbGeo = new THREE.SphereGeometry(0.2, 6, 6);
+  for (let b = 0; b < 9; b++) {
+    const bz = parkOriginZ - 4.0 + b * 1.0;
+    const bulbTop = new THREE.Mesh(parkArchBulbGeo, getAmusementColorMat(b));
+    bulbTop.position.set(parkOriginX - 20.4, 5.66, bz);
+    scene.add(bulbTop);
+  }
+  colliders.push(
+    {
+      minX: parkOriginX - 20.85,
+      maxX: parkOriginX - 19.95,
+      minZ: parkOriginZ - 4.65,
+      maxZ: parkOriginZ - 3.75,
+      minY: 0,
+      maxY: 5.2,
+      tag: 'park_arch_post',
+    },
+    {
+      minX: parkOriginX - 20.85,
+      maxX: parkOriginX - 19.95,
+      minZ: parkOriginZ + 3.75,
+      maxZ: parkOriginZ + 4.65,
+      minY: 0,
+      maxY: 5.2,
+      tag: 'park_arch_post',
+    }
+  );
+
   const amusementParkRes = createAmusementParkRides(parkOriginX, parkOriginZ, 0);
   scene.add(amusementParkRes.group);
 
@@ -3348,10 +3443,26 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       lamp.position.set(sx, 0, sz);
       const p = new THREE.Mesh(lampPoleGeo, poleMat);
       p.position.y = 2.75;
+      const headOffX = sx < 0 ? 0.3 : -0.3;
       const head = new THREE.Mesh(lampHeadGeo, bulbMat);
-      head.position.set(sx < 0 ? 0.3 : -0.3, 5.5, 0);
-      lamp.add(p, head);
+      head.position.set(headOffX, 5.5, 0);
+      // Wide-radius volumetric light cone & soft ground pool (visible only in High graphics mode at night)
+      const cone = new THREE.Mesh(lampConeGeo, lampConeMat);
+      cone.position.set(headOffX, 5.4, 0);
+      cone.scale.set(1.08, 5.25 / 4.9, 1.08);
+      const pool = new THREE.Mesh(lampPoolGeo, lampPoolMat);
+      pool.position.set(sx < 0 ? 1.1 : -1.1, 0.22, 0);
+      lamp.add(p, head, cone, pool);
       scene.add(lamp);
+      colliders.push({
+        minX: sx - 0.44,
+        maxX: sx + 0.44,
+        minZ: sz - 0.44,
+        maxZ: sz + 0.44,
+        minY: 0,
+        maxY: 5.8,
+        tag: 'street_lamp',
+      });
     }
   }
 
