@@ -19,6 +19,11 @@ import {
   createParkBenchMesh,
   getArchGlassMat,
   getBilingualSignMaterial,
+  buildOuterFoliageCardsGeometry,
+  buildInnerFullFoliageCardsGeometry,
+  createOuterFoliageLeafMaterial,
+  createDetailedPalmTreeGroup,
+  createTunnelEarthMoundGroup,
 } from './AssetBuilder';
 import {
   CABLE_CAR_TOWERS,
@@ -280,18 +285,18 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     emissiveIntensity: 1.2,
   });
   for (const side of [-1, 1]) {
-    const bwDeck = new THREE.Mesh(new THREE.BoxGeometry(84, 0.35, 7.5), boardwalkMat);
-    bwDeck.position.set(side * 50, 0.45, 112);
+    const bwDeck = new THREE.Mesh(new THREE.BoxGeometry(84, 0.35, 6.6), boardwalkMat);
+    bwDeck.position.set(side * 50, 0.45, 116.5);
     bwDeck.receiveShadow = true;
     grandLakeGroup.add(bwDeck);
     for (let bx = 12; bx <= 90; bx += 6) {
       const wx = side * bx;
       const bPost = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 1.2, 6), woodMat);
-      bPost.position.set(wx, 1.05, 115.5);
+      bPost.position.set(wx, 1.05, 119.5);
       grandLakeGroup.add(bPost);
       if (bx % 18 === 0) {
         const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.45, 0.35), lanternGlowMat);
-        lantern.position.set(wx, 1.8, 115.5);
+        lantern.position.set(wx, 1.8, 119.5);
         grandLakeGroup.add(lantern);
       }
     }
@@ -317,17 +322,17 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       }
     }
   };
-  buildLakePier(-36, 114, 138); // North Fishing Pier
-  buildLakePier(36, 114, 138);  // North JetSki & Boat Marina Pier
+  buildLakePier(-36, 119, 142); // North Fishing Pier (south of boardwalk, clear of road!)
+  buildLakePier(36, 119, 142);  // North JetSki & Boat Marina Pier
   buildLakePier(28, 330, 354);  // South Shore Landmass Marina Pier
 
   const pierBench = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.4, 0.8), woodMat);
-  pierBench.position.set(-36, 0.9, 137);
+  pierBench.position.set(-36, 0.9, 141);
   const lifeBuoy = new THREE.Mesh(
     new THREE.TorusGeometry(0.45, 0.14, 8, 16),
     new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 })
   );
-  lifeBuoy.position.set(-33.2, 1.2, 137);
+  lifeBuoy.position.set(-33.2, 1.2, 141);
   grandLakeGroup.add(pierBench, lifeBuoy);
 
   interactZones.push(
@@ -336,49 +341,45 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       label: 'Dermaga Pancing Danau Raya - Tekan MEMANCING (F) / (E)',
       type: 'fishing',
       x: -36,
-      z: 135,
+      z: 139,
       radius: 9.5,
+    },
+    {
+      id: 'zone_pier_bench',
+      label: 'Bangku Dermaga Danau Raya - Tekan (E) untuk Duduk',
+      type: 'park_bench',
+      x: -36,
+      y: 1.10,
+      z: 141,
+      seatYaw: Math.PI,
+      radius: 3.4,
     },
     {
       id: 'zone_marina_fishing',
       label: 'Dermaga Marina Danau Raya - Naik Perahu/JetSki atau Mancing',
       type: 'fishing',
       x: 36,
-      z: 135,
+      z: 139,
       radius: 9.5,
     }
   );
 
-  // Tropical Palm Trees & Umbrellas along North & South Lake Shores (clear of Bridge X = 0!)
-  const palmTrunkGeo = new THREE.CylinderGeometry(0.26, 0.42, 5.5, 6);
-  const palmTrunkMat = getPBRMat('palmTrunk', 0x78350f, 0.9, 0.05);
-  const palmFrondMat = getPBRMat('palmFrond', 0x16a34a, 0.7, 0.05);
+  // High-detail Tropical Coconut Palm Trees along North & South Lake Shores (clear of Bridge X = 0 & Boardwalk!)
   const palmPositions = [
-    { x: -62, z: 121 }, { x: -46, z: 122 }, { x: -20, z: 121 },
-    { x: 20, z: 121 }, { x: 48, z: 122 }, { x: 68, z: 121 },
+    { x: -62, z: 123 }, { x: -46, z: 124 }, { x: -20, z: 123 },
+    { x: 20, z: 123 }, { x: 48, z: 124 }, { x: 68, z: 123 },
     { x: -58, z: 352 }, { x: -24, z: 352 }, { x: 44, z: 352 }, { x: 72, z: 352 },
   ];
   palmPositions.forEach((pos, pIdx) => {
-    const palm = new THREE.Group();
+    const palm = createDetailedPalmTreeGroup(0.95 + (pIdx % 3) * 0.14, pIdx % 2 === 0 ? 1 : -1);
     palm.position.set(pos.x, 0, pos.z);
-    const trunk = new THREE.Mesh(palmTrunkGeo, palmTrunkMat);
-    trunk.position.set(0, 2.75, 0);
-    trunk.rotation.z = pIdx % 2 === 0 ? 0.12 : -0.12;
-    trunk.castShadow = true;
-    palm.add(trunk);
-    for (let f = 0; f < 5; f++) {
-      const frond = new THREE.Mesh(new THREE.ConeGeometry(1.6, 3.8, 4), palmFrondMat);
-      frond.position.set(0, 5.4, 0);
-      frond.rotation.y = (f * Math.PI * 2) / 5;
-      frond.rotation.z = Math.PI / 3;
-      palm.add(frond);
-    }
+    palm.rotation.y = (pIdx * 1.17) % (Math.PI * 2);
     grandLakeGroup.add(palm);
     colliders.push({
-      minX: pos.x - 0.6,
-      maxX: pos.x + 0.6,
-      minZ: pos.z - 0.6,
-      maxZ: pos.z + 0.6,
+      minX: pos.x - 0.55,
+      maxX: pos.x + 0.55,
+      minZ: pos.z - 0.55,
+      maxZ: pos.z + 0.55,
       tag: 'palm_tree',
     });
   });
@@ -438,8 +439,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     };
     const hw = width * 0.5;
     for (let i = 0; i < segs; i++) {
-      const z0 = 105 + (260 * i) / segs;
-      const z1 = 105 + (260 * (i + 1)) / segs;
+      const z0 = 112.2 + (252.8 * i) / segs;
+      const z1 = 112.2 + (252.8 * (i + 1)) / segs;
       const y0 = getGrandBridgeHeight(0, z0) + yOff;
       const y1 = getGrandBridgeHeight(0, z1) + yOff;
       const xl = xOff - hw;
@@ -471,7 +472,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   buildBridgeRibbon(0.26, 0.22, 1.05, 6.82, gbTowerMat);
 
   // Dashed yellow centerline & guardrail posts + streetlamps
-  for (let z = 112; z <= 358; z += 10) {
+  for (let z = 116; z <= 358; z += 10) {
     const y = getGrandBridgeHeight(0, z);
     const yNext = getGrandBridgeHeight(0, z + 4.5);
     const pitch = -Math.atan2(yNext - y, 4.5);
@@ -487,7 +488,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       bridgeGroup.add(rPost);
     }
 
-    if (z % 20 === 12) {
+    if ((z - 116) % 20 === 0) {
       for (const sx of [-6.5, 6.5]) {
         const lPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 4.2, 6), gbConcMat);
         lPole.position.set(sx, y + 2.1, z);
@@ -639,6 +640,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
   createRoadSegment(-40, 90, 30, 12, true);
   createRoadSegment(0, 90, 30, 12, true);
+  createRoadSegment(0, 108.8, 7.6, 12, true);
   createRoadSegment(40, 90, 30, 12, true);
 
   createRoadSegment(-90, -40, 30, 12, false);
@@ -672,18 +674,11 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     tGroup.add(tRoad);
 
     // Side concrete walls (hollow inside: clear 12m roadway from -6.0 to +6.0!)
-    const mountainMat = getPBRMat('tunnelMountain', 0x274e31, 0.85, 0.05);
     for (const sx of [-7.5, 7.5]) {
       const wall = new THREE.Mesh(new THREE.BoxGeometry(3, 7.2, 24), tunnelConcreteMat);
       wall.position.set(sx, 3.6, -12);
       wall.castShadow = true;
       tGroup.add(wall);
-
-      // Flanking grassy mountain hills placed strictly OUTSIDE the outer concrete wall (|x| >= 9.0)
-      const hillX = sx > 0 ? 19.2 : -19.2;
-      const hill = new THREE.Mesh(new THREE.ConeGeometry(10.0, 15.5, 8), mountainMat);
-      hill.position.set(hillX, 7.6, -12);
-      tGroup.add(hill);
     }
 
     // Tunnel roof slab above roadway (y = 6.4 to 8.4)
@@ -692,11 +687,9 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     roof.castShadow = true;
     tGroup.add(roof);
 
-    // Grassy mountain ridge cap resting cleanly ON TOP of the concrete roof (base at y = 8.1, never inside bore)
-    const ridgeCap = new THREE.Mesh(new THREE.ConeGeometry(12.2, 8.8, 8), mountainMat);
-    ridgeCap.position.set(0, 12.5, -12);
-    ridgeCap.scale.set(1.25, 1.0, 1.05);
-    tGroup.add(ridgeCap);
+    // Continuous sculpted earthen hillside mound burying the tunnel roof & flanks naturally
+    const earthMound = createTunnelEarthMoundGroup(24, 9.0, 8.4, Math.round(Math.abs(tx) * 7 + Math.abs(tz) * 13 + 5));
+    tGroup.add(earthMound);
 
     // Warm overhead lights inside tunnel
     for (const lz of [-4, -12, -20]) {
@@ -1188,7 +1181,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
         label: `Bangku Stasiun ${st.name} - Tekan (E) untuk Duduk`,
         type: 'park_bench',
         x: bwx,
-        y: 0.67,
+        y: 1.03,
         z: bwz,
         seatYaw: st.rotY,
         radius: 3.2,
@@ -2126,18 +2119,53 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     }
 
     const yardTreeX = -w * 0.36;
-    const yardTreeZ = d / 2 + 2.55;
-    const yTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 1.6, 6), woodMat);
-    yTrunk.position.set(yardTreeX, 0.8, yardTreeZ);
-    const yLeaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.95, 1), archLeafMat);
-    yLeaf.position.set(yardTreeX, 2.05, yardTreeZ);
-    yLeaf.castShadow = true;
+    const yardTreeZ = d / 2 + 2.15;
+    const yardTreeGroup = new THREE.Group();
+    yardTreeGroup.position.set(yardTreeX, 0, yardTreeZ);
+    yardTreeGroup.rotation.y = (x * 0.41 + z * 0.27);
+    const yMainTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 2.35, 6), woodMat);
+    yMainTrunk.position.set(0, 1.15, 0);
+    const yForkL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 1.45, 5), woodMat);
+    yForkL.position.set(-0.42, 2.45, 0.22);
+    yForkL.rotation.set(0.28, 0, 0.48);
+    const yForkR = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 1.4, 5), woodMat);
+    yForkR.position.set(0.42, 2.5, -0.2);
+    yForkR.rotation.set(-0.24, 0, -0.46);
+    yardTreeGroup.add(yMainTrunk, yForkL, yForkR);
+
+    const yardLobes = [
+      { x: -0.72, y: 3.15, z: 0.38, rx: 1.05, ry: 0.62, rz: 0.95 },
+      { x: 0.78, y: 3.25, z: -0.34, rx: 1.02, ry: 0.6, rz: 0.92 },
+      { x: 0.05, y: 3.65, z: 0.08, rx: 1.22, ry: 0.68, rz: 1.12 },
+      { x: -0.18, y: 3.05, z: -0.68, rx: 0.9, ry: 0.55, rz: 0.86 },
+      { x: 0.24, y: 3.1, z: 0.72, rx: 0.88, ry: 0.54, rz: 0.85 },
+    ];
+    for (const lb of yardLobes) {
+      const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1.0, 1), archLeafMat);
+      m.position.set(lb.x, lb.y, lb.z);
+      m.scale.set(lb.rx, lb.ry, lb.rz);
+      m.rotation.set(0.15, lb.x * 2.1, lb.z * 0.22);
+      m.castShadow = true;
+      m.userData.foliageRole = 'solid_canopy';
+      yardTreeGroup.add(m);
+    }
+    const ySeed = Math.abs(Math.round(x * 11 + z * 17)) + 19;
+    const yardOuterGeo = buildOuterFoliageCardsGeometry(yardLobes, 5, 0.92, ySeed);
+    const yardOuterMesh = new THREE.Mesh(yardOuterGeo, createOuterFoliageLeafMaterial('green'));
+    yardOuterMesh.userData.foliageRole = 'outer_detail';
+    yardOuterMesh.castShadow = false;
+
+    const yardInnerGeo = buildInnerFullFoliageCardsGeometry(yardLobes, 6, 1.02, ySeed + 313);
+    const yardInnerMesh = new THREE.Mesh(yardInnerGeo, createOuterFoliageLeafMaterial('green_inner'));
+    yardInnerMesh.userData.foliageRole = 'full_detail';
+    yardInnerMesh.castShadow = false;
+    yardTreeGroup.add(yardOuterMesh, yardInnerMesh);
 
     const planter = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.35, 1.1), archFrameMat);
     planter.position.set(w * 0.34, 0.18, d / 2 + 2.8);
     const flowers = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 0.75), archFlowerMat);
     flowers.position.set(w * 0.34, 0.46, d / 2 + 2.8);
-    hGroup.add(yTrunk, yLeaf, planter, flowers);
+    hGroup.add(yardTreeGroup, planter, flowers);
 
     // 6. Usable Detailed Interior Beds on BOTH Floor 1 & Floor 2/Loft + Table!
     const duvetPalette = [0x3b82f6, 0xec4899, 0x10b981, 0xf59e0b, 0x8b5cf6];
@@ -2995,25 +3023,49 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     tent.position.set(cs.tx, 0.06, cs.tz);
     tent.rotation.y = cs.rotY;
     campGroup.add(tent);
-    colliders.push({
-      minX: cs.tx - 1.85,
-      maxX: cs.tx + 1.85,
-      minZ: cs.tz - 1.85,
-      maxZ: cs.tz + 1.85,
-      tag: 'camping_tent',
+
+    // Slim rotated perimeter canvas-wall colliders (left, right, back) so players can walk freely INSIDE the tent!
+    const tCos = Math.cos(cs.rotY);
+    const tSin = Math.sin(cs.rotY);
+    const addTentWallPost = (lx: number, lz: number, rad: number) => {
+      const wx = cs.tx + lx * tCos + lz * tSin;
+      const wz = cs.tz - lx * tSin + lz * tCos;
+      colliders.push({
+        minX: wx - rad,
+        maxX: wx + rad,
+        minZ: wz - rad,
+        maxZ: wz + rad,
+        tag: 'camping_tent_wall',
+      });
+    };
+    for (const lz of [-1.45, -0.35, 0.75]) {
+      addTentWallPost(-1.92, lz, 0.26);
+      addTentWallPost(1.92, lz, 0.26);
+    }
+    for (const lx of [-1.15, 0, 1.15]) {
+      addTentWallPost(lx, -1.92, 0.34);
+    }
+    interiors.push({
+      minX: cs.tx - 1.65,
+      maxX: cs.tx + 1.65,
+      minZ: cs.tz - 1.65,
+      maxZ: cs.tz + 1.65,
+      floorY: 0.06,
+      ceilingY: 2.6,
+      name: `Dalam Tenda Kemah #${csIdx + 1}`,
     });
 
-    // Interactive Sleeping Zone at each camping tent entrance!
-    const tentDoorX = cs.tx + Math.sin(cs.rotY) * 1.45;
-    const tentDoorZ = cs.tz + Math.cos(cs.rotY) * 1.45;
+    // Interactive Sleeping Zone inside/at each camping tent (walk inside anytime, press E to sleep)
+    const tentBedX = cs.tx + Math.sin(cs.rotY) * 0.4;
+    const tentBedZ = cs.tz + Math.cos(cs.rotY) * 0.4;
     interactZones.push({
       id: `zone_camp_tent_bed_${csIdx + 1}`,
       label: `Tenda Kemah #${csIdx + 1} - Tekan (E) untuk Tidur Malam -> Pagi`,
       type: 'bed',
-      x: tentDoorX,
+      x: tentBedX,
       y: 0.1,
-      z: tentDoorZ,
-      radius: 4.0,
+      z: tentBedZ,
+      radius: 3.6,
     });
 
     const fireRes = createCampfireGroup();
@@ -3043,7 +3095,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
         label: `Batang Kayu Api Unggun - Tekan (E) untuk Duduk`,
         type: 'park_bench',
         x: lx,
-        y: 0.17,
+        y: 0.53,
         z: lz,
         seatYaw: Math.atan2(cs.fx - lx, cs.fz - lz),
         radius: 2.8,
@@ -3229,11 +3281,15 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     bench.position.set(b.x, 0.14, b.z);
     bench.rotation.y = b.rotY;
     sakuraGroup.add(bench);
+    const bCos = Math.cos(b.rotY);
+    const bSin = Math.sin(b.rotY);
+    const bHalfX = Math.abs(1.22 * bCos) + Math.abs(0.38 * bSin);
+    const bHalfZ = Math.abs(1.22 * bSin) + Math.abs(0.38 * bCos);
     colliders.push({
-      minX: b.x - 1.15,
-      maxX: b.x + 1.15,
-      minZ: b.z - 0.55,
-      maxZ: b.z + 0.55,
+      minX: b.x - bHalfX,
+      maxX: b.x + bHalfX,
+      minZ: b.z - bHalfZ,
+      maxZ: b.z + bHalfZ,
       maxY: 1.1,
       tag: 'park_bench',
     });
@@ -3243,7 +3299,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       type: 'park_bench',
       seatYaw: b.rotY,
       x: b.x,
-      y: 0.16,
+      y: 0.77,
       z: b.z,
       radius: 3.4,
     });
@@ -3531,7 +3587,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
           label: `Bangku Stasiun ${t.stationName} - Tekan (E) untuk Duduk`,
           type: 'park_bench',
           x: bwx,
-          y: groundY + 0.46,
+          y: groundY + 0.82,
           z: bwz,
           seatYaw: yaw - Math.PI / 2,
           radius: 3.6,
@@ -3743,7 +3799,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
         label: `Bangku Halte ${dest.name} - Tekan (E) untuk Duduk`,
         type: 'park_bench',
         x: bwx,
-        y: 0.34,
+        y: 0.70,
         z: bwz,
         seatYaw: rotY,
         radius: 3.4,

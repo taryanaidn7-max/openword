@@ -4,6 +4,7 @@ const STORAGE_KEY = 'mini_life_city_save_v1';
 
 export const DEFAULT_SAVE_DATA: SaveData = {
   money: 200,
+  stamina: 100,
   inventory: [],
   ownedVehicles: ['sedan', 'pickup', 'bicycle', 'boat'],
   completedMissions: [],
@@ -30,9 +31,11 @@ export function loadGameData(): SaveData {
     const mergedOwned: VehicleType[] = Array.isArray(parsed.ownedVehicles)
       ? Array.from(new Set([...parsed.ownedVehicles, 'bicycle', 'boat']))
       : [...DEFAULT_SAVE_DATA.ownedVehicles];
+    const rawStamina = typeof parsed.stamina === 'number' && Number.isFinite(parsed.stamina) ? parsed.stamina : 100;
     return {
       ...structuredClone(DEFAULT_SAVE_DATA),
       ...parsed,
+      stamina: Math.max(0, Math.min(100, rawStamina)),
       ownedVehicles: mergedOwned,
       character: {
         ...DEFAULT_CHARACTER_APPEARANCE,

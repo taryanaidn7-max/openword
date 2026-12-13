@@ -5241,31 +5241,31 @@ export function createCampingTentMesh(tentColor: number, stripeColor = 0xfef3c7)
   const pillowMat = getPBRMat('tentPillow', 0xf8fafc, 0.85, 0.02);
   const lanternMat = getPBRMat('tentLantern', 0xfef08a, 0.25, 0.1, 0xfacc15, 1.4);
 
-  const halfW = 1.82;
+  const halfW = 2.05;
   const baseY = 0.1;
-  const peakH = 2.38;
-  const peakY = baseY + peakH; // 2.48m
-  const tentLen = 4.24;
+  const peakH = 2.75;
+  const peakY = baseY + peakH; // 2.85m — plenty of walk-in headroom!
+  const tentLen = 4.45;
 
   // 1. Tidy fitted dark-slate waterproof groundsheet tucked cleanly inside the A-frame base
-  const tarp = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 - 0.08, 0.08, tentLen - 0.1), floorMat);
+  const tarp = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2 - 0.1, 0.08, tentLen - 0.1), floorMat);
   tarp.position.set(0, 0.05, 0);
   tarp.receiveShadow = true;
   grp.add(tarp);
 
   // Cozy sleeping pad + sleeping bag + pillow neatly arranged inside the tent!
-  const sleepPad = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.08, 2.35), trimMat);
-  sleepPad.position.set(0, 0.13, -0.35);
+  const sleepPad = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.08, 2.35), trimMat);
+  sleepPad.position.set(0, 0.12, -0.45);
   sleepPad.receiveShadow = true;
-  const sleepBag = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.12, 1.85), sleepingBagMat);
-  sleepBag.position.set(0, 0.21, -0.15);
+  const sleepBag = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.12, 1.85), sleepingBagMat);
+  sleepBag.position.set(0, 0.2, -0.25);
   const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.16, 0.45), pillowMat);
-  pillow.position.set(0, 0.24, -1.25);
+  pillow.position.set(0, 0.22, -1.35);
   grp.add(sleepPad, sleepBag, pillow);
 
   // 2. Exact A-Frame canvas roof slopes meeting flush at the ridge apex (atan2(rise, run)!)
   const slopeLen = Math.hypot(halfW, peakH) + 0.06;
-  const slopeAngle = Math.atan2(peakH, halfW); // ~52.6 deg from horizontal
+  const slopeAngle = Math.atan2(peakH, halfW);
   for (const side of [-1, 1]) {
     const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.1, tentLen + 0.08), tentMat);
     panel.position.set(side * (halfW * 0.5), baseY + peakH * 0.5, 0);
@@ -5295,9 +5295,9 @@ export function createCampingTentMesh(tentColor: number, stripeColor = 0xfef3c7)
   backGable.castShadow = true;
   grp.add(backGable);
 
-  // 4. Clean parted Front Entrance Flaps (framing a neat open walk-up doorway at +Z!)
-  const doorHalfW = 0.72;
-  const doorTopH = peakH * (1 - doorHalfW / halfW); // exact roof height at x = ±doorHalfW
+  // 4. Wide parted Front Entrance Flaps (framing a spacious walk-in doorway at +Z!)
+  const doorHalfW = 0.96;
+  const doorTopH = peakH * (1 - doorHalfW / halfW);
   for (const side of [-1, 1]) {
     const flapShape = new THREE.Shape();
     flapShape.moveTo(side * (halfW - 0.06), 0);
@@ -5309,7 +5309,7 @@ export function createCampingTentMesh(tentColor: number, stripeColor = 0xfef3c7)
     flap.position.set(0, baseY, tentLen * 0.5 - 0.1);
     grp.add(flap);
   }
-  // Small top valance triangle above doorway
+  // Top valance triangle above doorway
   const topValanceShape = new THREE.Shape();
   topValanceShape.moveTo(-doorHalfW, doorTopH - 0.03);
   topValanceShape.lineTo(doorHalfW, doorTopH - 0.03);
@@ -5320,21 +5320,28 @@ export function createCampingTentMesh(tentColor: number, stripeColor = 0xfef3c7)
   topValance.position.set(0, baseY, tentLen * 0.5 - 0.1);
   grp.add(topValance);
 
-  // 5. Ridge pole, vertical front/rear poles & corner pegs
+  // 5. Ridge pole, rear center pole, and open front A-frame doorway poles (so player walks straight inside!)
   const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, tentLen + 0.36, 8), poleMat);
   ridge.rotation.x = Math.PI / 2;
   ridge.position.set(0, peakY + 0.02, 0);
   grp.add(ridge);
 
-  for (const pz of [-tentLen * 0.5 - 0.08, tentLen * 0.5 + 0.08]) {
-    const vPole = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.055, peakY + 0.04, 8), poleMat);
-    vPole.position.set(0, (peakY + 0.04) * 0.5, pz);
-    grp.add(vPole);
+  const rearPole = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.055, peakY + 0.04, 8), poleMat);
+  rearPole.position.set(0, (peakY + 0.04) * 0.5, -tentLen * 0.5 - 0.08);
+  grp.add(rearPole);
+
+  const frontLegLen = Math.hypot(halfW, peakY);
+  const frontLegTilt = Math.atan2(halfW, peakY);
+  for (const side of [-1, 1]) {
+    const aPole = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, frontLegLen, 7), poleMat);
+    aPole.position.set(side * halfW * 0.5, peakY * 0.5, tentLen * 0.5 + 0.06);
+    aPole.rotation.z = side * frontLegTilt;
+    grp.add(aPole);
   }
 
-  // Warm hanging camp lantern right inside front peak
+  // Warm hanging camp lantern high inside front peak
   const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.26, 8), lanternMat);
-  lantern.position.set(0, peakY - 0.3, tentLen * 0.5 - 0.25);
+  lantern.position.set(0, peakY - 0.34, tentLen * 0.5 - 0.28);
   grp.add(lantern);
 
   return grp;
@@ -5411,6 +5418,331 @@ export function createCampfireGroup(): { group: THREE.Group; flameGroup: THREE.G
   return { group, flameGroup };
 }
 
+const outerLeafMatCache = new Map<string, THREE.MeshStandardMaterial>();
+
+/**
+ * Generates a crisp alpha-tested leafy cluster texture for High-resolution tree outer foliage
+ * (dense overlapping serrated leaf sprigs in multiple natural shades with clean alpha cutout).
+ */
+export function createOuterFoliageLeafMaterial(
+  variant: 'green' | 'sakura' | 'green_inner' | 'sakura_inner' = 'green'
+): THREE.MeshStandardMaterial {
+  const cached = outerLeafMatCache.get(variant);
+  if (cached) return cached;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+
+    const isSakura = variant === 'sakura' || variant === 'sakura_inner';
+    const isInner = variant === 'green_inner' || variant === 'sakura_inner';
+
+    // Deterministic PRNG for repeatable lush leaf sprig clusters
+    let seed = isSakura ? (isInner ? 9413 : 9137) : isInner ? 4877 : 4271;
+    const rnd = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    const twigColor = isSakura ? '#4a2c1d' : '#322316';
+    const shades = isSakura
+      ? isInner
+        ? ['#be185d', '#db2777', '#ec4899', '#f472b6', '#f9a8d4']
+        : ['#db2777', '#ec4899', '#f472b6', '#f9a8d4', '#fbcfe8', '#fdf2f8']
+      : isInner
+        ? ['#0f3d21', '#14532d', '#166534', '#15803d', '#1e7a3d']
+        : ['#14532d', '#166534', '#15803d', '#22c55e', '#4ade80', '#84cc16'];
+
+    // Subtle interior twigs radiating from center
+    ctx.strokeStyle = twigColor;
+    ctx.lineCap = 'round';
+    for (let b = 0; b < 7; b++) {
+      const ang = (b / 7) * Math.PI * 2 + (rnd() - 0.5) * 0.45;
+      const len = 48 + rnd() * 44;
+      ctx.lineWidth = 4 + rnd() * 2.5;
+      ctx.beginPath();
+      ctx.moveTo(size * 0.5, size * 0.52);
+      ctx.lineTo(size * 0.5 + Math.cos(ang) * len, size * 0.52 + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+
+    // Layered crisp overlapping diamond/pixel-faceted foliage leaves (denser for inner canopy core!)
+    const leafCount = isInner ? 128 : 96;
+    for (let i = 0; i < leafCount; i++) {
+      const layer = i / leafCount; // 0 = dark back leaves, 1 = bright sunlit front leaves
+      const ang = rnd() * Math.PI * 2;
+      const dist = Math.pow(rnd(), isInner ? 0.56 : 0.62) * (size * (isInner ? 0.44 : 0.42));
+      const lx = size * 0.5 + Math.cos(ang) * dist;
+      const ly = size * 0.5 + Math.sin(ang) * dist;
+      const lw = 14 + rnd() * 18;
+      const lh = 9 + rnd() * 13;
+      const rot = ang + (rnd() - 0.5) * 1.1;
+
+      const shadeIdx = Math.min(
+        shades.length - 1,
+        Math.floor(layer * (shades.length - 1) + (rnd() - 0.35) * 1.6)
+      );
+      ctx.fillStyle = shades[Math.max(0, shadeIdx)];
+
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(rot);
+      // Crisp 6-point stylized leaf blade (reads sharply like crisp high-res foliage tufts)
+      ctx.beginPath();
+      ctx.moveTo(-lw * 0.55, 0);
+      ctx.lineTo(-lw * 0.12, -lh * 0.52);
+      ctx.lineTo(lw * 0.32, -lh * 0.38);
+      ctx.lineTo(lw * 0.62, 0);
+      ctx.lineTo(lw * 0.32, lh * 0.38);
+      ctx.lineTo(-lw * 0.12, lh * 0.52);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    color: 0xffffff,
+    alphaTest: 0.42,
+    roughness: 0.8,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  outerLeafMatCache.set(variant, mat);
+  return mat;
+}
+
+/**
+ * Builds a single merged BufferGeometry of outward-facing crossed foliage leaf cards
+ * hugging the exterior rim of each canopy lobe (used when High Graphics is enabled).
+ */
+export function buildOuterFoliageCardsGeometry(
+  lobes: Array<{ x: number; y: number; z: number; rx: number; ry: number; rz: number }>,
+  cardsPerLobe = 7,
+  cardScale = 1.45,
+  seedInit = 1337
+): THREE.BufferGeometry {
+  let seed = seedInit;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  let vertOffset = 0;
+
+  const pushQuad = (
+    cx: number,
+    cy: number,
+    cz: number,
+    ux: number,
+    uy: number,
+    uz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    nx: number,
+    ny: number,
+    nz: number
+  ) => {
+    positions.push(
+      cx - ux - vx, cy - uy - vy, cz - uz - vz,
+      cx + ux - vx, cy + uy - vy, cz + uz - vz,
+      cx + ux + vx, cy + uy + vy, cz + uz + vz,
+      cx - ux + vx, cy - uy + vy, cz - uz + vz
+    );
+    for (let k = 0; k < 4; k++) {
+      normals.push(nx, ny, nz);
+    }
+    uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
+    indices.push(vertOffset, vertOffset + 1, vertOffset + 2, vertOffset, vertOffset + 2, vertOffset + 3);
+    vertOffset += 4;
+  };
+
+  const tmpU = new THREE.Vector3();
+  const tmpV = new THREE.Vector3();
+  const tmpN = new THREE.Vector3();
+  const upVec = new THREE.Vector3(0, 1, 0);
+
+  for (let li = 0; li < lobes.length; li++) {
+    const lobe = lobes[li];
+    for (let c = 0; c < cardsPerLobe; c++) {
+      // Distribute evenly around outer rim & upper crown of lobe
+      const theta = ((c + rnd() * 0.55) / cardsPerLobe) * Math.PI * 2 + li * 0.9;
+      const phi = (rnd() - 0.32) * 0.95; // Mostly sides & outer top rim
+      const dirX = Math.cos(theta) * Math.cos(phi);
+      const dirY = Math.sin(phi);
+      const dirZ = Math.sin(theta) * Math.cos(phi);
+
+      // Position right along the exterior surface of the lobe
+      const px = lobe.x + dirX * lobe.rx * 0.96;
+      const py = lobe.y + dirY * lobe.ry * 0.92;
+      const pz = lobe.z + dirZ * lobe.rz * 0.96;
+
+      tmpN.set(dirX, dirY + 0.35, dirZ).normalize();
+      tmpU.crossVectors(upVec, tmpN);
+      if (tmpU.lengthSq() < 0.01) tmpU.set(1, 0, 0);
+      tmpU.normalize();
+      tmpV.crossVectors(tmpN, tmpU).normalize();
+
+      const sz = cardScale * (0.78 + rnd() * 0.48);
+      // Slight organic roll & tilt
+      const roll = (rnd() - 0.5) * 1.1;
+      const cr = Math.cos(roll);
+      const sr = Math.sin(roll);
+      const rxU = (tmpU.x * cr - tmpV.x * sr) * sz;
+      const ryU = (tmpU.y * cr - tmpV.y * sr) * sz;
+      const rzU = (tmpU.z * cr - tmpV.z * sr) * sz;
+      const rxV = (tmpU.x * sr + tmpV.x * cr) * sz;
+      const ryV = (tmpU.y * sr + tmpV.y * cr) * sz;
+      const rzV = (tmpU.z * sr + tmpV.z * cr) * sz;
+
+      // Primary tangent frond card
+      pushQuad(px, py, pz, rxU, ryU, rzU, rxV, ryV, rzV, tmpN.x, tmpN.y, tmpN.z);
+      // Crossed perpendicular frond card sticking outward for 3D volumetric leaf silhouette
+      pushQuad(
+        px + tmpN.x * sz * 0.14,
+        py + tmpN.y * sz * 0.14,
+        pz + tmpN.z * sz * 0.14,
+        tmpN.x * sz * 0.82,
+        tmpN.y * sz * 0.82,
+        tmpN.z * sz * 0.82,
+        rxV * 0.88,
+        ryV * 0.88,
+        rzV * 0.88,
+        tmpU.x,
+        tmpU.y,
+        tmpU.z
+      );
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Builds a dense volumetric interior foliage-card geometry for High Graphics mode
+ * so the entire canopy is composed of crisp overlapping individual leaves (replacing solid blobs).
+ */
+export function buildInnerFullFoliageCardsGeometry(
+  lobes: Array<{ x: number; y: number; z: number; rx: number; ry: number; rz: number }>,
+  cardsPerLobe = 8,
+  cardScale = 1.65,
+  seedInit = 5381
+): THREE.BufferGeometry {
+  let seed = seedInit;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  let vertOffset = 0;
+
+  const pushQuad = (
+    cx: number, cy: number, cz: number,
+    ux: number, uy: number, uz: number,
+    vx: number, vy: number, vz: number,
+    nx: number, ny: number, nz: number
+  ) => {
+    positions.push(
+      cx - ux - vx, cy - uy - vy, cz - uz - vz,
+      cx + ux - vx, cy + uy - vy, cz + uz - vz,
+      cx + ux + vx, cy + uy + vy, cz + uz + vz,
+      cx - ux + vx, cy - uy + vy, cz - uz + vz
+    );
+    for (let k = 0; k < 4; k++) normals.push(nx, ny, nz);
+    uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
+    indices.push(vertOffset, vertOffset + 1, vertOffset + 2, vertOffset, vertOffset + 2, vertOffset + 3);
+    vertOffset += 4;
+  };
+
+  const tmpU = new THREE.Vector3();
+  const tmpV = new THREE.Vector3();
+  const tmpN = new THREE.Vector3();
+  const upVec = new THREE.Vector3(0, 1, 0);
+
+  for (let li = 0; li < lobes.length; li++) {
+    const lobe = lobes[li];
+    // Central crossed star at the heart of the lobe for full opaque-feeling leaf depth
+    const coreSz = Math.max(lobe.rx, lobe.rz) * 0.72;
+    const coreH = Math.max(lobe.ry * 0.92, coreSz * 0.58);
+    pushQuad(lobe.x, lobe.y, lobe.z, coreSz, 0, 0, 0, coreH, 0, 0, 0.3, 1);
+    pushQuad(lobe.x, lobe.y, lobe.z, 0, 0, coreSz, 0, coreH, 0, 1, 0.3, 0);
+    pushQuad(lobe.x, lobe.y + lobe.ry * 0.18, lobe.z, coreSz * 0.92, 0, 0, 0, 0, coreSz * 0.92, 0, 1, 0);
+
+    for (let c = 0; c < cardsPerLobe; c++) {
+      const theta = ((c + rnd() * 0.6) / cardsPerLobe) * Math.PI * 2 + li * 1.15;
+      const phi = (rnd() - 0.35) * 1.25;
+      const radFrac = 0.28 + rnd() * 0.52;
+      const dirX = Math.cos(theta) * Math.cos(phi);
+      const dirY = Math.sin(phi);
+      const dirZ = Math.sin(theta) * Math.cos(phi);
+
+      const px = lobe.x + dirX * lobe.rx * radFrac;
+      const py = lobe.y + dirY * lobe.ry * radFrac;
+      const pz = lobe.z + dirZ * lobe.rz * radFrac;
+
+      tmpN.set(dirX, dirY + 0.45, dirZ).normalize();
+      tmpU.crossVectors(upVec, tmpN);
+      if (tmpU.lengthSq() < 0.01) tmpU.set(1, 0, 0);
+      tmpU.normalize();
+      tmpV.crossVectors(tmpN, tmpU).normalize();
+
+      const sz = cardScale * (0.82 + rnd() * 0.42);
+      const roll = (rnd() - 0.5) * 1.3;
+      const cr = Math.cos(roll);
+      const sr = Math.sin(roll);
+      const rxU = (tmpU.x * cr - tmpV.x * sr) * sz;
+      const ryU = (tmpU.y * cr - tmpV.y * sr) * sz;
+      const rzU = (tmpU.z * cr - tmpV.z * sr) * sz;
+      const rxV = (tmpU.x * sr + tmpV.x * cr) * sz;
+      const ryV = (tmpU.y * sr + tmpV.y * cr) * sz;
+      const rzV = (tmpU.z * sr + tmpV.z * cr) * sz;
+
+      pushQuad(px, py, pz, rxU, ryU, rzU, rxV, ryV, rzV, tmpN.x, tmpN.y, tmpN.z);
+      pushQuad(
+        px, py, pz,
+        tmpN.x * sz * 0.85, tmpN.y * sz * 0.85, tmpN.z * sz * 0.85,
+        rxV * 0.85, ryV * 0.85, rzV * 0.85,
+        tmpU.x, tmpU.y, tmpU.z
+      );
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+let sharedSakuraOuterLeafGeo: THREE.BufferGeometry | null = null;
+let sharedSakuraInnerLeafGeo: THREE.BufferGeometry | null = null;
+
 export function createSakuraTreeGroup(scale = 1.0): THREE.Group {
   const grp = new THREE.Group();
   const trunkMat = getPBRMat('sakuraTrunk', 0x5c3a28, 0.9, 0.05);
@@ -5418,33 +5750,71 @@ export function createSakuraTreeGroup(scale = 1.0): THREE.Group {
   const blossomRichMat = getPBRMat('sakuraRich', 0xf472b6, 0.75, 0.04);
   const blossomSoftMat = getPBRMat('sakuraSoft', 0xf9a8d4, 0.78, 0.04);
 
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 3.2, 7), trunkMat);
-  trunk.position.y = 1.6;
+  // Flared tall organic trunk + 4 diverging upper branches
+  const rootBase = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 1.05, 7), trunkMat);
+  rootBase.position.y = 0.52;
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 4.2, 7), trunkMat);
+  trunk.position.y = 2.4;
   trunk.castShadow = true;
-  grp.add(trunk);
+  grp.add(rootBase, trunk);
 
-  const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 1.7, 6), trunkMat);
-  b1.position.set(0.55, 2.85, 0.2);
-  b1.rotation.z = -0.55;
-  const b2 = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 1.6, 6), trunkMat);
-  b2.position.set(-0.55, 2.8, -0.2);
-  b2.rotation.z = 0.58;
-  grp.add(b1, b2);
+  const branches: [number, number, number, number, number, number][] = [
+    [0.85, 4.15, 0.35, -0.58, 0, 0.18],
+    [-0.9, 4.05, -0.35, 0.62, 0, -0.22],
+    [0.15, 4.35, -0.82, 0.12, 0, -0.55],
+    [-0.25, 4.25, 0.78, -0.15, 0, 0.52],
+  ];
+  for (const [bx, by, bz, rz, ry, rx] of branches) {
+    const br = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.19, 2.2, 6), trunkMat);
+    br.position.set(bx, by, bz);
+    br.rotation.set(rx, ry, rz);
+    grp.add(br);
+  }
 
-  const clusters: { x: number; y: number; z: number; r: number; sx: number; sy: number; sz: number; mat: THREE.Material }[] = [
-    { x: 0, y: 4.35, z: 0, r: 1.95, sx: 1.25, sy: 0.78, sz: 1.2, mat: blossomSoftMat },
-    { x: -1.45, y: 3.85, z: 0.45, r: 1.45, sx: 1.15, sy: 0.78, sz: 1.1, mat: blossomLightMat },
-    { x: 1.45, y: 3.9, z: -0.35, r: 1.5, sx: 1.15, sy: 0.8, sz: 1.15, mat: blossomRichMat },
-    { x: 0.3, y: 3.95, z: 1.35, r: 1.35, sx: 1.1, sy: 0.75, sz: 1.05, mat: blossomLightMat },
-    { x: -0.35, y: 4.05, z: -1.35, r: 1.4, sx: 1.1, sy: 0.78, sz: 1.08, mat: blossomRichMat },
+  // Lush asymmetric multi-tiered canopy plates (visible in Low & Medium; replaced by full detailed leaves in High)
+  const clusters: { x: number; y: number; z: number; r: number; sx: number; sy: number; sz: number; ry: number; mat: THREE.Material }[] = [
+    { x: 0.15, y: 6.15, z: -0.1, r: 2.05, sx: 1.48, sy: 0.62, sz: 1.38, ry: 0.2, mat: blossomSoftMat },
+    { x: -1.95, y: 5.35, z: 0.65, r: 1.65, sx: 1.35, sy: 0.58, sz: 1.25, ry: 0.9, mat: blossomLightMat },
+    { x: 2.05, y: 5.55, z: -0.55, r: 1.72, sx: 1.38, sy: 0.56, sz: 1.22, ry: 1.7, mat: blossomRichMat },
+    { x: 0.45, y: 5.45, z: 1.85, r: 1.55, sx: 1.28, sy: 0.58, sz: 1.2, ry: 2.4, mat: blossomLightMat },
+    { x: -0.55, y: 5.75, z: -1.75, r: 1.6, sx: 1.32, sy: 0.6, sz: 1.26, ry: 0.5, mat: blossomRichMat },
+    { x: -1.2, y: 6.55, z: -0.8, r: 1.35, sx: 1.25, sy: 0.55, sz: 1.18, ry: 1.2, mat: blossomLightMat },
+    { x: 1.35, y: 6.45, z: 0.85, r: 1.28, sx: 1.22, sy: 0.52, sz: 1.15, ry: 2.1, mat: blossomSoftMat },
   ];
   for (const cl of clusters) {
-    const c = new THREE.Mesh(new THREE.DodecahedronGeometry(cl.r, 1), cl.mat);
+    const c = new THREE.Mesh(new THREE.IcosahedronGeometry(cl.r, 1), cl.mat);
     c.scale.set(cl.sx, cl.sy, cl.sz);
+    c.rotation.y = cl.ry;
     c.position.set(cl.x, cl.y, cl.z);
     c.castShadow = true;
+    c.userData.foliageRole = 'solid_canopy';
     grp.add(c);
   }
+
+  const sakuraLobeDefs = clusters.map((cl) => ({
+    x: cl.x,
+    y: cl.y,
+    z: cl.z,
+    rx: cl.r * cl.sx,
+    ry: cl.r * cl.sy,
+    rz: cl.r * cl.sz,
+  }));
+
+  // Medium + High: Detailed Outer Blossom Leaf Fringe
+  if (!sharedSakuraOuterLeafGeo) {
+    sharedSakuraOuterLeafGeo = buildOuterFoliageCardsGeometry(sakuraLobeDefs, 5, 1.35, 9011);
+  }
+  const outerFringe = new THREE.Mesh(sharedSakuraOuterLeafGeo, createOuterFoliageLeafMaterial('sakura'));
+  outerFringe.userData.foliageRole = 'outer_detail';
+  grp.add(outerFringe);
+
+  // High Only: Full Volumetric Inner Blossom Leaves
+  if (!sharedSakuraInnerLeafGeo) {
+    sharedSakuraInnerLeafGeo = buildInnerFullFoliageCardsGeometry(sakuraLobeDefs, 6, 1.48, 9721);
+  }
+  const innerFull = new THREE.Mesh(sharedSakuraInnerLeafGeo, createOuterFoliageLeafMaterial('sakura_inner'));
+  innerFull.userData.foliageRole = 'full_detail';
+  grp.add(innerFull);
 
   grp.scale.setScalar(scale);
   return grp;
@@ -5475,6 +5845,487 @@ export function createParkBenchMesh(woodColor = 0xb45309): THREE.Group {
   }
   return grp;
 }
+
+// =========================================================================
+// HIGH-DETAIL TROPICAL COCONUT PALM TREE (CURVED TRUNK + PINNATE FRONDS)
+// =========================================================================
+let cachedPalmFrondMat: THREE.MeshStandardMaterial | null = null;
+export function createPalmFrondLeafMaterial(): THREE.MeshStandardMaterial {
+  if (cachedPalmFrondMat) return cachedPalmFrondMat;
+  const w = 256;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+
+    // Central arching palm frond stem (rachis)
+    const stemGrad = ctx.createLinearGradient(0, h, 0, 0);
+    stemGrad.addColorStop(0, '#65a30d');
+    stemGrad.addColorStop(0.6, '#84cc16');
+    stemGrad.addColorStop(1, '#4ade80');
+    ctx.strokeStyle = stemGrad;
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5, h - 8);
+    ctx.lineTo(w * 0.5, 16);
+    ctx.stroke();
+
+    // 26 pairs of crisp, individually serrated feather-like coconut leaflets along both sides
+    const pairs = 26;
+    const leafShades = ['#15803d', '#16a34a', '#22c55e', '#4d7c0f', '#166534', '#65a30d'];
+    for (let i = 0; i < pairs; i++) {
+      const t = i / (pairs - 1); // 0 = base near trunk, 1 = frond tip
+      const yBase = h - 28 - t * (h - 54);
+      const envelope = Math.sin(Math.pow(t, 0.72) * Math.PI);
+      const leafletLen = 28 + envelope * 94;
+      const leafletW = 6.5 + (1 - t) * 4.5;
+      const droop = 18 + t * 26;
+
+      for (const side of [-1, 1]) {
+        const shade = leafShades[(i + (side > 0 ? 1 : 0)) % leafShades.length];
+        ctx.fillStyle = shade;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5 + side * 2, yBase + 3);
+        ctx.quadraticCurveTo(
+          w * 0.5 + side * (leafletLen * 0.55),
+          yBase - droop * 0.55 - leafletW * 0.65,
+          w * 0.5 + side * leafletLen,
+          yBase - droop
+        );
+        ctx.quadraticCurveTo(
+          w * 0.5 + side * (leafletLen * 0.52),
+          yBase - droop * 0.25 + leafletW * 0.5,
+          w * 0.5 + side * 2,
+          yBase - 3
+        );
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp midvein highlight on each individual coconut leaflet
+        ctx.strokeStyle = '#a3e635';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5 + side * 3, yBase);
+        ctx.quadraticCurveTo(
+          w * 0.5 + side * (leafletLen * 0.54),
+          yBase - droop * 0.42,
+          w * 0.5 + side * (leafletLen * 0.92),
+          yBase - droop * 0.92
+        );
+        ctx.stroke();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedPalmFrondMat = new THREE.MeshStandardMaterial({
+    map: tex,
+    color: 0xffffff,
+    alphaTest: 0.36,
+    roughness: 0.72,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  return cachedPalmFrondMat;
+}
+
+let cachedPalmFrondCardGeo: THREE.BufferGeometry | null = null;
+function getArchedPalmFrondCardGeometry(): THREE.BufferGeometry {
+  if (cachedPalmFrondCardGeo) return cachedPalmFrondCardGeo;
+  // Curved arched V-folded palm frond blade (length 4.4m along +Z, gracefully drooping toward tip)
+  const segZ = 8;
+  const length = 4.4;
+  const maxHalfW = 1.05;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segZ; i++) {
+    const t = i / segZ;
+    const z = t * length;
+    const archY = Math.sin(t * Math.PI * 0.72) * 1.15 - t * t * 1.45;
+    const halfW = maxHalfW * (0.28 + Math.sin(Math.pow(t, 0.75) * Math.PI) * 0.78);
+    const vFoldDrop = 0.24 * halfW;
+
+    // 3 vertices per cross-section: Left edge, Center spine (slightly raised), Right edge
+    positions.push(-halfW, archY - vFoldDrop, z);
+    positions.push(0, archY + 0.04, z);
+    positions.push(halfW, archY - vFoldDrop, z);
+
+    const vCoord = t; // 0 = base, 1 = tip (matches canvas bottom->top UV!)
+    uvs.push(0, vCoord, 0.5, vCoord, 1, vCoord);
+  }
+
+  for (let i = 0; i < segZ; i++) {
+    const row = i * 3;
+    const next = (i + 1) * 3;
+    // Left half quad
+    indices.push(row, next, row + 1, row + 1, next, next + 1);
+    // Right half quad
+    indices.push(row + 1, next + 1, row + 2, row + 2, next + 1, next + 2);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  cachedPalmFrondCardGeo = geo;
+  return geo;
+}
+
+let cachedPalmRibGeo: THREE.BufferGeometry | null = null;
+function getArchedPalmRibGeometry(): THREE.BufferGeometry {
+  if (cachedPalmRibGeo) return cachedPalmRibGeo;
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    const z = t * 4.15;
+    const y = Math.sin(t * Math.PI * 0.72) * 1.15 - t * t * 1.45;
+    pts.push(new THREE.Vector3(0, y, z));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts);
+  cachedPalmRibGeo = new THREE.TubeGeometry(curve, 10, 0.055, 5, false);
+  return cachedPalmRibGeo;
+}
+
+export function createDetailedPalmTreeGroup(heightScale = 1.0, bendDir = 1): THREE.Group {
+  const grp = new THREE.Group();
+  const trunkMat = getPBRMat('palmTrunkBark', 0x7c4a26, 0.92, 0.04);
+  const ringMat = getPBRMat('palmTrunkRing', 0x5c3419, 0.94, 0.04);
+  const ribMat = getPBRMat('palmRibGreen', 0x4d7c0f, 0.78, 0.04);
+  const baseLeafMat = getPBRMat('palmFrondBase', 0x16a34a, 0.78, 0.04);
+  const coconutMat = getPBRMat('coconutShell', 0x4d7c0f, 0.62, 0.08);
+  const highFrondMat = createPalmFrondLeafMaterial();
+  const highFrondGeo = getArchedPalmFrondCardGeometry();
+  const ribGeo = getArchedPalmRibGeometry();
+
+  // 1. Curved multi-segment ringed coconut trunk (tapers gracefully from flared base to crown)
+  const segs = 6;
+  const totalH = 7.4 * heightScale;
+  const segH = totalH / segs;
+  let curX = 0;
+  let curY = 0;
+  let curZ = 0;
+  for (let i = 0; i < segs; i++) {
+    const t0 = i / segs;
+    const t1 = (i + 1) / segs;
+    const rBot = THREE.MathUtils.lerp(0.46, 0.21, t0);
+    const rTop = THREE.MathUtils.lerp(0.46, 0.21, t1);
+    const lean = Math.sin(t1 * Math.PI * 0.65) * 0.22 * bendDir;
+    const nextX = curX + Math.sin(lean) * segH;
+    const nextY = curY + Math.cos(lean) * segH;
+    const nextZ = curZ + Math.cos(t1 * 1.4) * 0.08 * segH;
+
+    const dx = nextX - curX;
+    const dy = nextY - curY;
+    const dz = nextZ - curZ;
+    const len = Math.hypot(dx, dy, dz);
+    const segMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(rTop, rBot, len + 0.08, 8),
+      i % 2 === 0 ? trunkMat : ringMat
+    );
+    segMesh.position.set((curX + nextX) * 0.5, (curY + nextY) * 0.5, (curZ + nextZ) * 0.5);
+    const dir = new THREE.Vector3(dx, dy, dz).normalize();
+    segMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    segMesh.castShadow = true;
+    grp.add(segMesh);
+
+    curX = nextX;
+    curY = nextY;
+    curZ = nextZ;
+  }
+
+  // 2. Crown heart + hanging tropical coconuts cluster
+  const crown = new THREE.Group();
+  crown.position.set(curX, curY, curZ);
+
+  const heart = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 6), ringMat);
+  crown.add(heart);
+
+  const cocoGeo = new THREE.SphereGeometry(0.19, 8, 6);
+  for (let c = 0; c < 4; c++) {
+    const ca = (c / 4) * Math.PI * 2 + 0.35;
+    const coco = new THREE.Mesh(cocoGeo, coconutMat);
+    coco.position.set(Math.cos(ca) * 0.28, -0.26, Math.sin(ca) * 0.28);
+    coco.scale.set(0.92, 1.12, 0.92);
+    crown.add(coco);
+  }
+
+  // 3. 11 Lush Arching Palm Fronds in 2 Tiers (Low-res core blades + High-res feathered pinnate fronds!)
+  const frondSpecs: Array<{ yaw: number; pitch: number; scale: number }> = [];
+  for (let i = 0; i < 7; i++) {
+    frondSpecs.push({
+      yaw: (i / 7) * Math.PI * 2 + (bendDir > 0 ? 0.15 : 0.55),
+      pitch: -0.06 + (i % 2) * 0.12,
+      scale: 0.95 + (i % 3) * 0.12,
+    });
+  }
+  for (let i = 0; i < 4; i++) {
+    frondSpecs.push({
+      yaw: (i / 4) * Math.PI * 2 + 0.42,
+      pitch: -0.44 - (i % 2) * 0.1,
+      scale: 0.78 + (i % 2) * 0.1,
+    });
+  }
+
+  const lowBladeGeo = new THREE.ConeGeometry(0.55, 3.6, 4);
+  lowBladeGeo.scale(1.0, 1.0, 0.16);
+  lowBladeGeo.rotateX(Math.PI * 0.5);
+  lowBladeGeo.translate(0, 0.12, 2.0);
+
+  for (const fs of frondSpecs) {
+    const fWrap = new THREE.Group();
+    fWrap.rotation.order = 'YXZ';
+    fWrap.rotation.y = fs.yaw;
+    fWrap.rotation.x = fs.pitch;
+    fWrap.scale.setScalar(fs.scale * Math.min(1.18, 0.88 + heightScale * 0.16));
+
+    // Central curved rib (always visible)
+    const rib = new THREE.Mesh(ribGeo, ribMat);
+    fWrap.add(rib);
+
+    // Lightweight geometric blade silhouette (shown in Low & Medium; hidden in High for pure crisp fronds)
+    const lowBlade = new THREE.Mesh(lowBladeGeo, baseLeafMat);
+    lowBlade.rotation.x = 0.24;
+    lowBlade.scale.set(0.58, 0.82, 0.85);
+    lowBlade.userData.foliageRole = 'solid_canopy';
+    fWrap.add(lowBlade);
+
+    // Feathered pinnate palm leaf blade (shown in Medium & High!)
+    const hiFrond = new THREE.Mesh(highFrondGeo, highFrondMat);
+    hiFrond.userData.foliageRole = 'outer_detail';
+    hiFrond.castShadow = false;
+    fWrap.add(hiFrond);
+
+    crown.add(fWrap);
+  }
+
+  // Extra lush inner-crown young arching feathered fronds (shown ONLY in High graphics!)
+  for (let i = 0; i < 5; i++) {
+    const fExtra = new THREE.Group();
+    fExtra.rotation.order = 'YXZ';
+    fExtra.rotation.y = (i / 5) * Math.PI * 2 + 0.28;
+    fExtra.rotation.x = -0.26 + (i % 2) * 0.14;
+    fExtra.scale.setScalar(0.82 * Math.min(1.16, 0.88 + heightScale * 0.16));
+    const ribE = new THREE.Mesh(ribGeo, ribMat);
+    ribE.userData.foliageRole = 'full_detail';
+    const frondE = new THREE.Mesh(highFrondGeo, highFrondMat);
+    frondE.userData.foliageRole = 'full_detail';
+    frondE.castShadow = false;
+    fExtra.add(ribE, frondE);
+    crown.add(fExtra);
+  }
+
+  grp.add(crown);
+  return grp;
+}
+
+// =========================================================================
+// SCULPTED EARTHEN HILLSIDE MOUND FOR ROAD TUNNELS (REPLACES CONE HILLS!)
+// =========================================================================
+let cachedTunnelMoundMat: THREE.MeshStandardMaterial | null = null;
+function getTunnelMoundMaterial(): THREE.MeshStandardMaterial {
+  if (cachedTunnelMoundMat) return cachedTunnelMoundMat;
+  cachedTunnelMoundMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.94,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  return cachedTunnelMoundMat;
+}
+
+/**
+ * Builds a continuous natural grassy-and-rocky earthen mound that genuinely covers
+ * and buries a road tunnel's concrete roof and both flanks while keeping the
+ * tunnel bore (|x| <= boreHalfW, y <= tunnelHeight) 100% open at both portals.
+ */
+export function createTunnelEarthMoundGroup(
+  tunnelLen = 24,
+  boreHalfW = 9.0,
+  tunnelHeight = 8.4,
+  seed = 17
+): THREE.Group {
+  const grp = new THREE.Group();
+  const mat = getTunnelMoundMaterial();
+
+  const cols = 22; // Cross-section samples across X from -outerHalfW to +outerHalfW
+  const rows = 10; // Longitudinal samples along Z from front portal (z=0) to back portal (z=-tunnelLen)
+  const outerHalfW = boreHalfW + 17.5; // Wide grounded earthen embankment base (~26.5m each side)
+  const zFront = -0.35;
+  const zBack = -tunnelLen + 0.35;
+
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  const grassTop = new THREE.Color(0x2d6a36);
+  const grassSlope = new THREE.Color(0x3a7a3e);
+  const soilCol = new THREE.Color(0x7c5c3e);
+  const rockCol = new THREE.Color(0x57534e);
+  const tmpCol = new THREE.Color();
+
+  const evalMoundY = (uNorm: number, vNorm: number): { x: number; y: number; z: number } => {
+    // uNorm in [-1, 1] across width, vNorm in [0, 1] from front portal to back portal
+    const x = uNorm * outerHalfW;
+    const z = THREE.MathUtils.lerp(zFront, zBack, vNorm);
+    const absX = Math.abs(x);
+
+    // Longitudinal crown profile: gently higher in middle of tunnel, tapering neatly toward portals
+    const zArch = 0.72 + 0.28 * Math.sin(vNorm * Math.PI);
+    // Subtle organic hillside asymmetry/bumps (never intersects the tunnel interior!)
+    const bump =
+      Math.sin(x * 0.24 + z * 0.19 + seed) * 0.55 +
+      Math.cos(x * 0.13 - z * 0.28 + seed * 0.7) * 0.45;
+
+    let y = 0;
+    if (absX <= boreHalfW) {
+      // Smooth rounded earthen hilltop directly blanketing the tunnel roof slab (y >= tunnelHeight)
+      const tRoof = absX / boreHalfW; // 0 at centerline, 1 at outer wall edge
+      const dome = Math.cos(tRoof * Math.PI * 0.5);
+      const peakOverRoof = 5.4 * zArch;
+      y = tunnelHeight + 0.15 + dome * peakOverRoof + Math.max(-0.1, bump * 0.55 * dome);
+    } else {
+      // Smooth S-curved hillside embankment sloping from tunnel roof edge down to ground level (y = -0.35)
+      const tSlope = THREE.MathUtils.clamp((absX - boreHalfW) / (outerHalfW - boreHalfW), 0, 1);
+      const smoothDrop = 0.5 * (1 + Math.cos(tSlope * Math.PI)); // 1 at tunnel wall -> 0 at ground toe
+      const ridgeShoulderY = tunnelHeight + 0.15;
+      const flankArch = 0.8 + 0.2 * Math.sin(vNorm * Math.PI);
+      y = -0.35 + (ridgeShoulderY * flankArch + 0.35) * Math.pow(smoothDrop, 1.12);
+      // Organic rocky slope undulation fading cleanly to 0 at the ground toe
+      y += bump * 0.75 * Math.sin(tSlope * Math.PI);
+      // Keep strictly above tunnel roof edge right near |x| = boreHalfW
+      if (tSlope < 0.12) {
+        y = Math.max(y, tunnelHeight * (1 - tSlope * 1.4));
+      }
+    }
+
+    return { x, y, z };
+  };
+
+  for (let r = 0; r <= rows; r++) {
+    const vNorm = r / rows;
+    for (let c = 0; c <= cols; c++) {
+      const uNorm = (c / cols) * 2 - 1;
+      const pt = evalMoundY(uNorm, vNorm);
+      positions.push(pt.x, pt.y, pt.z);
+
+      // Blend natural grassy crest with earthy brown soil & rocky strata along slopes and portal cuts
+      const absX = Math.abs(pt.x);
+      const slopeRatio = THREE.MathUtils.clamp((absX - boreHalfW) / (outerHalfW - boreHalfW), 0, 1);
+      const portalCut = 1 - Math.sin(vNorm * Math.PI); // Higher near front & back cut faces
+      if (absX <= boreHalfW + 2.5) {
+        tmpCol.copy(grassTop).lerp(grassSlope, Math.min(1, slopeRatio * 2));
+        if (portalCut > 0.72) {
+          tmpCol.lerp(soilCol, (portalCut - 0.72) * 1.4);
+        }
+      } else {
+        const rockNoise = 0.5 + 0.5 * Math.sin(pt.x * 0.45 + pt.z * 0.32 + seed);
+        tmpCol.copy(grassSlope).lerp(soilCol, THREE.MathUtils.clamp(slopeRatio * 0.45 + portalCut * 0.38, 0, 0.75));
+        if (rockNoise > 0.68 && slopeRatio > 0.15 && slopeRatio < 0.82) {
+          tmpCol.lerp(rockCol, 0.45);
+        }
+      }
+      colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+    }
+  }
+
+  const stride = cols + 1;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const a = r * stride + c;
+      const b = a + 1;
+      const d = (r + 1) * stride + c;
+      const e = d + 1;
+      indices.push(a, d, b, b, d, e);
+    }
+  }
+
+  // Close the front (r=0) and back (r=rows) earthen cut-bank skirts cleanly down to ground/roof
+  // ONLY outside the tunnel opening (|x| >= boreHalfW) and above the tunnel roof (y >= tunnelHeight)!
+  const addEndSkirt = (rIdx: number, flipWinding: boolean) => {
+    const vNorm = rIdx === 0 ? 0 : 1;
+    const zEnd = rIdx === 0 ? zFront : zBack;
+    for (let c = 0; c < cols; c++) {
+      const u0 = (c / cols) * 2 - 1;
+      const u1 = ((c + 1) / cols) * 2 - 1;
+      const p0 = evalMoundY(u0, vNorm);
+      const p1 = evalMoundY(u1, vNorm);
+      const midAbsX = Math.abs((p0.x + p1.x) * 0.5);
+      // Base drops to tunnel roof lintel above the bore, or all the way to y = -0.35 on the flanks!
+      const baseY0 = Math.abs(p0.x) < boreHalfW - 0.25 ? tunnelHeight - 0.25 : -0.35;
+      const baseY1 = Math.abs(p1.x) < boreHalfW - 0.25 ? tunnelHeight - 0.25 : -0.35;
+
+      const baseIdx = positions.length / 3;
+      positions.push(
+        p0.x, p0.y, zEnd,
+        p1.x, p1.y, zEnd,
+        p0.x, baseY0, zEnd,
+        p1.x, baseY1, zEnd
+      );
+      const skirtCol = midAbsX < boreHalfW ? soilCol : rockCol;
+      for (let k = 0; k < 4; k++) {
+        const useCol = k < 2 ? grassSlope : skirtCol;
+        colors.push(useCol.r, useCol.g, useCol.b);
+      }
+      if (flipWinding) {
+        indices.push(baseIdx, baseIdx + 1, baseIdx + 2, baseIdx + 1, baseIdx + 3, baseIdx + 2);
+      } else {
+        indices.push(baseIdx, baseIdx + 2, baseIdx + 1, baseIdx + 1, baseIdx + 2, baseIdx + 3);
+      }
+    }
+  };
+  addEndSkirt(0, false);
+  addEndSkirt(rows, true);
+
+  const moundGeo = new THREE.BufferGeometry();
+  moundGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  moundGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  moundGeo.setIndex(indices);
+  moundGeo.computeVertexNormals();
+
+  const moundMesh = new THREE.Mesh(moundGeo, mat);
+  moundMesh.receiveShadow = true;
+  moundMesh.castShadow = true;
+  grp.add(moundMesh);
+
+  // Add natural boulders & grassy shrub tufts nestled on the earthen mound slopes
+  const boulderMat = getPBRMat('tunnelBoulder', 0x64748b, 0.9, 0.08);
+  const shrubMat = getPBRMat('tunnelShrub', 0x1e6f35, 0.85, 0.04);
+  const boulderGeo = new THREE.DodecahedronGeometry(1.1, 0);
+  const shrubGeo = new THREE.IcosahedronGeometry(1.05, 1);
+
+  const decoOffsets = [
+    { u: -0.58, v: 0.22, kind: 'rock', s: 1.35 },
+    { u: 0.62, v: 0.3, kind: 'rock', s: 1.25 },
+    { u: -0.68, v: 0.72, kind: 'rock', s: 1.4 },
+    { u: 0.56, v: 0.78, kind: 'rock', s: 1.15 },
+    { u: -0.25, v: 0.36, kind: 'bush', s: 1.35 },
+    { u: 0.28, v: 0.62, kind: 'bush', s: 1.45 },
+    { u: 0.02, v: 0.48, kind: 'bush', s: 1.55 },
+    { u: -0.46, v: 0.52, kind: 'bush', s: 1.2 },
+    { u: 0.48, v: 0.44, kind: 'bush', s: 1.25 },
+  ];
+  for (let i = 0; i < decoOffsets.length; i++) {
+    const d = decoOffsets[i];
+    const pt = evalMoundY(d.u, d.v);
+    const mesh = new THREE.Mesh(d.kind === 'rock' ? boulderGeo : shrubGeo, d.kind === 'rock' ? boulderMat : shrubMat);
+    mesh.position.set(pt.x, pt.y + (d.kind === 'rock' ? 0.25 : 0.45), pt.z);
+    mesh.scale.set(d.s * 1.2, d.s * (d.kind === 'rock' ? 0.72 : 0.82), d.s);
+    mesh.rotation.set(i * 0.4, i * 1.1, i * 0.2);
+    grp.add(mesh);
+  }
+
+  return grp;
+}
+
 
 
 

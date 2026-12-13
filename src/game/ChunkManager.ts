@@ -3,11 +3,15 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BusStopDestination, ColliderBox, ElevatorDef, InteractZone } from './types';
 import {
   AmusementParkAnimRefs,
+  buildInnerFullFoliageCardsGeometry,
+  buildOuterFoliageCardsGeometry,
   createAmusementParkRides,
   createBusStopMesh,
   createEnterableSkyscraper,
   createFishMarketStallGroup,
+  createOuterFoliageLeafMaterial,
   createRetailShopGroup,
+  createTunnelEarthMoundGroup,
   getArchGlassMat,
   getPBRMat,
 } from './AssetBuilder';
@@ -18,27 +22,36 @@ export const CHUNK_UNLOAD_RADIUS = 4;
 export const CELL_SIZE = 320;
 export const WATER_SURFACE_Y = 0.04;
 
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+
 export const waterWaveUniform = { value: 0 };
+export const waterQualityUniform = { value: 2.0 };
+const activeWaterMaterials: THREE.MeshStandardMaterial[] = [];
+let currentWaterQuality: GraphicsQuality = 'high';
 
 let cachedWaterBumpTex: THREE.CanvasTexture | null = null;
 function getWaterRippleBumpTexture(): THREE.CanvasTexture {
   if (cachedWaterBumpTex) return cachedWaterBumpTex;
+  const size = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(256, 256);
-  for (let y = 0; y < 256; y++) {
-    for (let x = 0; x < 256; x++) {
-      const u = (x / 256) * Math.PI * 2;
-      const v = (y / 256) * Math.PI * 2;
+  const img = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * Math.PI * 2;
+      const v = (y / size) * Math.PI * 2;
+      // Rich multi-octave capillary ripples (medium swells + fine small criss-cross wavelets)
       const h =
-        Math.sin(u * 3 + Math.cos(v * 2)) * 0.35 +
-        Math.cos(v * 4 - Math.sin(u * 2)) * 0.3 +
-        Math.sin((u + v) * 6) * 0.2 +
-        Math.cos((u - v) * 5) * 0.15;
-      const val = Math.max(0, Math.min(255, Math.round(128 + h * 115)));
-      const idx = (y * 256 + x) * 4;
+        Math.sin(u * 3 + Math.cos(v * 2)) * 0.24 +
+        Math.cos(v * 4 - Math.sin(u * 2)) * 0.22 +
+        Math.sin((u + v) * 7) * 0.17 +
+        Math.cos((u - v) * 9) * 0.14 +
+        Math.sin(u * 14 + v * 11) * 0.12 +
+        Math.cos(u * 17 - v * 15) * 0.11;
+      const val = Math.max(0, Math.min(255, Math.round(128 + h * 120)));
+      const idx = (y * size + x) * 4;
       img.data[idx] = val;
       img.data[idx + 1] = val;
       img.data[idx + 2] = val;
@@ -49,77 +62,141 @@ function getWaterRippleBumpTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(8, 8);
+  tex.repeat.set(16, 16);
   tex.anisotropy = 4;
   tex.needsUpdate = true;
   cachedWaterBumpTex = tex;
   return tex;
 }
 
+export function setWaterGraphicsQuality(quality: GraphicsQuality) {
+  currentWaterQuality = quality;
+  waterQualityUniform.value = quality === 'low' ? 0.0 : quality === 'medium' ? 1.0 : 2.0;
+  const bumpScale = quality === 'low' ? 0.0 : quality === 'medium' ? 0.042 : 0.088;
+  const roughness = quality === 'low' ? 0.26 : quality === 'medium' ? 0.14 : 0.09;
+  const metalness = quality === 'low' ? 0.12 : quality === 'medium' ? 0.22 : 0.30;
+  if (cachedWaterBumpTex) {
+    const rep = quality === 'low' ? 4 : quality === 'medium' ? 9 : 18;
+    cachedWaterBumpTex.repeat.set(rep, rep);
+  }
+  for (const mat of activeWaterMaterials) {
+    mat.bumpScale = bumpScale;
+    mat.roughness = roughness;
+    mat.metalness = metalness;
+  }
+}
+
 export function updateWaterWaves(elapsed: number) {
   waterWaveUniform.value = elapsed;
-  if (cachedWaterBumpTex) {
-    cachedWaterBumpTex.offset.set((elapsed * 0.028) % 1, (elapsed * 0.019) % 1);
+  if (cachedWaterBumpTex && currentWaterQuality !== 'low') {
+    const spd = currentWaterQuality === 'high' ? 0.036 : 0.024;
+    cachedWaterBumpTex.offset.set((elapsed * spd) % 1, (elapsed * spd * 0.72) % 1);
   }
 }
 
 export function createWavyWaterMaterial(color: number, opacity = 0.85): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
-    roughness: 0.12,
-    metalness: 0.24,
+    roughness: currentWaterQuality === 'low' ? 0.26 : currentWaterQuality === 'medium' ? 0.14 : 0.09,
+    metalness: currentWaterQuality === 'low' ? 0.12 : currentWaterQuality === 'medium' ? 0.22 : 0.30,
     transparent: true,
     opacity,
     bumpMap: getWaterRippleBumpTexture(),
-    bumpScale: 0.036,
+    bumpScale: currentWaterQuality === 'low' ? 0.0 : currentWaterQuality === 'medium' ? 0.042 : 0.088,
   });
+  activeWaterMaterials.push(mat);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWaterTime = waterWaveUniform;
+    shader.uniforms.uWaterQuality = waterQualityUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform float uWaterTime;
-        varying float vWaveCrest;`
+        uniform float uWaterQuality;
+        varying float vWaveCrest;
+        varying vec3 vWaterWorldPos;`
       )
       .replace(
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
         vec4 wPosN = modelMatrix * vec4(position, 1.0);
-        float dHx = (
-          0.42 * cos(wPosN.x * 0.42 + uWaterTime * 2.1) * cos(wPosN.z * 0.36 + uWaterTime * 1.6)
-          + 0.36 * cos((wPosN.x * 0.72 - wPosN.z * 0.55) * 0.55 - uWaterTime * 2.5) * 0.5
-          - 0.25 * sin(wPosN.x * 0.9 + wPosN.z * 0.8 + uWaterTime * 3.0)
-        ) * 0.08;
-        float dHz = (
-          -0.36 * sin(wPosN.x * 0.42 + uWaterTime * 2.1) * sin(wPosN.z * 0.36 + uWaterTime * 1.6)
-          - 0.28 * cos((wPosN.x * 0.72 - wPosN.z * 0.55) * 0.55 - uWaterTime * 2.5) * 0.5
-          - 0.22 * sin(wPosN.x * 0.9 + wPosN.z * 0.8 + uWaterTime * 3.0)
-        ) * 0.08;
-        objectNormal = normalize(vec3(-dHx, 1.0, -dHz));`
+        if (uWaterQuality < 0.5) {
+          float lowDx = 0.18 * cos(wPosN.x * 0.26 + uWaterTime * 1.1) * 0.025;
+          objectNormal = normalize(vec3(-lowDx, 1.0, 0.0));
+        } else {
+          float dHx = (
+            0.42 * cos(wPosN.x * 0.42 + uWaterTime * 2.1) * cos(wPosN.z * 0.36 + uWaterTime * 1.6)
+            + 0.36 * cos((wPosN.x * 0.72 - wPosN.z * 0.55) * 0.55 - uWaterTime * 2.5) * 0.5
+            - 0.25 * sin(wPosN.x * 0.9 + wPosN.z * 0.8 + uWaterTime * 3.0)
+          ) * 0.085;
+          float dHz = (
+            -0.36 * sin(wPosN.x * 0.42 + uWaterTime * 2.1) * sin(wPosN.z * 0.36 + uWaterTime * 1.6)
+            - 0.28 * cos((wPosN.x * 0.72 - wPosN.z * 0.55) * 0.55 - uWaterTime * 2.5) * 0.5
+            - 0.22 * sin(wPosN.x * 0.9 + wPosN.z * 0.8 + uWaterTime * 3.0)
+          ) * 0.085;
+          if (uWaterQuality > 1.5) {
+            dHx += (cos(wPosN.x * 2.4 + wPosN.z * 1.7 + uWaterTime * 3.8) + sin(wPosN.x * 3.9 - wPosN.z * 3.1 - uWaterTime * 4.5)) * 0.042;
+            dHz += (cos(wPosN.z * 2.6 - wPosN.x * 1.9 + uWaterTime * 3.5) - cos(wPosN.x * 3.4 + wPosN.z * 3.8 - uWaterTime * 4.2)) * 0.042;
+          }
+          objectNormal = normalize(vec3(-dHx, 1.0, -dHz));
+        }`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vec4 wPosV = modelMatrix * vec4(transformed, 1.0);
-        float w1 = sin(wPosV.x * 0.42 + uWaterTime * 2.1) * cos(wPosV.z * 0.36 + uWaterTime * 1.6);
-        float w2 = sin((wPosV.x * 0.72 - wPosV.z * 0.55) * 0.55 - uWaterTime * 2.5) * 0.55;
-        float w3 = cos(wPosV.x * 0.9 + wPosV.z * 0.8 + uWaterTime * 3.0) * 0.28;
-        float waveH = (w1 + w2 + w3) * 0.085;
-        transformed.y += waveH;
-        vWaveCrest = clamp((waveH + 0.08) * 3.8, 0.0, 1.0);`
+        vWaterWorldPos = wPosV.xyz;
+        float waveH = 0.0;
+        if (uWaterQuality < 0.5) {
+          // Low quality: lightweight gentle swell
+          waveH = sin(wPosV.x * 0.26 + wPosV.z * 0.18 + uWaterTime * 1.1) * 0.025;
+          vWaveCrest = 0.0;
+        } else {
+          float w1 = sin(wPosV.x * 0.42 + uWaterTime * 2.1) * cos(wPosV.z * 0.36 + uWaterTime * 1.6);
+          float w2 = sin((wPosV.x * 0.72 - wPosV.z * 0.55) * 0.55 - uWaterTime * 2.5) * 0.55;
+          float w3 = cos(wPosV.x * 0.9 + wPosV.z * 0.8 + uWaterTime * 3.0) * 0.28;
+          waveH = (w1 + w2 + w3) * 0.082;
+          if (uWaterQuality > 1.5) {
+            // High quality: layered small fine ripple wavelets
+            float f1 = sin(wPosV.x * 2.4 + wPosV.z * 1.7 + uWaterTime * 3.8) * 0.022;
+            float f2 = cos(wPosV.x * 3.9 - wPosV.z * 3.1 - uWaterTime * 4.5) * 0.015;
+            waveH += f1 + f2;
+          }
+          vWaveCrest = clamp((waveH + 0.08) * 3.8, 0.0, 1.0);
+        }
+        transformed.y += waveH;`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
-        varying float vWaveCrest;`
+        uniform float uWaterTime;
+        uniform float uWaterQuality;
+        varying float vWaveCrest;
+        varying vec3 vWaterWorldPos;`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        vec3 foamTint = vec3(0.75, 0.95, 1.0);
-        diffuseColor.rgb = mix(diffuseColor.rgb, foamTint, smoothstep(0.58, 1.0, vWaveCrest) * 0.28);`
+        if (uWaterQuality > 0.5) {
+          vec3 foamTint = vec3(0.78, 0.96, 1.0);
+          float crestMix = smoothstep(0.58, 1.0, vWaveCrest) * (uWaterQuality > 1.5 ? 0.30 : 0.22);
+          if (uWaterQuality > 1.5) {
+            // High quality: intricate small-scale capillary ripple glints & crisp wavelets
+            vec2 wp = vWaterWorldPos.xz;
+            float r1 = sin(wp.x * 2.8 + wp.y * 2.1 + uWaterTime * 3.4);
+            float r2 = cos(wp.x * 5.2 - wp.y * 4.4 - uWaterTime * 4.1);
+            float r3 = sin(wp.x * 8.6 + wp.y * 7.3 - uWaterTime * 5.0);
+            float r4 = cos(wp.x * 13.4 - wp.y * 11.8 + uWaterTime * 5.8);
+            float microWave = (r1 * 0.35 + r2 * 0.30 + r3 * 0.20 + r4 * 0.15);
+            // Trough depth contrast + crisp sunlit micro-ripple crest highlights
+            diffuseColor.rgb *= (0.94 + microWave * 0.09);
+            float sparkle = smoothstep(0.52, 0.92, microWave);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.98, 1.0), sparkle * 0.26);
+          }
+          diffuseColor.rgb = mix(diffuseColor.rgb, foamTint, crestMix);
+        }`
       );
   };
   return mat;
@@ -1055,11 +1132,11 @@ export function getRiverFootbridgeHeight(x: number, z: number): number {
 }
 
 export function getGrandBridgeHeight(x: number, z: number): number {
-  if (Math.abs(x) > 7.1 || z < 105 || z > 365) return 0;
+  if (Math.abs(x) > 7.1 || z < 112.2 || z > 365) return 0;
   const deckMax = 7.4;
   let baseH = deckMax;
-  if (z < 152) {
-    const t = smoothstep(105, 152, z);
+  if (z < 156) {
+    const t = smoothstep(112.2, 156, z);
     baseH = THREE.MathUtils.lerp(0.16, deckMax, t);
   } else if (z > 318) {
     const t = smoothstep(318, 365, z);
@@ -1737,14 +1814,14 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
   if (x >= 67 && x <= 89 && z >= 18.7 && z <= 25.3) {
     return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.525, depth: 0 };
   }
-  if (z >= 108.2 && z <= 115.8 && Math.abs(x) <= 95 && Math.abs(x) > 7.5) {
+  if (z >= 113.2 && z <= 119.8 && Math.abs(x) <= 95 && Math.abs(x) > 7.5) {
     return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.625, depth: 0 };
   }
   // North Grand Lake Fishing Pier (x = -36) & JetSki/Boat Marina Pier (x = 36)
-  if (Math.abs(x + 36) <= 3.1 && z >= 114 && z <= 138) {
+  if (Math.abs(x + 36) <= 3.1 && z >= 119 && z <= 142) {
     return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.74, depth: 0 };
   }
-  if (Math.abs(x - 36) <= 3.1 && z >= 114 && z <= 138) {
+  if (Math.abs(x - 36) <= 3.1 && z >= 119 && z <= 142) {
     return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.74, depth: 0 };
   }
   // South Shore Marina Dock (x = 28, z in [330, 354])
@@ -1998,11 +2075,11 @@ export function getWorldGroundHeight(x: number, z: number): number {
 
   // 3. Core Eastern Lake Pier (deck at y=0.35, height=0.35 -> top=0.525)
   if (x >= 67 && x <= 89 && z >= 18.7 && z <= 25.3) return 0.525;
-  // 4. Core Waterfront Boardwalk (split cleanly on left/right of the Grand Bridge at x = 0)
-  if (z >= 108.2 && z <= 115.8 && Math.abs(x) <= 92.2 && Math.abs(x) >= 7.8) return 0.625;
+  // 4. Core Waterfront Boardwalk (split cleanly on left/right of the Grand Bridge at x = 0, south of South Ring Road)
+  if (z >= 113.2 && z <= 119.8 && Math.abs(x) <= 92.2 && Math.abs(x) >= 7.8) return 0.625;
   // 5. North Fishing Pier (x = -36), North Marina Pier (x = 36), & South Shore Marina Pier (x = 28)
-  if (Math.abs(x + 36) <= 3.1 && z >= 114 && z <= 138) return 0.74;
-  if (Math.abs(x - 36) <= 3.1 && z >= 114 && z <= 138) return 0.74;
+  if (Math.abs(x + 36) <= 3.1 && z >= 119 && z <= 142) return 0.74;
+  if (Math.abs(x - 36) <= 3.1 && z >= 119 && z <= 142) return 0.74;
   if (Math.abs(x - 28) <= 3.1 && z >= 330 && z <= 354) return 0.74;
 
   // 6. Procedural Lake Wooden Piers (deck at y=0.35, height=0.35 -> top=0.525)
@@ -2127,51 +2204,255 @@ function createSlopedRibbonGeo(
   return geo;
 }
 
-function buildClusteredBubbleTreeGeo(): THREE.BufferGeometry {
-  const s1 = prepPart(new THREE.IcosahedronGeometry(1.55, 1));
-  s1.translate(0, 0.35, 0);
-  const s2 = prepPart(new THREE.IcosahedronGeometry(1.2, 1));
-  s2.translate(-1.05, -0.25, 0.45);
-  const s3 = prepPart(new THREE.IcosahedronGeometry(1.18, 1));
-  s3.translate(1.02, -0.2, -0.35);
-  const s4 = prepPart(new THREE.IcosahedronGeometry(1.15, 1));
-  s4.translate(0.15, -0.15, -1.0);
-  const s5 = prepPart(new THREE.IcosahedronGeometry(1.05, 1));
-  s5.translate(-0.2, -0.2, 0.95);
-  return mergeGeometries([s1, s2, s3, s4, s5])!;
+interface TreeArchetypeData {
+  trunkGeo: THREE.BufferGeometry;
+  canopyGeo: THREE.BufferGeometry;
+  outerLeafGeo: THREE.BufferGeometry;
+  innerLeafGeo: THREE.BufferGeometry;
 }
 
-function buildLayeredPineTreeGeo(): THREE.BufferGeometry {
-  const c1 = prepPart(new THREE.ConeGeometry(2.05, 3.0, 8));
-  c1.translate(0, -0.6, 0);
-  const c2 = prepPart(new THREE.ConeGeometry(1.55, 2.7, 8));
-  c2.translate(0, 0.9, 0);
-  const c3 = prepPart(new THREE.ConeGeometry(1.0, 2.0, 7));
-  c3.translate(0, 2.25, 0);
-  return mergeGeometries([c1, c2, c3])!;
+interface CanopyLobeSpec {
+  x: number;
+  y: number;
+  z: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  rotY?: number;
+  rotZ?: number;
 }
 
-function buildUmbrellaAcaciaTreeGeo(): THREE.BufferGeometry {
-  const d1 = prepPart(new THREE.DodecahedronGeometry(1.85, 1));
-  d1.scale(1.45, 0.48, 1.35);
-  d1.translate(0, 0.3, 0);
-  const d2 = prepPart(new THREE.DodecahedronGeometry(1.25, 1));
-  d2.scale(1.2, 0.5, 1.15);
-  d2.translate(1.2, -0.1, 0.6);
-  const d3 = prepPart(new THREE.DodecahedronGeometry(1.2, 1));
-  d3.scale(1.2, 0.5, 1.15);
-  d3.translate(-1.1, -0.05, -0.55);
-  return mergeGeometries([d1, d2, d3])!;
+const TREE_ARCHETYPE_COUNT = 6;
+
+function makeBranchPart(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  rBot: number,
+  rTop: number,
+  segs = 6
+): THREE.BufferGeometry {
+  const start = new THREE.Vector3(ax, ay, az);
+  const end = new THREE.Vector3(bx, by, bz);
+  const dir = new THREE.Vector3().subVectors(end, start);
+  const len = Math.max(0.05, dir.length());
+  const cyl = prepPart(new THREE.CylinderGeometry(rTop, rBot, len, segs));
+  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+  const mat = new THREE.Matrix4().compose(mid, quat, new THREE.Vector3(1, 1, 1));
+  cyl.applyMatrix4(mat);
+  return cyl;
 }
 
-function buildTallPoplarTreeGeo(): THREE.BufferGeometry {
-  const p1 = prepPart(new THREE.SphereGeometry(1.25, 10, 8));
-  p1.scale(0.82, 1.85, 0.82);
-  p1.translate(0, 0.55, 0);
-  const p2 = prepPart(new THREE.SphereGeometry(0.9, 8, 7));
-  p2.scale(0.85, 1.25, 0.85);
-  p2.translate(0.5, -0.35, 0.35);
-  return mergeGeometries([p1, p2])!;
+function makeOrganicLobePart(lobe: CanopyLobeSpec, seedInit: number): THREE.BufferGeometry {
+  const raw = prepPart(new THREE.IcosahedronGeometry(1.0, 1));
+  const pos = raw.attributes.position as THREE.BufferAttribute;
+  // Deterministic organic craggy distortion so canopies are never smooth round/oval balls
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const n1 = Math.sin(vx * 3.7 + seedInit * 1.13) * Math.cos(vz * 3.4 - seedInit * 0.71);
+    const n2 = Math.cos(vy * 4.1 + vx * 2.3 + seedInit * 0.53);
+    const jitter = 1.0 + n1 * 0.16 + n2 * 0.1;
+    // Flatten underside slightly like real spreading foliage crowns
+    const yFactor = vy < 0 ? 0.78 : 1.04;
+    pos.setXYZ(i, vx * lobe.rx * jitter, vy * lobe.ry * yFactor * jitter, vz * lobe.rz * jitter);
+  }
+  if (lobe.rotZ) raw.rotateZ(lobe.rotZ);
+  if (lobe.rotY) raw.rotateY(lobe.rotY);
+  raw.translate(lobe.x, lobe.y, lobe.z);
+  raw.computeVertexNormals();
+  return raw;
+}
+
+function buildArchetypeFromParts(
+  branches: THREE.BufferGeometry[],
+  lobes: CanopyLobeSpec[],
+  cardsPerLobe: number,
+  cardScale: number,
+  seedBase: number
+): TreeArchetypeData {
+  const canopyParts = lobes.map((l, idx) => makeOrganicLobePart(l, seedBase + idx * 17));
+  return {
+    trunkGeo: mergeGeometries(branches)!,
+    canopyGeo: mergeGeometries(canopyParts)!,
+    outerLeafGeo: buildOuterFoliageCardsGeometry(lobes, cardsPerLobe, cardScale, seedBase * 13 + 7),
+    innerLeafGeo: buildInnerFullFoliageCardsGeometry(lobes, cardsPerLobe + 1, cardScale * 1.1, seedBase * 29 + 11),
+  };
+}
+
+// 0: Tall Rainforest Umbrella Canopy (flared root base, tall forked boughs, wide asymmetric layered crown)
+function buildTallUmbrellaTreeArchetype(): TreeArchetypeData {
+  const branches: THREE.BufferGeometry[] = [
+    // Flared buttress root base
+    makeBranchPart(-0.68, -0.1, 0.25, -0.12, 1.35, 0.05, 0.34, 0.22, 5),
+    makeBranchPart(0.65, -0.1, -0.22, 0.1, 1.3, -0.05, 0.32, 0.22, 5),
+    makeBranchPart(0.18, -0.1, 0.68, 0.04, 1.25, 0.12, 0.3, 0.2, 5),
+    makeBranchPart(-0.2, -0.1, -0.66, -0.04, 1.2, -0.1, 0.3, 0.2, 5),
+    // Tall slightly curving trunk
+    makeBranchPart(0, 0, 0, 0.12, 3.1, -0.08, 0.54, 0.38, 7),
+    makeBranchPart(0.12, 3.1, -0.08, -0.05, 5.4, 0.06, 0.38, 0.29, 7),
+    // 4 diverging upper boughs supporting broad flat-topped umbrella clusters
+    makeBranchPart(-0.05, 5.0, 0.06, -1.95, 7.25, 1.05, 0.24, 0.12, 6),
+    makeBranchPart(-0.05, 5.15, 0.06, 2.05, 7.45, -0.78, 0.24, 0.12, 6),
+    makeBranchPart(-0.05, 5.2, 0.06, 0.55, 7.65, 1.85, 0.21, 0.11, 6),
+    makeBranchPart(-0.05, 5.1, 0.06, -0.85, 7.55, -1.78, 0.22, 0.11, 6),
+    makeBranchPart(-0.05, 5.3, 0.06, 0.15, 7.9, 0.05, 0.2, 0.11, 6),
+  ];
+  const lobes: CanopyLobeSpec[] = [
+    { x: 0.1, y: 8.65, z: 0.05, rx: 2.35, ry: 0.95, rz: 2.1, rotY: 0.3 },
+    { x: -2.05, y: 7.55, z: 1.15, rx: 1.95, ry: 0.82, rz: 1.7, rotY: 1.1, rotZ: 0.12 },
+    { x: 2.15, y: 7.75, z: -0.85, rx: 2.0, ry: 0.85, rz: 1.75, rotY: 2.2, rotZ: -0.1 },
+    { x: 0.65, y: 7.95, z: 1.95, rx: 1.85, ry: 0.8, rz: 1.65, rotY: 0.7 },
+    { x: -0.95, y: 7.85, z: -1.88, rx: 1.9, ry: 0.82, rz: 1.7, rotY: 1.7 },
+    { x: -1.25, y: 8.5, z: -0.55, rx: 1.6, ry: 0.78, rz: 1.5, rotY: 2.7 },
+    { x: 1.3, y: 8.35, z: 0.95, rx: 1.65, ry: 0.76, rz: 1.55, rotY: 0.9 },
+    { x: 0.25, y: 9.3, z: -0.2, rx: 1.45, ry: 0.72, rz: 1.35, rotY: 1.9 },
+  ];
+  return buildArchetypeFromParts(branches, lobes, 6, 1.5, 101);
+}
+
+// 1: Towering Irregular Multi-Tier Forest Spruce / Conifer (jagged asymmetric tiers, primary snow tree)
+function buildToweringSpruceArchetype(): TreeArchetypeData {
+  const branches: THREE.BufferGeometry[] = [
+    makeBranchPart(-0.5, -0.1, 0.18, -0.05, 1.0, 0.02, 0.28, 0.18, 5),
+    makeBranchPart(0.48, -0.1, -0.2, 0.04, 1.0, -0.03, 0.28, 0.18, 5),
+    makeBranchPart(0, 0, 0, 0.06, 4.4, -0.04, 0.44, 0.3, 7),
+    makeBranchPart(0.06, 4.4, -0.04, 0.0, 9.4, 0.03, 0.3, 0.1, 6),
+    // Subtle lower boughs poking out
+    makeBranchPart(0.04, 3.2, -0.02, -1.45, 2.95, 0.7, 0.13, 0.06, 5),
+    makeBranchPart(0.04, 3.5, -0.02, 1.35, 3.2, -0.65, 0.13, 0.06, 5),
+  ];
+  const lobes: CanopyLobeSpec[] = [
+    // Asymmetric drooping conifer skirts stacked tall from y=3.4 to y=11.4
+    { x: -0.95, y: 3.65, z: 0.65, rx: 1.8, ry: 0.85, rz: 1.65, rotY: 0.4, rotZ: 0.14 },
+    { x: 0.95, y: 3.8, z: -0.55, rx: 1.85, ry: 0.85, rz: 1.6, rotY: 1.8, rotZ: -0.12 },
+    { x: 0.1, y: 4.15, z: 0.1, rx: 2.15, ry: 0.95, rz: 2.05, rotY: 0.9 },
+    { x: -0.55, y: 5.55, z: -0.45, rx: 1.75, ry: 0.9, rz: 1.65, rotY: 2.3, rotZ: 0.08 },
+    { x: 0.55, y: 5.75, z: 0.55, rx: 1.7, ry: 0.92, rz: 1.6, rotY: 1.1, rotZ: -0.08 },
+    { x: 0.05, y: 7.25, z: -0.08, rx: 1.65, ry: 1.0, rz: 1.58, rotY: 0.5 },
+    { x: -0.2, y: 8.85, z: 0.12, rx: 1.3, ry: 1.05, rz: 1.25, rotY: 1.6 },
+    { x: 0.05, y: 10.35, z: 0.02, rx: 0.88, ry: 1.15, rz: 0.86, rotY: 2.5 },
+  ];
+  return buildArchetypeFromParts(branches, lobes, 6, 1.35, 207);
+}
+
+// 2: Giant Spreading Banyan / Rain Tree (thick buttress trunk splitting low into wide sweeping limbs)
+function buildGiantBanyanArchetype(): TreeArchetypeData {
+  const branches: THREE.BufferGeometry[] = [
+    makeBranchPart(-0.85, -0.1, 0.35, -0.18, 1.6, 0.08, 0.38, 0.24, 5),
+    makeBranchPart(0.82, -0.1, -0.3, 0.16, 1.55, -0.06, 0.36, 0.24, 5),
+    makeBranchPart(0.22, -0.1, 0.82, 0.05, 1.5, 0.15, 0.34, 0.22, 5),
+    makeBranchPart(-0.25, -0.1, -0.78, -0.06, 1.45, -0.14, 0.34, 0.22, 5),
+    makeBranchPart(0, 0, 0, 0.05, 3.2, 0.0, 0.64, 0.48, 7),
+    // Dual main forks + sweeping limbs
+    makeBranchPart(0.05, 2.9, 0, -1.65, 5.5, 0.75, 0.34, 0.2, 6),
+    makeBranchPart(0.05, 2.95, 0, 1.75, 5.65, -0.65, 0.34, 0.2, 6),
+    makeBranchPart(-1.65, 5.5, 0.75, -3.05, 6.85, 1.55, 0.2, 0.1, 5),
+    makeBranchPart(-1.65, 5.5, 0.75, -1.25, 7.2, -1.35, 0.2, 0.1, 5),
+    makeBranchPart(1.75, 5.65, -0.65, 3.1, 6.95, -1.35, 0.2, 0.1, 5),
+    makeBranchPart(1.75, 5.65, -0.65, 1.25, 7.3, 1.55, 0.2, 0.1, 5),
+    makeBranchPart(0.05, 3.2, 0, 0.15, 6.9, 0.1, 0.26, 0.14, 6),
+  ];
+  const lobes: CanopyLobeSpec[] = [
+    { x: -3.05, y: 7.15, z: 1.55, rx: 1.95, ry: 0.95, rz: 1.85, rotY: 0.4, rotZ: 0.12 },
+    { x: 3.1, y: 7.25, z: -1.35, rx: 2.0, ry: 0.95, rz: 1.85, rotY: 1.6, rotZ: -0.12 },
+    { x: -1.35, y: 7.45, z: -1.55, rx: 1.95, ry: 1.0, rz: 1.8, rotY: 2.4 },
+    { x: 1.4, y: 7.55, z: 1.65, rx: 1.95, ry: 0.95, rz: 1.85, rotY: 0.9 },
+    { x: -1.65, y: 6.35, z: 0.75, rx: 1.75, ry: 0.85, rz: 1.65, rotY: 1.2 },
+    { x: 1.65, y: 6.45, z: -0.65, rx: 1.75, ry: 0.88, rz: 1.65, rotY: 2.1 },
+    { x: 0.05, y: 8.15, z: 0.1, rx: 2.45, ry: 1.15, rz: 2.25, rotY: 0.6 },
+    { x: -0.95, y: 8.85, z: 0.65, rx: 1.65, ry: 0.92, rz: 1.55, rotY: 1.8 },
+    { x: 0.95, y: 8.75, z: -0.55, rx: 1.6, ry: 0.9, rz: 1.5, rotY: 2.9 },
+  ];
+  return buildArchetypeFromParts(branches, lobes, 6, 1.55, 313);
+}
+
+// 3: Towering Emergent Forest Giant (very tall 10-13m base height with mid-branches & high crown)
+function buildEmergentGiantArchetype(): TreeArchetypeData {
+  const branches: THREE.BufferGeometry[] = [
+    makeBranchPart(-0.65, -0.1, 0.25, -0.1, 1.5, 0.04, 0.34, 0.22, 5),
+    makeBranchPart(0.62, -0.1, -0.25, 0.1, 1.45, -0.04, 0.34, 0.22, 5),
+    makeBranchPart(0.15, -0.1, -0.62, 0.03, 1.4, -0.1, 0.3, 0.2, 5),
+    makeBranchPart(0, 0, 0, -0.14, 4.6, 0.1, 0.56, 0.42, 7),
+    makeBranchPart(-0.14, 4.6, 0.1, 0.16, 9.2, -0.08, 0.42, 0.26, 7),
+    // Staggered mid-height branches
+    makeBranchPart(-0.08, 5.5, 0.06, -2.15, 6.65, 1.1, 0.2, 0.1, 5),
+    makeBranchPart(0.05, 7.0, -0.02, 2.05, 8.25, -0.95, 0.2, 0.1, 5),
+    // High crown forks
+    makeBranchPart(0.16, 8.9, -0.08, -1.75, 10.9, -1.25, 0.2, 0.1, 5),
+    makeBranchPart(0.16, 9.0, -0.08, 1.85, 11.1, 1.15, 0.2, 0.1, 5),
+    makeBranchPart(0.16, 9.1, -0.08, 0.1, 11.5, -0.1, 0.18, 0.09, 5),
+  ];
+  const lobes: CanopyLobeSpec[] = [
+    // Mid-level irregular side clusters
+    { x: -2.25, y: 6.95, z: 1.15, rx: 1.7, ry: 0.85, rz: 1.55, rotY: 0.6, rotZ: 0.15 },
+    { x: 2.15, y: 8.5, z: -1.0, rx: 1.75, ry: 0.88, rz: 1.6, rotY: 1.7, rotZ: -0.14 },
+    // High multi-tiered emergent crown
+    { x: -1.8, y: 11.15, z: -1.3, rx: 1.95, ry: 0.95, rz: 1.85, rotY: 2.2 },
+    { x: 1.9, y: 11.35, z: 1.2, rx: 2.0, ry: 0.95, rz: 1.85, rotY: 0.9 },
+    { x: -1.1, y: 11.45, z: 1.35, rx: 1.75, ry: 0.9, rz: 1.65, rotY: 1.4 },
+    { x: 1.2, y: 11.55, z: -1.25, rx: 1.8, ry: 0.9, rz: 1.7, rotY: 2.7 },
+    { x: 0.1, y: 12.15, z: -0.05, rx: 2.25, ry: 1.05, rz: 2.1, rotY: 0.3 },
+    { x: 0.2, y: 12.95, z: 0.15, rx: 1.45, ry: 0.85, rz: 1.38, rotY: 1.9 },
+  ];
+  return buildArchetypeFromParts(branches, lobes, 6, 1.5, 419);
+}
+
+// 4: Windswept Leaning Woodland Oak (S-curved trunk with asymmetrical sweeping branches)
+function buildWindsweptOakArchetype(): TreeArchetypeData {
+  const branches: THREE.BufferGeometry[] = [
+    makeBranchPart(-0.62, -0.1, 0.2, -0.08, 1.1, 0.04, 0.32, 0.2, 5),
+    makeBranchPart(0.58, -0.1, -0.18, 0.12, 1.1, -0.03, 0.32, 0.2, 5),
+    makeBranchPart(0, 0, 0, 0.55, 2.8, 0.18, 0.5, 0.38, 7),
+    makeBranchPart(0.55, 2.8, 0.18, 0.28, 5.8, -0.1, 0.38, 0.26, 7),
+    // Asymmetrical reaching limbs
+    makeBranchPart(0.45, 4.1, 0.1, 2.45, 5.75, 0.85, 0.23, 0.11, 6),
+    makeBranchPart(0.32, 5.1, -0.05, -1.65, 6.95, -0.95, 0.22, 0.11, 6),
+    makeBranchPart(0.28, 5.5, -0.08, 1.45, 7.65, -1.35, 0.2, 0.1, 6),
+    makeBranchPart(0.28, 5.6, -0.08, -0.35, 7.85, 1.45, 0.2, 0.1, 6),
+  ];
+  const lobes: CanopyLobeSpec[] = [
+    { x: 2.55, y: 6.1, z: 0.9, rx: 1.9, ry: 0.95, rz: 1.75, rotY: 0.5, rotZ: -0.14 },
+    { x: -1.75, y: 7.25, z: -1.0, rx: 1.9, ry: 1.0, rz: 1.75, rotY: 1.5, rotZ: 0.14 },
+    { x: 1.5, y: 7.95, z: -1.4, rx: 1.85, ry: 0.95, rz: 1.7, rotY: 2.3 },
+    { x: -0.4, y: 8.15, z: 1.5, rx: 1.85, ry: 0.98, rz: 1.72, rotY: 0.9 },
+    { x: 0.85, y: 7.25, z: 0.55, rx: 1.7, ry: 0.95, rz: 1.65, rotY: 2.8 },
+    { x: 0.35, y: 8.65, z: -0.1, rx: 2.15, ry: 1.08, rz: 1.95, rotY: 1.2 },
+    { x: -0.45, y: 9.35, z: 0.3, rx: 1.45, ry: 0.85, rz: 1.35, rotY: 2.1 },
+  ];
+  return buildArchetypeFromParts(branches, lobes, 6, 1.48, 523);
+}
+
+// 5: Lush Twin-Stem Woodland Grove Tree (two diverging stems + rich staggered layered foliage)
+function buildTwinStemWoodlandArchetype(): TreeArchetypeData {
+  const branches: THREE.BufferGeometry[] = [
+    makeBranchPart(0, -0.1, 0, 0, 1.15, 0, 0.58, 0.48, 7),
+    // Left stem
+    makeBranchPart(-0.1, 0.95, 0.05, -1.2, 4.4, 0.55, 0.34, 0.24, 6),
+    makeBranchPart(-1.2, 4.4, 0.55, -2.15, 6.7, 1.15, 0.22, 0.11, 5),
+    makeBranchPart(-1.2, 4.4, 0.55, -0.85, 7.1, -0.75, 0.21, 0.1, 5),
+    // Right taller stem
+    makeBranchPart(0.12, 0.95, -0.05, 1.05, 5.1, -0.45, 0.36, 0.24, 6),
+    makeBranchPart(1.05, 5.1, -0.45, 2.2, 7.5, -1.1, 0.22, 0.11, 5),
+    makeBranchPart(1.05, 5.1, -0.45, 0.75, 8.2, 0.85, 0.22, 0.1, 5),
+    makeBranchPart(1.05, 5.1, -0.45, 0.35, 8.5, -0.35, 0.2, 0.1, 5),
+  ];
+  const lobes: CanopyLobeSpec[] = [
+    { x: -2.2, y: 6.95, z: 1.2, rx: 1.8, ry: 0.95, rz: 1.65, rotY: 0.5, rotZ: 0.14 },
+    { x: -1.0, y: 7.35, z: -0.75, rx: 1.75, ry: 0.95, rz: 1.65, rotY: 1.7 },
+    { x: -1.45, y: 5.55, z: 0.45, rx: 1.5, ry: 0.85, rz: 1.45, rotY: 2.5 },
+    { x: 2.25, y: 7.75, z: -1.15, rx: 1.9, ry: 0.98, rz: 1.75, rotY: 1.1, rotZ: -0.14 },
+    { x: 0.85, y: 8.45, z: 0.95, rx: 1.85, ry: 1.0, rz: 1.72, rotY: 2.1 },
+    { x: 0.45, y: 9.05, z: -0.35, rx: 2.05, ry: 1.05, rz: 1.9, rotY: 0.8 },
+    { x: -0.55, y: 8.15, z: 0.35, rx: 1.75, ry: 0.95, rz: 1.65, rotY: 1.6 },
+    { x: 1.15, y: 9.75, z: -0.15, rx: 1.45, ry: 0.88, rz: 1.38, rotY: 2.8 },
+  ];
+  return buildArchetypeFromParts(branches, lobes, 6, 1.48, 631);
 }
 
 interface LoadedChunk {
@@ -2214,6 +2495,8 @@ export class ChunkManager {
   private lineYellowMat: THREE.MeshStandardMaterial;
   private trunkMat: THREE.MeshStandardMaterial;
   private crownMat: THREE.MeshStandardMaterial;
+  private outerLeafMat: THREE.MeshStandardMaterial;
+  private innerLeafMat: THREE.MeshStandardMaterial;
   private snowCapMat: THREE.MeshStandardMaterial;
   private rockMat: THREE.MeshStandardMaterial;
   private snowRockMat: THREE.MeshStandardMaterial;
@@ -2235,12 +2518,15 @@ export class ChunkManager {
   private frameWhiteMat: THREE.MeshStandardMaterial;
   private fenceDarkMat: THREE.MeshStandardMaterial;
   private flowerMat: THREE.MeshStandardMaterial;
+  private graphicsQuality: GraphicsQuality = 'high';
 
   // Shared geometries
-  private trunkGeo: THREE.BufferGeometry;
+  private trunkGeos: THREE.BufferGeometry[];
   private canopyGeos: THREE.BufferGeometry[];
+  private outerLeafGeos: THREE.BufferGeometry[];
+  private innerLeafGeos: THREE.BufferGeometry[];
   private snowPineCapGeo: THREE.BufferGeometry;
-  private snowRoundCapGeo: THREE.BufferGeometry;
+  private snowBroadCapGeo: THREE.BufferGeometry;
   private rockGeo: THREE.BufferGeometry;
 
   constructor(scene: THREE.Scene) {
@@ -2258,12 +2544,14 @@ export class ChunkManager {
     this.shoulderMat = getPBRMat('sidewalk', 0x94a3b8, 0.8, 0.05);
     this.snowShoulderMat = getPBRMat('snowSidewalk', 0xe2e8f0, 0.88, 0.03);
     this.lineYellowMat = getPBRMat('lineYellow', 0xfacc15, 0.5, 0.05);
-    this.trunkMat = getPBRMat('trunk', 0x78350f, 0.9, 0.05);
+    this.trunkMat = getPBRMat('trunk', 0x6b3a1e, 0.92, 0.04);
     this.crownMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.82,
-      metalness: 0.04,
+      roughness: 0.84,
+      metalness: 0.03,
     });
+    this.outerLeafMat = createOuterFoliageLeafMaterial('green');
+    this.innerLeafMat = createOuterFoliageLeafMaterial('green_inner');
     this.snowCapMat = getPBRMat('snowCap', 0xf8fafc, 0.9, 0.02);
     this.rockMat = getPBRMat('rock', 0x64748b, 0.88, 0.08);
     this.snowRockMat = getPBRMat('snowRock', 0xe2e8f0, 0.92, 0.04);
@@ -2286,22 +2574,52 @@ export class ChunkManager {
     this.fenceDarkMat = getPBRMat('fenceDark', 0x1e293b, 0.5, 0.45);
     this.flowerMat = getPBRMat('yardFlower', 0xf43f5e, 0.65, 0.05);
 
-    this.trunkGeo = new THREE.CylinderGeometry(0.28, 0.45, 2.7, 7);
-    this.canopyGeos = [
-      buildClusteredBubbleTreeGeo(),
-      buildLayeredPineTreeGeo(),
-      buildUmbrellaAcaciaTreeGeo(),
-      buildTallPoplarTreeGeo(),
+    const archetypes: TreeArchetypeData[] = [
+      buildTallUmbrellaTreeArchetype(),
+      buildToweringSpruceArchetype(),
+      buildGiantBanyanArchetype(),
+      buildEmergentGiantArchetype(),
+      buildWindsweptOakArchetype(),
+      buildTwinStemWoodlandArchetype(),
     ];
-    const pTop = prepPart(new THREE.ConeGeometry(1.12, 2.15, 7));
-    pTop.translate(0, 2.32, 0);
-    const pMid = prepPart(new THREE.ConeGeometry(1.62, 1.35, 8));
-    pMid.translate(0, 1.48, 0);
-    this.snowPineCapGeo = mergeGeometries([pTop, pMid])!;
-    this.snowRoundCapGeo = new THREE.SphereGeometry(1.38, 8, 6);
-    this.snowRoundCapGeo.scale(1.12, 0.42, 1.12);
-    this.snowRoundCapGeo.translate(0, 1.18, 0);
+    this.trunkGeos = archetypes.map((a) => a.trunkGeo);
+    this.canopyGeos = archetypes.map((a) => a.canopyGeo);
+    this.outerLeafGeos = archetypes.map((a) => a.outerLeafGeo);
+    this.innerLeafGeos = archetypes.map((a) => a.innerLeafGeo);
+
+    // Snow caps grounded at y = 0 to match the towering spruce & broad tall canopies
+    const pTop = prepPart(new THREE.ConeGeometry(1.05, 1.8, 7));
+    pTop.translate(0.05, 10.75, 0.02);
+    const pMid = prepPart(new THREE.ConeGeometry(1.48, 1.2, 7));
+    pMid.translate(-0.18, 9.25, 0.1);
+    const pLow = prepPart(new THREE.ConeGeometry(1.78, 1.0, 8));
+    pLow.translate(0.05, 7.65, -0.06);
+    this.snowPineCapGeo = mergeGeometries([pTop, pMid, pLow])!;
+
+    const bCap1 = makeOrganicLobePart({ x: 0.1, y: 9.45, z: 0.0, rx: 1.95, ry: 0.42, rz: 1.85, rotY: 0.4 }, 701);
+    const bCap2 = makeOrganicLobePart({ x: -1.4, y: 8.35, z: 0.8, rx: 1.35, ry: 0.34, rz: 1.25, rotY: 1.3 }, 719);
+    const bCap3 = makeOrganicLobePart({ x: 1.45, y: 8.45, z: -0.75, rx: 1.35, ry: 0.34, rz: 1.25, rotY: 2.1 }, 737);
+    this.snowBroadCapGeo = mergeGeometries([bCap1, bCap2, bCap3])!;
+
     this.rockGeo = new THREE.DodecahedronGeometry(1.3, 1);
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    this.loadRadius = quality === 'low' ? 2 : this.isMobile && quality === 'medium' ? 2 : CHUNK_LOAD_RADIUS;
+    this.unloadRadius = this.loadRadius + 1;
+    for (const chunk of this.loadedChunks.values()) {
+      chunk.group.traverse((obj) => {
+        const role = obj.userData?.foliageRole as string | undefined;
+        if (role === 'solid_canopy') {
+          obj.visible = quality !== 'high';
+        } else if (role === 'outer_detail') {
+          obj.visible = quality !== 'low';
+        } else if (role === 'full_detail') {
+          obj.visible = quality === 'high';
+        }
+      });
+    }
   }
 
   public update(playerX: number, playerZ: number, immediate = false): void {
@@ -2935,15 +3253,13 @@ export class ChunkManager {
         }
       }
 
-      // Mountain Road Tunnel along hill ridge segments (hollow 12.8m bore, hills strictly outside walls & above roof)
+      // Mountain Road Tunnel along hill ridge segments (hollow 12.8m bore buried under continuous earthen mound)
       if (s.isTunnel) {
         const segLen = s.len + 2.4;
         const wallGeo = new THREE.BoxGeometry(2.0, 6.6, segLen * 0.98);
         const roofGeo = new THREE.BoxGeometry(16.8, 1.6, segLen * 0.98);
-        const hillCapGeo = new THREE.ConeGeometry(12.2, 9.0, 7);
-        const sideHillGeo = new THREE.ConeGeometry(9.2, 13.0, 7);
         const lightGeo = new THREE.BoxGeometry(3.2, 0.16, 1.8);
-        disposables.push(wallGeo, roofGeo, hillCapGeo, sideHillGeo, lightGeo);
+        disposables.push(wallGeo, roofGeo, lightGeo);
 
         const cosA = Math.cos(angle);
         const sinA = Math.sin(angle);
@@ -2954,13 +3270,6 @@ export class ChunkManager {
           wall.position.set(wx, 3.3, wz);
           wall.rotation.y = angle;
           group.add(wall);
-
-          // Flanking ridge hills strictly outside outer wall (|side| = 18.4, radius = 9.2 -> inner edge 9.2 > 8.4)
-          const hx = s.mx + cosA * (side > 0 ? 18.4 : -18.4);
-          const hz = s.mz - sinA * (side > 0 ? 18.4 : -18.4);
-          const sideHill = new THREE.Mesh(sideHillGeo, this.tunnelMountainMat);
-          sideHill.position.set(hx, 6.4, hz);
-          group.add(sideHill);
 
           // Wall colliders along the tunnel flanks
           colliders.push({
@@ -2976,14 +3285,23 @@ export class ChunkManager {
         roof.position.set(s.mx, 7.0, s.mz);
         roof.rotation.y = angle;
 
-        // Grassy mountain ridge cap cleanly seated ON TOP of roof (base at y = 7.7)
-        const hillCap = new THREE.Mesh(hillCapGeo, this.tunnelMountainMat);
-        hillCap.position.set(s.mx, 12.2, s.mz);
+        // Continuous sculpted earthen hillside mound burying the tunnel roof & flanks cleanly
+        const moundWrap = new THREE.Group();
+        moundWrap.position.set(s.mx, 0, s.mz);
+        moundWrap.rotation.y = angle;
+        const mound = createTunnelEarthMoundGroup(segLen, 8.4, 7.8, Math.round(s.mx * 7 + s.mz * 13));
+        mound.position.set(0, 0, segLen * 0.5);
+        mound.traverse((child) => {
+          if (child instanceof THREE.Mesh && child.geometry) {
+            disposables.push(child.geometry);
+          }
+        });
+        moundWrap.add(mound);
 
         const strip = new THREE.Mesh(lightGeo, this.tunnelLightMat);
         strip.position.set(s.mx, 6.0, s.mz);
         strip.rotation.y = angle;
-        group.add(roof, hillCap, strip);
+        group.add(roof, moundWrap, strip);
 
         if (s.isTunnelPortal) {
           const stripeGeo = new THREE.BoxGeometry(13.2, 0.85, 0.38);
@@ -3467,7 +3785,7 @@ export class ChunkManager {
               label: `Bangku Halte ${dest.name} - Tekan (E) untuk Duduk`,
               type: 'park_bench',
               x: bwx,
-              y: by + 0.34,
+              y: by + 0.70,
               z: bwz,
               seatYaw: rotY,
               radius: 3.4,
@@ -3582,7 +3900,7 @@ export class ChunkManager {
               label: `Bangku Halte ${stopName} - Tekan (E) untuk Duduk`,
               type: 'park_bench',
               x: bwx,
-              y: by + 0.34,
+              y: by + 0.70,
               z: bwz,
               seatYaw: rotY,
               radius: 3.4,
@@ -3698,18 +4016,40 @@ export class ChunkManager {
       }
     }
 
-    // 6. Varied Random Trees (Bubble Clusters, Layered Pines, Acacia Umbrellas, Tall Poplars + Snow Caps in Snow Regions)
-    const maxTrees = isCoreChunk ? 6 : cell.biome === 'city' ? 8 : 16;
-    const placements: { tx: number; tz: number; ty: number; scale: number; rot: number; kind: number; tint: number; isSnow: boolean }[] = [];
-    const foliagePalette = [0x15803d, 0x16a34a, 0x22c55e, 0x4d7c0f, 0x166534, 0x65a30d];
-    const snowFoliagePalette = [0x0f766e, 0x115e59, 0x166534, 0x1e463a, 0x334155];
+    // 6. Varied Tall Lush Random Trees (6 Organic Multi-Branched Archetypes + High-Res Outer Leaf Edges + Snow Caps)
+    const maxTrees = isCoreChunk ? 7 : cell.biome === 'city' ? 9 : 18;
+    const placements: {
+      tx: number;
+      tz: number;
+      ty: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      rot: number;
+      tiltX: number;
+      tiltZ: number;
+      kind: number;
+      tint: number;
+      isSnow: boolean;
+    }[] = [];
+    const foliagePalette = [
+      0x15803d,
+      0x16a34a,
+      0x22c55e,
+      0x4d7c0f,
+      0x166534,
+      0x3f6212,
+      0x65a30d,
+      0x1e6f43,
+    ];
+    const snowFoliagePalette = [0x0f766e, 0x115e59, 0x166534, 0x1e463a, 0x2a5748];
 
     for (let t = 0; t < maxTrees * 2 && placements.length < maxTrees; t++) {
       const tx = startX + 4 + hash2D(cx, cz, 200 + t * 5) * (CHUNK_SIZE - 8);
       const tz = startZ + 4 + hash2D(cx, cz, 201 + t * 5) * (CHUNK_SIZE - 8);
 
-      if (!this.isClearForProp(tx, tz, 2.5)) continue;
-      if (colliders.some((c) => tx > c.minX - 2.4 && tx < c.maxX + 2.4 && tz > c.minZ - 2.4 && tz < c.maxZ + 2.4)) {
+      if (!this.isClearForProp(tx, tz, 2.8)) continue;
+      if (colliders.some((c) => tx > c.minX - 2.6 && tx < c.maxX + 2.6 && tz > c.minZ - 2.6 && tz < c.maxZ + 2.6)) {
         continue;
       }
 
@@ -3717,68 +4057,89 @@ export class ChunkManager {
       if (ty < -0.05) continue; // Never grow trees underwater
 
       const isSnowTree = isSnowRegionAt(tx, tz);
-      const scale = 0.8 + hash2D(cx, cz, 202 + t * 5) * 0.58;
+      // Height-biased scale so most trees stand tall (9m - 19m) with natural organic proportions
+      const baseScale = 0.88 + Math.pow(hash2D(cx, cz, 202 + t * 5), 0.72) * 0.68;
+      const sx = baseScale * (0.88 + hash2D(cx, cz, 206 + t * 5) * 0.28);
+      const sy = baseScale * (0.96 + hash2D(cx, cz, 207 + t * 5) * 0.34);
+      const sz = baseScale * (0.88 + hash2D(cx, cz, 208 + t * 5) * 0.28);
       const rot = hash2D(cx, cz, 203 + t * 5) * Math.PI * 2;
+      const tiltX = (hash2D(cx, cz, 209 + t * 5) - 0.5) * 0.08;
+      const tiltZ = (hash2D(cx, cz, 210 + t * 5) - 0.5) * 0.08;
       const rawKindRoll = hash2D(cx, cz, 204 + t * 5);
       const kind = isSnowTree
-        ? rawKindRoll < 0.72
+        ? rawKindRoll < 0.68
           ? 1
-          : rawKindRoll < 0.88
+          : rawKindRoll < 0.85
             ? 3
-            : 0
-        : Math.floor(rawKindRoll * 4);
+            : 4
+        : Math.floor(rawKindRoll * TREE_ARCHETYPE_COUNT) % TREE_ARCHETYPE_COUNT;
       const palettePick = isSnowTree ? snowFoliagePalette : foliagePalette;
       const tint = palettePick[Math.floor(hash2D(cx, cz, 205 + t * 5) * palettePick.length)];
 
-      placements.push({ tx, tz, ty, scale, rot, kind, tint, isSnow: isSnowTree });
+      placements.push({ tx, tz, ty, sx, sy, sz, rot, tiltX, tiltZ, kind, tint, isSnow: isSnowTree });
+      const trunkColRad = 0.55 * Math.max(sx, sz);
       colliders.push({
-        minX: tx - 0.5,
-        maxX: tx + 0.5,
-        minZ: tz - 0.5,
-        maxZ: tz + 0.5,
+        minX: tx - trunkColRad,
+        maxX: tx + trunkColRad,
+        minZ: tz - trunkColRad,
+        maxZ: tz + trunkColRad,
         tag: 'tree',
       });
     }
 
     if (placements.length > 0) {
       const dummy = new THREE.Object3D();
-      const trunkInst = new THREE.InstancedMesh(this.trunkGeo, this.trunkMat, placements.length);
-      trunkInst.castShadow = false;
-
-      for (let i = 0; i < placements.length; i++) {
-        const p = placements[i];
-        dummy.position.set(p.tx, p.ty + 1.35 * p.scale, p.tz);
-        dummy.rotation.set(0, p.rot, 0);
-        dummy.scale.set(p.scale, p.scale, p.scale);
-        dummy.updateMatrix();
-        trunkInst.setMatrixAt(i, dummy.matrix);
-      }
-      trunkInst.instanceMatrix.needsUpdate = true;
-      trunkInst.computeBoundingSphere();
-      group.add(trunkInst);
-
       const tmpColor = new THREE.Color();
-      for (let k = 0; k < 4; k++) {
+
+      for (let k = 0; k < TREE_ARCHETYPE_COUNT; k++) {
         const subset = placements.filter((p) => p.kind === k);
         if (subset.length === 0) continue;
-        const inst = new THREE.InstancedMesh(this.canopyGeos[k], this.crownMat, subset.length);
-        inst.castShadow = !this.isMobile;
-        const canopyHeightOffset = k === 1 ? 3.5 : k === 3 ? 3.7 : 3.4;
+
+        const trunkInst = new THREE.InstancedMesh(this.trunkGeos[k], this.trunkMat, subset.length);
+        trunkInst.castShadow = !this.isMobile;
+        const canopyInst = new THREE.InstancedMesh(this.canopyGeos[k], this.crownMat, subset.length);
+        canopyInst.castShadow = !this.isMobile;
+        canopyInst.visible = this.graphicsQuality !== 'high';
+        canopyInst.userData.foliageRole = 'solid_canopy';
+
+        const outerLeafInst = new THREE.InstancedMesh(this.outerLeafGeos[k], this.outerLeafMat, subset.length);
+        outerLeafInst.castShadow = false;
+        outerLeafInst.visible = this.graphicsQuality !== 'low';
+        outerLeafInst.userData.foliageRole = 'outer_detail';
+
+        const innerLeafInst = new THREE.InstancedMesh(this.innerLeafGeos[k], this.innerLeafMat, subset.length);
+        innerLeafInst.castShadow = false;
+        innerLeafInst.visible = this.graphicsQuality === 'high';
+        innerLeafInst.userData.foliageRole = 'full_detail';
 
         for (let i = 0; i < subset.length; i++) {
           const p = subset[i];
-          dummy.position.set(p.tx, p.ty + canopyHeightOffset * p.scale, p.tz);
-          dummy.rotation.set(0, p.rot, 0);
-          dummy.scale.set(p.scale, p.scale, p.scale);
+          dummy.position.set(p.tx, p.ty, p.tz);
+          dummy.rotation.set(p.tiltX, p.rot, p.tiltZ);
+          dummy.scale.set(p.sx, p.sy, p.sz);
           dummy.updateMatrix();
-          inst.setMatrixAt(i, dummy.matrix);
+          trunkInst.setMatrixAt(i, dummy.matrix);
+          canopyInst.setMatrixAt(i, dummy.matrix);
+          outerLeafInst.setMatrixAt(i, dummy.matrix);
+          innerLeafInst.setMatrixAt(i, dummy.matrix);
           tmpColor.setHex(p.tint);
-          inst.setColorAt(i, tmpColor);
+          canopyInst.setColorAt(i, tmpColor);
+          outerLeafInst.setColorAt(i, tmpColor);
+          innerLeafInst.setColorAt(i, tmpColor);
         }
-        inst.instanceMatrix.needsUpdate = true;
-        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-        inst.computeBoundingSphere();
-        group.add(inst);
+
+        trunkInst.instanceMatrix.needsUpdate = true;
+        trunkInst.computeBoundingSphere();
+        canopyInst.instanceMatrix.needsUpdate = true;
+        if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
+        canopyInst.computeBoundingSphere();
+        outerLeafInst.instanceMatrix.needsUpdate = true;
+        if (outerLeafInst.instanceColor) outerLeafInst.instanceColor.needsUpdate = true;
+        outerLeafInst.computeBoundingSphere();
+        innerLeafInst.instanceMatrix.needsUpdate = true;
+        if (innerLeafInst.instanceColor) innerLeafInst.instanceColor.needsUpdate = true;
+        innerLeafInst.computeBoundingSphere();
+        group.add(trunkInst, canopyInst, outerLeafInst, innerLeafInst);
       }
 
       const snowPines = placements.filter((p) => p.isSnow && p.kind === 1);
@@ -3786,9 +4147,9 @@ export class ChunkManager {
         const capInst = new THREE.InstancedMesh(this.snowPineCapGeo, this.snowCapMat, snowPines.length);
         for (let i = 0; i < snowPines.length; i++) {
           const p = snowPines[i];
-          dummy.position.set(p.tx, p.ty + 3.5 * p.scale, p.tz);
-          dummy.rotation.set(0, p.rot, 0);
-          dummy.scale.set(p.scale, p.scale, p.scale);
+          dummy.position.set(p.tx, p.ty, p.tz);
+          dummy.rotation.set(p.tiltX, p.rot, p.tiltZ);
+          dummy.scale.set(p.sx, p.sy, p.sz);
           dummy.updateMatrix();
           capInst.setMatrixAt(i, dummy.matrix);
         }
@@ -3797,15 +4158,15 @@ export class ChunkManager {
         group.add(capInst);
       }
 
-      const snowRound = placements.filter((p) => p.isSnow && p.kind !== 1);
-      if (snowRound.length > 0) {
-        const capInst = new THREE.InstancedMesh(this.snowRoundCapGeo, this.snowCapMat, snowRound.length);
-        for (let i = 0; i < snowRound.length; i++) {
-          const p = snowRound[i];
-          const canopyHeightOffset = p.kind === 3 ? 3.7 : 3.4;
-          dummy.position.set(p.tx, p.ty + canopyHeightOffset * p.scale, p.tz);
-          dummy.rotation.set(0, p.rot, 0);
-          dummy.scale.set(p.scale, p.scale, p.scale);
+      const snowBroad = placements.filter((p) => p.isSnow && p.kind !== 1);
+      if (snowBroad.length > 0) {
+        const capInst = new THREE.InstancedMesh(this.snowBroadCapGeo, this.snowCapMat, snowBroad.length);
+        for (let i = 0; i < snowBroad.length; i++) {
+          const p = snowBroad[i];
+          const extraLift = p.kind === 3 ? 2.6 * p.sy : 0;
+          dummy.position.set(p.tx, p.ty + extraLift, p.tz);
+          dummy.rotation.set(p.tiltX, p.rot, p.tiltZ);
+          dummy.scale.set(p.sx, p.sy, p.sz);
           dummy.updateMatrix();
           capInst.setMatrixAt(i, dummy.matrix);
         }
@@ -3880,13 +4241,14 @@ export class ChunkManager {
       }
       if (obj instanceof THREE.Mesh) {
         const mat = obj.material;
-        if (Array.isArray(mat)) {
+        const hasFoliageRole = Boolean(obj.userData?.foliageRole);
+        if (Array.isArray(mat) || hasFoliageRole) {
           keptChildren.push(obj);
           keptGeos.add(obj.geometry);
           return;
         }
         const std = mat as THREE.MeshStandardMaterial;
-        // Keep vertex-colored terrain and bump-mapped animated water intact
+        // Keep vertex-colored terrain, tunnel mounds, textured signs, and bump-mapped animated water intact
         if (std.vertexColors || std.bumpMap || std.map) {
           keptChildren.push(obj);
           keptGeos.add(obj.geometry);
@@ -3914,6 +4276,14 @@ export class ChunkManager {
 
     for (const child of group.children) {
       collect(child);
+    }
+
+    // Preserve exact world transform for kept meshes that lived inside rotated/translated subgroups
+    // before reparenting directly onto chunk group (prevents outer yard leaves & mounds snapping to origin!)
+    for (const k of keptChildren) {
+      if (k.parent && k.parent !== group && (!dynamicRoots || !dynamicRoots.has(k))) {
+        k.matrixWorld.decompose(k.position, k.quaternion, k.scale);
+      }
     }
 
     // Dispose original unmerged geometries that are not shared and not kept
@@ -4466,29 +4836,59 @@ export class ChunkManager {
       hGroup.add(fw, fp, gp, sf);
     }
 
-    // Ornamental Front Yard Tree + Flower Planter Box (left front yard)
+    // Ornamental Front Yard Tree (mini organic branched canopy + 3-tier graphics foliage) + Flower Planter Box
     const yardTreeX = -w * 0.36;
-    const yardTreeZ = d / 2 + 2.55;
-    const yTrunkGeo = new THREE.CylinderGeometry(0.14, 0.2, 1.6, 6);
-    const yLeafGeo = new THREE.IcosahedronGeometry(0.95, 1);
-    const planterGeo = new THREE.BoxGeometry(1.8, 0.35, 1.1);
-    const flowerGeo = new THREE.BoxGeometry(1.4, 0.35, 0.75);
-    disposables.push(yTrunkGeo, yLeafGeo, planterGeo, flowerGeo);
-
-    const yTrunk = new THREE.Mesh(yTrunkGeo, this.trunkMat);
-    yTrunk.position.set(yardTreeX, 0.8, yardTreeZ);
+    const yardTreeZ = d / 2 + 1.95;
+    const yardKind = Math.abs(Math.round(x * 7 + z * 13)) % TREE_ARCHETYPE_COUNT;
+    const yScale = 0.36 + Math.abs(Math.sin(x * 0.37 + z * 0.29)) * 0.12;
+    const yTrunk = new THREE.Mesh(this.trunkGeos[yardKind], this.trunkMat);
+    yTrunk.position.set(yardTreeX, 0, yardTreeZ);
+    yTrunk.scale.set(yScale, yScale * 1.06, yScale);
+    yTrunk.rotation.y = (x + z) * 0.6;
     const yLeaf = new THREE.Mesh(
-      yLeafGeo,
+      this.canopyGeos[yardKind],
       getPBRMat(isSnowHouse ? 'yardSnowLeaf' : 'yardLeaf', isSnowHouse ? 0xe2e8f0 : 0x16a34a, 0.85, 0.04)
     );
-    yLeaf.position.set(yardTreeX, 2.05, yardTreeZ);
-    yLeaf.castShadow = true;
+    yLeaf.position.copy(yTrunk.position);
+    yLeaf.scale.copy(yTrunk.scale);
+    yLeaf.rotation.copy(yTrunk.rotation);
+    yLeaf.castShadow = !this.isMobile;
+    if (!isSnowHouse) {
+      yLeaf.userData.foliageRole = 'solid_canopy';
+      yLeaf.visible = this.graphicsQuality !== 'high';
+    }
+
+    const yOuterLeaf = new THREE.Mesh(this.outerLeafGeos[yardKind], this.outerLeafMat);
+    yOuterLeaf.position.copy(yTrunk.position);
+    yOuterLeaf.scale.copy(yTrunk.scale);
+    yOuterLeaf.rotation.copy(yTrunk.rotation);
+    if (!isSnowHouse) {
+      yOuterLeaf.userData.foliageRole = 'outer_detail';
+      yOuterLeaf.visible = this.graphicsQuality !== 'low';
+    } else {
+      yOuterLeaf.visible = false;
+    }
+
+    const yInnerLeaf = new THREE.Mesh(this.innerLeafGeos[yardKind], this.innerLeafMat);
+    yInnerLeaf.position.copy(yTrunk.position);
+    yInnerLeaf.scale.copy(yTrunk.scale);
+    yInnerLeaf.rotation.copy(yTrunk.rotation);
+    if (!isSnowHouse) {
+      yInnerLeaf.userData.foliageRole = 'full_detail';
+      yInnerLeaf.visible = this.graphicsQuality === 'high';
+    } else {
+      yInnerLeaf.visible = false;
+    }
+
+    const planterGeo = new THREE.BoxGeometry(1.8, 0.35, 1.1);
+    const flowerGeo = new THREE.BoxGeometry(1.4, 0.35, 0.75);
+    disposables.push(planterGeo, flowerGeo);
 
     const planter = new THREE.Mesh(planterGeo, this.frameWhiteMat);
     planter.position.set(w * 0.34, 0.18, d / 2 + 2.8);
     const flowers = new THREE.Mesh(flowerGeo, isSnowHouse ? this.snowCapMat : this.flowerMat);
     flowers.position.set(w * 0.34, 0.46, d / 2 + 2.8);
-    hGroup.add(yTrunk, yLeaf, planter, flowers);
+    hGroup.add(yTrunk, yLeaf, yOuterLeaf, yInnerLeaf, planter, flowers);
 
     // 6. Usable Detailed Beds on BOTH Floor 1 AND Floor 2/Loft + Table!
     const bedLocalX = -2.6;
@@ -4691,9 +5091,9 @@ export class ChunkManager {
     for (const t of CABLE_CAR_TOWERS) {
       if (Math.hypot(tx - t.x, tz - t.z) < (t.isStation ? 18 : 6.5)) return false;
     }
-    // Keep curvy procedural roads & lakes clear
+    // Keep curvy procedural roads & lakes clear (extra margin so tall tree canopies never overhang onto asphalt!)
     const { roadDist, lakeDepth } = getProceduralRoadAndLakeMask(tx, tz);
-    if (roadDist < 10.5 + margin || lakeDepth > 0.05) return false;
+    if (roadDist < 12.5 + margin || lakeDepth > 0.05) return false;
     return true;
   }
 }

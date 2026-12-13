@@ -38,6 +38,7 @@ import {
   Snowflake,
   Globe,
   Menu,
+  Search,
 } from 'lucide-react';
 import { GameEngine } from './game/GameEngine';
 import CharacterCustomizerModal from './components/CharacterCustomizerModal';
@@ -107,10 +108,26 @@ export default function App() {
   const [topMenuOpen, setTopMenuOpen] = useState(false);
   const [settingsState, setSettingsState] = useState(() => loadGameData().settings);
   const [selectedBusDestId, setSelectedBusDestId] = useState<string>(CORE_BUS_DESTINATIONS[0].id);
+  const [mapSearchQuery, setMapSearchQuery] = useState('');
+  const [mapFocusPlace, setMapFocusPlace] = useState<{
+    id: string;
+    name: string;
+    subtitle: string;
+    x: number;
+    z: number;
+    color: string;
+  } | null>(null);
 
   const language: AppLanguage = hud?.language ?? settingsState.language ?? 'id';
   const isEn = language === 'en';
   const t = (idText: string, enText: string) => (isEn ? enText : idText);
+
+  const cameraModeLabel =
+    hud?.cameraMode === 'far_chase'
+      ? t('Jauh', 'Far')
+      : hud?.cameraMode === 'hood'
+      ? t('Kap', 'Hood')
+      : t('Dekat', 'Near');
 
   const handleLanguageChange = (nextLang: AppLanguage) => {
     setSettingsState((prev) => ({ ...prev, language: nextLang }));
@@ -253,37 +270,120 @@ export default function App() {
         className="w-full h-full touch-none cursor-grab active:cursor-grabbing"
       />
 
-      {/* Compact Top-Left Corner Dropdown Menu (No Full-Width Top Bar Card!) */}
+      {/* Compact Top-Left Corner Dropdown Menu + Clock + Location Badge */}
       {hud && hud.activeModal !== 'character' && (
-        <div className="fixed top-3 left-3 z-30 flex flex-col items-start gap-1.5">
-          <button
-            onClick={() => setTopMenuOpen((prev) => !prev)}
-            className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#090d16]/90 hover:bg-[#111827] border border-white/15 text-xs text-slate-200 shadow-lg transition-colors cursor-pointer"
-          >
-            <Menu className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="font-semibold text-white">{t('Menu', 'Menu')}</span>
-            <span className="text-slate-600">·</span>
-            <span className="font-mono-num text-emerald-400 font-bold">${hud.money}</span>
-            <span className="text-slate-600">·</span>
-            <span className="font-mono-num text-slate-300">{formatClock(hud.timeOfDay)}</span>
-            {(hud.weather !== 'clear' || hud.inSnowRegion) && (
-              hud.weather === 'rain' ? (
-                <CloudRain className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              ) : (
-                <Snowflake className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-              )
-            )}
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-slate-400 transition-transform ${topMenuOpen ? 'rotate-180' : ''}`}
-            />
-          </button>
+        <div className="fixed top-3 left-3 z-30 flex flex-col items-start gap-1.5 max-w-[calc(100vw-160px)]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => setTopMenuOpen((prev) => !prev)}
+              className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#090d16]/90 hover:bg-[#111827] border border-white/15 text-xs text-slate-200 shadow-lg transition-colors cursor-pointer"
+            >
+              <Menu className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="font-semibold text-white">{t('Menu', 'Menu')}</span>
+              <span className="text-slate-600">·</span>
+              <span className="font-mono-num text-emerald-400 font-bold">${hud.money}</span>
+              <span className="text-slate-600">·</span>
+              <span className="font-mono-num text-slate-200">{formatClock(hud.timeOfDay)}</span>
+              {(hud.weather !== 'clear' || hud.inSnowRegion) && (
+                hud.weather === 'rain' ? (
+                  <CloudRain className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                ) : (
+                  <Snowflake className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                )
+              )}
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-slate-400 transition-transform ${topMenuOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {/* Location Info Badge Positioned Right Next to the Clock */}
+            <button
+              onClick={() => {
+                setTopMenuOpen(false);
+                engineRef.current?.toggleModal('map');
+              }}
+              title={t('Buka Peta & Cari Lokasi', 'Open Map & Search Places')}
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#090d16]/90 hover:bg-[#111827] border border-cyan-400/30 text-xs text-slate-200 shadow-lg transition-colors cursor-pointer max-w-[215px]"
+            >
+              <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span className="font-mono-num font-bold text-cyan-300 shrink-0">[{hud.currentCityCode}]</span>
+              <span className="text-slate-100 font-medium truncate">{hud.currentCityName}</span>
+            </button>
+          </div>
+
+          {/* Player Stamina Bar (1 meal lasts 5 in-game days) */}
+          {hud.started && (
+            <div
+              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#090d16]/90 border shadow-lg text-[11px] ${
+                hud.stamina < 25
+                  ? 'border-rose-500/60'
+                  : hud.stamina < 35
+                  ? 'border-amber-400/50'
+                  : 'border-white/15'
+              }`}
+              title={t('Stamina Pemain · Beli & makan makanan di kedai untuk isi penuh (tahan 5 hari)', 'Player Stamina · Buy food at shops to refill 100% (lasts 5 days)')}
+            >
+              <Zap
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  hud.stamina < 25
+                    ? 'text-rose-400 animate-pulse'
+                    : hud.stamina < 35
+                    ? 'text-amber-400'
+                    : 'text-emerald-400'
+                }`}
+              />
+              <span className="text-slate-300 font-semibold shrink-0">{t('Stamina', 'Stamina')}</span>
+              <div className="w-24 sm:w-28 h-2 rounded-full bg-slate-800 overflow-hidden border border-white/10">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    hud.stamina < 25
+                      ? 'bg-rose-500'
+                      : hud.stamina < 35
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-400'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, hud.stamina))}%` }}
+                />
+              </div>
+              <span
+                className={`font-mono-num font-bold shrink-0 ${
+                  hud.stamina < 25
+                    ? 'text-rose-300'
+                    : hud.stamina < 35
+                    ? 'text-amber-300'
+                    : 'text-emerald-300'
+                }`}
+              >
+                {hud.stamina}%
+              </span>
+              {hud.stamina < 35 && (
+                <span className="text-[10px] font-semibold text-amber-300 shrink-0">
+                  · {t('Lelah', 'Tired')}
+                </span>
+              )}
+            </div>
+          )}
 
           {topMenuOpen && (
-            <div className="w-56 bg-[#090d16]/95 border border-white/15 rounded-xl p-1.5 shadow-2xl text-xs space-y-0.5">
+            <div className="w-60 bg-[#090d16]/95 border border-white/15 rounded-xl p-1.5 shadow-2xl text-xs space-y-0.5">
               <div className="px-2.5 py-1.5 border-b border-white/10 mb-1 flex items-center justify-between">
                 <span className="font-bold font-display text-white tracking-wide text-[11px]">MINI LIFE CITY</span>
                 <span className="text-[10px] text-cyan-300 font-mono-num">[{hud.currentCityCode}]</span>
               </div>
+              <button
+                onClick={() => {
+                  engineRef.current?.cycleCameraMode();
+                }}
+                className="w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Camera className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>{t('Kamera (C)', 'Camera (C)')}</span>
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-semibold">
+                  {cameraModeLabel}
+                </span>
+              </button>
               <button
                 onClick={() => {
                   setTopMenuOpen(false);
@@ -294,7 +394,7 @@ export default function App() {
                 }`}
               >
                 <MapIcon className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>{t('Peta Kota & Misi', 'City Map & Quests')}</span>
+                <span>{t('Peta Kota & Cari Lokasi', 'World Map & Search')}</span>
               </button>
               <button
                 onClick={() => {
@@ -374,25 +474,97 @@ export default function App() {
         </div>
       )}
 
-      {/* Minimal Active Delivery / Courier / Energy Boost Chips */}
-      {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (hud.hasDeliveryPackage || (hud.courierJobActive && hud.activeCourierJob) || hud.speedBoostTimer > 0) && (
-        <div className="fixed top-14 left-3 z-10 pointer-events-none flex flex-col gap-1.5">
-          {hud.speedBoostTimer > 0 && (
-            <div className="bg-[#090d16]/90 border border-pink-400/50 text-pink-200 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
-              <Zap className="w-3.5 h-3.5 text-pink-400 shrink-0" />
-              <span>
-                {t('Energi Jajanan', 'Snack Boost')} · <strong className="font-mono-num text-white">{hud.speedBoostTimer}{t('d', 's')}</strong>
-              </span>
-            </div>
-          )}
-          {hud.courierJobActive && hud.activeCourierJob && (
-            <div className="bg-[#090d16]/90 border border-emerald-400/50 text-white text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
-              <Briefcase className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>
-                {hud.activeCourierJob.pickedUp
-                  ? `${t('Antar ke', 'Deliver to')} ${hud.activeCourierJob.dropoffLabel}`
-                  : `${t('Jemput di', 'Pick up at')} ${hud.activeCourierJob.pickupLabel}`}
-                {' · '}
+      {/* Compact Top-Left Active Vehicle / Ride / Delivery / Courier / Energy Boost Chips */}
+      {hud &&
+        hud.started &&
+        !hud.paused &&
+        hud.activeModal !== 'character' &&
+        (hud.inVehicle ||
+          hud.inTrain ||
+          hud.inCableCar ||
+          hud.inFerrisWheel ||
+          Boolean(hud.activeParkRide) ||
+          hud.hasDeliveryPackage ||
+          (hud.courierJobActive && hud.activeCourierJob) ||
+          hud.speedBoostTimer > 0) && (
+          <div className="fixed top-[5.25rem] left-3 z-10 pointer-events-none flex flex-col items-start gap-1.5">
+            {hud.inTrain && (
+              <div className="bg-[#090d16]/90 border border-amber-400/40 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2.5 shadow-lg">
+                <Train className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="text-amber-300 font-semibold">
+                  {t('Kereta', 'Train')} · {hud.trainStationName || t('Rute Kota', 'City Route')}
+                </span>
+                <span className="font-mono-num font-bold text-white">{hud.speedKmh} KM/H</span>
+              </div>
+            )}
+            {hud.inCableCar && (
+              <div className="bg-[#090d16]/90 border border-cyan-400/40 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2.5 shadow-lg">
+                <Train className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span className="text-cyan-300 font-semibold">
+                  {t('KRL Gantung', 'Sky Monorail')} · {hud.cableCarStationName || t('Antar-Kota', 'Inter-City')}
+                </span>
+                <span className="font-mono-num font-bold text-white">{hud.speedKmh} KM/H</span>
+              </div>
+            )}
+            {(hud.inFerrisWheel || hud.activeParkRide) && (
+              <div className="bg-[#090d16]/90 border border-purple-400/40 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
+                <Sparkles className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                <span className="text-purple-200 font-semibold">
+                  {t('Naik', 'Riding')}{' '}
+                  {hud.activeParkRide === 'carousel'
+                    ? t('Komidi Putar', 'Carousel')
+                    : hud.activeParkRide === 'swing'
+                    ? t('Ayunan Taman', 'Park Swing')
+                    : hud.activeParkRide === 'pirate_ship'
+                    ? t('Kapal Kora-Kora', 'Pirate Ship')
+                    : t('Bianglala Raksasa', 'Giant Ferris Wheel')}
+                </span>
+              </div>
+            )}
+            {hud.inVehicle && !hud.inTrain && !hud.inCableCar && (
+              <div className="bg-[#090d16]/90 border border-white/15 text-xs px-3 py-1.5 rounded-lg flex flex-wrap items-center gap-2.5 shadow-lg pointer-events-auto">
+                <span className="text-slate-300 font-medium">{hud.activeVehicleName}</span>
+                {hud.isPillion && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-bold text-[9px]">
+                    {t('BONCENG', 'PILLION')}
+                  </span>
+                )}
+                <span className="font-mono-num font-bold text-amber-400">{hud.speedKmh} KM/H</span>
+                <span className="flex items-center gap-1 text-slate-300 font-mono-num">
+                  <Fuel className="w-3 h-3 text-amber-400" />
+                  {hud.fuel}%
+                </span>
+                <span className="flex items-center gap-1 text-slate-300 font-mono-num">
+                  <Wrench className="w-3 h-3 text-sky-400" />
+                  {hud.vehicleHealth}%
+                </span>
+                {hud.inBus && (
+                  <button
+                    onClick={() => engineRef.current?.openBusTransportModal()}
+                    className="px-2 py-0.5 rounded-md bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Bus className="w-3 h-3" />
+                    <span>{t('Tujuan Bus', 'Bus Routes')}</span>
+                  </button>
+                )}
+              </div>
+            )}
+            {hud.speedBoostTimer > 0 && (
+              <div className="bg-[#090d16]/90 border border-pink-400/50 text-pink-200 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
+                <Zap className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+                <span>
+                  {t('Energi Jajanan', 'Snack Boost')} · <strong className="font-mono-num text-white">{hud.speedBoostTimer}{t('d', 's')}</strong>
+                </span>
+              </div>
+            )}
+            {hud.courierJobActive && hud.activeCourierJob && (
+              <div className="bg-[#090d16]/90 border border-emerald-400/50 text-white text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
+                <Briefcase className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>
+                  {hud.activeCourierJob.pickedUp
+                    ? `${t('Antar ke', 'Deliver to')} ${hud.activeCourierJob.dropoffLabel}`
+                    : `${t('Jemput di', 'Pick up at')} ${hud.activeCourierJob.pickupLabel}`}
+                  {' · '}
                 <strong className="text-emerald-400">+${hud.activeCourierJob.reward}</strong>
               </span>
             </div>
@@ -694,7 +866,7 @@ export default function App() {
 
       {/* Interactive Contextual Prompt Banner & Multi-Item (E) Dropdown Chooser */}
       {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (hud.nearbyPrompt || hud.nearbyInteractions.length > 0 || hud.fishingState !== 'idle') && (
-        <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2">
+        <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2">
           {hud.fishingState === 'waiting' && (
             <div className="bg-[#090d16]/90 border border-sky-400/40 text-sky-200 px-4 py-2 rounded-xl text-xs md:text-sm font-medium">
               {hud.inBoat
@@ -783,7 +955,7 @@ export default function App() {
             onPointerMove={handleJoystickMove}
             onPointerUp={handleJoystickEnd}
             onPointerCancel={handleJoystickEnd}
-            className="fixed bottom-24 left-5 z-20 w-28 h-28 rounded-full bg-[#090d16]/75 border-2 border-white/20 flex items-center justify-center touch-none"
+            className="fixed bottom-5 left-5 z-20 w-28 h-28 rounded-full bg-[#090d16]/75 border-2 border-white/20 flex items-center justify-center touch-none"
           >
             <div
               style={{
@@ -794,7 +966,7 @@ export default function App() {
           </div>
 
           {/* Right Touch Action Buttons (Walking, Driving, or Train Mode) */}
-          <div className="fixed bottom-24 right-5 z-20 flex flex-col items-end gap-2">
+          <div className="fixed bottom-5 right-5 z-20 flex flex-col items-end gap-2">
             <div className="flex items-center gap-2">
               {hud.inTrain && (
                 <>
@@ -1032,183 +1204,13 @@ export default function App() {
         </>
       )}
 
-      {/* Unified Collapsible Bottom Control Dock (Three.js Spatial Ergonomic Standard) */}
-      {hud && hud.started && hud.activeModal !== 'character' && (
-        <div
-          style={{
-            bottom: '12px',
-            left: '50%',
-            transform: `translateX(-50%) translateY(${hud.dockCollapsed ? 'calc(100% - 28px)' : '0'})`,
-            maxWidth: 'min(940px, 94vw)',
-          }}
-          className="fixed z-20 w-full transition-transform duration-200 flex flex-col items-center"
-        >
-          {/* Collapse / Expand Handle */}
-          <button
-            onClick={() => engineRef.current?.toggleDockCollapse()}
-            className="px-3 py-1 rounded-t-lg bg-[#090d16]/90 border-t border-x border-white/15 text-[11px] font-medium text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer"
-          >
-            {hud.dockCollapsed ? (
-              <>
-                <ChevronUp className="w-3.5 h-3.5" />
-                <span>{t('Tampilkan Panel (H)', 'Show Panel (H)')}</span>
-              </>
-            ) : (
-              <>
-                <ChevronDown className="w-3.5 h-3.5" />
-                <span>{t('Sembunyikan Panel (H)', 'Hide Panel (H)')}</span>
-              </>
-            )}
-          </button>
-
-          {/* Main Dock Bar */}
-          <div className="w-full bg-[#090d16]/95 border border-white/15 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-2xl">
-            {/* Vehicle, Train, or Walking Status */}
-            <div className="flex items-center gap-4">
-              {hud.inTrain ? (
-                <div className="flex items-center gap-4 text-xs">
-                  <div>
-                    <div className="text-[10px] text-amber-400 font-semibold flex items-center gap-1">
-                      <Train className="w-3.5 h-3.5" />
-                      <span>{t('Kereta Wisata', 'City Train')} · {hud.trainStationName || t('Rute Kota', 'City Route')}</span>
-                    </div>
-                    <div className="text-lg font-bold font-mono-num text-white leading-none">
-                      {hud.speedKmh} <span className="text-xs font-normal text-slate-300">KM/H</span>
-                    </div>
-                  </div>
-                </div>
-              ) : hud.inCableCar ? (
-                <div className="flex items-center gap-4 text-xs">
-                  <div>
-                    <div className="text-[10px] text-cyan-400 font-semibold flex items-center gap-1">
-                      <Train className="w-3.5 h-3.5" />
-                      <span>{t('KRL Gantung', 'Sky Monorail')} · {hud.cableCarStationName || t('Monorel Antar-Kota', 'Inter-City Monorail')}</span>
-                    </div>
-                    <div className="text-lg font-bold font-mono-num text-white leading-none">
-                      {hud.speedKmh} <span className="text-xs font-normal text-slate-300">KM/H</span>
-                    </div>
-                  </div>
-                </div>
-              ) : hud.inFerrisWheel || hud.activeParkRide ? (
-                <div className="flex items-center gap-3 text-xs">
-                  <Sparkles className="w-4 h-4 text-purple-400" />
-                  <div>
-                    <div className="text-[10px] text-purple-300 font-semibold">{t('Taman Wahana Rekreasi', 'Amusement Park')}</div>
-                    <div className="text-sm font-bold text-white leading-none">
-                      {t('Naik', 'Riding')}{' '}
-                      {hud.activeParkRide === 'carousel'
-                        ? t('Komidi Putar', 'Carousel')
-                        : hud.activeParkRide === 'swing'
-                        ? t('Ayunan Taman', 'Park Swing')
-                        : hud.activeParkRide === 'pirate_ship'
-                        ? t('Kapal Kora-Kora', 'Pirate Ship')
-                        : t('Bianglala Raksasa', 'Giant Ferris Wheel')}
-                    </div>
-                  </div>
-                </div>
-              ) : hud.inVehicle ? (
-                <div className="flex items-center gap-4 text-xs">
-                  <div>
-                    <div className="text-[10px] text-slate-400 flex items-center gap-1.5">
-                      <span>{hud.activeVehicleName}</span>
-                      {hud.isPillion && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-bold text-[9px]">
-                          {t('BONCENG (KONTROL PENUH)', 'PILLION (FULL CONTROL)')}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-lg font-bold font-mono-num text-amber-400 leading-none">
-                      {hud.speedKmh} <span className="text-xs font-normal text-slate-300">KM/H</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-slate-300 font-mono-num">
-                    <Fuel className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{hud.fuel}%</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-slate-300 font-mono-num">
-                    <Wrench className="w-3.5 h-3.5 text-sky-400" />
-                    <span>{hud.vehicleHealth}%</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 text-xs text-slate-300">
-                  <Compass className="w-4 h-4 text-amber-400" />
-                  <span>
-                    {t('Jalan Kaki', 'On Foot')} · <strong className="text-cyan-300">[{hud.currentCityCode}]</strong> {hud.currentCityName}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Quick Action Dock Buttons */}
-            <div className="flex items-center gap-1.5 overflow-x-auto">
-              {hud.inBus && (
-                <button
-                  onClick={() => engineRef.current?.openBusTransportModal()}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Bus className="w-3.5 h-3.5" />
-                  <span>{t('Tujuan Bus', 'Bus Routes')}</span>
-                </button>
-              )}
-
-              <button
-                onClick={() => engineRef.current?.cycleCameraMode()}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Camera className="w-3.5 h-3.5 text-amber-400" />
-                <span>{t('Kamera (C)', 'Camera (C)')}</span>
-              </button>
-
-              <button
-                onClick={() => engineRef.current?.toggleModal('map')}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <MapIcon className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{t('Peta & Misi (M)', 'Map & Quests (M)')}</span>
-              </button>
-
-              <button
-                onClick={() => engineRef.current?.toggleModal('inventory')}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Fish className="w-3.5 h-3.5 text-sky-400" />
-                <span>{t('Ikan', 'Fish')} ({hud.inventory.length})</span>
-              </button>
-
-              <button
-                onClick={() => engineRef.current?.toggleModal('character')}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <User className="w-3.5 h-3.5 text-pink-400" />
-                <span>{t('Karakter', 'Character')}</span>
-              </button>
-
-              <button
-                onClick={() => engineRef.current?.toggleModal('shop')}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <ShoppingBag className="w-3.5 h-3.5 text-purple-400" />
-                <span>{t('Garasi Mobil', 'Garage')}</span>
-              </button>
-
-              <button
-                onClick={() => engineRef.current?.toggleModal('settings')}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Settings className="w-3.5 h-3.5 text-slate-300" />
-                <span>{t('Opsi', 'Options')}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Infinite Live World Map, Mode Toggles (Kurir & Misi), & Mission List */}
+      {/* Modal: Infinite Live World Map, Place Search, Mode Toggles (Kurir & Misi), & Mission List */}
       {hud && hud.activeModal === 'map' && (() => {
         const px = hud.playerPos.x;
         const pz = hud.playerPos.z;
-        const { mx: baseMx, mz: baseMz } = getMacroCellCoords(px, pz);
+        const viewCenterX = mapFocusPlace ? mapFocusPlace.x : px;
+        const viewCenterZ = mapFocusPlace ? mapFocusPlace.z : pz;
+        const { mx: baseMx, mz: baseMz } = getMacroCellCoords(viewCenterX, viewCenterZ);
         const cells = [];
         for (let dz = -2; dz <= 2; dz++) {
           for (let dx = -2; dx <= 2; dx++) {
@@ -1217,7 +1219,7 @@ export default function App() {
         }
         const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const cableCarPointsStr = CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
-        const worldRivers = buildRiverPolylines(px, pz, 560);
+        const worldRivers = buildRiverPolylines(viewCenterX, viewCenterZ, 560);
         const courierTarget =
           hud.courierJobActive && hud.activeCourierJob
             ? hud.activeCourierJob.pickedUp
@@ -1226,26 +1228,247 @@ export default function App() {
             : null;
         const missionTarget = hud.missionsActive ? hud.activeMission?.targetPos : undefined;
 
+        // Build searchable catalog of all cities, stations, bus stops, parks, shops, and landmarks
+        const searchablePlaces: Array<{
+          id: string;
+          name: string;
+          subtitle: string;
+          keywords: string;
+          x: number;
+          z: number;
+          color: string;
+        }> = [];
+        const seenIds = new Set<string>();
+        const pushPlace = (item: {
+          id: string;
+          name: string;
+          subtitle: string;
+          keywords?: string;
+          x: number;
+          z: number;
+          color: string;
+        }) => {
+          if (seenIds.has(item.id)) return;
+          seenIds.add(item.id);
+          searchablePlaces.push({
+            ...item,
+            keywords: `${item.name} ${item.subtitle} ${item.keywords ?? ''}`.toLowerCase(),
+          });
+        };
+
+        // 1. Core City Landmarks, Parks, Lakes & Shops
+        const coreLandmarks = [
+          { id: 'lm_danau_biru', name: t('Danau Biru', 'Blue Lake'), subtitle: '[K0] ' + t('Wisata & Mancing', 'Lake & Fishing'), keywords: 'danau lake air mancing perahu', x: 108, z: 20, color: '#0284c7' },
+          { id: 'lm_danau_raya', name: t('Danau Raya (Grand Lake)', 'Grand Lake'), subtitle: '[K0] ' + t('Danau Besar & Dermaga', 'Big Lake & Pier'), keywords: 'danau raya grand lake perahu mancing', x: Math.round((GRAND_LAKE_BOUNDS.minX + GRAND_LAKE_BOUNDS.maxX) * 0.5), z: Math.round((GRAND_LAKE_BOUNDS.minZ + GRAND_LAKE_BOUNDS.maxZ) * 0.5), color: '#0ea5e9' },
+          { id: 'lm_wahana', name: t('Taman Wahana Rekreasi', 'Amusement Park'), subtitle: '[K0] ' + t('Bianglala, Komidi Putar, Kora-Kora', 'Ferris Wheel, Carousel, Rides'), keywords: 'wahana rekreasi taman bermain bianglala komidi putar ayunan', x: 73, z: 81, color: '#a855f7' },
+          { id: 'lm_camping', name: t('Bumi Perkemahan Sungai', 'River Camping Ground'), subtitle: '[K0] ' + t('Tenda & Api Unggun', 'Tents & Campfire'), keywords: 'kemah camping tenda api unggun sungai', x: Math.round((CAMPING_AREA_BOUNDS.minX + CAMPING_AREA_BOUNDS.maxX) * 0.5), z: Math.round((CAMPING_AREA_BOUNDS.minZ + CAMPING_AREA_BOUNDS.maxZ) * 0.5), color: '#10b981' },
+          { id: 'lm_sakura', name: t('Taman Bunga Sakura', 'Sakura Blossom Park'), subtitle: '[K0] ' + t('Taman Sakura & Foto', 'Sakura Garden'), keywords: 'sakura taman bunga park pink', x: Math.round((SAKURA_PARK_BOUNDS.minX + SAKURA_PARK_BOUNDS.maxX) * 0.5), z: Math.round((SAKURA_PARK_BOUNDS.minZ + SAKURA_PARK_BOUNDS.maxZ) * 0.5), color: '#f472b6' },
+          { id: 'lm_icecream', name: t('Kedai Ice Cream', 'Ice Cream Parlor'), subtitle: '[K0] ' + t('Kedai Jajanan', 'Sweet Shop'), keywords: 'es krim ice cream kedai toko', x: 17, z: 86, color: '#ec4899' },
+          { id: 'lm_cafe', name: t('Kafe & Roti Kota', 'City Cafe & Bakery'), subtitle: '[K0] ' + t('Kafe & Makanan', 'Cafe & Snacks'), keywords: 'kafe cafe kopi roti kedai', x: -17, z: 86, color: '#f59e0b' },
+          { id: 'lm_bakso', name: t('Warung Bakso & Mie', 'Meatball & Noodle Stall'), subtitle: '[K0] ' + t('Kuliner Kota', 'Street Food'), keywords: 'bakso mie warung makan kedai', x: 56, z: -20, color: '#ef4444' },
+          { id: 'lm_souvenir', name: t('Toko Suvenir & Jajanan', 'Souvenir & Snack Shop'), subtitle: '[K0] ' + t('Toko Taman', 'Park Shop'), keywords: 'suvenir souvenir toko jajanan', x: 56, z: 18, color: '#8b5cf6' },
+          { id: 'lm_fish_east', name: t('Toko Ikan Timur', 'East Fish Market'), subtitle: '[K0] ' + t('Jual Hasil Pancing', 'Sell Caught Fish'), keywords: 'ikan fish pasar toko jual', x: 58, z: 52, color: '#38bdf8' },
+          { id: 'lm_fish_south', name: t('Toko Ikan Selatan', 'South Fish Market'), subtitle: '[K0] ' + t('Jual Hasil Pancing', 'Sell Caught Fish'), keywords: 'ikan fish pasar toko jual', x: -62, z: 90, color: '#38bdf8' },
+          { id: 'lm_showroom', name: t('Showroom Mobil & Motor', 'Vehicle Showroom'), subtitle: '[K0] ' + t('Dealer Kendaraan', 'Car Dealership'), keywords: 'mobil motor showroom toko kendaraan garasi', x: 18, z: -48, color: '#6366f1' },
+          { id: 'lm_bengkel', name: t('Bengkel Kota', 'City Workshop'), subtitle: '[K0] ' + t('Servis Kendaraan', 'Vehicle Repair'), keywords: 'bengkel repair servis workshop', x: -22, z: 48, color: '#0ea5e9' },
+          { id: 'lm_spbu', name: t('SPBU Kota', 'City Gas Station'), subtitle: '[K0] ' + t('Isi Bahan Bakar', 'Refuel Station'), keywords: 'spbu bensin fuel gas pom', x: -48, z: 22, color: '#f97316' },
+          { id: 'lm_minimarket', name: t('Minimarket Barat', 'West Minimarket'), subtitle: '[K0] ' + t('Belanja & Kurir', 'Groceries & Courier'), keywords: 'minimarket toko belanja kurir', x: -82, z: -18, color: '#22c55e' },
+        ];
+        coreLandmarks.forEach(pushPlace);
+
+        // 2. Bus Terminals & Halte Bus
+        const allBusStops = hud.busDestinations.length ? hud.busDestinations : CORE_BUS_DESTINATIONS;
+        for (const stop of allBusStops) {
+          pushPlace({
+            id: `bus_${stop.id}`,
+            name: stop.name,
+            subtitle: `[${stop.cityCode}] ${stop.isTerminal ? t('Terminal Bus', 'Bus Terminal') : t('Halte Bus', 'Bus Stop')}`,
+            keywords: `bus halte terminal ${stop.cityCode} ${stop.cityName}`,
+            x: stop.x,
+            z: stop.z,
+            color: stop.isTerminal ? '#0ea5e9' : '#22d3ee',
+          });
+        }
+
+        // 3. Train Stations
+        for (const st of TRAIN_STATIONS) {
+          pushPlace({
+            id: `train_${st.name}`,
+            name: st.name,
+            subtitle: t('Stasiun Kereta Wisata', 'City Train Station'),
+            keywords: 'kereta stasiun train rel',
+            x: st.x,
+            z: st.z,
+            color: '#f59e0b',
+          });
+        }
+
+        // 4. KRL Gantung Stations
+        for (const cs of CABLE_CAR_STATIONS) {
+          pushPlace({
+            id: `krl_${cs.name}`,
+            name: cs.name,
+            subtitle: t('Stasiun KRL Gantung / Monorel', 'Sky Monorail Station'),
+            keywords: 'krl gantung monorel stasiun sky',
+            x: cs.x,
+            z: cs.z,
+            color: '#22d3ee',
+          });
+        }
+
+        // 5. Surrounding Infinite Cities (grid around player + origin)
+        const { mx: playerMx, mz: playerMz } = getMacroCellCoords(px, pz);
+        for (let dz = -3; dz <= 3; dz++) {
+          for (let dx = -3; dx <= 3; dx++) {
+            const mx = playerMx + dx;
+            const mz = playerMz + dz;
+            const info = getCityInfo(mx, mz);
+            const snowCity = isSnowMacroCell(mx, mz);
+            pushPlace({
+              id: `city_${mx}_${mz}`,
+              name: `[${info.code}] ${info.name}`,
+              subtitle: snowCity ? t('Wilayah Kota Salju', 'Snowy City Region') : t('Kota & Distrik', 'City District'),
+              keywords: `kota city ${info.code} ${snowCity ? 'salju snow' : ''}`,
+              x: mx * 320,
+              z: mz * 320,
+              color: snowCity ? '#bae6fd' : '#34d399',
+            });
+          }
+        }
+
+        const qTrim = mapSearchQuery.trim().toLowerCase();
+        const filteredPlaces = searchablePlaces
+          .map((pl) => ({
+            ...pl,
+            dist: Math.hypot(pl.x - px, pl.z - pz),
+          }))
+          .filter((pl) => (!qTrim ? true : pl.keywords.includes(qTrim)))
+          .sort((a, b) => {
+            if (qTrim) {
+              const aStarts = a.name.toLowerCase().startsWith(qTrim) ? 0 : 1;
+              const bStarts = b.name.toLowerCase().startsWith(qTrim) ? 0 : 1;
+              if (aStarts !== bStarts) return aStarts - bStarts;
+            }
+            return a.dist - b.dist;
+          });
+
+        const getCompassDir = (dx: number, dz: number) => {
+          const ang = (Math.atan2(dx, -dz) * 180) / Math.PI;
+          const norm = (ang + 360) % 360;
+          const dirs = isEn
+            ? ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+            : ['U', 'TL', 'T', 'TG', 'S', 'BD', 'B', 'BL'];
+          return dirs[Math.round(norm / 45) % 8];
+        };
+
         return (
           <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
             <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-3xl w-full p-5 max-h-[88vh] overflow-y-auto space-y-4">
               <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <h2 className="text-lg font-bold font-display text-white">
-                  {t('Peta Dunia Tak Terbatas, Pekerjaan & Misi', 'Infinite World Map, Jobs & Quests')}
+                  {t('Peta Dunia Tak Terbatas, Pencarian & Misi', 'Infinite World Map, Search & Quests')}
                 </h2>
                 <button
-                  onClick={() => engineRef.current?.toggleModal('none')}
-                  className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
+                  onClick={() => {
+                    setMapFocusPlace(null);
+                    engineRef.current?.toggleModal('none');
+                  }}
+                  className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
+              {/* Place Search Bar inside Map */}
+              <div className="bg-[#090d16] border border-white/10 rounded-xl p-2.5 space-y-2">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={mapSearchQuery}
+                      onChange={(e) => setMapSearchQuery(e.target.value)}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      placeholder={t(
+                        'Cari tempat: kota (K0, N1), taman sakura, danau, kedai, halte bus, stasiun...',
+                        'Search places: city (K0, N1), sakura park, lake, shop, bus stop, station...'
+                      )}
+                      className="w-full pl-9 pr-8 py-2 rounded-lg bg-slate-900 border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                    />
+                    {mapSearchQuery && (
+                      <button
+                        onClick={() => setMapSearchQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  {mapFocusPlace && (
+                    <button
+                      onClick={() => setMapFocusPlace(null)}
+                      className="px-3 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Navigation className="w-3.5 h-3.5" />
+                      <span>{t('Posisi Saya', 'My Location')}</span>
+                    </button>
+                  )}
+                </div>
+
+                {(qTrim.length > 0 || mapFocusPlace) && (
+                  <div className="max-h-36 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                    {filteredPlaces.length === 0 ? (
+                      <div className="col-span-full text-center text-xs text-slate-500 py-2">
+                        {t('Tempat tidak ditemukan. Coba kata kunci lain (misal: Sakura, Danau, Bus, KRL, N1).', 'No places found. Try another keyword (e.g., Sakura, Lake, Bus, KRL, N1).')}
+                      </div>
+                    ) : (
+                      filteredPlaces.slice(0, 8).map((place) => {
+                        const isSelected = mapFocusPlace?.id === place.id;
+                        return (
+                          <button
+                            key={place.id}
+                            onClick={() =>
+                              setMapFocusPlace({
+                                id: place.id,
+                                name: place.name,
+                                subtitle: place.subtitle,
+                                x: place.x,
+                                z: place.z,
+                                color: place.color,
+                              })
+                            }
+                            className={`px-2.5 py-1.5 rounded-lg border text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-cyan-500/20 border-cyan-400 text-white'
+                                : 'bg-slate-900/80 border-white/10 text-slate-200 hover:bg-slate-800'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: place.color }}
+                              />
+                              <div className="min-w-0">
+                                <div className="font-semibold truncate">{place.name}</div>
+                                <div className="text-[10px] text-slate-400 truncate">{place.subtitle}</div>
+                              </div>
+                            </div>
+                            <span className="font-mono-num text-[10px] text-cyan-300 shrink-0">
+                              {Math.round(place.dist)}m {getCompassDir(place.x - px, place.z - pz)}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Infinite Live World SVG Map (1040m x 1040m centered on player) */}
+                {/* Infinite Live World SVG Map (1040m x 1040m centered on player or searched place) */}
                 <div className="bg-[#090d16] border border-white/10 rounded-xl p-3 flex flex-col items-center">
                   <div className="w-full max-w-[360px] aspect-square bg-[#1b3a2a] rounded-lg overflow-hidden border border-white/10">
-                    <svg viewBox={`${px - 520} ${pz - 520} 1040 1040`} className="w-full h-full block">
+                    <svg viewBox={`${viewCenterX - 520} ${viewCenterZ - 520} 1040 1040`} className="w-full h-full block">
                       {cells.map((cell) => {
                         const isSnow = isSnowMacroCell(cell.mx, cell.mz);
                         return (
@@ -1471,12 +1694,69 @@ export default function App() {
                         <circle cx={missionTarget.x} cy={missionTarget.z} r={22} fill="#fbbf24" stroke="#ffffff" strokeWidth={5} />
                       )}
 
+                      {/* Searched / Focused Place Marker + Dashed Guide Line */}
+                      {mapFocusPlace && (
+                        <g>
+                          <line
+                            x1={px}
+                            y1={pz}
+                            x2={mapFocusPlace.x}
+                            y2={mapFocusPlace.z}
+                            stroke="#fbbf24"
+                            strokeWidth={6}
+                            strokeDasharray="16 12"
+                            strokeOpacity={0.85}
+                          />
+                          <circle
+                            cx={mapFocusPlace.x}
+                            cy={mapFocusPlace.z}
+                            r={38}
+                            fill="none"
+                            stroke="#fbbf24"
+                            strokeWidth={6}
+                          />
+                          <circle
+                            cx={mapFocusPlace.x}
+                            cy={mapFocusPlace.z}
+                            r={16}
+                            fill={mapFocusPlace.color}
+                            stroke="#ffffff"
+                            strokeWidth={5}
+                          />
+                          <text
+                            x={mapFocusPlace.x}
+                            y={mapFocusPlace.z - 48}
+                            textAnchor="middle"
+                            fill="#fef08a"
+                            fontSize={26}
+                            fontWeight="bold"
+                          >
+                            {mapFocusPlace.name}
+                          </text>
+                        </g>
+                      )}
+
                       {/* Player Marker */}
                       <circle cx={px} cy={pz} r={24} fill="#38bdf8" stroke="#090d16" strokeWidth={6} />
                     </svg>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-2 text-center">
-                    Posisi: <strong className="text-cyan-300">[{hud.currentCityCode}] {hud.currentCityName}</strong> ({px}, {pz}) · Area Putih = Wilayah Salju · Kotak Cyan = Terminal Bus
+                    {mapFocusPlace ? (
+                      <>
+                        {t('Fokus Peta:', 'Map Focus:')}{' '}
+                        <strong className="text-amber-300">{mapFocusPlace.name}</strong> (
+                        {Math.round(Math.hypot(mapFocusPlace.x - px, mapFocusPlace.z - pz))}m{' '}
+                        {getCompassDir(mapFocusPlace.x - px, mapFocusPlace.z - pz)})
+                      </>
+                    ) : (
+                      <>
+                        {t('Posisi:', 'Position:')}{' '}
+                        <strong className="text-cyan-300">
+                          [{hud.currentCityCode}] {hud.currentCityName}
+                        </strong>{' '}
+                        ({px}, {pz}) · {t('Area Putih = Salju · Kotak Cyan = Terminal Bus', 'White = Snow · Cyan Box = Bus Terminal')}
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -1836,6 +2116,7 @@ export default function App() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[52vh] overflow-y-auto pr-0.5">
                 {shop.items.map((item) => {
                   const canAfford = hud.money >= item.price;
+                  const refillsStamina = item.id !== 'sv_plush';
                   return (
                     <div
                       key={item.id}
@@ -1847,6 +2128,12 @@ export default function App() {
                           <div className="font-bold text-sm text-white leading-tight">{item.name}</div>
                         </div>
                         <p className="text-[11px] text-slate-400 mt-1.5 leading-snug">{item.description}</p>
+                        {refillsStamina && (
+                          <div className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-semibold text-emerald-300">
+                            <Zap className="w-3 h-3 shrink-0" />
+                            <span>{t('Stamina 100% · Tahan 5 Hari', 'Stamina 100% · Lasts 5 Days')}</span>
+                          </div>
+                        )}
                       </div>
                       <button
                         onClick={() => engineRef.current?.buyRetailItem(shop.id, item.id)}
@@ -1857,7 +2144,11 @@ export default function App() {
                             : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                         }`}
                       >
-                        {canAfford ? `Beli Sekarang ($${item.price})` : `Uang Kurang ($${item.price})`}
+                        {canAfford
+                          ? refillsStamina
+                            ? t(`Beli & Makan ($${item.price})`, `Buy & Eat ($${item.price})`)
+                            : t(`Beli Sekarang ($${item.price})`, `Buy Now ($${item.price})`)
+                          : t(`Uang Kurang ($${item.price})`, `Not Enough ($${item.price})`)}
                       </button>
                     </div>
                   );
@@ -2206,25 +2497,47 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-white/10">
-                <span className="text-white font-medium">{t('Kualitas Bayangan Grafis', 'Shadow Graphics Quality')}</span>
-                <div className="flex items-center gap-1">
-                  {(['low', 'high'] as const).map((q) => (
-                    <button
-                      key={q}
-                      onClick={() => {
-                        setSettingsState({ ...settingsState, graphicsQuality: q });
-                        engineRef.current?.updateSettings({ graphicsQuality: q });
-                      }}
-                      className={`px-3 py-1.5 rounded-lg font-semibold ${
-                        settingsState.graphicsQuality === q
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {q === 'low' ? t('Ringan (HP)', 'Low (Mobile)') : t('Tinggi', 'High')}
-                    </button>
-                  ))}
+              <div className="bg-[#090d16] p-3 rounded-xl border border-white/10 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-white font-medium">{t('Resolusi & Kualitas Grafis', 'Graphics Quality & Resolution')}</div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {(['low', 'medium', 'high'] as const).map((q) => (
+                      <button
+                        key={q}
+                        onClick={() => {
+                          setSettingsState({ ...settingsState, graphicsQuality: q });
+                          engineRef.current?.updateSettings({ graphicsQuality: q });
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                          settingsState.graphicsQuality === q
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {q === 'low'
+                          ? t('Rendah', 'Low')
+                          : q === 'medium'
+                            ? t('Sedang', 'Medium')
+                            : t('Tinggi', 'High')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="text-[11px] text-slate-400 leading-snug">
+                  {settingsState.graphicsQuality === 'low'
+                    ? t(
+                        'Rendah: Daun pohon simpel, gelombang air ringan, bayangan & partikel dikurangi agar lancar di semua perangkat.',
+                        'Low: Simple tree canopies, minimal water waves, shadows & particles reduced for maximum smoothness.'
+                      )
+                    : settingsState.graphicsQuality === 'medium'
+                      ? t(
+                          'Sedang: Pohon berdaun bulat dengan tepi luar rinci, struktur gelombang air sedang, bayangan & detail seimbang.',
+                          'Medium: Rounded tree canopies with detailed outer leaf edges, fuller water waves & balanced shadows.'
+                        )
+                      : t(
+                          'Tinggi: Daun pohon & kelapa full rinci berlapis, riak gelombang air kecil-kecil detail, jarak pandang & bayangan maksimal.',
+                          'High: Full multi-layer detailed foliage & palm fronds, intricate fine water ripples, max view distance & sharp shadows.'
+                        )}
                 </div>
               </div>
 

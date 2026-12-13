@@ -60,6 +60,7 @@ import {
   sampleCableCarAtDist,
   sampleNearbyRoadPoint,
   sampleRailAtDist,
+  setWaterGraphicsQuality,
   updateWaterWaves,
 } from './ChunkManager';
 import {
@@ -202,9 +203,20 @@ export class GameEngine {
   private inFerrisWheel = false;
   private activeParkRide: 'ferris_wheel' | 'carousel' | 'swing' | 'pirate_ship' | null = null;
   private activeFerrisPark: AmusementParkAnimRefs | null = null;
-  private sittingBench: { x: number; y: number; z: number; yaw: number } | null = null;
+  private sittingBench: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    preSitX: number;
+    preSitY: number;
+    preSitZ: number;
+  } | null = null;
   private sleepTimer = 0;
   private speedBoostTimer = 0;
+  private stamina = 100;
+  private lastSavedStamina = 100;
+  private lowStaminaWarned = false;
   private emergencySirenCooldown = 0;
 
   // NPCs & Ambient Wildlife
@@ -314,6 +326,9 @@ export class GameEngine {
     this.container = container;
     this.onStateUpdate = onStateUpdate;
     this.saveData = loadGameData();
+    this.stamina = typeof this.saveData.stamina === 'number' ? this.saveData.stamina : 100;
+    this.lastSavedStamina = this.stamina;
+    this.lowStaminaWarned = this.stamina < 25;
     this.missions = hydrateMissions(this.saveData);
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
     setWorldSignLanguage(this.saveData.settings.language || 'id');
@@ -322,6 +337,7 @@ export class GameEngine {
       started: false,
       paused: false,
       money: this.saveData.money,
+      stamina: Math.round(this.stamina),
       speedKmh: 0,
       fuel: 100,
       vehicleHealth: 100,
@@ -504,6 +520,7 @@ export class GameEngine {
     this.spawnCitySimulation();
     this.initWeatherSystem(isMobile);
     this.initSakuraPetals(isMobile);
+    this.applyGraphicsQuality(this.saveData.settings.graphicsQuality);
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -1195,6 +1212,23 @@ export class GameEngine {
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    const isTypingInput =
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable);
+    if (isTypingInput) {
+      if (e.code === 'Escape') {
+        target.blur();
+        if (this.hudState.activeModal !== 'none') {
+          this.toggleModal('none');
+        }
+      }
+      return;
+    }
+
     if (this.hudState.activeModal === 'character') {
       if (e.code === 'Escape') {
         this.toggleModal('none');
@@ -1457,25 +1491,55 @@ export class GameEngine {
     if (!shop) return;
     const item = shop.items.find((it) => it.id === itemId);
     if (!item) return;
+    const isEn = (this.saveData.settings.language ?? 'id') === 'en';
     if (this.saveData.money < item.price) {
-      this.showNotification(`Uang tidak cukup untuk membeli ${item.name} ($${item.price})!`);
+      this.showNotification(
+        isEn
+          ? `Not enough money to buy ${item.name} ($${item.price})!`
+          : `Uang tidak cukup untuk membeli ${item.name} ($${item.price})!`
+      );
       return;
     }
     this.saveData.money -= item.price;
     this.hudState.money = this.saveData.money;
+
+    // Eating any food or drink from shops refills stamina to 100% (lasts 5 full in-game days)
+    const isFoodOrDrink = item.id !== 'sv_plush';
+    if (isFoodOrDrink) {
+      this.stamina = 100;
+      this.lastSavedStamina = 100;
+      this.lowStaminaWarned = false;
+      this.saveData.stamina = 100;
+      this.hudState.stamina = 100;
+    }
+
     saveGameData(this.saveData);
     soundSystem.playCashRegister();
 
     if (item.boostType === 'speed') {
       this.speedBoostTimer = Math.max(this.speedBoostTimer, 30);
       this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);
-      this.showNotification(`Membeli ${item.emoji} ${item.name}! (-$${item.price}) · Lari Lebih Cepat 30 dtk!`);
-    } else if (item.boostType === 'energy') {
-      this.speedBoostTimer = Math.max(this.speedBoostTimer, 18);
-      this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);
-      this.showNotification(`Nikmatnya ${item.emoji} ${item.name}! (-$${item.price}) · Stamina & Energi Penuh!`);
+      this.showNotification(
+        isEn
+          ? `Ate ${item.emoji} ${item.name}! (-$${item.price}) · Stamina 100% (5 days) + Sprint Boost 30s!`
+          : `Menikmati ${item.emoji} ${item.name}! (-$${item.price}) · Stamina Penuh 100% (5 hari) + Lari Cepat 30 dtk!`
+      );
+    } else if (isFoodOrDrink) {
+      if (item.boostType === 'energy') {
+        this.speedBoostTimer = Math.max(this.speedBoostTimer, 18);
+        this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);
+      }
+      this.showNotification(
+        isEn
+          ? `Delicious ${item.emoji} ${item.name}! (-$${item.price}) · Stamina restored to 100% (lasts 5 days)!`
+          : `Nikmatnya ${item.emoji} ${item.name}! (-$${item.price}) · Stamina Penuh 100% (bertahan 5 hari)!`
+      );
     } else {
-      this.showNotification(`Membeli ${item.emoji} ${item.name}! (-$${item.price}) · Terima kasih sudah berbelanja!`);
+      this.showNotification(
+        isEn
+          ? `Purchased ${item.emoji} ${item.name}! (-$${item.price}) · Thank you!`
+          : `Membeli ${item.emoji} ${item.name}! (-$${item.price}) · Terima kasih sudah berbelanja!`
+      );
     }
     this.emitHUD();
   }
@@ -1658,6 +1722,87 @@ export class GameEngine {
     this.emitHUD();
   }
 
+  private applyGraphicsQuality(quality: 'low' | 'medium' | 'high') {
+    setWaterGraphicsQuality(quality);
+    if (this.world?.chunkManager) {
+      this.world.chunkManager.setGraphicsQuality(quality);
+    }
+    if (this.scene) {
+      this.scene.traverse((obj) => {
+        const role = obj.userData?.foliageRole as string | undefined;
+        if (role === 'solid_canopy') {
+          obj.visible = quality !== 'high';
+        } else if (role === 'outer_detail') {
+          obj.visible = quality !== 'low';
+        } else if (role === 'full_detail') {
+          obj.visible = quality === 'high';
+        }
+      });
+    }
+
+    const isMobile = this.isMobileDevice;
+    if (!this.isSoftwareGl && this.renderer) {
+      this.renderer.shadowMap.enabled = quality !== 'low';
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowUpdateInterval = quality === 'high' && !isMobile ? 1 : 2;
+      const maxDpr =
+        quality === 'low'
+          ? isMobile
+            ? 0.85
+            : 1.0
+          : quality === 'medium'
+            ? isMobile
+              ? 1.1
+              : 1.25
+            : isMobile
+              ? 1.3
+              : 1.65;
+      this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
+      this.renderer.setPixelRatio(this.currentPixelRatio);
+    }
+
+    // Scale draw distance & atmospheric fog cleanly by quality tier
+    this.baseFogDensity =
+      quality === 'low'
+        ? isMobile
+          ? 0.0068
+          : 0.0058
+        : quality === 'medium'
+          ? isMobile
+            ? 0.0052
+            : 0.0044
+          : isMobile
+            ? 0.0042
+            : 0.0035;
+    if (this.camera) {
+      this.camera.far =
+        quality === 'low'
+          ? isMobile
+            ? 165
+            : 195
+          : quality === 'medium'
+            ? isMobile
+              ? 215
+              : 265
+            : isMobile
+              ? 250
+              : 320;
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Scale weather & blossom particle counts via setDrawRange (zero buffer reallocations)
+    const particleScale = quality === 'low' ? 0.35 : quality === 'medium' ? 0.7 : 1.0;
+    if (this.rainLines?.geometry) {
+      this.rainLines.geometry.setDrawRange(0, Math.floor(this.rainCount * particleScale) * 2);
+    }
+    if (this.snowPoints?.geometry) {
+      this.snowPoints.geometry.setDrawRange(0, Math.floor(this.snowCount * particleScale));
+    }
+    if (this.sakuraPoints?.geometry) {
+      this.sakuraPoints.geometry.setDrawRange(0, Math.floor(this.sakuraCount * particleScale));
+    }
+  }
+
   public updateSettings(partial: Partial<SaveData['settings']>) {
     this.saveData.settings = { ...this.saveData.settings, ...partial };
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
@@ -1665,16 +1810,7 @@ export class GameEngine {
       setWorldSignLanguage(partial.language);
       this.hudState.language = partial.language;
     }
-    if (!this.isSoftwareGl && this.renderer) {
-      const isMobile = this.isMobileDevice;
-      const q = this.saveData.settings.graphicsQuality;
-      this.renderer.shadowMap.enabled = q !== 'low';
-      this.renderer.shadowMap.needsUpdate = true;
-      this.shadowUpdateInterval = q === 'high' && !isMobile ? 1 : 2;
-      const maxDpr = q === 'low' ? 1 : q === 'medium' ? (isMobile ? 1.15 : 1.25) : isMobile ? 1.25 : 1.5;
-      this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
-      this.renderer.setPixelRatio(this.currentPixelRatio);
-    }
+    this.applyGraphicsQuality(this.saveData.settings.graphicsQuality);
     saveGameData(this.saveData);
     this.emitHUD();
   }
@@ -1683,9 +1819,14 @@ export class GameEngine {
     this.saveData = resetGameData();
     setWorldSignLanguage(this.saveData.settings.language);
     this.hudState.language = this.saveData.settings.language;
+    this.applyGraphicsQuality(this.saveData.settings.graphicsQuality);
     this.missions = hydrateMissions(this.saveData);
     this.activeCourierJob = null;
+    this.stamina = 100;
+    this.lastSavedStamina = 100;
+    this.lowStaminaWarned = false;
     this.hudState.money = this.saveData.money;
+    this.hudState.stamina = 100;
     this.hudState.inventory = this.saveData.inventory;
     this.hudState.ownedVehicles = this.saveData.ownedVehicles;
     this.hudState.character = { ...this.saveData.character };
@@ -2659,22 +2800,37 @@ export class GameEngine {
     if (this.activeVehicle) {
       this.exitVehicle();
     }
+    const preSitX = this.playerPos.x;
+    const preSitY = this.playerPos.y;
+    const preSitZ = this.playerPos.z;
     const yaw = zone.seatYaw ?? 0;
-    const seatY = zone.y ?? 0.16;
-    const sx = zone.x + Math.sin(yaw) * 0.12;
-    const sz = zone.z + Math.cos(yaw) * 0.12;
-    this.sittingBench = { x: zone.x, y: seatY, z: zone.z, yaw };
-    this.playerPos.set(sx, seatY, sz);
+    // zone.y stores the exact visual top surface height (seatTopY) of the bench/log.
+    // Character hip/thigh underside when seated sits at rig.root.y + 0.51m -> place root at seatTopY - 0.50m for flush seating!
+    const seatTopY = zone.y ?? 0.70;
+    const rootSitY = seatTopY - 0.50;
+    const sx = zone.x + Math.sin(yaw) * 0.05;
+    const sz = zone.z + Math.cos(yaw) * 0.05;
+    this.sittingBench = {
+      x: zone.x,
+      y: seatTopY,
+      z: zone.z,
+      yaw,
+      preSitX,
+      preSitY,
+      preSitZ,
+    };
+    this.playerPos.set(sx, rootSitY, sz);
     this.playerYaw = yaw;
     this.playerVelY = 0;
     this.isGrounded = true;
+    this.playerBlockedTimer = 0;
 
     const rig = this.playerRig;
-    rig.root.position.set(sx, seatY + 0.14, sz);
+    rig.root.position.set(sx, rootSitY, sz);
     rig.root.rotation.set(0, yaw, 0);
     rig.root.visible = true;
-    rig.leftLegPivot.rotation.set(-1.35, 0, 0.06);
-    rig.rightLegPivot.rotation.set(-1.35, 0, -0.06);
+    rig.leftLegPivot.rotation.set(-1.52, 0, 0.04);
+    rig.rightLegPivot.rotation.set(-1.52, 0, -0.04);
     rig.leftArmPivot.rotation.set(-0.22, 0, 0.14);
     rig.rightArmPivot.rotation.set(-0.22, 0, -0.14);
     const isEn = (this.saveData.settings.language ?? 'id') === 'en';
@@ -2693,6 +2849,10 @@ export class GameEngine {
       sitMsg = isEn
         ? 'Waiting on the station bench. Press E or move to stand up.'
         : 'Duduk menunggu di bangku stasiun. Tekan E atau bergerak untuk berdiri.';
+    } else if (/dermaga/i.test(zone.label)) {
+      sitMsg = isEn
+        ? 'Relaxing on the pier bench. Press E or move to stand up.'
+        : 'Duduk santai di bangku dermaga. Tekan E atau bergerak untuk berdiri.';
     }
     this.showNotification(sitMsg);
     this.emitHUD();
@@ -2702,13 +2862,39 @@ export class GameEngine {
     if (!this.sittingBench) return;
     const b = this.sittingBench;
     this.sittingBench = null;
-    const frontX = b.x + Math.sin(b.yaw) * 1.18;
-    const frontZ = b.z + Math.cos(b.yaw) * 1.18;
-    const groundY = this.world.getGroundHeight(frontX, frontZ, b.y + 0.6);
-    this.playerPos.set(frontX, groundY, frontZ);
+
+    // Pick the first collision-free & dry exit spot so the player never gets trapped in bench/campfire colliders!
+    const candidates: { x: number; z: number }[] = [
+      { x: b.x + Math.sin(b.yaw) * 1.55, z: b.z + Math.cos(b.yaw) * 1.55 },
+      { x: b.x + Math.sin(b.yaw) * 1.95, z: b.z + Math.cos(b.yaw) * 1.95 },
+      { x: b.preSitX, z: b.preSitZ },
+    ];
+    for (const r of [1.75, 2.3]) {
+      for (let i = 0; i < 12; i++) {
+        const a = b.yaw + (i * Math.PI * 2) / 12;
+        candidates.push({ x: b.x + Math.sin(a) * r, z: b.z + Math.cos(a) * r });
+      }
+    }
+
+    let exitX = b.preSitX;
+    let exitZ = b.preSitZ;
+    let exitY = this.world.getGroundHeight(exitX, exitZ, Math.max(b.preSitY, b.y) + 0.5);
+    for (const c of candidates) {
+      const gy = this.world.getGroundHeight(c.x, c.z, Math.max(b.preSitY, b.y) + 0.5);
+      const water = getWaterSurfaceAndDepth(c.x, c.z);
+      if (!water.inWater && !this.checkCollision(c.x, c.z, 0.58, undefined, gy)) {
+        exitX = c.x;
+        exitZ = c.z;
+        exitY = gy;
+        break;
+      }
+    }
+
+    this.playerPos.set(exitX, exitY, exitZ);
     this.playerYaw = b.yaw;
     this.playerVelY = 0;
     this.isGrounded = true;
+    this.playerBlockedTimer = 0;
 
     const rig = this.playerRig;
     rig.root.position.copy(this.playerPos);
@@ -2718,6 +2904,32 @@ export class GameEngine {
     rig.leftArmPivot.rotation.set(0, 0, 0);
     rig.rightArmPivot.rotation.set(0, 0, 0);
     this.emitHUD();
+  }
+
+  private getStaminaSpeedMultiplier(isVehicle: boolean): number {
+    if (this.stamina >= 35) return 1.0;
+    const t = THREE.MathUtils.clamp(this.stamina / 35, 0, 1);
+    return isVehicle ? THREE.MathUtils.lerp(0.74, 1.0, t) : THREE.MathUtils.lerp(0.68, 1.0, t);
+  }
+
+  private consumeStaminaHours(deltaHours: number) {
+    if (deltaHours <= 0) return;
+    // 1 full meal (100% stamina) lasts 5 full in-game days = 120 in-game hours
+    this.stamina = Math.max(0, this.stamina - (deltaHours / 120) * 100);
+    if (Math.abs(this.stamina - this.lastSavedStamina) >= 2 || (this.stamina === 0 && this.lastSavedStamina > 0)) {
+      this.saveData.stamina = Math.round(this.stamina);
+      this.lastSavedStamina = this.stamina;
+      saveGameData(this.saveData);
+    }
+    if (this.stamina < 25 && !this.lowStaminaWarned) {
+      this.lowStaminaWarned = true;
+      const isEn = (this.saveData.settings.language ?? 'id') === 'en';
+      this.showNotification(
+        isEn
+          ? 'Stamina is running low! Movement is slower — buy food at any shop to refill for 5 days.'
+          : 'Stamina mulai habis! Gerakan & kendaraan melambat — beli makanan di kedai untuk mengisi penuh (tahan 5 hari).'
+      );
+    }
   }
 
   private attachPlayerRigToVehicle(vehicle: VehicleInstance) {
@@ -3485,7 +3697,8 @@ export class GameEngine {
 
     this.phaseToastCooldown = Math.max(0, this.phaseToastCooldown - dt);
     const boostMult = this.speedBoostTimer > 0 ? 1.25 : 1.0;
-    const moveSpeed = (this.effectiveSprint ? 15.0 : 6.8) * boostMult * (inWaterNow ? 0.75 : 1.0);
+    const staminaMult = this.getStaminaSpeedMultiplier(false);
+    const moveSpeed = (this.effectiveSprint ? 15.0 : 6.8) * boostMult * staminaMult * (inWaterNow ? 0.75 : 1.0);
     const hasMoveInput = Math.abs(this.effectiveForward) > 0.05 || Math.abs(this.effectiveRight) > 0.05;
 
     if (hasMoveInput) {
@@ -3539,7 +3752,7 @@ export class GameEngine {
       // Keep pedestrian safely inside Grand Suspension Bridge railings when walking across the deck
       if (
         this.playerPos.y > 2.0 &&
-        this.playerPos.z >= 108 &&
+        this.playerPos.z >= 113 &&
         this.playerPos.z <= 362 &&
         Math.abs(this.playerPos.x) <= 7.8
       ) {
@@ -3559,7 +3772,7 @@ export class GameEngine {
       while (diff < -Math.PI) diff += Math.PI * 2;
       this.playerYaw += diff * Math.min(1, dt * 12);
 
-      this.walkAnimTime += dt * (this.effectiveSprint ? 17.5 : 9.5);
+      this.walkAnimTime += dt * (this.effectiveSprint ? 17.5 : 9.5) * staminaMult;
       const swing = Math.sin(this.walkAnimTime) * (this.effectiveSprint ? 0.88 : 0.52);
       this.playerRig.leftLegPivot.rotation.x = swing;
       this.playerRig.rightLegPivot.rotation.x = -swing;
@@ -3643,7 +3856,8 @@ export class GameEngine {
     this.vehicleWasInWater = isSubmerged;
 
     const canAccelerate = isBicycle || v.fuel > 0;
-    const effectiveMaxSpeed = isSubmerged ? v.maxSpeed * 0.62 : v.maxSpeed;
+    const vehicleStaminaMult = this.getStaminaSpeedMultiplier(true);
+    const effectiveMaxSpeed = (isSubmerged ? v.maxSpeed * 0.62 : v.maxSpeed) * vehicleStaminaMult;
     if (this.effectiveBrake) {
       v.speed = THREE.MathUtils.damp(v.speed, 0, 5.5, dt);
     } else if (Math.abs(throttle) > 0.05 && canAccelerate) {
@@ -5062,7 +5276,8 @@ export class GameEngine {
         ap.ferrisCabins[i].rotation.z = -hubAngle;
       }
 
-      ap.carouselDeck.rotation.y += dt * 0.72;
+      // Spin carousel clockwise so horses gallop head-first in the forward direction!
+      ap.carouselDeck.rotation.y -= dt * 0.72;
       for (let i = 0; i < ap.carouselHorses.length; i++) {
         const h = ap.carouselHorses[i];
         h.group.position.y = h.baseY + Math.sin(elapsed * 3.2 + h.phase) * 0.26;
@@ -5174,7 +5389,9 @@ export class GameEngine {
     });
 
     const timeSpeed = this.saveData.settings.timeSpeed;
-    this.hudState.timeOfDay = (this.hudState.timeOfDay + dt * 0.12 * timeSpeed) % 24;
+    const deltaHours = dt * 0.12 * timeSpeed;
+    this.hudState.timeOfDay = (this.hudState.timeOfDay + deltaHours) % 24;
+    this.consumeStaminaHours(deltaHours);
     const hour = this.hudState.timeOfDay;
 
     const dayAngle = ((hour - 6) / 24) * Math.PI * 2;
@@ -5983,6 +6200,9 @@ export class GameEngine {
           this.sleepTimer -= dt;
           if (this.sleepTimer <= 0) {
             this.sleepTimer = 0;
+            const prevHour = this.hudState.timeOfDay;
+            const hoursSlept = (6.5 - prevHour + 24) % 24;
+            this.consumeStaminaHours(hoursSlept);
             this.hudState.timeOfDay = 6.5;
             this.hudState.sleepingOverlay = false;
             soundSystem.playWakeUpChime();
@@ -6028,6 +6248,7 @@ export class GameEngine {
         this.hudSyncTimer += dt;
         if (this.hudSyncTimer >= 0.14) {
           this.hudSyncTimer = 0;
+          this.hudState.stamina = Math.round(this.stamina);
           this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);
           if (!this.inTrain && !this.inCableCar) {
             this.hudState.speedKmh = this.activeVehicle ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6) : 0;

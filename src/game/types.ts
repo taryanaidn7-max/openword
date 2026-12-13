@@ -269,6 +269,7 @@ export type AppLanguage = 'id' | 'en';
 
 export interface SaveData {
   money: number;
+  stamina: number;
   inventory: FishItem[];
   ownedVehicles: VehicleType[];
   completedMissions: string[];
@@ -387,6 +388,7 @@ export interface GameHUDState {
   started: boolean;
   paused: boolean;
   money: number;
+  stamina: number;
   speedKmh: number;
   fuel: number;
   vehicleHealth: number;
