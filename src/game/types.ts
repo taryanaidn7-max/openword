@@ -13,7 +13,8 @@ export type VehicleType =
   | 'boat'
   | 'ambulance'
   | 'firetruck'
-  | 'police';
+  | 'police'
+  | 'bus';
 
 export interface ShopItem {
   id: string;
@@ -95,10 +96,42 @@ export interface VehicleSpec {
   isWaterVehicle?: boolean;
 }
 
+export type FishSize = 'Kecil' | 'Sedang' | 'Cukup Besar' | 'Besar' | 'Sangat Besar';
+
+export interface FishSizeTierDef {
+  size: FishSize;
+  multiplier: number;
+  minKg: number;
+  maxKg: number;
+  weight: number; // drop weight probability
+  badgeColor: string;
+}
+
+export const FISH_SIZE_TIERS: FishSizeTierDef[] = [
+  { size: 'Kecil', multiplier: 0.6, minKg: 0.25, maxKg: 0.75, weight: 0.30, badgeColor: '#94a3b8' },
+  { size: 'Sedang', multiplier: 1.0, minKg: 0.8, maxKg: 1.6, weight: 0.32, badgeColor: '#38bdf8' },
+  { size: 'Cukup Besar', multiplier: 1.5, minKg: 1.7, maxKg: 2.8, weight: 0.20, badgeColor: '#10b981' },
+  { size: 'Besar', multiplier: 2.2, minKg: 2.9, maxKg: 4.5, weight: 0.12, badgeColor: '#f59e0b' },
+  { size: 'Sangat Besar', multiplier: 3.2, minKg: 4.6, maxKg: 8.5, weight: 0.06, badgeColor: '#f43f5e' },
+];
+
+export function getFishSizePrice(basePrice: number, size: FishSize): number {
+  const tier = FISH_SIZE_TIERS.find((t) => t.size === size);
+  return Math.max(5, Math.round(basePrice * (tier ? tier.multiplier : 1)));
+}
+
+export const TRANSIT_FARES = {
+  park_ride: 15,
+  train: 10,
+  cable_car: 12,
+  bus: 8,
+} as const;
+
 export interface FishItem {
   id: string;
   name: string;
   rarity: 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Legendary';
+  size?: FishSize;
   price: number;
   color: string;
   weight: number;
@@ -297,13 +330,34 @@ export interface InteractZone {
     | 'retail_shop'
     | 'bed'
     | 'ferris_wheel'
-    | 'elevator';
+    | 'carousel'
+    | 'swing'
+    | 'pirate_ship'
+    | 'bus_stop'
+    | 'bus_terminal'
+    | 'elevator'
+    | 'park_bench';
   shopId?: string;
   elevatorId?: string;
+  seatYaw?: number;
   x: number;
   y?: number;
   z: number;
   radius: number;
+}
+
+export interface BusStopDestination {
+  id: string;
+  cityCode: string;
+  cityName: string;
+  name: string;
+  category: 'terminal' | 'danau' | 'wahana' | 'kedai' | 'belanja' | 'stasiun' | 'layanan' | 'taman' | 'kemah';
+  x: number;
+  z: number;
+  busX: number;
+  busZ: number;
+  busYaw: number;
+  isTerminal?: boolean;
 }
 
 export interface CourierJob {
@@ -335,6 +389,11 @@ export interface GameHUDState {
   cableCarStationName: string;
   cableCarSpeedBoost: boolean;
   inFerrisWheel: boolean;
+  activeParkRide: 'ferris_wheel' | 'carousel' | 'swing' | 'pirate_ship' | null;
+  inBus: boolean;
+  currentCityCode: string;
+  currentCityName: string;
+  busDestinations: BusStopDestination[];
   sleepingOverlay: boolean;
   activeRetailShopId: string | null;
   activeElevator: ElevatorDef | null;
@@ -344,6 +403,8 @@ export interface GameHUDState {
   activeVehicleName: string;
   cameraMode: CameraMode;
   timeOfDay: number; // 0 to 24
+  weather: 'clear' | 'rain' | 'snow';
+  inSnowRegion: boolean;
   nearbyPrompt: string | null;
   nearbyActionType: string | null;
   canEnterVehicle: boolean;
@@ -364,7 +425,18 @@ export interface GameHUDState {
   trainWarning: boolean;
   ownedVehicles: VehicleType[];
   character: CharacterAppearance;
-  activeModal: 'none' | 'map' | 'inventory' | 'shop' | 'retail_shop' | 'elevator' | 'settings' | 'controls' | 'character';
+  activeModal:
+    | 'none'
+    | 'map'
+    | 'inventory'
+    | 'fish_market'
+    | 'shop'
+    | 'retail_shop'
+    | 'elevator'
+    | 'bus_transport'
+    | 'settings'
+    | 'controls'
+    | 'character';
   dockCollapsed: boolean;
   webglError: string | null;
 }
@@ -501,6 +573,16 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 2.2,
     color: 0xdc2626,
     price: 420,
+  },
+  bus: {
+    id: 'bus',
+    name: 'Bus Kota TransMini',
+    type: 'bus',
+    maxSpeed: 88,
+    acceleration: 24,
+    handling: 2.0,
+    color: 0x0ea5e9,
+    price: 0,
   },
 };
 

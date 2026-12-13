@@ -42,6 +42,23 @@ export function getPBRMat(
   return matCache.get(fullKey) as THREE.MeshStandardMaterial;
 }
 
+export function getArchGlassMat(color = 0xbae6fd, opacity = 0.32): THREE.MeshStandardMaterial {
+  const fullKey = `archGlass_${color}_${opacity}`;
+  if (!matCache.has(fullKey)) {
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.08,
+      metalness: 0.16,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    matCache.set(fullKey, mat);
+  }
+  return matCache.get(fullKey) as THREE.MeshStandardMaterial;
+}
+
 function toHexColor(num: number): string {
   return `#${num.toString(16).padStart(6, '0')}`;
 }
@@ -1869,6 +1886,9 @@ export interface VehicleInstance {
   health: number;
   halfWidth: number;
   halfLength: number;
+  boardOrigin?: { x: number; y: number; z: number; rot: number };
+  abandonedTimer?: number;
+  awaitingAutoReturn?: boolean;
 }
 
 /**
@@ -2486,17 +2506,35 @@ export function createVehicleMesh(
     const isAmbulance = type === 'ambulance';
     const isFiretruck = type === 'firetruck';
     const isBoxTruck = type === 'boxtruck';
+    const isBus = type === 'bus';
     const isCabOver = isBoxTruck || isAmbulance || isFiretruck;
 
-    const chassisWidth = isCabOver ? 2.34 : isSuv ? 2.3 : isPickup ? 2.25 : 2.15;
-    const chassisLength = isFiretruck ? 5.85 : isCabOver ? 5.45 : isPickup ? 5.0 : isSuv ? 4.75 : 4.65;
+    const chassisWidth = isBus ? 2.48 : isCabOver ? 2.34 : isSuv ? 2.3 : isPickup ? 2.25 : 2.15;
+    const chassisLength = isBus ? 7.6 : isFiretruck ? 5.85 : isCabOver ? 5.45 : isPickup ? 5.0 : isSuv ? 4.75 : 4.65;
     halfWidth = chassisWidth / 2;
     halfLength = chassisLength / 2;
 
     let bodyProfile: [number, number][] = [];
     let glassProfile: [number, number][] = [];
 
-    if (isCabOver) {
+    if (isBus) {
+      // Full-length sleek City Transit Bus (7.6m long, panoramic tinted glass & tall roof)
+      bodyProfile = [
+        [-3.72, 0.48], // 0: rear bumper bottom
+        [-3.74, 1.38], // 1: rear fascia
+        [-3.68, 2.98], // 2: rear roof
+        [3.38, 2.98],  // 3: front roof brow
+        [3.72, 1.62],  // 4: front windshield base
+        [3.76, 1.02],  // 5: front nose
+        [3.72, 0.48],  // 6: front bumper bottom
+      ];
+      glassProfile = [
+        [-3.22, 1.56],
+        [-3.22, 2.58],
+        [3.12, 2.58],
+        [3.42, 1.62],
+      ];
+    } else if (isCabOver) {
       // Cab-over Delivery Box Truck chassis + front cab (tall cargo container added below)
       bodyProfile = [
         [-2.62, 0.48], // 0: rear frame bottom
@@ -2627,7 +2665,9 @@ export function createVehicleMesh(
     };
 
     // Front Windshield & Rear Window mapped to exact sloped pillar segments per body class
-    if (isCabOver) {
+    if (isBus) {
+      addSlopedGlassPane(bodyProfile[3], bodyProfile[4], chassisWidth * 0.88, 0.86); // Panoramic bus windshield
+    } else if (isCabOver) {
       addSlopedGlassPane(bodyProfile[4], bodyProfile[5], chassisWidth * 0.84, 0.82); // Cab-over front windshield
     } else if (isSuv) {
       addSlopedGlassPane(bodyProfile[1], bodyProfile[2], chassisWidth * 0.78, 0.78); // SUV rear hatch glass
@@ -2642,7 +2682,7 @@ export function createVehicleMesh(
     }
 
     // Sleek dark B-pillar divider between front & rear side windows on Sedan / SUV / Police
-    if (isSuv || (!isPickup && !isSport && !isCabOver)) {
+    if (isSuv || (!isPickup && !isSport && !isCabOver && !isBus)) {
       const bPillar = new THREE.Mesh(
         new THREE.BoxGeometry(chassisWidth + 0.1, 0.56, 0.14),
         darkTrimMat
@@ -2660,7 +2700,7 @@ export function createVehicleMesh(
     bodyGroup.add(rockerSkirt);
 
     // Front Chrome Grille
-    const grilleY = isCabOver ? 0.98 : isSuv || isPickup ? 0.95 : 0.72;
+    const grilleY = isBus ? 0.96 : isCabOver ? 0.98 : isSuv || isPickup ? 0.95 : 0.72;
     const grille = new THREE.Mesh(
       new THREE.BoxGeometry(chassisWidth * 0.56, 0.3, 0.14),
       chromeMat
@@ -2669,19 +2709,61 @@ export function createVehicleMesh(
     bodyGroup.add(grille);
 
     // Side Rear-View Mirrors
-    const mirrorY = isCabOver ? 1.66 : isSuv || isPickup ? 1.38 : isSport ? 1.16 : 1.26;
-    const mirrorZ = isCabOver ? 2.15 : isPickup ? 0.85 : 0.72;
+    const mirrorY = isBus ? 2.15 : isCabOver ? 1.66 : isSuv || isPickup ? 1.38 : isSport ? 1.16 : 1.26;
+    const mirrorZ = isBus ? 3.65 : isCabOver ? 2.15 : isPickup ? 0.85 : 0.72;
     for (const side of [-1, 1]) {
       const mirror = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, isCabOver ? 0.28 : 0.14, 0.16),
-        isCabOver ? darkTrimMat : paintMat
+        new THREE.BoxGeometry(0.24, isCabOver || isBus ? 0.3 : 0.14, 0.16),
+        isCabOver || isBus ? darkTrimMat : paintMat
       );
-      mirror.position.set(side * (chassisWidth / 2 + 0.14), mirrorY, mirrorZ);
+      mirror.position.set(side * (chassisWidth / 2 + 0.16), mirrorY, mirrorZ);
       bodyGroup.add(mirror);
     }
 
     // Class-specific exterior details
-    if (isBoxTruck) {
+    if (isBus) {
+      const busWhiteMat = getPBRMat('busWhite', 0xf8fafc, 0.28, 0.16);
+      const busStripeMat = getPBRMat('busAmber', 0xf59e0b, 0.32, 0.2);
+      const busLedMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 1.8,
+      });
+
+      // Lower white skirt + crisp transit livery stripes on both flanks
+      for (const sx of [-chassisWidth / 2 - 0.04, chassisWidth / 2 + 0.04]) {
+        const lowerBand = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.42, chassisLength * 0.92), busWhiteMat);
+        lowerBand.position.set(sx, 0.98, 0);
+        const amberLine = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, chassisLength * 0.9), busStripeMat);
+        amberLine.position.set(sx, 1.32, 0);
+        bodyGroup.add(lowerBand, amberLine);
+      }
+
+      // Window vertical mullions along both bus sides
+      for (const wz of [-2.2, -0.9, 0.4, 1.7]) {
+        const mullion = new THREE.Mesh(new THREE.BoxGeometry(chassisWidth + 0.12, 1.08, 0.14), darkTrimMat);
+        mullion.position.set(0, 2.08, wz);
+        bodyGroup.add(mullion);
+      }
+
+      // Double passenger doors on right side (+X)
+      for (const dz of [2.42, -0.25]) {
+        const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 1.12), darkTrimMat);
+        doorFrame.position.set(chassisWidth / 2 + 0.03, 1.56, dz);
+        bodyGroup.add(doorFrame);
+      }
+
+      // Front LED destination signboard ("TRANS MINI") + Dual Roof AC Units
+      const destLed = new THREE.Mesh(new THREE.BoxGeometry(chassisWidth * 0.72, 0.26, 0.12), busLedMat);
+      destLed.position.set(0, 2.74, 3.44);
+      bodyGroup.add(destLed);
+
+      for (const acZ of [-1.4, 1.1]) {
+        const acUnit = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.28, 1.55), busWhiteMat);
+        acUnit.position.set(0, 3.12, acZ);
+        bodyGroup.add(acUnit);
+      }
+    } else if (isBoxTruck) {
       // Insulated aluminum/white Cargo Container Box + ribs + accent stripe + rear roll-up door + roof fairing
       const boxWhiteMat = getPBRMat('boxCargoWhite', 0xf8fafc, 0.32, 0.18);
       const boxAccentMat = getPBRMat('boxCargoAccent', 0x2563eb, 0.35, 0.25);
@@ -2866,7 +2948,7 @@ export function createVehicleMesh(
     }
 
     // Headlights & Taillights
-    const lightY = isCabOver ? 0.86 : isSuv || isPickup ? 0.96 : isSport ? 0.74 : 0.82;
+    const lightY = isBus ? 0.92 : isCabOver ? 0.86 : isSuv || isPickup ? 0.96 : isSport ? 0.74 : 0.82;
     const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.12), headlightMat);
     hlLeft.position.set(-chassisWidth * 0.34, lightY, chassisLength / 2 - 0.04);
     const hlRight = hlLeft.clone();
@@ -2879,11 +2961,11 @@ export function createVehicleMesh(
     bodyGroup.add(hlLeft, hlRight, tlLeft, tlRight);
 
     // Larger Wheels + Sculpted Wheel Well Arches
-    const wheelRadius = isCabOver ? 0.54 : isSuv ? 0.54 : isPickup ? 0.52 : 0.46;
+    const wheelRadius = isBus ? 0.56 : isCabOver ? 0.54 : isSuv ? 0.54 : isPickup ? 0.52 : 0.46;
     const wheelWidth = isSport ? 0.36 : 0.32;
     const wheelX = chassisWidth / 2 - 0.02;
-    const frontWheelZ = isCabOver ? 1.85 : chassisLength * 0.32;
-    const rearWheelZ = isCabOver ? -1.78 : -chassisLength * 0.32;
+    const frontWheelZ = isBus ? 2.42 : isCabOver ? 1.85 : chassisLength * 0.32;
+    const rearWheelZ = isBus ? -2.35 : isCabOver ? -1.78 : -chassisLength * 0.32;
 
     const positions = [
       { x: -wheelX, z: frontWheelZ, front: true },
@@ -3473,6 +3555,7 @@ export function createFurnishedBed(duvetColor = 0x2563eb): THREE.Group {
 // AMUSEMENT PARK RIDES (BIANGLALA, KOMIDI PUTAR, AYUNAN & KAPAL AYUN)
 // =========================================================================
 export interface AmusementParkAnimRefs {
+  worldOrigin: { x: number; y: number; z: number };
   ferrisWheelHub: THREE.Group;
   ferrisCabins: THREE.Group[];
   ferrisCenterWorld: { x: number; y: number; z: number };
@@ -3483,12 +3566,16 @@ export interface AmusementParkAnimRefs {
   pirateShipPivot: THREE.Group;
 }
 
-export function createAmusementParkRides(originX: number, originZ: number): {
+export function createAmusementParkRides(
+  originX: number,
+  originZ: number,
+  originY = 0
+): {
   group: THREE.Group;
   anim: AmusementParkAnimRefs;
 } {
   const group = new THREE.Group();
-  group.position.set(originX, 0, originZ);
+  group.position.set(originX, originY, originZ);
 
   const whiteSteel = getPBRMat('apWhiteSteel', 0xf8fafc, 0.3, 0.55);
   const redPaint = getPBRMat('apRed', 0xef4444, 0.32, 0.25);
@@ -3756,9 +3843,10 @@ export function createAmusementParkRides(originX: number, originZ: number): {
   return {
     group,
     anim: {
+      worldOrigin: { x: originX, y: originY, z: originZ },
       ferrisWheelHub,
       ferrisCabins,
-      ferrisCenterWorld: { x: originX + fwX, y: fwHubY, z: originZ + fwZ },
+      ferrisCenterWorld: { x: originX + fwX, y: originY + fwHubY, z: originZ + fwZ },
       ferrisRadius: fwRadius,
       carouselDeck,
       carouselHorses,
@@ -4137,6 +4225,7 @@ export function createEnterableSkyscraper(opts: {
   bodyColor: number;
   accentColor: number;
   glassColor?: number;
+  windowStyle?: 'panoramic' | 'grid' | 'tall_narrow';
 }): SkyscraperBuildResult {
   const {
     id,
@@ -4152,7 +4241,15 @@ export function createEnterableSkyscraper(opts: {
     bodyColor,
     accentColor,
     glassColor = 0x38bdf8,
+    windowStyle,
   } = opts;
+
+  let hashVal = 0;
+  for (let i = 0; i < id.length; i++) {
+    hashVal = (hashVal * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  const effectiveWindowStyle: 'panoramic' | 'grid' | 'tall_narrow' =
+    windowStyle ?? (['grid', 'tall_narrow', 'panoramic'] as const)[hashVal % 3];
 
   const group = new THREE.Group();
   group.position.set(x, y, z);
@@ -4168,20 +4265,105 @@ export function createEnterableSkyscraper(opts: {
   const doorW = 4.8;
   const doorH = 3.5;
 
-  const bodyMat = getPBRMat(`skyBody_${id}`, bodyColor, 0.45, 0.2);
-  const accMat = getPBRMat(`skyAcc_${id}`, accentColor, 0.3, 0.45);
+  const bodyMat = getPBRMat('skyBody', bodyColor, 0.45, 0.2);
+  const accMat = getPBRMat('skyAcc', accentColor, 0.3, 0.45);
+  const frameMat = getPBRMat('archFrame', 0xf8fafc, 0.45, 0.12);
   const floorMat = getPBRMat('skyFloorMarble', 0xf1f5f9, 0.3, 0.1);
   const darkMat = getPBRMat('skyDarkSteel', 0x1e293b, 0.4, 0.65);
   const goldMat = getPBRMat('skyLiftGold', 0xd97706, 0.25, 0.78);
   const liftGlowMat = getPBRMat('skyLiftGlow', 0x38bdf8, 0.2, 0.2, 0x38bdf8, 1.3);
   const lampMat = getPBRMat('skyCeilLamp', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.1);
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: glassColor,
-    roughness: 0.12,
-    metalness: 0.35,
-    transparent: true,
-    opacity: 0.52,
-  });
+  const glassMat = getArchGlassMat(glassColor === 0x38bdf8 ? 0xbae6fd : glassColor, 0.32);
+
+  const buildFacadeSegment = (
+    isNS: boolean,
+    centerAlong: number,
+    spanLen: number,
+    offsetCoord: number,
+    baseY: number,
+    segH: number
+  ) => {
+    if (spanLen <= 0.4) return;
+    if (effectiveWindowStyle === 'panoramic' || spanLen < 1.8) {
+      const sillH = 1.02;
+      const headerH = 0.38;
+      const glassH = Math.max(0.8, segH - sillH - headerH);
+      const sill = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? spanLen : wallT, sillH, isNS ? wallT : spanLen),
+        bodyMat
+      );
+      sill.position.set(isNS ? centerAlong : offsetCoord, baseY + sillH * 0.5, isNS ? offsetCoord : centerAlong);
+      const head = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? spanLen : wallT, headerH, isNS ? wallT : spanLen),
+        bodyMat
+      );
+      head.position.set(isNS ? centerAlong : offsetCoord, baseY + segH - headerH * 0.5, isNS ? offsetCoord : centerAlong);
+      const glass = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? spanLen : 0.12, glassH, isNS ? 0.12 : spanLen),
+        glassMat
+      );
+      glass.position.set(isNS ? centerAlong : offsetCoord, baseY + sillH + glassH * 0.5, isNS ? offsetCoord : centerAlong);
+      group.add(sill, head, glass);
+      return;
+    }
+
+    const isTallNarrow = effectiveWindowStyle === 'tall_narrow';
+    const sillH = isTallNarrow ? 0.86 : 1.18;
+    const headerH = isTallNarrow ? 0.44 : 0.62;
+    const winH = Math.max(0.9, segH - sillH - headerH);
+    const targetBay = isTallNarrow ? 2.25 : 3.05;
+    const winCount = Math.max(1, Math.round(spanLen / targetBay));
+    const bayW = spanLen / winCount;
+    const winW = isTallNarrow ? Math.min(1.05, bayW * 0.46) : Math.min(1.55, bayW * 0.54);
+    const pierEach = Math.max(0.22, (bayW - winW) * 0.5);
+
+    const sill = new THREE.Mesh(
+      new THREE.BoxGeometry(isNS ? spanLen : wallT, sillH, isNS ? wallT : spanLen),
+      bodyMat
+    );
+    sill.position.set(isNS ? centerAlong : offsetCoord, baseY + sillH * 0.5, isNS ? offsetCoord : centerAlong);
+    const head = new THREE.Mesh(
+      new THREE.BoxGeometry(isNS ? spanLen : wallT, headerH, isNS ? wallT : spanLen),
+      bodyMat
+    );
+    head.position.set(isNS ? centerAlong : offsetCoord, baseY + segH - headerH * 0.5, isNS ? offsetCoord : centerAlong);
+    group.add(sill, head);
+
+    const startAlong = centerAlong - spanLen * 0.5;
+    for (let wi = 0; wi < winCount; wi++) {
+      const bayCenter = startAlong + (wi + 0.5) * bayW;
+      for (const side of [-1, 1]) {
+        const pierPos = bayCenter + side * (winW * 0.5 + pierEach * 0.5);
+        const pier = new THREE.Mesh(
+          new THREE.BoxGeometry(isNS ? pierEach : wallT, winH, isNS ? wallT : pierEach),
+          bodyMat
+        );
+        pier.position.set(isNS ? pierPos : offsetCoord, baseY + sillH + winH * 0.5, isNS ? offsetCoord : pierPos);
+        group.add(pier);
+      }
+
+      const glass = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? winW : 0.1, winH, isNS ? 0.1 : winW),
+        glassMat
+      );
+      glass.position.set(isNS ? bayCenter : offsetCoord, baseY + sillH + winH * 0.5, isNS ? offsetCoord : bayCenter);
+
+      // Subtle exterior window sill & frame accent so small windows have crisp depth
+      const sillTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? winW + 0.16 : wallT + 0.14, 0.11, isNS ? wallT + 0.14 : winW + 0.16),
+        frameMat
+      );
+      sillTrim.position.set(isNS ? bayCenter : offsetCoord, baseY + sillH + 0.04, isNS ? offsetCoord : bayCenter);
+
+      const topTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? winW + 0.12 : wallT + 0.1, 0.09, isNS ? wallT + 0.1 : winW + 0.12),
+        frameMat
+      );
+      topTrim.position.set(isNS ? bayCenter : offsetCoord, baseY + sillH + winH - 0.03, isNS ? offsetCoord : bayCenter);
+
+      group.add(glass, sillTrim, topTrim);
+    }
+  };
 
   const cosR = Math.cos(rotY);
   const sinR = Math.sin(rotY);
@@ -4225,7 +4407,7 @@ export function createEnterableSkyscraper(opts: {
   canopy.position.set(0, doorH + 0.35, depth / 2 + 1.3);
   group.add(canopy);
 
-  // Build every interior floor (Floor 1 = Lobby, Floors 2..N = Panoramic Suites with Beds!)
+  // Build every interior floor (Floor 1 = Lobby, Floors 2..N = Panoramic or Cozy Suite Rooms with Beds!)
   const duvetColors = [0x2563eb, 0xdc2626, 0x059669, 0x9333ea, 0xd97706];
   const elevatorFloors: ElevatorFloorDef[] = [];
   const liftLocalX = 0;
@@ -4253,25 +4435,35 @@ export function createEnterableSkyscraper(opts: {
     lamp.position.set(0, fBaseY + floorHeight - 0.28, 0.6);
     group.add(lamp);
 
-    // Back wall (-Z)
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(width, floorHeight, wallT), bodyMat);
-    backWall.position.set(0, fBaseY + floorHeight * 0.5, -depth / 2 + wallT * 0.5);
-    group.add(backWall);
+    // Back wall (-Z): solid center core behind elevator (width 4.8), transparent windows on left & right wings!
+    const coreW = Math.min(4.8, width * 0.42);
+    const backCore = new THREE.Mesh(new THREE.BoxGeometry(coreW, floorHeight, wallT), bodyMat);
+    backCore.position.set(0, fBaseY + floorHeight * 0.5, -depth / 2 + wallT * 0.5);
+    group.add(backCore);
 
-    // Side & Front walls: Floor 1 has wide open front doorway; Upper floors have wide panoramic glass windows!
+    const wingW = (width - coreW) * 0.5 - 0.85;
+    if (wingW > 1.0) {
+      for (const side of [-1, 1]) {
+        const wx = side * (coreW * 0.5 + wingW * 0.5);
+        buildFacadeSegment(true, wx, wingW, -depth / 2 + wallT * 0.5, fBaseY, floorHeight);
+      }
+    }
+
+    // Side & Front walls: Floor 1 has open front doorway + transparent storefront windows; Upper floors have 4-sided transparent windows!
     if (f === 0) {
-      const sideGeo = new THREE.BoxGeometry(wallT, floorHeight, depth);
-      const wWall = new THREE.Mesh(sideGeo, bodyMat);
-      wWall.position.set(-width / 2 + wallT * 0.5, floorHeight * 0.5, 0);
-      const eWall = new THREE.Mesh(sideGeo, bodyMat);
-      eWall.position.set(width / 2 - wallT * 0.5, floorHeight * 0.5, 0);
+      for (const side of [-1, 1]) {
+        buildFacadeSegment(false, 0, depth - 1.6, side * (width / 2 - wallT * 0.5), 0, floorHeight);
+      }
 
       const pierW = (width - doorW) * 0.5;
-      const pierGeo = new THREE.BoxGeometry(pierW, floorHeight, wallT);
-      const lPier = new THREE.Mesh(pierGeo, bodyMat);
-      lPier.position.set(-doorW * 0.5 - pierW * 0.5, floorHeight * 0.5, depth / 2 - wallT * 0.5);
-      const rPier = new THREE.Mesh(pierGeo, bodyMat);
-      rPier.position.set(doorW * 0.5 + pierW * 0.5, floorHeight * 0.5, depth / 2 - wallT * 0.5);
+      const frontSillW = Math.max(0.4, pierW - 1.0);
+      for (const side of [-1, 1]) {
+        const px = side * (doorW * 0.5 + pierW * 0.5);
+        const pJamb = new THREE.Mesh(new THREE.BoxGeometry(0.55, floorHeight, wallT), bodyMat);
+        pJamb.position.set(side * (doorW * 0.5 + 0.275), floorHeight * 0.5, depth / 2 - wallT * 0.5);
+        group.add(pJamb);
+        buildFacadeSegment(true, px, frontSillW, depth / 2 - wallT * 0.5, 0, floorHeight);
+      }
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.2, floorHeight - doorH, wallT), bodyMat);
       lintel.position.set(0, doorH + (floorHeight - doorH) * 0.5, depth / 2 - wallT * 0.5);
 
@@ -4280,24 +4472,19 @@ export function createEnterableSkyscraper(opts: {
       carpet.position.set(0, fTopY + 0.02, 1.5);
       const desk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.15, 4.6), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
       desk.position.set(width / 2 - 2.6, fTopY + 0.58, 0.8);
-      group.add(wWall, eWall, lPier, rPier, lintel, carpet, desk);
+      group.add(lintel, carpet, desk);
     } else {
-      // Upper floors: low solid spandrel sill + large transparent panoramic glass walls on West, East & Front (+Z)
-      const sillH = 1.05;
-      const glassH = floorHeight - sillH - 0.35;
-      const frontSill = new THREE.Mesh(new THREE.BoxGeometry(width, sillH, wallT), bodyMat);
-      frontSill.position.set(0, fBaseY + sillH * 0.5, depth / 2 - wallT * 0.5);
-      const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(width - 1.4, glassH, 0.14), glassMat);
-      frontGlass.position.set(0, fBaseY + sillH + glassH * 0.5, depth / 2 - wallT * 0.5);
+      // Upper floors: panoramic, grid small windows, or tall narrow transparent windows on all 4 facades
+      buildFacadeSegment(true, 0, width - 1.4, depth / 2 - wallT * 0.5, fBaseY, floorHeight);
 
       for (const side of [-1, 1]) {
-        const sSill = new THREE.Mesh(new THREE.BoxGeometry(wallT, sillH, depth), bodyMat);
-        sSill.position.set(side * (width / 2 - wallT * 0.5), fBaseY + sillH * 0.5, 0);
-        const sGlass = new THREE.Mesh(new THREE.BoxGeometry(0.14, glassH, depth - 1.4), glassMat);
-        sGlass.position.set(side * (width / 2 - wallT * 0.5), fBaseY + sillH + glassH * 0.5, 0);
-        group.add(sSill, sGlass);
+        buildFacadeSegment(false, 0, depth - 1.4, side * (width / 2 - wallT * 0.5), fBaseY, floorHeight);
       }
-      group.add(frontSill, frontGlass);
+
+      // Cozy window-side lounge table on upper floors
+      const lTable = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.72, 1.4), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
+      lTable.position.set(width * 0.25, fTopY + 0.36, depth * 0.2);
+      group.add(lTable);
     }
 
     // Glowing Elevator Doors & Call Indicator on EVERY Floor!
@@ -4456,6 +4643,373 @@ export function createEnterableSkyscraper(opts: {
 
   return { group, colliders, walkables, interiors, interactZones, elevator };
 }
+
+// =========================================================================
+// BUS STOP & TERMINAL SHELTER (HALTE BUS & TERMINAL BUS ANTAR-KOTA)
+// =========================================================================
+export function createBusStopMesh(isTerminal: boolean, accentColor = 0x0ea5e9): THREE.Group {
+  const grp = new THREE.Group();
+  const concMat = getPBRMat('busPadConc', 0xcbd5e1, 0.78, 0.08);
+  const steelMat = getPBRMat('busSteel', 0x1e293b, 0.35, 0.65);
+  const roofMat = getPBRMat(`busRoof_${accentColor}`, accentColor, 0.28, 0.3);
+  const benchMat = getPBRMat('busBenchWood', 0xb45309, 0.68, 0.08);
+  const yellowMat = getPBRMat('busCurbYellow', 0xfacc15, 0.45, 0.1);
+  const signGlowMat = new THREE.MeshStandardMaterial({
+    color: isTerminal ? 0x38bdf8 : 0xfef08a,
+    emissive: isTerminal ? 0x0284c7 : 0xf59e0b,
+    emissiveIntensity: 1.5,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xbae6fd,
+    roughness: 0.12,
+    metalness: 0.25,
+    transparent: true,
+    opacity: 0.45,
+  });
+
+  const w = isTerminal ? 9.2 : 5.4;
+  const d = isTerminal ? 3.8 : 2.6;
+
+  // Walkable platform pad (top at +0.18m)
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.18, d), concMat);
+  pad.position.set(0, 0.09, 0);
+  pad.receiveShadow = true;
+  grp.add(pad);
+
+  // Curb safety yellow strip on +Z road-facing edge
+  const curbStrip = new THREE.Mesh(new THREE.BoxGeometry(w - 0.15, 0.04, 0.22), yellowMat);
+  curbStrip.position.set(0, 0.19, d * 0.5 - 0.12);
+  grp.add(curbStrip);
+
+  // Steel pillars supporting curved shelter canopy
+  const colPositions = isTerminal ? [-4.1, 0, 4.1] : [-2.3, 2.3];
+  for (const cx of colPositions) {
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 3.0, 8), steelMat);
+    col.position.set(cx, 1.68, -d * 0.5 + 0.32);
+    col.castShadow = true;
+    grp.add(col);
+  }
+
+  // Back windscreen glass
+  const backGlass = new THREE.Mesh(new THREE.BoxGeometry(w - 0.6, 2.15, 0.08), glassMat);
+  backGlass.position.set(0, 1.38, -d * 0.5 + 0.32);
+  grp.add(backGlass);
+
+  // Sleek cantilevered roof canopy + front accent fascia
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.2, d * 0.92), roofMat);
+  roof.position.set(0, 3.16, 0.08);
+  roof.castShadow = true;
+  const fascia = new THREE.Mesh(new THREE.BoxGeometry(w * 0.68, 0.36, 0.14), signGlowMat);
+  fascia.position.set(0, 3.24, d * 0.48);
+  grp.add(roof, fascia);
+
+  // Passenger waiting bench(es)
+  const benchCount = isTerminal ? 2 : 1;
+  for (let b = 0; b < benchCount; b++) {
+    const bx = isTerminal ? (b === 0 ? -2.0 : 2.0) : 0;
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.12, 0.58), benchMat);
+    bench.position.set(bx, 0.64, -d * 0.5 + 0.85);
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.46, 0.45), steelMat);
+    legL.position.set(bx - 0.9, 0.41, -d * 0.5 + 0.85);
+    const legR = legL.clone();
+    legR.position.x = bx + 0.9;
+    grp.add(bench, legL, legR);
+  }
+
+  // Illuminated Bus Stop Totem Pylon on right corner
+  const pylonX = w * 0.5 + 0.45;
+  const pylonPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.45, 8), steelMat);
+  pylonPole.position.set(pylonX, 1.72, d * 0.3);
+  const pylonHead = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.85, 0.16), roofMat);
+  pylonHead.position.set(pylonX, 3.25, d * 0.3);
+  const pylonGlow = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.54, 0.2), signGlowMat);
+  pylonGlow.position.set(pylonX, 3.25, d * 0.3);
+  grp.add(pylonPole, pylonHead, pylonGlow);
+
+  return grp;
+}
+
+// =========================================================================
+// FISH MARKET STALL, CAMPING TENT, CAMPFIRE, SAKURA TREE & PARK BENCH
+// =========================================================================
+export function createFishMarketStallGroup(title: string, accentColor = 0x0284c7): THREE.Group {
+  const grp = new THREE.Group();
+  const baseMat = getPBRMat('fishStallBase', 0xe2e8f0, 0.72, 0.08);
+  const wallMat = getPBRMat('fishStallWall', 0xf0f9ff, 0.65, 0.08);
+  const accentHex = `#${new THREE.Color(accentColor).getHexString()}`;
+  const awnMat = getPBRMat(`fishStallAwn_${accentHex}`, accentColor, 0.5, 0.1);
+  const stripeMat = getPBRMat('fishStallWhite', 0xffffff, 0.45, 0.05);
+  const iceMat = getPBRMat('fishIce', 0xbae6fd, 0.2, 0.15, 0x7dd3fc, 0.25);
+  const woodMat = getPBRMat('woodCrate', 0x92400e, 0.85, 0.05);
+  const fishSilverMat = getPBRMat('fishDisplaySilver', 0x38bdf8, 0.25, 0.6);
+  const fishGoldMat = getPBRMat('fishDisplayGold', 0xf59e0b, 0.25, 0.6);
+  const signMat = getShopSignMaterial(`fish_${title}`, title, accentHex);
+
+  // Raised tiled platform (9.2m x 7.4m)
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.22, 7.4), baseMat);
+  plinth.position.y = 0.11;
+  plinth.receiveShadow = true;
+  grp.add(plinth);
+
+  // Back wall & side piers
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(8.6, 3.8, 0.42), wallMat);
+  backWall.position.set(0, 2.12, -3.1);
+  backWall.castShadow = true;
+  grp.add(backWall);
+
+  for (const sx of [-4.1, 4.1]) {
+    const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.42, 3.8, 5.8), wallMat);
+    sideWall.position.set(sx, 2.12, -0.4);
+    sideWall.castShadow = true;
+    grp.add(sideWall);
+  }
+
+  // Roof & Striped Canopy Awning facing +Z
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.38, 6.4), awnMat);
+  roof.position.set(0, 4.12, -0.3);
+  roof.castShadow = true;
+  grp.add(roof);
+
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.16, 2.1), stripeMat);
+  canopy.position.set(0, 3.45, 3.4);
+  canopy.rotation.x = 0.24;
+  grp.add(canopy);
+
+  // Top fascia signboard
+  const signBoard = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.0, 0.24), signMat);
+  signBoard.position.set(0, 4.75, 2.8);
+  grp.add(signBoard);
+
+  // Front chilled seafood display counter + ice bed + fish models
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.05, 1.55), awnMat);
+  counter.position.set(0, 0.74, 2.05);
+  counter.castShadow = true;
+  const iceBed = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.18, 1.15), iceMat);
+  iceBed.position.set(0, 1.32, 2.05);
+  grp.add(counter, iceBed);
+
+  for (let i = -2; i <= 2; i++) {
+    const fish = new THREE.Mesh(
+      new THREE.ConeGeometry(0.2, 0.82, 6),
+      i % 2 === 0 ? fishSilverMat : fishGoldMat
+    );
+    fish.rotation.z = Math.PI / 2;
+    fish.rotation.y = (i % 2 === 0 ? 0.15 : -0.15);
+    fish.position.set(i * 1.15, 1.44, 2.05);
+    grp.add(fish);
+  }
+
+  // Wooden fish crates beside entrance
+  for (const cx of [-3.2, 3.2]) {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.72, 0.95), woodMat);
+    crate.position.set(cx, 0.58, 2.15);
+    crate.castShadow = true;
+    grp.add(crate);
+  }
+
+  return grp;
+}
+
+export function createCampingTentMesh(tentColor: number, stripeColor = 0xfef3c7): THREE.Group {
+  const grp = new THREE.Group();
+  const tentMat = getPBRMat(`tent_${tentColor}`, tentColor, 0.78, 0.04);
+  const trimMat = getPBRMat(`tentTrim_${stripeColor}`, stripeColor, 0.72, 0.05);
+  const floorMat = getPBRMat('tentFloor', 0x334155, 0.9, 0.05);
+  const poleMat = getPBRMat('tentPole', 0xd1d5db, 0.4, 0.65);
+  const innerDarkMat = getPBRMat('tentInner', 0x0f172a, 0.95, 0.02);
+  const lanternMat = getPBRMat('tentLantern', 0xfef08a, 0.25, 0.1, 0xfacc15, 1.4);
+
+  // Ground tarp mat
+  const tarp = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.1, 4.8), floorMat);
+  tarp.position.y = 0.05;
+  tarp.receiveShadow = true;
+  grp.add(tarp);
+
+  // Spacious A-Frame tent roof slopes (width 3.8m, height 2.55m, length 4.4m)
+  const slopeLen = Math.hypot(1.9, 2.5);
+  const slopeAngle = Math.atan2(1.9, 2.5);
+  for (const side of [-1, 1]) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.12, 4.4), tentMat);
+    panel.position.set(side * 0.95, 1.32, 0);
+    panel.rotation.z = -side * slopeAngle;
+    panel.castShadow = true;
+    panel.receiveShadow = true;
+    grp.add(panel);
+
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 4.42), trimMat);
+    stripe.position.set(side * 0.6, 1.78, 0);
+    stripe.rotation.z = -side * slopeAngle;
+    grp.add(stripe);
+  }
+
+  // Back gable triangle wall & dark interior backdrop
+  const backWall = new THREE.Mesh(new THREE.ConeGeometry(2.15, 2.5, 4), tentMat);
+  backWall.scale.set(1.25, 1.0, 0.15);
+  backWall.rotation.y = Math.PI / 4;
+  backWall.position.set(0, 1.32, -2.05);
+  grp.add(backWall);
+
+  const innerShade = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.65, 0.2), innerDarkMat);
+  innerShade.position.set(0, 0.88, -1.6);
+  grp.add(innerShade);
+
+  // Ridge pole & vertical front/back poles
+  const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 4.7, 6), poleMat);
+  ridge.rotation.x = Math.PI / 2;
+  ridge.position.set(0, 2.55, 0);
+  grp.add(ridge);
+
+  for (const pz of [-2.25, 2.25]) {
+    const vPole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6), poleMat);
+    vPole.position.set(0, 1.3, pz);
+    grp.add(vPole);
+  }
+
+  // Warm hanging camp lantern near front peak
+  const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.28, 8), lanternMat);
+  lantern.position.set(0, 2.25, 2.05);
+  grp.add(lantern);
+
+  return grp;
+}
+
+export function createCampfireGroup(): { group: THREE.Group; flameGroup: THREE.Group } {
+  const group = new THREE.Group();
+  const stoneMat = getPBRMat('campStone', 0x64748b, 0.9, 0.08);
+  const logMat = getPBRMat('campLog', 0x5c3a21, 0.9, 0.05);
+  const emberMat = getPBRMat('campEmber', 0x9a3412, 0.7, 0.05, 0xea580c, 1.35);
+  const outerFlameMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0xf97316,
+    emissiveIntensity: 1.9,
+    roughness: 0.35,
+    transparent: true,
+    opacity: 0.9,
+  });
+  const innerFlameMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfde047,
+    emissiveIntensity: 2.4,
+    roughness: 0.25,
+    transparent: true,
+    opacity: 0.95,
+  });
+
+  // Ring of stones
+  const ringCount = 10;
+  for (let i = 0; i < ringCount; i++) {
+    const ang = (i / ringCount) * Math.PI * 2;
+    const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), stoneMat);
+    stone.scale.set(1.15, 0.72, 1.0);
+    stone.position.set(Math.cos(ang) * 1.05, 0.16, Math.sin(ang) * 1.05);
+    stone.rotation.y = ang;
+    stone.castShadow = true;
+    group.add(stone);
+  }
+
+  // Glowing coal bed
+  const coalBed = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.85, 0.14, 10), emberMat);
+  coalBed.position.y = 0.07;
+  group.add(coalBed);
+
+  // Crossed firewood logs
+  for (let i = 0; i < 4; i++) {
+    const ang = (i / 4) * Math.PI + 0.3;
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.65, 7), logMat);
+    log.rotation.z = Math.PI / 2 - 0.32;
+    log.rotation.y = ang;
+    log.position.set(Math.cos(ang) * 0.12, 0.24, Math.sin(ang) * 0.12);
+    log.castShadow = true;
+    group.add(log);
+  }
+
+  // Animated Flame Group
+  const flameGroup = new THREE.Group();
+  flameGroup.position.set(0, 0.22, 0);
+
+  const mainFlame = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.28, 7), outerFlameMat);
+  mainFlame.position.y = 0.62;
+  const innerFlame = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.86, 6), innerFlameMat);
+  innerFlame.position.y = 0.45;
+  const sideFlame1 = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.72, 6), outerFlameMat);
+  sideFlame1.position.set(-0.2, 0.38, 0.14);
+  sideFlame1.rotation.z = 0.24;
+  const sideFlame2 = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.66, 6), outerFlameMat);
+  sideFlame2.position.set(0.22, 0.35, -0.12);
+  sideFlame2.rotation.z = -0.22;
+
+  flameGroup.add(mainFlame, innerFlame, sideFlame1, sideFlame2);
+  group.add(flameGroup);
+
+  return { group, flameGroup };
+}
+
+export function createSakuraTreeGroup(scale = 1.0): THREE.Group {
+  const grp = new THREE.Group();
+  const trunkMat = getPBRMat('sakuraTrunk', 0x5c3a28, 0.9, 0.05);
+  const blossomLightMat = getPBRMat('sakuraLight', 0xfbcfe8, 0.78, 0.04);
+  const blossomRichMat = getPBRMat('sakuraRich', 0xf472b6, 0.75, 0.04);
+  const blossomSoftMat = getPBRMat('sakuraSoft', 0xf9a8d4, 0.78, 0.04);
+
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.44, 3.2, 7), trunkMat);
+  trunk.position.y = 1.6;
+  trunk.castShadow = true;
+  grp.add(trunk);
+
+  const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 1.7, 6), trunkMat);
+  b1.position.set(0.55, 2.85, 0.2);
+  b1.rotation.z = -0.55;
+  const b2 = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 1.6, 6), trunkMat);
+  b2.position.set(-0.55, 2.8, -0.2);
+  b2.rotation.z = 0.58;
+  grp.add(b1, b2);
+
+  const clusters: { x: number; y: number; z: number; r: number; sx: number; sy: number; sz: number; mat: THREE.Material }[] = [
+    { x: 0, y: 4.35, z: 0, r: 1.95, sx: 1.25, sy: 0.78, sz: 1.2, mat: blossomSoftMat },
+    { x: -1.45, y: 3.85, z: 0.45, r: 1.45, sx: 1.15, sy: 0.78, sz: 1.1, mat: blossomLightMat },
+    { x: 1.45, y: 3.9, z: -0.35, r: 1.5, sx: 1.15, sy: 0.8, sz: 1.15, mat: blossomRichMat },
+    { x: 0.3, y: 3.95, z: 1.35, r: 1.35, sx: 1.1, sy: 0.75, sz: 1.05, mat: blossomLightMat },
+    { x: -0.35, y: 4.05, z: -1.35, r: 1.4, sx: 1.1, sy: 0.78, sz: 1.08, mat: blossomRichMat },
+  ];
+  for (const cl of clusters) {
+    const c = new THREE.Mesh(new THREE.DodecahedronGeometry(cl.r, 1), cl.mat);
+    c.scale.set(cl.sx, cl.sy, cl.sz);
+    c.position.set(cl.x, cl.y, cl.z);
+    c.castShadow = true;
+    grp.add(c);
+  }
+
+  grp.scale.setScalar(scale);
+  return grp;
+}
+
+export function createParkBenchMesh(woodColor = 0xb45309): THREE.Group {
+  const grp = new THREE.Group();
+  const woodMat = getPBRMat(`benchWood_${woodColor}`, woodColor, 0.75, 0.08);
+  const ironMat = getPBRMat('benchIron', 0x1e293b, 0.45, 0.65);
+
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 0.68), woodMat);
+  seat.position.set(0, 0.56, 0.04);
+  seat.castShadow = true;
+  const backRest = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.56, 0.12), woodMat);
+  backRest.position.set(0, 1.02, -0.26);
+  backRest.rotation.x = -0.14;
+  backRest.castShadow = true;
+  grp.add(seat, backRest);
+
+  for (const lx of [-1.05, 1.05]) {
+    const legF = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.56, 0.12), ironMat);
+    legF.position.set(lx, 0.28, 0.28);
+    const legB = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.98, 0.12), ironMat);
+    legB.position.set(lx, 0.49, -0.24);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.64), ironMat);
+    arm.position.set(lx, 0.78, 0.02);
+    grp.add(legF, legB, arm);
+  }
+  return grp;
+}
+
+
 
 
 

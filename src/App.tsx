@@ -31,21 +31,40 @@ import {
   Sparkles,
   Building2,
   Eye,
+  Bus,
+  MapPin,
+  Navigation,
+  CloudRain,
+  Snowflake,
 } from 'lucide-react';
 import { GameEngine } from './game/GameEngine';
 import CharacterCustomizerModal from './components/CharacterCustomizerModal';
 import {
   CABLE_CAR_LOOP_POINTS,
   CABLE_CAR_STATIONS,
+  CAMPING_AREA_BOUNDS,
+  CORE_BUS_DESTINATIONS,
   GRAND_LAKE_BOUNDS,
   RAIL_LOOP_POINTS,
+  SAKURA_PARK_BOUNDS,
   TRAIN_STATIONS,
+  getCityInfo,
   getEastRiverCenterZ,
   getInterCityRiverCenterX,
   getMacroCellCoords,
   getMacroCellData,
+  isSnowMacroCell,
 } from './game/ChunkManager';
-import { GameHUDState, SHOP_CATALOG, VEHICLE_SPECS, VehicleType } from './game/types';
+import {
+  FISH_CATALOG,
+  FISH_SIZE_TIERS,
+  GameHUDState,
+  SHOP_CATALOG,
+  TRANSIT_FARES,
+  VEHICLE_SPECS,
+  VehicleType,
+  getFishSizePrice,
+} from './game/types';
 import { loadGameData } from './game/SaveManager';
 
 function buildRiverPolylines(centerX: number, centerZ: number, halfSpan: number) {
@@ -83,6 +102,7 @@ export default function App() {
   const [hud, setHud] = useState<GameHUDState | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [settingsState, setSettingsState] = useState(() => loadGameData().settings);
+  const [selectedBusDestId, setSelectedBusDestId] = useState<string>(CORE_BUS_DESTINATIONS[0].id);
 
   // Virtual Joystick state for mobile/touch
   const joystickRef = useRef<HTMLDivElement | null>(null);
@@ -267,10 +287,31 @@ export default function App() {
 
           {/* Zone 3: Primary Telemetry & Pause Action */}
           <div className="flex items-center gap-3 shrink-0">
-            <div className="text-xs font-mono-num text-slate-300 whitespace-nowrap">
+            <div className="text-xs font-mono-num text-slate-300 whitespace-nowrap flex items-center gap-1.5">
               <span className="text-emerald-400 font-bold">${hud.money}</span>
-              <span className="mx-1.5 text-slate-600">·</span>
+              <span className="text-slate-600">·</span>
               <span>{formatClock(hud.timeOfDay)}</span>
+              {(hud.weather !== 'clear' || hud.inSnowRegion) && (
+                <>
+                  <span className="text-slate-600">·</span>
+                  {hud.weather === 'snow' ? (
+                    <span className="inline-flex items-center gap-1 text-cyan-200 font-semibold">
+                      <Snowflake className="w-3.5 h-3.5 text-cyan-300" />
+                      <span>Salju</span>
+                    </span>
+                  ) : hud.weather === 'rain' ? (
+                    <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
+                      <CloudRain className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Hujan</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-slate-200">
+                      <Snowflake className="w-3.5 h-3.5 text-cyan-200" />
+                      <span className="hidden sm:inline">Salju</span>
+                    </span>
+                  )}
+                </>
+              )}
             </div>
             {hud.started && (
               <button
@@ -386,22 +427,35 @@ export default function App() {
                   className="w-full h-full block"
                   preserveAspectRatio="xMidYMid slice"
                 >
-                  {/* Infinite Procedural Lakes & Winding Curvy Roads */}
-                  {radarCells.map((cell) => (
-                    <g key={`${cell.mx},${cell.mz}`}>
-                      {cell.biome === 'city' && (
-                        <circle cx={cell.hubX} cy={cell.hubZ} r={54} fill="#263549" opacity={0.65} />
-                      )}
-                      {cell.lake && (
-                        <circle cx={cell.lake.x} cy={cell.lake.z} r={cell.lake.r} fill="#0ea5e9" opacity={0.85} />
-                      )}
-                      <g stroke="#475569" strokeWidth={12} strokeLinecap="round" fill="none">
-                        {cell.roadSegs.map((s, idx) => (
-                          <line key={idx} x1={s.ax} y1={s.az} x2={s.bx} y2={s.bz} />
-                        ))}
+                  {/* Infinite Procedural Lakes, Snow Regions & Winding Curvy Roads */}
+                  {radarCells.map((cell) => {
+                    const isSnow = isSnowMacroCell(cell.mx, cell.mz);
+                    return (
+                      <g key={`${cell.mx},${cell.mz}`}>
+                        {isSnow && (
+                          <rect
+                            x={cell.mx * 320 - 160}
+                            y={cell.mz * 320 - 160}
+                            width={320}
+                            height={320}
+                            fill="#cbd5e1"
+                            opacity={0.78}
+                          />
+                        )}
+                        {cell.biome === 'city' && (
+                          <circle cx={cell.hubX} cy={cell.hubZ} r={54} fill={isSnow ? '#64748b' : '#263549'} opacity={0.65} />
+                        )}
+                        {cell.lake && (
+                          <circle cx={cell.lake.x} cy={cell.lake.z} r={cell.lake.r} fill={isSnow ? '#7dd3fc' : '#0ea5e9'} opacity={0.85} />
+                        )}
+                        <g stroke="#475569" strokeWidth={12} strokeLinecap="round" fill="none">
+                          {cell.roadSegs.map((s, idx) => (
+                            <line key={idx} x1={s.ax} y1={s.az} x2={s.bx} y2={s.bz} />
+                          ))}
+                        </g>
                       </g>
-                    </g>
-                  ))}
+                    );
+                  })}
 
                   {/* Core City Landmarks, City-Sized Grand Lake (Danau Raya), Long Suspension Bridge & Street Grid */}
                   <rect
@@ -478,6 +532,60 @@ export default function App() {
                   {/* Live Moving Train */}
                   <circle cx={hud.trainPos.x} cy={hud.trainPos.z} r={6.5} fill="#ef4444" stroke="#ffffff" strokeWidth={2} />
 
+                  {/* Wooden Footbridge to Camping & Sakura Park */}
+                  <line x1={110} y1={82} x2={162} y2={82} stroke="#d97706" strokeWidth={5} strokeLinecap="round" />
+
+                  {/* Riverside Camping Area (5 Tents & Campfires) */}
+                  <rect
+                    x={CAMPING_AREA_BOUNDS.minX}
+                    y={CAMPING_AREA_BOUNDS.minZ}
+                    width={CAMPING_AREA_BOUNDS.maxX - CAMPING_AREA_BOUNDS.minX}
+                    height={CAMPING_AREA_BOUNDS.maxZ - CAMPING_AREA_BOUNDS.minZ}
+                    rx={6}
+                    fill="#14532d"
+                    stroke="#f59e0b"
+                    strokeWidth={1.6}
+                    opacity={0.9}
+                  />
+                  {[
+                    [174, 65],
+                    [206, 65],
+                    [176, 98],
+                    [210, 96],
+                    [194, 80],
+                  ].map(([cx, cz], idx) => (
+                    <circle key={`cmp-${idx}`} cx={cx} cy={cz} r={3.2} fill="#fb923c" stroke="#fef3c7" strokeWidth={1} />
+                  ))}
+
+                  {/* Half-City Sakura Blossom Park (Taman Bunga Sakura) */}
+                  <rect
+                    x={SAKURA_PARK_BOUNDS.minX}
+                    y={SAKURA_PARK_BOUNDS.minZ}
+                    width={SAKURA_PARK_BOUNDS.maxX - SAKURA_PARK_BOUNDS.minX}
+                    height={SAKURA_PARK_BOUNDS.maxZ - SAKURA_PARK_BOUNDS.minZ}
+                    rx={10}
+                    fill="#831843"
+                    stroke="#f9a8d4"
+                    strokeWidth={2}
+                    opacity={0.78}
+                  />
+                  <rect
+                    x={SAKURA_PARK_BOUNDS.minX + 10}
+                    y={SAKURA_PARK_BOUNDS.minZ + 12}
+                    width={SAKURA_PARK_BOUNDS.maxX - SAKURA_PARK_BOUNDS.minX - 20}
+                    height={SAKURA_PARK_BOUNDS.maxZ - SAKURA_PARK_BOUNDS.minZ - 24}
+                    rx={6}
+                    fill="none"
+                    stroke="#fbcfe8"
+                    strokeWidth={3.5}
+                    opacity={0.8}
+                  />
+                  <circle cx={217} cy={196} r={10} fill="#38bdf8" stroke="#fbcfe8" strokeWidth={1.5} />
+
+                  {/* Core City Fish Markets (2 Shops) */}
+                  <circle cx={58} cy={52} r={5} fill="#06b6d4" stroke="#ffffff" strokeWidth={1.5} />
+                  <circle cx={-62} cy={90} r={5} fill="#06b6d4" stroke="#ffffff" strokeWidth={1.5} />
+
                   {/* Retail Shops (Ice Cream, Cafe, Bakso, Souvenir) */}
                   <circle cx={17} cy={86} r={5} fill="#ec4899" stroke="#ffffff" strokeWidth={1.5} />
                   <circle cx={-17} cy={86} r={5} fill="#f59e0b" stroke="#ffffff" strokeWidth={1.5} />
@@ -486,6 +594,17 @@ export default function App() {
 
                   {/* Amusement Park (Taman Wahana Rekreasi) */}
                   <circle cx={73} cy={81} r={9} fill="#a855f7" stroke="#fde047" strokeWidth={2} opacity={0.95} />
+
+                  {/* Bus Terminals & Halte Bus */}
+                  {(hud.busDestinations.length ? hud.busDestinations : CORE_BUS_DESTINATIONS).map((stop) => (
+                    <g key={stop.id} transform={`translate(${stop.x}, ${stop.z})`}>
+                      {stop.isTerminal ? (
+                        <rect x={-6.5} y={-6.5} width={13} height={13} rx={2.5} fill="#0ea5e9" stroke="#facc15" strokeWidth={1.8} />
+                      ) : (
+                        <circle r={4.6} fill="#22d3ee" stroke="#0f172a" strokeWidth={1.4} />
+                      )}
+                    </g>
+                  ))}
 
                   {/* Active Objective Pin */}
                   {target && (
@@ -502,8 +621,8 @@ export default function App() {
               </div>
 
               <div className="mt-1 flex items-center justify-between text-[10px] text-slate-300 font-mono-num px-1">
-                <span className="truncate max-w-[100px] text-slate-400">
-                  X:{Math.round(px)} Z:{Math.round(pz)}
+                <span className="truncate max-w-[115px] text-cyan-300 font-semibold" title={`${hud.currentCityName} (X:${Math.round(px)} Z:${Math.round(pz)})`}>
+                  [{hud.currentCityCode}] {Math.round(px)},{Math.round(pz)}
                 </span>
                 <button
                   onClick={() => engineRef.current?.toggleModal('map')}
@@ -634,7 +753,7 @@ export default function App() {
                 </>
               )}
 
-              {hud.inFerrisWheel && (
+              {(hud.inFerrisWheel || hud.activeParkRide) && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -643,11 +762,34 @@ export default function App() {
                   className="px-3.5 py-2.5 rounded-xl bg-amber-400 active:bg-amber-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md"
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>Turun Bianglala (E)</span>
+                  <span>
+                    Turun{' '}
+                    {hud.activeParkRide === 'carousel'
+                      ? 'Komidi Putar'
+                      : hud.activeParkRide === 'swing'
+                      ? 'Ayunan'
+                      : hud.activeParkRide === 'pirate_ship'
+                      ? 'Kora-Kora'
+                      : 'Bianglala'}{' '}
+                    (E)
+                  </span>
                 </button>
               )}
 
-              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && (hud.canFish || hud.fishingState !== 'idle') && (!hud.inVehicle || hud.inBoat) && (
+              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && hud.inBus && (
+                <button
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.openBusTransportModal();
+                  }}
+                  className="px-3.5 py-2.5 rounded-xl bg-cyan-400 active:bg-cyan-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md"
+                >
+                  <Navigation className="w-4 h-4" />
+                  <span>Tujuan Bus (Jumpto)</span>
+                </button>
+              )}
+
+              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && (hud.canFish || hud.fishingState !== 'idle') && (!hud.inVehicle || hud.inBoat) && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -660,7 +802,7 @@ export default function App() {
                 </button>
               )}
 
-              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && (hud.canEnterVehicle || hud.nearbyPrompt) && (
+              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && (hud.canEnterVehicle || hud.nearbyPrompt) && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -674,7 +816,7 @@ export default function App() {
               )}
             </div>
 
-            {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.inVehicle ? (
+            {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && !hud.inVehicle ? (
               <div className="flex items-center gap-2">
                 <button
                   onPointerDown={(e) => {
@@ -841,12 +983,21 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-              ) : hud.inFerrisWheel ? (
+              ) : hud.inFerrisWheel || hud.activeParkRide ? (
                 <div className="flex items-center gap-3 text-xs">
                   <Sparkles className="w-4 h-4 text-purple-400" />
                   <div>
                     <div className="text-[10px] text-purple-300 font-semibold">Taman Wahana Rekreasi</div>
-                    <div className="text-sm font-bold text-white leading-none">Naik Bianglala Raksasa</div>
+                    <div className="text-sm font-bold text-white leading-none">
+                      Naik{' '}
+                      {hud.activeParkRide === 'carousel'
+                        ? 'Komidi Putar'
+                        : hud.activeParkRide === 'swing'
+                        ? 'Ayunan Taman'
+                        : hud.activeParkRide === 'pirate_ship'
+                        ? 'Kapal Kora-Kora'
+                        : 'Bianglala Raksasa'}
+                    </div>
                   </div>
                 </div>
               ) : hud.inVehicle ? (
@@ -876,13 +1027,25 @@ export default function App() {
               ) : (
                 <div className="flex items-center gap-2 text-xs text-slate-300">
                   <Compass className="w-4 h-4 text-amber-400" />
-                  <span>Jalan Kaki</span>
+                  <span>
+                    Jalan Kaki · <strong className="text-cyan-300">[{hud.currentCityCode}]</strong> {hud.currentCityName}
+                  </span>
                 </div>
               )}
             </div>
 
             {/* Quick Action Dock Buttons */}
             <div className="flex items-center gap-1.5 overflow-x-auto">
+              {hud.inBus && (
+                <button
+                  onClick={() => engineRef.current?.openBusTransportModal()}
+                  className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Bus className="w-3.5 h-3.5" />
+                  <span>Tujuan Bus</span>
+                </button>
+              )}
+
               <button
                 onClick={() => engineRef.current?.cycleCameraMode()}
                 className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
@@ -977,34 +1140,50 @@ export default function App() {
                 <div className="bg-[#090d16] border border-white/10 rounded-xl p-3 flex flex-col items-center">
                   <div className="w-full max-w-[360px] aspect-square bg-[#1b3a2a] rounded-lg overflow-hidden border border-white/10">
                     <svg viewBox={`${px - 520} ${pz - 520} 1040 1040`} className="w-full h-full block">
-                      {cells.map((cell) => (
-                        <g key={`${cell.mx},${cell.mz}`}>
-                          {cell.biome === 'city' && (
-                            <circle cx={cell.hubX} cy={cell.hubZ} r={82} fill="#263549" opacity={0.7} />
-                          )}
-                          {cell.lake && (
-                            <circle cx={cell.lake.x} cy={cell.lake.z} r={cell.lake.r} fill="#0ea5e9" opacity={0.85} />
-                          )}
-                          <g stroke="#475569" strokeWidth={18} strokeLinecap="round" fill="none">
-                            {cell.roadSegs.map((s, idx) => (
-                              <line key={idx} x1={s.ax} y1={s.az} x2={s.bx} y2={s.bz} />
-                            ))}
+                      {cells.map((cell) => {
+                        const isSnow = isSnowMacroCell(cell.mx, cell.mz);
+                        return (
+                          <g key={`${cell.mx},${cell.mz}`}>
+                            {isSnow && (
+                              <rect
+                                x={cell.mx * 320 - 160}
+                                y={cell.mz * 320 - 160}
+                                width={320}
+                                height={320}
+                                fill="#cbd5e1"
+                                opacity={0.8}
+                              />
+                            )}
+                            {cell.biome === 'city' && (
+                              <circle cx={cell.hubX} cy={cell.hubZ} r={82} fill={isSnow ? '#64748b' : '#263549'} opacity={0.7} />
+                            )}
+                            {cell.lake && (
+                              <circle cx={cell.lake.x} cy={cell.lake.z} r={cell.lake.r} fill={isSnow ? '#7dd3fc' : '#0ea5e9'} opacity={0.85} />
+                            )}
+                            <g stroke="#475569" strokeWidth={18} strokeLinecap="round" fill="none">
+                              {cell.roadSegs.map((s, idx) => (
+                                <line key={idx} x1={s.ax} y1={s.az} x2={s.bx} y2={s.bz} />
+                              ))}
+                            </g>
+                            {cell.biome !== 'core' && (() => {
+                              const cInfo = getCityInfo(cell.mx, cell.mz);
+                              return (
+                                <text
+                                  x={cell.hubX}
+                                  y={cell.hubZ - 24}
+                                  textAnchor="middle"
+                                  fill={isSnow ? '#0f172a' : '#cbd5e1'}
+                                  fontSize={23}
+                                  fontWeight="bold"
+                                  opacity={0.9}
+                                >
+                                  [{cInfo.code}] {cInfo.name.replace(/Kota |Desa |Danau |Bukit /g, '')}
+                                </text>
+                              );
+                            })()}
                           </g>
-                          {cell.biome !== 'core' && (
-                            <text
-                              x={cell.hubX}
-                              y={cell.hubZ - 24}
-                              textAnchor="middle"
-                              fill="#cbd5e1"
-                              fontSize={26}
-                              fontWeight="bold"
-                              opacity={0.75}
-                            >
-                              {cell.biome === 'city' ? 'KOTA BARU' : cell.biome === 'village' ? 'DESA' : cell.biome === 'lake' ? 'DANAU' : 'BUKIT'}
-                            </text>
-                          )}
-                        </g>
-                      ))}
+                        );
+                      })}
 
                       {/* Core City Base, City-Sized Grand Lake (Danau Raya) & Long Suspension Bridge */}
                       <rect
@@ -1060,8 +1239,8 @@ export default function App() {
                       {/* 260m Long Suspension Bridge */}
                       <line x1={0} y1={105} x2={0} y2={365} stroke="#f8fafc" strokeWidth={15} strokeLinecap="round" />
                       <line x1={0} y1={105} x2={0} y2={365} stroke="#ef4444" strokeWidth={4} strokeDasharray="14 10" />
-                      <text x={0} y={8} textAnchor="middle" fill="#f8fafc" fontSize={28} fontWeight="bold">KOTA UTAMA</text>
-                      <text x={0} y={240} textAnchor="middle" fill="#e0f2fe" fontSize={26} fontWeight="bold">DANAU RAYA</text>
+                      <text x={0} y={8} textAnchor="middle" fill="#f8fafc" fontSize={28} fontWeight="bold">[K0] KOTA UTAMA</text>
+                      <text x={0} y={240} textAnchor="middle" fill="#e0f2fe" fontSize={24} fontWeight="bold">DANAU RAYA [K0]</text>
 
                       {/* Inter-City Suspended Monorail / KRL Gantung Aerial Loop & 5 City Stations */}
                       <polygon points={cableCarPointsStr} fill="none" stroke="#22d3ee" strokeWidth={8} />
@@ -1087,6 +1266,67 @@ export default function App() {
                       ))}
                       <circle cx={hud.trainPos.x} cy={hud.trainPos.z} r={16} fill="#ef4444" stroke="#ffffff" strokeWidth={4} />
 
+                      {/* Wooden Footbridge + Camping Area + Half-City Sakura Blossom Park */}
+                      <line x1={110} y1={82} x2={162} y2={82} stroke="#d97706" strokeWidth={8} strokeLinecap="round" />
+                      <g>
+                        <rect
+                          x={CAMPING_AREA_BOUNDS.minX}
+                          y={CAMPING_AREA_BOUNDS.minZ}
+                          width={CAMPING_AREA_BOUNDS.maxX - CAMPING_AREA_BOUNDS.minX}
+                          height={CAMPING_AREA_BOUNDS.maxZ - CAMPING_AREA_BOUNDS.minZ}
+                          rx={8}
+                          fill="#14532d"
+                          stroke="#f59e0b"
+                          strokeWidth={3}
+                          opacity={0.92}
+                        />
+                        {[
+                          [174, 65],
+                          [206, 65],
+                          [176, 98],
+                          [210, 96],
+                          [194, 80],
+                        ].map(([cx, cz], idx) => (
+                          <circle key={`wcmp-${idx}`} cx={cx} cy={cz} r={4.8} fill="#fb923c" stroke="#fef3c7" strokeWidth={1.8} />
+                        ))}
+                        <text x={193} y={50} textAnchor="middle" fill="#fde68a" fontSize={17} fontWeight="bold">
+                          KEMAH [K0]
+                        </text>
+                      </g>
+
+                      <g>
+                        <rect
+                          x={SAKURA_PARK_BOUNDS.minX}
+                          y={SAKURA_PARK_BOUNDS.minZ}
+                          width={SAKURA_PARK_BOUNDS.maxX - SAKURA_PARK_BOUNDS.minX}
+                          height={SAKURA_PARK_BOUNDS.maxZ - SAKURA_PARK_BOUNDS.minZ}
+                          rx={14}
+                          fill="#831843"
+                          stroke="#f9a8d4"
+                          strokeWidth={3.5}
+                          opacity={0.78}
+                        />
+                        <rect
+                          x={SAKURA_PARK_BOUNDS.minX + 10}
+                          y={SAKURA_PARK_BOUNDS.minZ + 12}
+                          width={SAKURA_PARK_BOUNDS.maxX - SAKURA_PARK_BOUNDS.minX - 20}
+                          height={SAKURA_PARK_BOUNDS.maxZ - SAKURA_PARK_BOUNDS.minZ - 24}
+                          rx={10}
+                          fill="none"
+                          stroke="#fbcfe8"
+                          strokeWidth={5}
+                          opacity={0.85}
+                        />
+                        <circle cx={217} cy={196} r={13} fill="#38bdf8" stroke="#fbcfe8" strokeWidth={2.5} />
+                        <text x={217} y={248} textAnchor="middle" fill="#fbcfe8" fontSize={19} fontWeight="bold">
+                          TAMAN SAKURA
+                        </text>
+                      </g>
+
+                      {/* Core City Fish Markets (2 Shops) */}
+                      <circle cx={58} cy={52} r={11} fill="#06b6d4" stroke="#ffffff" strokeWidth={3} />
+                      <circle cx={-62} cy={90} r={11} fill="#06b6d4" stroke="#ffffff" strokeWidth={3} />
+
                       {/* Retail Shops & Amusement Park */}
                       <circle cx={17} cy={86} r={11} fill="#ec4899" stroke="#ffffff" strokeWidth={3} />
                       <circle cx={-17} cy={86} r={11} fill="#f59e0b" stroke="#ffffff" strokeWidth={3} />
@@ -1098,6 +1338,22 @@ export default function App() {
                           WAHANA
                         </text>
                       </g>
+
+                      {/* Bus Terminals & Halte Bus Markers */}
+                      {(hud.busDestinations.length ? hud.busDestinations : CORE_BUS_DESTINATIONS).map((stop) => (
+                        <g key={stop.id} transform={`translate(${stop.x}, ${stop.z})`}>
+                          {stop.isTerminal ? (
+                            <>
+                              <rect x={-14} y={-14} width={28} height={28} rx={5} fill="#0ea5e9" stroke="#facc15" strokeWidth={4} />
+                              <text y={-20} textAnchor="middle" fill="#7dd3fc" fontSize={17} fontWeight="bold">
+                                [{stop.cityCode}] BUS
+                              </text>
+                            </>
+                          ) : (
+                            <circle r={10} fill="#22d3ee" stroke="#0f172a" strokeWidth={3} />
+                          )}
+                        </g>
+                      ))}
 
                       {/* Courier Job Pin */}
                       {courierTarget && (
@@ -1114,7 +1370,7 @@ export default function App() {
                     </svg>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-2 text-center">
-                    Biru = Kamu ({px}, {pz}) · Cyan = KRL Gantung · Ungu = Taman Wahana · Pink/Oranye = Kedai & Kafe
+                    Posisi: <strong className="text-cyan-300">[{hud.currentCityCode}] {hud.currentCityName}</strong> ({px}, {pz}) · Area Putih = Wilayah Salju · Kotak Cyan = Terminal Bus
                   </p>
                 </div>
 
@@ -1233,7 +1489,12 @@ export default function App() {
                     className="flex items-center justify-between bg-[#090d16] border border-white/10 px-3.5 py-2.5 rounded-xl text-xs"
                   >
                     <div>
-                      <div className="font-semibold text-white">{item.name}</div>
+                      <div className="font-semibold text-white flex items-center gap-2">
+                        <span>{item.name}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-[10px] font-bold">
+                          {item.size || 'Sedang'}
+                        </span>
+                      </div>
                       <div className="text-slate-400">
                         Kelangkaan: {item.rarity} · Berat: {item.weight} kg
                       </div>
@@ -1245,7 +1506,7 @@ export default function App() {
             )}
 
             <div className="text-xs text-slate-400 border-t border-white/10 pt-3 flex items-center justify-between">
-              <span>Jual ikan di Pasar Ikan dekat Danau (X: 58, Z: 45)</span>
+              <span>Jual ikan di Toko Ikan (maks 2 per kota · lihat harga lengkap di toko)</span>
               <span className="font-mono-num text-white font-semibold">
                 Total Nilai: ${hud.inventory.reduce((s, f) => s + f.price, 0)}
               </span>
@@ -1253,6 +1514,132 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Modal: Fish Market Shop & 5-Tier Size Price Chart */}
+      {hud && hud.activeModal === 'fish_market' && (() => {
+        const totalSellValue = hud.inventory.reduce((sum, f) => sum + f.price, 0);
+        return (
+          <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
+            <div className="bg-[#0f172a] border border-cyan-400/35 rounded-2xl max-w-2xl w-full p-5 max-h-[88vh] overflow-y-auto space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">
+                    <Fish className="w-5 h-5 text-cyan-400" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold font-display text-white">
+                      Toko Jual Beli Ikan · [{hud.currentCityCode}]
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Jual hasil pancingmu untuk naik wahana, kereta, KRL gantung & bus kota
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => engineRef.current?.toggleModal('none')}
+                  className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Wallet & Sell All Action */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#090d16] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-300">Saldo Dompet:</span>
+                  <span className="font-mono-num font-bold text-emerald-400 text-sm">${hud.money}</span>
+                </div>
+                <button
+                  onClick={() => engineRef.current?.sellAllFish()}
+                  disabled={hud.inventory.length === 0}
+                  className={`px-3.5 py-1.5 rounded-lg font-bold transition-colors ${
+                    hud.inventory.length > 0
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                      : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  Jual Semua Ikan ({hud.inventory.length}) · +${totalSellValue}
+                </button>
+              </div>
+
+              {/* Caught Fish Inventory */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                  Ikan di Tas Kamu ({hud.inventory.length})
+                </h3>
+                {hud.inventory.length === 0 ? (
+                  <p className="text-xs text-slate-400 bg-[#090d16] border border-white/10 rounded-xl p-4 text-center">
+                    Tas ikan masih kosong. Memancinglah di sungai, danau, atau dari atas Perahu Mancing (tekan F)!
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                    {hud.inventory.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 bg-[#090d16] border border-white/10 px-3 py-2 rounded-xl text-xs"
+                      >
+                        <div>
+                          <div className="font-semibold text-white flex items-center gap-2">
+                            <span>{item.name}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-[10px] font-bold">
+                              {item.size || 'Sedang'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {item.rarity} · {item.weight} kg
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => engineRef.current?.sellFishById(item.id)}
+                          className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer shrink-0 font-mono-num"
+                        >
+                          Jual +${item.price}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Full 5x5 Size-Tier Price List */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider">
+                  Daftar Harga Jual Ikan (Kecil → Sangat Besar)
+                </h3>
+                <div className="overflow-x-auto bg-[#090d16] border border-white/10 rounded-xl">
+                  <table className="w-full text-[11px] text-left">
+                    <thead>
+                      <tr className="border-b border-white/10 text-slate-400">
+                        <th className="py-2 px-2.5 font-semibold">Jenis Ikan</th>
+                        {FISH_SIZE_TIERS.map((tier) => (
+                          <th key={tier.size} className="py-2 px-2 text-right font-semibold whitespace-nowrap">
+                            {tier.size}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {FISH_CATALOG.map((fish) => (
+                        <tr key={fish.name} className="border-b border-white/5 last:border-none">
+                          <td className="py-2 px-2.5 text-white font-medium whitespace-nowrap">
+                            {fish.name}
+                            <div className="text-[10px] text-slate-500">{fish.rarity}</div>
+                          </td>
+                          {FISH_SIZE_TIERS.map((tier) => (
+                            <td key={tier.size} className="py-2 px-2 text-right font-mono-num font-bold text-emerald-400">
+                              ${getFishSizePrice(fish.price, tier.size)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal: Car Dealership / Garasi Kendaraan */}
       {hud && hud.activeModal === 'shop' && (
@@ -1452,6 +1839,113 @@ export default function App() {
         );
       })()}
 
+      {/* Modal: Bus Transport Mode (Terminal & Halte Bus Jumpto) */}
+      {hud && hud.activeModal === 'bus_transport' && (() => {
+        const destinations = hud.busDestinations.length ? hud.busDestinations : CORE_BUS_DESTINATIONS;
+        const selectedDest = destinations.find((d) => d.id === selectedBusDestId) || destinations[0];
+        const distMeters = selectedDest
+          ? Math.round(Math.hypot(selectedDest.x - hud.playerPos.x, selectedDest.z - hud.playerPos.z))
+          : 0;
+        const categoryLabels: Record<string, string> = {
+          terminal: 'Terminal Bus / Pusat Kota',
+          danau: 'Rekreasi Danau & Dermaga',
+          wahana: 'Taman Wahana Bermain',
+          kedai: 'Kedai, Kafe & Kuliner',
+          belanja: 'Mall, Hotel & Toko',
+          stasiun: 'Stasiun Kereta / KRL',
+          layanan: 'Bengkel & Layanan Kota',
+          kemah: 'Area Perkemahan Sungai',
+          taman: 'Taman Bunga Sakura',
+        };
+        const canAffordBus = hud.money >= TRANSIT_FARES.bus;
+        return (
+          <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
+            <div className="bg-[#0f172a] border border-cyan-400/30 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">
+                    <Bus className="w-5 h-5 text-cyan-400" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold font-display text-white">Mode Transport Bus</h2>
+                    <p className="text-xs text-slate-400">
+                      Posisi: <strong className="text-cyan-300">[{hud.currentCityCode}]</strong> {hud.currentCityName}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => engineRef.current?.toggleModal('none')}
+                  className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-300">
+                  Pilih Kota / Tempat Tujuan (Kode Kota & Lokasi):
+                </label>
+                <select
+                  value={selectedDest?.id ?? ''}
+                  onChange={(e) => setSelectedBusDestId(e.target.value)}
+                  className="w-full bg-[#090d16] border border-cyan-400/40 rounded-xl px-3.5 py-2.5 text-sm font-medium text-white focus:outline-none focus:border-cyan-400 cursor-pointer"
+                >
+                  {destinations.map((dest) => (
+                    <option key={dest.id} value={dest.id}>
+                      [{dest.cityCode}] {dest.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedDest && (
+                <div className="bg-[#090d16] border border-white/10 rounded-xl p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-white text-sm">
+                      <MapPin className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <span>
+                        <span className="text-cyan-300 font-mono-num">[{selectedDest.cityCode}]</span> {selectedDest.name}
+                      </span>
+                    </div>
+                    <span className="font-mono-num text-amber-400 font-semibold shrink-0">{distMeters}m</span>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span>{categoryLabels[selectedDest.category] || 'Halte Bus'}</span>
+                    <span className="text-slate-500 font-mono-num">
+                      {selectedDest.cityName}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  onClick={() => selectedDest && engineRef.current?.teleportBusToDestination(selectedDest.id)}
+                  className={`flex-1 py-2.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                    canAffordBus
+                      ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
+                      : 'bg-slate-800 text-slate-400 border border-red-500/40'
+                  }`}
+                >
+                  <Navigation className="w-4 h-4" />
+                  <span>
+                    {canAffordBus
+                      ? `Berangkat Otomatis ($${TRANSIT_FARES.bus})`
+                      : `Saldo Kurang (Tarif $${TRANSIT_FARES.bus})`}
+                  </span>
+                </button>
+                <button
+                  onClick={() => engineRef.current?.toggleModal('none')}
+                  className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Full-Body 3D Character Studio */}
       {hud && hud.activeModal === 'character' && (
         <CharacterCustomizerModal
@@ -1482,11 +1976,10 @@ export default function App() {
               <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan (termasuk naik tangga dalam rumah), Mengemudi, atau Percepat Kereta Wisata</p>
               <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi)</p>
               <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint)</p>
-              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan & Perahu, Naik/Turun Kereta, KRL Gantung & Bianglala, Naik Lift Gedung ke tiap lantai & Atap Panorama, Belanja di Kedai/Kafe, atau Tidur di Tempat Tidur (Lantai 1/2/Gedung) saat malam hari</p>
-              <p><strong className="text-white">F:</strong> Memancing di sepanjang Sungai Lintas Kota, Danau Biru, Danau Raya, atau langsung dari atas Perahu Mancing</p>
-              <p><strong className="text-white">C:</strong> Ganti Sudut Kamera (Third-Person, Jauh, Kap Mobil / Panorama Kabin)</p>
-              <p><strong className="text-white">M:</strong> Buka Peta Tak Terbatas, Toggle Kurir & Misi</p>
-              <p><strong className="text-white">Drag Mouse / Sentuhan Layar:</strong> Memutar Kamera 360 Derajat</p>
+              <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan, Duduk di Bangku Taman Sakura, Buka Toko Ikan, Naik Wahana Bermain (${TRANSIT_FARES.park_ride}), Kereta (${TRANSIT_FARES.train}), KRL Gantung (${TRANSIT_FARES.cable_car}), atau Bus (${TRANSIT_FARES.bus}). Mobil, motor, sepeda & perahu gratis dan otomatis kembali ke posisi awal bila ditinggal 30 detik!</p>
+              <p><strong className="text-white">F (Mancing) & Toko Ikan:</strong> Memancing ikan acak (Kecil hingga Sangat Besar) lalu jual di maksimal 2 Toko Ikan di setiap kota.</p>
+              <p><strong className="text-white">Kemah Sungai & Taman Bunga Sakura:</strong> Seberangi jembatan kayu Timur (Z: 82) menuju 5 Tenda Kemah & Api Unggun di tepi sungai, atau bersepeda santai di jalur Taman Bunga Sakura.</p>
+              <p><strong className="text-white">C / M / Drag Layar:</strong> Ganti Sudut Kamera (C), Peta Dunia & Misi (M), Putar Kamera 360 Derajat.</p>
             </div>
           </div>
         </div>

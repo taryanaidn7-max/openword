@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ColliderBox, ElevatorDef, InteractZone } from './types';
+import { BusStopDestination, ColliderBox, ElevatorDef, InteractZone } from './types';
 import {
   getPBRMat,
   createTrainSet,
@@ -11,12 +11,23 @@ import {
   AmusementParkAnimRefs,
   createEnterableSkyscraper,
   createRetailShopGroup,
+  createBusStopMesh,
+  createFishMarketStallGroup,
+  createCampingTentMesh,
+  createCampfireGroup,
+  createSakuraTreeGroup,
+  createParkBenchMesh,
+  getArchGlassMat,
+  getShopSignMaterial,
 } from './AssetBuilder';
 import {
   CABLE_CAR_TOWERS,
+  CAMPING_AREA_BOUNDS,
+  CORE_BUS_DESTINATIONS,
   ChunkManager,
   GRAND_LAKE_BOUNDS,
   InteriorBounds,
+  SAKURA_PARK_BOUNDS,
   TRAIN_STATIONS,
   WATER_SURFACE_Y,
   WalkableSurface,
@@ -28,6 +39,7 @@ import {
   getMonorailSplinePoints,
   getProceduralRoadAndLakeMask,
   getRailBridgeY,
+  getRiverFootbridgeHeight,
   getTerrainHeight,
   getWaterSurfaceAndDepth,
   getWorldGroundHeight,
@@ -82,6 +94,7 @@ export interface WorldContext {
   railway: RailwaySystem;
   cableCar: CableCarSystem;
   amusementPark: AmusementParkAnimRefs;
+  campfireFlames: THREE.Group[];
   waterMesh: THREE.Mesh;
   streetLightBulbs: THREE.MeshStandardMaterial[];
   clouds: THREE.Group;
@@ -92,6 +105,7 @@ export interface WorldContext {
   getAllActiveInteractZones: () => InteractZone[];
   getAllActiveElevators: () => ElevatorDef[];
   getAllActiveAmusementParks: () => AmusementParkAnimRefs[];
+  getAllActiveBusStops: () => BusStopDestination[];
 }
 
 /**
@@ -105,6 +119,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const walkables: WalkableSurface[] = [];
   const interactZones: InteractZone[] = [];
   const elevators: ElevatorDef[] = [];
+  const campfireFlames: THREE.Group[] = [];
   const trafficLights: TrafficLightGroup[] = [];
   const streetLightBulbs: THREE.MeshStandardMaterial[] = [];
 
@@ -112,12 +127,19 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   const chunkManager = new ChunkManager(scene);
   chunkManager.update(0, 14);
 
+  const matchesWalkable = (w: WalkableSurface, x: number, z: number): boolean => {
+    if (w.shape === 'circle' && w.centerX !== undefined && w.centerZ !== undefined && w.radius !== undefined) {
+      return Math.hypot(x - w.centerX, z - w.centerZ) <= w.radius;
+    }
+    return x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ;
+  };
+
   const getGroundHeight = (x: number, z: number, refY?: number): number => {
     let h = getWorldGroundHeight(x, z);
-    const maxStepY = refY !== undefined ? refY + 1.35 : Infinity;
+    const maxStepY = refY !== undefined ? refY + 1.35 : h + 2.5;
     for (let i = 0; i < walkables.length; i++) {
       const w = walkables[i];
-      if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) {
+      if (matchesWalkable(w, x, z)) {
         const sy = evaluateWalkableSurfaceY(w, x, z);
         if (sy <= maxStepY && sy > h) {
           h = sy;
@@ -127,7 +149,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const activeWalkables = chunkManager.getActiveWalkables();
     for (let i = 0; i < activeWalkables.length; i++) {
       const w = activeWalkables[i];
-      if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) {
+      if (matchesWalkable(w, x, z)) {
         const sy = evaluateWalkableSurfaceY(w, x, z);
         if (sy <= maxStepY && sy > h) {
           h = sy;
@@ -401,7 +423,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
   // Build watertight sloped 3D deck ribbon matching getGrandBridgeHeight(0, z)
   const buildBridgeRibbon = (width: number, thickness: number, yOff: number, xOff: number, mat: THREE.Material) => {
-    const segs = 40;
+    const segs = 80;
     const positions: number[] = [];
     const normals: number[] = [];
     const pushQuad = (
@@ -818,10 +840,10 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
   scene.add(railOverpassGroup);
 
-  // 5b. High Boat-Clearance River Bridge on Core East Connector (Z = -105, X = 110..161.5, Deck Y = 4.64m!)
+  // 5b. High Boat-Clearance River Bridge on Core East Connector (Z = -105, X = 110..160.1)
   const eastRiverBridgeGroup = new THREE.Group();
   const buildEastRiverRibbon = (widthZ: number, thickness: number, yOff: number, zOff: number, mat: THREE.Material) => {
-    const segs = 18;
+    const segs = 28;
     const positions: number[] = [];
     const normals: number[] = [];
     const pushQuad = (
@@ -836,8 +858,8 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     };
     const hw = widthZ * 0.5;
     for (let i = 0; i < segs; i++) {
-      const x0 = 110 + (51.5 * i) / segs;
-      const x1 = 110 + (51.5 * (i + 1)) / segs;
+      const x0 = 110 + (50.0 * i) / segs;
+      const x1 = 110 + (50.0 * (i + 1)) / segs;
       const y0 = getCoreEastRiverBridgeHeight(x0, -105) + yOff;
       const y1 = getCoreEastRiverBridgeHeight(x1, -105) + yOff;
       const zn = -105 + zOff - hw;
@@ -1152,6 +1174,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     clearcoat: 1.0,
     clearcoatRoughness: 0.04,
   });
+  const archSeeThroughGlassMat = getArchGlassMat(0xbae6fd, 0.34);
   const archBalconyGlassMat = new THREE.MeshPhysicalMaterial({
     color: 0x93c5fd,
     roughness: 0.05,
@@ -1159,6 +1182,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     clearcoat: 1.0,
     transparent: true,
     opacity: 0.45,
+    depthWrite: false,
   });
   const archFenceMat = getPBRMat('archFence', 0x1e293b, 0.5, 0.45);
   const archLeafMat = getPBRMat('archYardLeaf', 0x16a34a, 0.8, 0.04);
@@ -1304,15 +1328,18 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     accentColor: number,
     floorColor: number,
     doorSide: 'north' | 'south' | 'east' | 'west',
-    doorW = 4.6
+    doorW = 4.6,
+    numFloors = 1,
+    windowStyle: 'wide' | 'small_windows' = 'wide'
   ): THREE.Group => {
     const bGroup = new THREE.Group();
     bGroup.position.set(x, 0, z);
 
     const wallT = 0.6;
-    const lobbyH = Math.min(totalH, 6.2);
+    const floorsCount = Math.max(1, numFloors);
+    const floorH = floorsCount > 1 ? totalH / floorsCount : Math.min(totalH, 6.2);
     const doorH = 3.8;
-    const floorTopY = 0.18;
+    const floorTopOffset = 0.18;
 
     const wallMat = getPBRMat('enterWall', wallColor, 0.65, 0.12);
     const innerWallMat = getPBRMat('innerWall', 0xf1f5f9, 0.78, 0.05);
@@ -1320,274 +1347,332 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const ceilingLampMat = getPBRMat('ceilLamp', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.3);
     const signMat = getPBRMat('enterSign', accentColor, 0.3, 0.2, accentColor, 0.75);
 
-    // Raised Polished Interior Floor (top surface at +0.18m, registered in walkables)
-    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w - 0.2, 0.24, d - 0.2), floorMat);
-    floorMesh.position.y = floorTopY - 0.12;
-    floorMesh.receiveShadow = true;
-    bGroup.add(floorMesh);
+    const buildPiercedWallSegment = (
+      isNS: boolean,
+      centerAlong: number,
+      spanLen: number,
+      offsetCoord: number,
+      baseY: number,
+      segH: number
+    ) => {
+      if (spanLen <= 0.2) return;
+      if (windowStyle === 'small_windows' && spanLen >= 2.2) {
+        const sillH = 1.28;
+        const headH = Math.max(0.65, Math.min(1.3, segH * 0.24));
+        const winH = Math.max(0.8, segH - sillH - headH);
+        const count = Math.max(1, Math.round(spanLen / 3.3));
+        const bayW = spanLen / count;
+        const winW = Math.min(1.65, bayW * 0.52);
+        const pierEach = Math.max(0.28, (bayW - winW) * 0.5);
 
-    walkables.push({
-      minX: x - w / 2 - 0.8,
-      maxX: x + w / 2 + 0.8,
-      minZ: z - d / 2 - 0.8,
-      maxZ: z + d / 2 + 0.8,
-      topY: floorTopY,
-    });
-
-    // Lobby Ceiling Slab + Warm Ceiling Light Panels
-    const ceilSlab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.35, d), innerWallMat);
-    ceilSlab.position.y = lobbyH;
-    bGroup.add(ceilSlab);
-
-    for (const lx of [-w * 0.22, w * 0.22]) {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.1, d * 0.45), ceilingLampMat);
-      panel.position.set(lx, lobbyH - 0.2, 0);
-      bGroup.add(panel);
-    }
-
-    // Helper to build a solid wall with framed windows or split doorway wall with portico
-    const buildWall = (side: 'north' | 'south' | 'east' | 'west') => {
-      const isNS = side === 'north' || side === 'south';
-      const span = isNS ? w : d;
-      const offsetCoord =
-        side === 'north'
-          ? -d / 2 + wallT / 2
-          : side === 'south'
-            ? d / 2 - wallT / 2
-            : side === 'west'
-              ? -w / 2 + wallT / 2
-              : w / 2 - wallT / 2;
-      const outDir = side === 'north' || side === 'west' ? -1 : 1;
-
-      if (side !== doorSide) {
-        const mesh = new THREE.Mesh(
-          new THREE.BoxGeometry(isNS ? span : wallT, lobbyH, isNS ? wallT : span),
+        const sill = new THREE.Mesh(
+          new THREE.BoxGeometry(isNS ? spanLen : wallT, sillH, isNS ? wallT : spanLen),
           wallMat
         );
-        mesh.position.set(isNS ? 0 : offsetCoord, lobbyH / 2, isNS ? offsetCoord : 0);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        bGroup.add(mesh);
+        sill.position.set(isNS ? centerAlong : offsetCoord, baseY + sillH * 0.5, isNS ? offsetCoord : centerAlong);
+        sill.castShadow = true;
 
-        // Individual Framed Glass Windows along wall
-        const winCount = Math.max(2, Math.floor((span - 2.4) / 4.2));
-        for (let wi = 0; wi < winCount; wi++) {
-          const wPos = -((winCount - 1) * 3.8) / 2 + wi * 3.8;
-          const wf = new THREE.Mesh(
-            new THREE.BoxGeometry(isNS ? 2.6 : wallT + 0.08, 2.2, isNS ? wallT + 0.08 : 2.6),
-            archFrameMat
-          );
-          wf.position.set(isNS ? wPos : offsetCoord, lobbyH * 0.5, isNS ? offsetCoord : wPos);
-          const wg = new THREE.Mesh(
-            new THREE.BoxGeometry(isNS ? 2.2 : wallT + 0.14, 1.8, isNS ? wallT + 0.14 : 2.2),
-            archDarkGlassMat
-          );
-          wg.position.set(isNS ? wPos : offsetCoord, lobbyH * 0.5, isNS ? offsetCoord : wPos);
-          bGroup.add(wf, wg);
-        }
-
-        if (isNS) {
-          colliders.push({
-            minX: x - w / 2 - 0.3,
-            maxX: x + w / 2 + 0.3,
-            minZ: z + offsetCoord - wallT / 2 - 0.3,
-            maxZ: z + offsetCoord + wallT / 2 + 0.3,
-            tag: 'enterable_wall',
-          });
-        } else {
-          colliders.push({
-            minX: x + offsetCoord - wallT / 2 - 0.3,
-            maxX: x + offsetCoord + wallT / 2 + 0.3,
-            minZ: z - d / 2 - 0.3,
-            maxZ: z + d / 2 + 0.3,
-            tag: 'enterable_wall',
-          });
-        }
-      } else {
-        // Doorway wall split into left & right piers + storefront glass + framed doorway + canopy portico
-        const pierSpan = (span - doorW) / 2;
-        for (const sign of [-1, 1]) {
-          const pierCenter = sign * (doorW / 2 + pierSpan / 2);
-          const pier = new THREE.Mesh(
-            new THREE.BoxGeometry(isNS ? pierSpan : wallT, lobbyH, isNS ? wallT : pierSpan),
-            wallMat
-          );
-          pier.position.set(isNS ? pierCenter : offsetCoord, lobbyH / 2, isNS ? offsetCoord : pierCenter);
-          pier.castShadow = true;
-          bGroup.add(pier);
-
-          if (pierSpan > 2.4) {
-            const pWinF = new THREE.Mesh(
-              new THREE.BoxGeometry(isNS ? pierSpan * 0.68 : wallT + 0.08, 2.3, isNS ? wallT + 0.08 : pierSpan * 0.68),
-              archFrameMat
-            );
-            pWinF.position.set(isNS ? pierCenter : offsetCoord, 2.4, isNS ? offsetCoord : pierCenter);
-            const pWinG = new THREE.Mesh(
-              new THREE.BoxGeometry(isNS ? pierSpan * 0.56 : wallT + 0.14, 1.9, isNS ? wallT + 0.14 : pierSpan * 0.56),
-              archDarkGlassMat
-            );
-            pWinG.position.set(isNS ? pierCenter : offsetCoord, 2.4, isNS ? offsetCoord : pierCenter);
-            bGroup.add(pWinF, pWinG);
-          }
-
-          if (isNS) {
-            colliders.push({
-              minX: x + pierCenter - pierSpan / 2 - 0.25,
-              maxX: x + pierCenter + pierSpan / 2 + 0.25,
-              minZ: z + offsetCoord - wallT / 2 - 0.25,
-              maxZ: z + offsetCoord + wallT / 2 + 0.25,
-              tag: 'enterable_wall',
-            });
-          } else {
-            colliders.push({
-              minX: x + offsetCoord - wallT / 2 - 0.25,
-              maxX: x + offsetCoord + wallT / 2 + 0.25,
-              minZ: z + pierCenter - pierSpan / 2 - 0.25,
-              maxZ: z + pierCenter + pierSpan / 2 + 0.25,
-              tag: 'enterable_wall',
-            });
-          }
-        }
-
-        // Header lintel above open door
-        const lintelH = Math.max(0.5, lobbyH - doorH);
-        const lintel = new THREE.Mesh(
-          new THREE.BoxGeometry(isNS ? doorW + 0.2 : wallT, lintelH, isNS ? wallT : doorW + 0.2),
+        const head = new THREE.Mesh(
+          new THREE.BoxGeometry(isNS ? spanLen : wallT, headH, isNS ? wallT : spanLen),
           wallMat
         );
-        lintel.position.set(isNS ? 0 : offsetCoord, doorH + lintelH / 2, isNS ? offsetCoord : 0);
-        bGroup.add(lintel);
+        head.position.set(isNS ? centerAlong : offsetCoord, baseY + segH - headH * 0.5, isNS ? offsetCoord : centerAlong);
+        head.castShadow = true;
+        bGroup.add(sill, head);
 
-        // Door frame jambs + protruding entrance portico canopy & columns
-        for (const sign of [-1, 1]) {
-          const jamb = new THREE.Mesh(
-            new THREE.BoxGeometry(0.18, doorH, 0.18),
+        const startAlong = centerAlong - spanLen * 0.5;
+        for (let wi = 0; wi < count; wi++) {
+          const bayCenter = startAlong + (wi + 0.5) * bayW;
+          for (const endSign of [-1, 1]) {
+            const pierPos = bayCenter + endSign * (winW * 0.5 + pierEach * 0.5);
+            const pier = new THREE.Mesh(
+              new THREE.BoxGeometry(isNS ? pierEach : wallT, winH, isNS ? wallT : pierEach),
+              wallMat
+            );
+            pier.position.set(isNS ? pierPos : offsetCoord, baseY + sillH + winH * 0.5, isNS ? offsetCoord : pierPos);
+            bGroup.add(pier);
+          }
+
+          const glass = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? winW : 0.1, winH, isNS ? 0.1 : winW),
+            archSeeThroughGlassMat
+          );
+          glass.position.set(isNS ? bayCenter : offsetCoord, baseY + sillH + winH * 0.5, isNS ? offsetCoord : bayCenter);
+
+          const sillTrim = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? winW + 0.18 : wallT + 0.14, 0.11, isNS ? wallT + 0.14 : winW + 0.18),
             archFrameMat
           );
-          jamb.position.set(
-            isNS ? sign * (doorW / 2 - 0.08) : offsetCoord,
-            doorH / 2 + 0.1,
-            isNS ? offsetCoord : sign * (doorW / 2 - 0.08)
-          );
-          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, doorH + 0.25, 8), archFrameMat);
-          col.position.set(
-            isNS ? sign * (doorW / 2 + 0.5) : offsetCoord + outDir * 1.4,
-            (doorH + 0.25) / 2,
-            isNS ? offsetCoord + outDir * 1.4 : sign * (doorW / 2 + 0.5)
-          );
-          bGroup.add(jamb, col);
-        }
+          sillTrim.position.set(isNS ? bayCenter : offsetCoord, baseY + sillH + 0.04, isNS ? offsetCoord : bayCenter);
 
-        // Glowing Entrance Canopy Sign above doorway
-        const canopySign = new THREE.Mesh(
-          new THREE.BoxGeometry(isNS ? doorW + 2.4 : 2.1, 0.65, isNS ? 2.1 : doorW + 2.4),
-          signMat
+          const topTrim = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? winW + 0.14 : wallT + 0.1, 0.09, isNS ? wallT + 0.1 : winW + 0.14),
+            archFrameMat
+          );
+          topTrim.position.set(isNS ? bayCenter : offsetCoord, baseY + sillH + winH - 0.03, isNS ? offsetCoord : bayCenter);
+
+          const centerMul = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? 0.09 : wallT * 0.45, winH, isNS ? wallT * 0.45 : 0.09),
+            archFrameMat
+          );
+          centerMul.position.set(isNS ? bayCenter : offsetCoord, baseY + sillH + winH * 0.5, isNS ? offsetCoord : bayCenter);
+
+          bGroup.add(glass, sillTrim, topTrim, centerMul);
+        }
+        return;
+      }
+
+      const sillH = 1.08;
+      const headH = Math.max(0.45, Math.min(1.05, segH * 0.2));
+      const winH = Math.max(0.8, segH - sillH - headH);
+      const colW = Math.min(0.65, spanLen * 0.14);
+      const glassSpan = spanLen - colW * 2;
+
+      const sill = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? spanLen : wallT, sillH, isNS ? wallT : spanLen),
+        wallMat
+      );
+      sill.position.set(isNS ? centerAlong : offsetCoord, baseY + sillH * 0.5, isNS ? offsetCoord : centerAlong);
+      sill.castShadow = true;
+
+      const head = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? spanLen : wallT, headH, isNS ? wallT : spanLen),
+        wallMat
+      );
+      head.position.set(isNS ? centerAlong : offsetCoord, baseY + segH - headH * 0.5, isNS ? offsetCoord : centerAlong);
+      head.castShadow = true;
+      bGroup.add(sill, head);
+
+      for (const endSign of [-1, 1]) {
+        const pillarPos = centerAlong + endSign * (spanLen * 0.5 - colW * 0.5);
+        const pillar = new THREE.Mesh(
+          new THREE.BoxGeometry(isNS ? colW : wallT, winH, isNS ? wallT : colW),
+          wallMat
         );
-        canopySign.position.set(
-          isNS ? 0 : offsetCoord + outDir * 0.9,
-          doorH + 0.42,
-          isNS ? offsetCoord + outDir * 0.9 : 0
+        pillar.position.set(isNS ? pillarPos : offsetCoord, baseY + sillH + winH * 0.5, isNS ? offsetCoord : pillarPos);
+        bGroup.add(pillar);
+      }
+
+      if (glassSpan > 0.3) {
+        const glass = new THREE.Mesh(
+          new THREE.BoxGeometry(isNS ? glassSpan : 0.12, winH, isNS ? 0.12 : glassSpan),
+          archSeeThroughGlassMat
         );
-        bGroup.add(canopySign);
+        glass.position.set(isNS ? centerAlong : offsetCoord, baseY + sillH + winH * 0.5, isNS ? offsetCoord : centerAlong);
+        bGroup.add(glass);
+
+        const mullions = Math.max(0, Math.floor(glassSpan / 3.6) - 1);
+        for (let mi = 1; mi <= mullions; mi++) {
+          const mPos = centerAlong - glassSpan * 0.5 + (glassSpan * mi) / (mullions + 1);
+          const mul = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? 0.14 : wallT * 0.65, winH, isNS ? wallT * 0.65 : 0.14),
+            archFrameMat
+          );
+          mul.position.set(isNS ? mPos : offsetCoord, baseY + sillH + winH * 0.5, isNS ? offsetCoord : mPos);
+          bGroup.add(mul);
+        }
       }
     };
 
-    buildWall('north');
-    buildWall('south');
-    buildWall('east');
-    buildWall('west');
+    for (let f = 0; f < floorsCount; f++) {
+      const fBaseY = f * floorH;
+      const fTopY = fBaseY + floorTopOffset;
 
-    // Upper tower floors above ground lobby with individual framed windows & glass balconies (kaca balkon)
-    if (totalH > lobbyH + 1.5) {
-      const upperH = totalH - lobbyH;
-      const upperBody = new THREE.Mesh(
-        new THREE.BoxGeometry(w - 0.2, upperH, d - 0.2),
-        wallMat
-      );
-      upperBody.position.y = lobbyH + upperH / 2;
-      upperBody.castShadow = true;
-      bGroup.add(upperBody);
+      const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w - 0.2, 0.24, d - 0.2), floorMat);
+      floorMesh.position.y = fBaseY + floorTopOffset - 0.12;
+      floorMesh.receiveShadow = true;
+      bGroup.add(floorMesh);
 
-      const floors = Math.max(1, Math.floor(upperH / 3.2));
-      const cols = Math.max(2, Math.floor((w - 2.0) / 3.2));
-      for (let f = 0; f < floors; f++) {
-        const wy = lobbyH + 1.7 + f * 3.1;
-        if (wy > totalH - 0.9) break;
-        for (let c = 0; c < cols; c++) {
-          const wx = -((cols - 1) * 3.0) / 2 + c * 3.0;
-          for (const zSign of [-1, 1]) {
-            const wf = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.65, 0.14), archFrameMat);
-            wf.position.set(wx, wy, zSign * (d / 2 - 0.04));
-            const wg = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.38, 0.18), archDarkGlassMat);
-            wg.position.set(wx, wy, zSign * (d / 2 - 0.02));
-            bGroup.add(wf, wg);
+      walkables.push({
+        minX: f === 0 ? x - w / 2 - 0.8 : x - w / 2 + 0.25,
+        maxX: f === 0 ? x + w / 2 + 0.8 : x + w / 2 - 0.25,
+        minZ: f === 0 ? z - d / 2 - 0.8 : z - d / 2 + 0.25,
+        maxZ: f === 0 ? z + d / 2 + 0.8 : z + d / 2 - 0.25,
+        topY: fTopY,
+      });
+
+      const ceilSlab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.3, d), innerWallMat);
+      ceilSlab.position.y = fBaseY + floorH - 0.05;
+      bGroup.add(ceilSlab);
+
+      for (const lx of [-w * 0.22, w * 0.22]) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.1, d * 0.45), ceilingLampMat);
+        panel.position.set(lx, fBaseY + floorH - 0.22, 0);
+        bGroup.add(panel);
+      }
+
+      const buildFloorWall = (side: 'north' | 'south' | 'east' | 'west') => {
+        const isNS = side === 'north' || side === 'south';
+        const span = isNS ? w : d;
+        const offsetCoord =
+          side === 'north'
+            ? -d / 2 + wallT / 2
+            : side === 'south'
+              ? d / 2 - wallT / 2
+              : side === 'west'
+                ? -w / 2 + wallT / 2
+                : w / 2 - wallT / 2;
+        const outDir = side === 'north' || side === 'west' ? -1 : 1;
+
+        if (side !== doorSide || f > 0) {
+          buildPiercedWallSegment(isNS, 0, span, offsetCoord, fBaseY, floorH);
+          if (f === 0) {
+            if (isNS) {
+              colliders.push({
+                minX: x - w / 2 - 0.3,
+                maxX: x + w / 2 + 0.3,
+                minZ: z + offsetCoord - wallT / 2 - 0.3,
+                maxZ: z + offsetCoord + wallT / 2 + 0.3,
+                minY: 0,
+                maxY: totalH + 0.4,
+                tag: 'enterable_wall',
+              });
+            } else {
+              colliders.push({
+                minX: x + offsetCoord - wallT / 2 - 0.3,
+                maxX: x + offsetCoord + wallT / 2 + 0.3,
+                minZ: z - d / 2 - 0.3,
+                maxZ: z + d / 2 + 0.3,
+                minY: 0,
+                maxY: totalH + 0.4,
+                tag: 'enterable_wall',
+              });
+            }
           }
-        }
-        for (let c = 0; c < cols; c++) {
-          const wz = -((cols - 1) * 3.0) / 2 + c * 3.0;
-          for (const xSign of [-1, 1]) {
-            const wf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.65, 2.0), archFrameMat);
-            wf.position.set(xSign * (w / 2 - 0.04), wy, wz);
-            const wg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.38, 1.7), archDarkGlassMat);
-            wg.position.set(xSign * (w / 2 - 0.02), wy, wz);
-            bGroup.add(wf, wg);
-          }
-        }
+        } else {
+          // Ground floor doorway wall split into pierced storefront glass piers + open doorway + canopy
+          const pierSpan = (span - doorW) / 2;
+          for (const sign of [-1, 1]) {
+            const pierCenter = sign * (doorW / 2 + pierSpan / 2);
+            buildPiercedWallSegment(isNS, pierCenter, pierSpan, offsetCoord, 0, floorH);
 
-        // Glass Balcony on the doorSide facade for Hotel / Mall
-        const isNS = doorSide === 'north' || doorSide === 'south';
-        const dirSign = doorSide === 'north' || doorSide === 'west' ? -1 : 1;
-        const bSlab = new THREE.Mesh(
-          new THREE.BoxGeometry(isNS ? 6.4 : 1.5, 0.2, isNS ? 1.5 : 6.4),
-          archFrameMat
+            if (isNS) {
+              colliders.push({
+                minX: x + pierCenter - pierSpan / 2 - 0.25,
+                maxX: x + pierCenter + pierSpan / 2 + 0.25,
+                minZ: z + offsetCoord - wallT / 2 - 0.25,
+                maxZ: z + offsetCoord + wallT / 2 + 0.25,
+                minY: 0,
+                maxY: totalH + 0.4,
+                tag: 'enterable_wall',
+              });
+            } else {
+              colliders.push({
+                minX: x + offsetCoord - wallT / 2 - 0.25,
+                maxX: x + offsetCoord + wallT / 2 + 0.25,
+                minZ: z + pierCenter - pierSpan / 2 - 0.25,
+                maxZ: z + pierCenter + pierSpan / 2 + 0.25,
+                minY: 0,
+                maxY: totalH + 0.4,
+                tag: 'enterable_wall',
+              });
+            }
+          }
+
+          if (floorsCount > 1) {
+            // Keep upper floors solid across ground doorway span so upper floors are safely enclosed
+            if (isNS) {
+              colliders.push({
+                minX: x - doorW / 2 - 0.15,
+                maxX: x + doorW / 2 + 0.15,
+                minZ: z + offsetCoord - wallT / 2 - 0.25,
+                maxZ: z + offsetCoord + wallT / 2 + 0.25,
+                minY: floorH - 0.35,
+                maxY: totalH + 0.4,
+                tag: 'enterable_wall',
+              });
+            } else {
+              colliders.push({
+                minX: x + offsetCoord - wallT / 2 - 0.25,
+                maxX: x + offsetCoord + wallT / 2 + 0.25,
+                minZ: z - doorW / 2 - 0.15,
+                maxZ: z + doorW / 2 + 0.15,
+                minY: floorH - 0.35,
+                maxY: totalH + 0.4,
+                tag: 'enterable_wall',
+              });
+            }
+          }
+
+          const lintelH = Math.max(0.5, floorH - doorH);
+          const lintel = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? doorW + 0.2 : wallT, lintelH, isNS ? wallT : doorW + 0.2),
+            wallMat
+          );
+          lintel.position.set(isNS ? 0 : offsetCoord, doorH + lintelH / 2, isNS ? offsetCoord : 0);
+          bGroup.add(lintel);
+
+          for (const sign of [-1, 1]) {
+            const jamb = new THREE.Mesh(
+              new THREE.BoxGeometry(0.18, doorH, 0.18),
+              archFrameMat
+            );
+            jamb.position.set(
+              isNS ? sign * (doorW / 2 - 0.08) : offsetCoord,
+              doorH / 2 + 0.1,
+              isNS ? offsetCoord : sign * (doorW / 2 - 0.08)
+            );
+            const col = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, doorH + 0.25, 8), archFrameMat);
+            col.position.set(
+              isNS ? sign * (doorW / 2 + 0.5) : offsetCoord + outDir * 1.4,
+              (doorH + 0.25) / 2,
+              isNS ? offsetCoord + outDir * 1.4 : sign * (doorW / 2 + 0.5)
+            );
+            bGroup.add(jamb, col);
+          }
+
+          const canopySign = new THREE.Mesh(
+            new THREE.BoxGeometry(isNS ? doorW + 2.4 : 2.1, 0.65, isNS ? 2.1 : doorW + 2.4),
+            signMat
+          );
+          canopySign.position.set(
+            isNS ? 0 : offsetCoord + outDir * 0.9,
+            doorH + 0.42,
+            isNS ? offsetCoord + outDir * 0.9 : 0
+          );
+          bGroup.add(canopySign);
+        }
+      };
+
+      buildFloorWall('north');
+      buildFloorWall('south');
+      buildFloorWall('east');
+      buildFloorWall('west');
+
+      interiors.push({
+        minX: x - w / 2 + wallT,
+        maxX: x + w / 2 - wallT,
+        minZ: z - d / 2 + wallT,
+        maxZ: z + d / 2 - wallT,
+        floorY: fBaseY,
+        ceilingY: fBaseY + floorH - 0.1,
+        name: floorsCount > 1 ? `${name} Lt.${f + 1}` : name,
+      });
+    }
+
+    // Exterior architectural trim bands for multi-floor buildings
+    if (floorsCount > 1) {
+      for (let f = 1; f <= floorsCount; f++) {
+        const band = new THREE.Mesh(
+          new THREE.BoxGeometry(w + 0.4, 0.28, d + 0.4),
+          getPBRMat('enterTrim', accentColor, 0.35, 0.35)
         );
-        bSlab.position.set(
-          isNS ? 0 : dirSign * (w / 2 + 0.65),
-          wy - 0.95,
-          isNS ? dirSign * (d / 2 + 0.65) : 0
-        );
-        const bGlass = new THREE.Mesh(
-          new THREE.BoxGeometry(isNS ? 6.3 : 0.08, 0.95, isNS ? 0.08 : 6.3),
-          archBalconyGlassMat
-        );
-        bGlass.position.set(
-          isNS ? 0 : dirSign * (w / 2 + 1.35),
-          wy - 0.38,
-          isNS ? dirSign * (d / 2 + 1.35) : 0
-        );
-        const bRail = new THREE.Mesh(
-          new THREE.BoxGeometry(isNS ? 6.4 : 0.12, 0.08, isNS ? 0.12 : 6.4),
-          poleMat
-        );
-        bRail.position.set(
-          isNS ? 0 : dirSign * (w / 2 + 1.35),
-          wy + 0.12,
-          isNS ? dirSign * (d / 2 + 1.35) : 0
-        );
-        bGroup.add(bSlab, bGlass, bRail);
+        band.position.y = f * floorH;
+        bGroup.add(band);
       }
     }
 
-    // Roof Parapet + Rooftop Mechanical Trim
+    // Roof Parapet
     const roof = new THREE.Mesh(
       new THREE.BoxGeometry(w + 0.7, 0.5, d + 0.7),
       getPBRMat('roof', roofColor, 0.5, 0.3)
     );
     roof.position.y = totalH + 0.25;
     roof.castShadow = true;
+    roof.receiveShadow = true;
     bGroup.add(roof);
 
     scene.add(bGroup);
-
-    interiors.push({
-      minX: x - w / 2 + wallT,
-      maxX: x + w / 2 - wallT,
-      minZ: z - d / 2 + wallT,
-      maxZ: z + d / 2 - wallT,
-      ceilingY: lobbyH,
-      name,
-    });
-
     return bGroup;
   };
 
@@ -1706,33 +1791,67 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       rampEndY: ascAlongAxis ? floor2TopY : floorTopY,
     });
 
-    // Porch Canopy & Twin Terrace Pillars
-    const porchCanopy = new THREE.Mesh(new THREE.BoxGeometry(w * 0.76, 0.18, 2.5), roofMat);
-    porchCanopy.position.set(0, 3.45, d / 2 + 1.2);
-    porchCanopy.rotation.x = 0.14;
-    hGroup.add(porchCanopy);
-    for (const px of [-w * 0.34, w * 0.34]) {
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 3.2, 8), archFrameMat);
-      pillar.position.set(px, 1.78, d / 2 + 2.15);
+    // Front Terrace Twin Pillars supporting the 2nd-Floor Exterior Balcony Deck
+    const balcW = w * 0.84;
+    const balcD = 2.2;
+    for (const px of [-balcW * 0.43, balcW * 0.43]) {
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, h - 0.02, 8), archFrameMat);
+      pillar.position.set(px, (h - 0.02) / 2, d / 2 + balcD - 0.32);
       hGroup.add(pillar);
     }
 
-    // 2. Hollow Walls + Framed Open Doorway + Swung-Open Wooden Door Leaf
+    // 2. Hollow Walls with Pierced Side Windows + Framed Open Doorway + Swung-Open Wooden Door Leaf
     const northWall = new THREE.Mesh(new THREE.BoxGeometry(w, h, wallT), wallMat);
     northWall.position.set(0, h / 2, -d / 2 + wallT / 2);
     northWall.castShadow = true;
-    const westWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, d), wallMat);
-    westWall.position.set(-w / 2 + wallT / 2, h / 2, 0);
-    westWall.castShadow = true;
-    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, d), wallMat);
-    eastWall.position.set(w / 2 - wallT / 2, h / 2, 0);
-    eastWall.castShadow = true;
 
+    // West & East Side Walls pierced with open center window (width 2.2m, y = 1.55..3.05)
+    const sideEndLen = (d - 2.2) / 2;
+    for (const sx of [-w / 2 + wallT / 2, w / 2 - wallT / 2]) {
+      for (const zSign of [-1, 1]) {
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, sideEndLen), wallMat);
+        seg.position.set(sx, h / 2, zSign * (1.1 + sideEndLen / 2));
+        seg.castShadow = true;
+        hGroup.add(seg);
+      }
+      const sSill = new THREE.Mesh(new THREE.BoxGeometry(wallT, 1.55, 2.2), wallMat);
+      sSill.position.set(sx, 0.775, 0);
+      const sHead = new THREE.Mesh(new THREE.BoxGeometry(wallT, h - 3.05, 2.2), wallMat);
+      sHead.position.set(sx, 3.05 + (h - 3.05) / 2, 0);
+      const swfBot = new THREE.Mesh(new THREE.BoxGeometry(wallT + 0.1, 0.12, 2.24), archFrameMat);
+      swfBot.position.set(sx, 1.56, 0);
+      const swfTop = new THREE.Mesh(new THREE.BoxGeometry(wallT + 0.08, 0.1, 2.24), archFrameMat);
+      swfTop.position.set(sx, 3.04, 0);
+      const swfMul = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.48, 0.1), archFrameMat);
+      swfMul.position.set(sx, 2.3, 0);
+      const swg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.38, 2.02), archSeeThroughGlassMat);
+      swg.position.set(sx, 2.3, 0);
+      hGroup.add(sSill, sHead, swfBot, swfTop, swfMul, swg);
+    }
+
+    // Front Doorway & Pierced Front Windows
     const pierSpan = (w - doorW) / 2;
-    const leftPier = new THREE.Mesh(new THREE.BoxGeometry(pierSpan, h, wallT), wallMat);
-    leftPier.position.set(-doorW / 2 - pierSpan / 2, h / 2, d / 2 - wallT / 2);
-    const rightPier = new THREE.Mesh(new THREE.BoxGeometry(pierSpan, h, wallT), wallMat);
-    rightPier.position.set(doorW / 2 + pierSpan / 2, h / 2, d / 2 - wallT / 2);
+    const frontWinW = 1.85;
+    const pierSideSpan = (pierSpan - frontWinW) / 2;
+    for (const side of [-1, 1]) {
+      const pierCenter = side * (doorW / 2 + pierSpan / 2);
+      for (const sub of [-1, 1]) {
+        const subSeg = new THREE.Mesh(new THREE.BoxGeometry(pierSideSpan, h, wallT), wallMat);
+        subSeg.position.set(pierCenter + sub * (frontWinW / 2 + pierSideSpan / 2), h / 2, d / 2 - wallT / 2);
+        hGroup.add(subSeg);
+      }
+      const fSill = new THREE.Mesh(new THREE.BoxGeometry(frontWinW, 1.5, wallT), wallMat);
+      fSill.position.set(pierCenter, 0.75, d / 2 - wallT / 2);
+      const fHead = new THREE.Mesh(new THREE.BoxGeometry(frontWinW, h - 3.0, wallT), wallMat);
+      fHead.position.set(pierCenter, 3.0 + (h - 3.0) / 2, d / 2 - wallT / 2);
+      const wg = new THREE.Mesh(new THREE.BoxGeometry(frontWinW - 0.14, 1.36, 0.1), archSeeThroughGlassMat);
+      wg.position.set(pierCenter, 2.25, d / 2 - wallT / 2);
+      const ws = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.34), archFrameMat);
+      ws.position.set(pierCenter, 1.45, d / 2 + 0.08);
+      const wm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.36, 0.22), archFrameMat);
+      wm.position.set(pierCenter, 2.25, d / 2 - wallT / 2);
+      hGroup.add(fSill, fHead, wg, ws, wm);
+    }
     const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.1, h - doorH, wallT), wallMat);
     lintel.position.set(0, doorH + (h - doorH) / 2, d / 2 - wallT / 2);
 
@@ -1746,41 +1865,89 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const openDoorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.4, doorH - 0.15, 0.1), woodMat);
     openDoorLeaf.position.set(-doorW / 2 + 0.18, doorH / 2 + 0.08, d / 2 - wallT - 0.68);
     openDoorLeaf.rotation.y = Math.PI / 2.2;
-    hGroup.add(northWall, westWall, eastWall, leftPier, rightPier, lintel, doorHeader, openDoorLeaf);
+    hGroup.add(northWall, lintel, doorHeader, openDoorLeaf);
 
-    // 3. Framed Windows (Front Left/Right + East/West Sides)
-    for (const wx of [-doorW / 2 - pierSpan / 2, doorW / 2 + pierSpan / 2]) {
-      const wf = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.55, 0.14), archFrameMat);
-      wf.position.set(wx, 2.25, d / 2 + 0.03);
-      const wg = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.28, 0.18), archDarkGlassMat);
-      wg.position.set(wx, 2.25, d / 2 + 0.05);
-      const ws = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.34), archFrameMat);
-      ws.position.set(wx, 1.45, d / 2 + 0.08);
-      const wm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.32, 0.22), archFrameMat);
-      wm.position.set(wx, 2.25, d / 2 + 0.06);
-      hGroup.add(wf, wg, ws, wm);
-    }
-    for (const sx of [-w / 2 - 0.02, w / 2 + 0.02]) {
-      const swf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.5, 2.2), archFrameMat);
-      swf.position.set(sx, 2.3, 0);
-      const swg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.22, 1.9), archDarkGlassMat);
-      swg.position.set(sx, 2.3, 0);
-      hGroup.add(swf, swg);
-    }
-
-    // 4. Walkable Hollow 2nd Floor / Loft Bedroom with Glass Balcony Terrace + Pitched Atap Genteng
-    const upperH = hasUpperBalcony ? 3.2 : 2.85;
+    // 4. Walkable Hollow 2nd Floor with 1 Exterior Balcony Door + 2 Transparent Framed Windows + Walkable Exterior Balcony!
+    const upperH = hasUpperBalcony ? 3.2 : 3.0;
+    const uDoorW = 2.3;
+    const uDoorH = 2.45;
     const uBack = new THREE.Mesh(new THREE.BoxGeometry(w, upperH, wallT), wallMat);
     uBack.position.set(0, h + upperH / 2, -d / 2 + wallT / 2);
     const uWest = new THREE.Mesh(new THREE.BoxGeometry(wallT, upperH, d), wallMat);
     uWest.position.set(-w / 2 + wallT / 2, h + upperH / 2, 0);
     const uEast = new THREE.Mesh(new THREE.BoxGeometry(wallT, upperH, d), wallMat);
     uEast.position.set(w / 2 - wallT / 2, h + upperH / 2, 0);
-    const balcGlass = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 1.05, 0.1), archBalconyGlassMat);
-    balcGlass.position.set(0, h + 0.65, d / 2 - 0.2);
-    const balcRail = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 0.08, 0.14), poleMat);
-    balcRail.position.set(0, h + 1.2, d / 2 - 0.2);
-    hGroup.add(uBack, uWest, uEast, balcGlass, balcRail);
+    hGroup.add(uBack, uWest, uEast);
+
+    // Floor 2 front wall: 1 center balcony door + 2 side-by-side transparent windows
+    const uZFront = d / 2 - wallT / 2;
+    const uPierSpan = (w - uDoorW) / 2;
+    const uWinW = 1.7;
+    const uPierSubSpan = (uPierSpan - uWinW) / 2;
+    for (const side of [-1, 1]) {
+      const uPierCenter = side * (uDoorW / 2 + uPierSpan / 2);
+      for (const sub of [-1, 1]) {
+        const subSeg = new THREE.Mesh(new THREE.BoxGeometry(uPierSubSpan, upperH, wallT), wallMat);
+        subSeg.position.set(uPierCenter + sub * (uWinW / 2 + uPierSubSpan / 2), h + upperH / 2, uZFront);
+        subSeg.castShadow = true;
+        hGroup.add(subSeg);
+      }
+      const uSill = new THREE.Mesh(new THREE.BoxGeometry(uWinW, 0.88, wallT), wallMat);
+      uSill.position.set(uPierCenter, h + 0.44, uZFront);
+      const uHead = new THREE.Mesh(new THREE.BoxGeometry(uWinW, upperH - 2.26, wallT), wallMat);
+      uHead.position.set(uPierCenter, h + 2.26 + (upperH - 2.26) / 2, uZFront);
+      const uGlass = new THREE.Mesh(new THREE.BoxGeometry(uWinW - 0.14, 1.3, 0.1), archSeeThroughGlassMat);
+      uGlass.position.set(uPierCenter, h + 1.57, uZFront);
+      const uWinSill = new THREE.Mesh(new THREE.BoxGeometry(uWinW + 0.22, 0.12, 0.34), archFrameMat);
+      uWinSill.position.set(uPierCenter, h + 0.9, uZFront + 0.08);
+      const uWinTop = new THREE.Mesh(new THREE.BoxGeometry(uWinW + 0.16, 0.1, 0.28), archFrameMat);
+      uWinTop.position.set(uPierCenter, h + 2.24, uZFront + 0.05);
+      const uWinMul = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.3, 0.2), archFrameMat);
+      uWinMul.position.set(uPierCenter, h + 1.57, uZFront);
+      hGroup.add(uSill, uHead, uGlass, uWinSill, uWinTop, uWinMul);
+    }
+
+    const uLintel = new THREE.Mesh(new THREE.BoxGeometry(uDoorW + 0.1, upperH - uDoorH, wallT), wallMat);
+    uLintel.position.set(0, h + uDoorH + (upperH - uDoorH) / 2, uZFront);
+    for (const jx of [-uDoorW / 2 + 0.06, uDoorW / 2 - 0.06]) {
+      const uJamb = new THREE.Mesh(new THREE.BoxGeometry(0.15, uDoorH, wallT + 0.08), woodMat);
+      uJamb.position.set(jx, h + uDoorH / 2 + 0.08, uZFront);
+      hGroup.add(uJamb);
+    }
+    const uDoorHead = new THREE.Mesh(new THREE.BoxGeometry(uDoorW + 0.18, 0.16, wallT + 0.08), woodMat);
+    uDoorHead.position.set(0, h + uDoorH + 0.06, uZFront);
+    const uOpenDoor = new THREE.Mesh(new THREE.BoxGeometry(1.15, uDoorH - 0.14, 0.09), woodMat);
+    uOpenDoor.position.set(-uDoorW / 2 + 0.18, h + uDoorH / 2 + 0.08, uZFront - wallT * 0.5 - 0.52);
+    uOpenDoor.rotation.y = Math.PI / 2.2;
+    hGroup.add(uLintel, uDoorHead, uOpenDoor);
+
+    // Exterior Projecting Balcony Deck (Balkon Luar) + 3-Sided Glass Balustrade
+    const balcDeck = new THREE.Mesh(new THREE.BoxGeometry(balcW, 0.24, balcD), floorMat);
+    balcDeck.position.set(0, floor2TopY - 0.12, d / 2 + balcD / 2 - 0.05);
+    balcDeck.castShadow = true;
+    balcDeck.receiveShadow = true;
+    const balcFascia = new THREE.Mesh(new THREE.BoxGeometry(balcW + 0.18, 0.2, balcD + 0.14), archFrameMat);
+    balcFascia.position.set(0, floor2TopY - 0.15, d / 2 + balcD / 2 - 0.05);
+
+    const balcFrontZ = d / 2 + balcD - 0.14;
+    const balcGlass = new THREE.Mesh(new THREE.BoxGeometry(balcW - 0.2, 1.02, 0.1), archBalconyGlassMat);
+    balcGlass.position.set(0, floor2TopY + 0.52, balcFrontZ);
+    const balcRail = new THREE.Mesh(new THREE.BoxGeometry(balcW - 0.05, 0.08, 0.14), poleMat);
+    balcRail.position.set(0, floor2TopY + 1.05, balcFrontZ);
+    hGroup.add(balcDeck, balcFascia, balcGlass, balcRail);
+
+    for (const bxSign of [-1, 1]) {
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.02, balcD), archBalconyGlassMat);
+      sideGlass.position.set(bxSign * (balcW / 2 - 0.08), floor2TopY + 0.52, d / 2 + balcD / 2 - 0.06);
+      const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, balcD + 0.06), poleMat);
+      sideRail.position.set(bxSign * (balcW / 2 - 0.08), floor2TopY + 1.05, d / 2 + balcD / 2 - 0.06);
+      hGroup.add(sideGlass, sideRail);
+    }
+
+    walkables.push({
+      ...toWorldAABB(0, d / 2 + balcD / 2 - 0.18, balcW / 2 - 0.12, balcD / 2 + 0.22),
+      topY: floor2TopY,
+    });
 
     const roofBaseY = h + upperH;
     const roofW = w;
@@ -1878,7 +2045,12 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     const eastCol = toWorldAABB(w / 2 - wallT / 2, 0, wallT / 2 + 0.2, d / 2 + 0.2);
     const frontLCol = toWorldAABB(-doorW / 2 - pierSpan / 2, d / 2 - wallT / 2, pierSpan / 2 + 0.2, wallT / 2 + 0.2);
     const frontRCol = toWorldAABB(doorW / 2 + pierSpan / 2, d / 2 - wallT / 2, pierSpan / 2 + 0.2, wallT / 2 + 0.2);
-    const upperFrontRailCol = toWorldAABB(0, d / 2 - wallT / 2, doorW / 2 + 0.1, wallT / 2 + 0.2);
+    const uDoorMidSpan = Math.max(0.2, (doorW - uDoorW) / 2);
+    const upperFrontLCol = toWorldAABB(-uDoorW / 2 - uDoorMidSpan / 2, d / 2 - wallT / 2, uDoorMidSpan / 2 + 0.1, wallT / 2 + 0.2);
+    const upperFrontRCol = toWorldAABB(uDoorW / 2 + uDoorMidSpan / 2, d / 2 - wallT / 2, uDoorMidSpan / 2 + 0.1, wallT / 2 + 0.2);
+    const balcFrontRailCol = toWorldAABB(0, balcFrontZ, balcW / 2 + 0.15, 0.22);
+    const balcLeftRailCol = toWorldAABB(-balcW / 2 + 0.08, d / 2 + balcD / 2 - 0.06, 0.22, balcD / 2 + 0.15);
+    const balcRightRailCol = toWorldAABB(balcW / 2 - 0.08, d / 2 + balcD / 2 - 0.06, 0.22, balcD / 2 + 0.15);
     const fenceLCol = toWorldAABB(-2.0 - fenceLeftSpan / 2, fenceZ, fenceLeftSpan / 2, 0.25);
     const fenceRCol = toWorldAABB(2.0 + fenceLeftSpan / 2, fenceZ, fenceLeftSpan / 2, 0.25);
     const treeCol = toWorldAABB(yardTreeX, yardTreeZ, 0.42, 0.42);
@@ -1888,7 +2060,11 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       { ...eastCol, minY: 0, maxY: maxWallY, tag: 'house_wall' },
       { ...frontLCol, minY: 0, maxY: maxWallY, tag: 'house_wall' },
       { ...frontRCol, minY: 0, maxY: maxWallY, tag: 'house_wall' },
-      { ...upperFrontRailCol, minY: h - 0.3, maxY: maxWallY, tag: 'house_wall' },
+      { ...upperFrontLCol, minY: h - 0.3, maxY: maxWallY, tag: 'house_wall' },
+      { ...upperFrontRCol, minY: h - 0.3, maxY: maxWallY, tag: 'house_wall' },
+      { ...balcFrontRailCol, minY: h - 0.2, maxY: h + 2.2, tag: 'house_wall' },
+      { ...balcLeftRailCol, minY: h - 0.2, maxY: h + 2.2, tag: 'house_wall' },
+      { ...balcRightRailCol, minY: h - 0.2, maxY: h + 2.2, tag: 'house_wall' },
       { ...fenceLCol, minY: 0, maxY: 2.2, tag: 'yard_fence' },
       { ...fenceRCol, minY: 0, maxY: 2.2, tag: 'yard_fence' },
       { ...treeCol, minY: 0, maxY: 3.5, tag: 'tree' }
@@ -1928,22 +2104,23 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     );
   };
 
-  // --- 1. MINI LIFE GRAND MALL (Enterable at -20, 20; Door East onto Main Ave) ---
+  // --- 1. MINI LIFE GRAND MALL (3-Floor Enterable Mall with Lift & See-Through Glass Windows at -20, 20!) ---
   const mallGroup = addEnterableBuilding(
     'Mini Life Grand Mall',
     -20,
     20,
     18,
-    15,
+    14.4,
     18,
     0x3b82f6,
     0x1e293b,
     0x38bdf8,
     0xe2e8f0,
     'east',
-    5.2
+    5.2,
+    3
   );
-  // Mall Interior: Central Atrium Fountain/Planter, Boutique Counters, Cafe Seating
+  // Mall Interior: Central Atrium Fountain/Planter, Boutique Counters, Cafe Seating across Lt.1-Lt.3
   const mallPlanter = new THREE.Mesh(
     new THREE.CylinderGeometry(2.1, 2.3, 0.7, 12),
     getPBRMat('mallStone', 0x64748b, 0.5, 0.2)
@@ -1955,7 +2132,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   );
   mallWater.position.set(-1, 0.54, 0);
   mallGroup.add(mallPlanter, mallWater);
-  colliders.push({ minX: -23.1, maxX: -18.9, minZ: 17.9, maxZ: 22.1, tag: 'interior_prop' });
+  colliders.push({ minX: -23.1, maxX: -18.9, minZ: 17.9, maxZ: 22.1, minY: 0, maxY: 2.2, tag: 'interior_prop' });
 
   for (const bz of [-5.8, 5.8]) {
     const kiosk = new THREE.Mesh(
@@ -1966,28 +2143,47 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     mallGroup.add(kiosk);
     colliders.push({ minX: -26.8, maxX: -20.2, minZ: 20 + bz - 1.2, maxZ: 20 + bz + 1.2, minY: 0, maxY: 2.2, tag: 'interior_prop' });
   }
-  // Mall Panoramic Rooftop Deck + Working Lift (Lobby <-> Atap Mall 15m!)
+  // Upper floor mall seating/counters on Lt.2 & Lt.3
+  for (const ufY of [4.98, 9.78]) {
+    const loungeDesk = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 1.0, 1.8),
+      getPBRMat('mallKiosk', ufY > 7 ? 0x8b5cf6 : 0x0ea5e9, 0.4, 0.2)
+    );
+    loungeDesk.position.set(1.5, ufY + 0.5, -5.2);
+    const cafeTable = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.8, 2.2), woodMat);
+    cafeTable.position.set(2.5, ufY + 0.4, 4.5);
+    mallGroup.add(loungeDesk, cafeTable);
+  }
+
+  // Mall Panoramic Rooftop Deck + Working Lift across ALL 3 Floors + Atap Mall!
   const mallGoldMat = getPBRMat('mallElevGold', 0xd97706, 0.25, 0.78);
-  const mallLiftPanel = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.2, 0.45), mallGoldMat);
-  mallLiftPanel.position.set(-7.6, 1.78, 0);
-  mallLiftPanel.rotation.y = Math.PI / 2;
+  const mallLiftDarkMat = getPBRMat('mallLiftDark', 0x1e293b, 0.4, 0.65);
+  for (const ly of [0.18, 4.98, 9.78]) {
+    const mallLiftPanel = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.2, 0.45), mallGoldMat);
+    mallLiftPanel.position.set(-7.6, ly + 1.6, 0);
+    mallLiftPanel.rotation.y = Math.PI / 2;
+    const mallLiftDoor = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.8, 0.52), mallLiftDarkMat);
+    mallLiftDoor.position.set(-7.6, ly + 1.4, 0);
+    mallLiftDoor.rotation.y = Math.PI / 2;
+    mallGroup.add(mallLiftPanel, mallLiftDoor);
+  }
   const mallRoofPent = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.4, 4.2), getPBRMat('mallRoofPent', 0x1e293b, 0.4, 0.4));
-  mallRoofPent.position.set(-6.5, 17.2, 0);
+  mallRoofPent.position.set(-6.5, 16.6, 0);
   const mallRoofRailN = new THREE.Mesh(new THREE.BoxGeometry(18, 1.15, 0.14), archBalconyGlassMat);
-  mallRoofRailN.position.set(0, 16.08, -8.8);
+  mallRoofRailN.position.set(0, 15.48, -8.8);
   const mallRoofRailS = mallRoofRailN.clone();
   mallRoofRailS.position.z = 8.8;
   const mallRoofRailW = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.15, 18), archBalconyGlassMat);
-  mallRoofRailW.position.set(-8.8, 16.08, 0);
+  mallRoofRailW.position.set(-8.8, 15.48, 0);
   const mallRoofRailE = mallRoofRailW.clone();
   mallRoofRailE.position.x = 8.8;
-  mallGroup.add(mallLiftPanel, mallRoofPent, mallRoofRailN, mallRoofRailS, mallRoofRailW, mallRoofRailE);
-  walkables.push({ minX: -29, maxX: -11, minZ: 11, maxZ: 29, topY: 15.52 });
+  mallGroup.add(mallRoofPent, mallRoofRailN, mallRoofRailS, mallRoofRailW, mallRoofRailE);
+  walkables.push({ minX: -29, maxX: -11, minZ: 11, maxZ: 29, topY: 14.9 });
   colliders.push(
-    { minX: -29.2, maxX: -10.8, minZ: 10.7, maxZ: 11.4, minY: 14.8, maxY: 17.5, tag: 'building_wall' },
-    { minX: -29.2, maxX: -10.8, minZ: 28.6, maxZ: 29.3, minY: 14.8, maxY: 17.5, tag: 'building_wall' },
-    { minX: -29.3, maxX: -28.6, minZ: 10.8, maxZ: 29.2, minY: 14.8, maxY: 17.5, tag: 'building_wall' },
-    { minX: -11.4, maxX: -10.7, minZ: 10.8, maxZ: 29.2, minY: 14.8, maxY: 17.5, tag: 'building_wall' }
+    { minX: -29.2, maxX: -10.8, minZ: 10.7, maxZ: 11.4, minY: 14.3, maxY: 16.9, tag: 'building_wall' },
+    { minX: -29.2, maxX: -10.8, minZ: 28.6, maxZ: 29.3, minY: 14.3, maxY: 16.9, tag: 'building_wall' },
+    { minX: -29.3, maxX: -28.6, minZ: 10.8, maxZ: 29.2, minY: 14.3, maxY: 16.9, tag: 'building_wall' },
+    { minX: -11.4, maxX: -10.7, minZ: 10.8, maxZ: 29.2, minY: 14.3, maxY: 16.9, tag: 'building_wall' }
   );
   const mallElevator: ElevatorDef = {
     id: 'elev_grand_mall',
@@ -1996,16 +2192,26 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     z: 20,
     floors: [
       { floorNumber: 1, label: 'Lantai 1 · Atrium Mall', y: 0.18, spawnX: -25.4, spawnZ: 20 },
-      { floorNumber: 2, label: 'Atap Mall (Rooftop 15m · Panorama 360°)', y: 15.52, spawnX: -22.5, spawnZ: 20, isRooftop: true },
+      { floorNumber: 2, label: 'Lantai 2 · Galeri & Kafe', y: 4.98, spawnX: -25.4, spawnZ: 20 },
+      { floorNumber: 3, label: 'Lantai 3 · VIP Lounge & Kaca Kota', y: 9.78, spawnX: -25.4, spawnZ: 20 },
+      { floorNumber: 4, label: 'Atap Mall (Rooftop 15m · Panorama 360°)', y: 14.9, spawnX: -22.5, spawnZ: 20, isRooftop: true },
     ],
   };
   elevators.push(mallElevator);
-  interactZones.push(
-    { id: 'zone_elev_mall_0', label: 'Lift Grand Mall (Lt.1) - Tekan (E) ke Atap Mall', type: 'elevator', elevatorId: mallElevator.id, x: -26.5, y: 0.18, z: 20, radius: 4.8 },
-    { id: 'zone_elev_mall_1', label: 'Lift Grand Mall (Atap) - Tekan (E) Turun ke Lobi', type: 'elevator', elevatorId: mallElevator.id, x: -23.5, y: 15.52, z: 20, radius: 5.0 }
-  );
+  mallElevator.floors.forEach((fl, fIdx) => {
+    interactZones.push({
+      id: `zone_elev_mall_${fIdx}`,
+      label: `Lift Grand Mall (${fl.isRooftop ? 'Atap' : `Lt.${fl.floorNumber}`}) - Tekan (E) Pilih Lantai`,
+      type: 'elevator',
+      elevatorId: mallElevator.id,
+      x: fl.isRooftop ? -23.5 : -26.5,
+      y: fl.y,
+      z: 20,
+      radius: 4.8,
+    });
+  });
 
-  // --- 2. SKYLINE HOTEL & APARTEMEN (Tall 5-Floor Enterable Skyscraper + Working Lift + Beds + Rooftop Panorama!) ---
+  // --- 2. SKYLINE HOTEL & APARTEMEN (Tall 5-Floor Enterable Skyscraper + Small Suite Windows + Lift!) ---
   const hotelRes = createEnterableSkyscraper({
     id: 'core_hotel',
     name: 'Skyline Hotel & Apartemen',
@@ -2019,6 +2225,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     floorHeight: 4.6,
     bodyColor: 0x0284c7,
     accentColor: 0xf59e0b,
+    windowStyle: 'grid',
   });
   scene.add(hotelRes.group);
   for (const c of hotelRes.colliders) colliders.push(c);
@@ -2040,7 +2247,9 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     0x10b981,
     0xe2e8f0,
     'south',
-    4.4
+    4.4,
+    1,
+    'small_windows'
   );
   // Sloped striped shop awning over storefront
   const shopAwning = new THREE.Mesh(
@@ -2088,7 +2297,9 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     0xf59e0b,
     0x475569,
     'north',
-    6.4
+    6.4,
+    1,
+    'small_windows'
   );
   const rollingDoor = new THREE.Mesh(
     new THREE.BoxGeometry(6.3, 1.1, 0.28),
@@ -2131,7 +2342,61 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     getPBRMat('podium', 0xf8fafc, 0.25, 0.5, 0xa855f7, 0.25)
   );
   podium.position.set(0, 0.38, 0.5);
-  showroomGroup.add(podium);
+  // Showroom Rooftop Deck + Lift (Lt.1 <-> Atap Showroom)
+  const srLift = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 0.4), mallGoldMat);
+  srLift.position.set(-5.6, 1.68, 4.8);
+  const srRoofRailN = new THREE.Mesh(new THREE.BoxGeometry(16, 1.05, 0.12), archBalconyGlassMat);
+  srRoofRailN.position.set(0, 7.82, -5.8);
+  const srRoofRailS = srRoofRailN.clone();
+  srRoofRailS.position.z = 5.8;
+  const srRoofRailW = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.05, 12), archBalconyGlassMat);
+  srRoofRailW.position.set(-7.8, 7.82, 0);
+  const srRoofRailE = srRoofRailW.clone();
+  srRoofRailE.position.x = 7.8;
+  showroomGroup.add(podium, srLift, srRoofRailN, srRoofRailS, srRoofRailW, srRoofRailE);
+  walkables.push(
+    {
+      shape: 'circle',
+      centerX: 22,
+      centerZ: 56.5,
+      radius: 3.5,
+      minX: 18.5,
+      maxX: 25.5,
+      minZ: 53.0,
+      maxZ: 60.0,
+      topY: 0.58,
+    },
+    { minX: 14, maxX: 30, minZ: 50, maxZ: 62, topY: 7.3 }
+  );
+  colliders.push(
+    { minX: 13.8, maxX: 30.2, minZ: 49.7, maxZ: 50.4, minY: 6.7, maxY: 9.0, tag: 'building_wall' },
+    { minX: 13.8, maxX: 30.2, minZ: 61.6, maxZ: 62.3, minY: 6.7, maxY: 9.0, tag: 'building_wall' },
+    { minX: 13.7, maxX: 14.4, minZ: 49.8, maxZ: 62.2, minY: 6.7, maxY: 9.0, tag: 'building_wall' },
+    { minX: 29.6, maxX: 30.3, minZ: 49.8, maxZ: 62.2, minY: 6.7, maxY: 9.0, tag: 'building_wall' }
+  );
+  const showroomElevator: ElevatorDef = {
+    id: 'elev_showroom',
+    buildingName: 'Showroom Kendaraan',
+    x: 16.4,
+    z: 60.2,
+    floors: [
+      { floorNumber: 1, label: 'Lantai 1 · Galeri Mobil', y: 0.18, spawnX: 16.4, spawnZ: 58.6 },
+      { floorNumber: 2, label: 'Atap Showroom (Panorama Kota)', y: 7.3, spawnX: 18.5, spawnZ: 58.0, isRooftop: true },
+    ],
+  };
+  elevators.push(showroomElevator);
+  showroomElevator.floors.forEach((fl, idx) => {
+    interactZones.push({
+      id: `zone_elev_showroom_${idx}`,
+      label: `Lift Showroom (${fl.isRooftop ? 'Atap' : 'Lt.1'}) - Tekan (E) Naik/Turun`,
+      type: 'elevator',
+      elevatorId: showroomElevator.id,
+      x: fl.spawnX,
+      y: fl.y,
+      z: fl.spawnZ,
+      radius: 4.5,
+    });
+  });
 
   interactZones.push({
     id: 'zone_car_shop',
@@ -2142,7 +2407,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     radius: 8.0,
   });
 
-  // --- 6. MENARA SKYLINE PUSAT (Tall 6-Floor Enterable Skyscraper + Lift + Beds + 28m Rooftop Panorama!) ---
+  // --- 6. MENARA SKYLINE PUSAT (Tall 6-Floor Enterable Skyscraper + Panoramic Glass + Lift!) ---
   const skylineTowerRes = createEnterableSkyscraper({
     id: 'core_skyline_tower',
     name: 'Menara Skyline Pusat',
@@ -2156,6 +2421,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     floorHeight: 4.6,
     bodyColor: 0x4f46e5,
     accentColor: 0x38bdf8,
+    windowStyle: 'panoramic',
   });
   scene.add(skylineTowerRes.group);
   for (const c of skylineTowerRes.colliders) colliders.push(c);
@@ -2195,15 +2461,118 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     radius: 7.5,
   });
 
-  // Pasar Ikan / Fish Market near Lake (at 58, 52)
-  addBuilding(58, 52, 11, 5.2, 9, 0x06b6d4, 0x0f172a, 0x38bdf8);
+  // --- 7. GEDUNG PERKANTORAN & APARTEMEN BARAT (4-Floor Enterable Skyscraper + Slim Vertical Windows + Lift at -62, -57) ---
+  const westOfficeRes = createEnterableSkyscraper({
+    id: 'core_west_office',
+    name: 'Gedung Bisnis Barat',
+    x: -62,
+    y: 0,
+    z: -57,
+    rotY: 0,
+    width: 16,
+    depth: 12,
+    numFloors: 4,
+    floorHeight: 4.5,
+    bodyColor: 0x0f766e,
+    accentColor: 0x22d3ee,
+    windowStyle: 'tall_narrow',
+  });
+  scene.add(westOfficeRes.group);
+  for (const c of westOfficeRes.colliders) colliders.push(c);
+  for (const w of westOfficeRes.walkables) walkables.push(w);
+  for (const room of westOfficeRes.interiors) interiors.push(room);
+  for (const z of westOfficeRes.interactZones) interactZones.push(z);
+  elevators.push(westOfficeRes.elevator);
+
+  // Pasar Ikan / Fish Market near Lake (Enterable 2-Floor + Small Transparent Windows + Rooftop Deck with Lift at 58, 52!)
+  const fishMarketGroup = addEnterableBuilding(
+    'Pasar Ikan Segar',
+    58,
+    52,
+    12,
+    9.2,
+    10,
+    0x06b6d4,
+    0x0f172a,
+    0x38bdf8,
+    0xe0f2fe,
+    'north',
+    4.4,
+    2,
+    'small_windows'
+  );
+  const fishCounter = new THREE.Mesh(
+    new THREE.BoxGeometry(6.8, 1.1, 1.6),
+    getPBRMat('fishCounter', 0x0284c7, 0.35, 0.2)
+  );
+  fishCounter.position.set(0, 0.73, 3.2);
+  const fmLiftPanel = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 0.4), mallGoldMat);
+  fmLiftPanel.position.set(-4.2, 1.68, 3.8);
+  const fmLiftPanel2 = fmLiftPanel.clone();
+  fmLiftPanel2.position.y = 6.28;
+  const fmRoofRailN = new THREE.Mesh(new THREE.BoxGeometry(12, 1.05, 0.12), archBalconyGlassMat);
+  fmRoofRailN.position.set(0, 10.22, -4.8);
+  const fmRoofRailS = fmRoofRailN.clone();
+  fmRoofRailS.position.z = 4.8;
+  const fmRoofRailW = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.05, 10), archBalconyGlassMat);
+  fmRoofRailW.position.set(-5.8, 10.22, 0);
+  const fmRoofRailE = fmRoofRailW.clone();
+  fmRoofRailE.position.x = 5.8;
+  fishMarketGroup.add(fishCounter, fmLiftPanel, fmLiftPanel2, fmRoofRailN, fmRoofRailS, fmRoofRailW, fmRoofRailE);
+  walkables.push({ minX: 52, maxX: 64, minZ: 47, maxZ: 57, topY: 9.7 });
+  colliders.push(
+    { minX: 51.8, maxX: 64.2, minZ: 46.7, maxZ: 47.4, minY: 9.1, maxY: 11.4, tag: 'building_wall' },
+    { minX: 51.8, maxX: 64.2, minZ: 56.6, maxZ: 57.3, minY: 9.1, maxY: 11.4, tag: 'building_wall' },
+    { minX: 51.7, maxX: 52.4, minZ: 46.8, maxZ: 57.2, minY: 9.1, maxY: 11.4, tag: 'building_wall' },
+    { minX: 63.6, maxX: 64.3, minZ: 46.8, maxZ: 57.2, minY: 9.1, maxY: 11.4, tag: 'building_wall' }
+  );
+  const fishElevator: ElevatorDef = {
+    id: 'elev_pasar_ikan',
+    buildingName: 'Pasar Ikan Segar',
+    x: 53.8,
+    z: 55.2,
+    floors: [
+      { floorNumber: 1, label: 'Lantai 1 · Pasar Seafood', y: 0.18, spawnX: 53.8, spawnZ: 53.6 },
+      { floorNumber: 2, label: 'Lantai 2 · Resto & Jendela Danau', y: 4.78, spawnX: 53.8, spawnZ: 53.6 },
+      { floorNumber: 3, label: 'Atap Pasar Ikan (Pemandangan Danau)', y: 9.7, spawnX: 55.5, spawnZ: 53.6, isRooftop: true },
+    ],
+  };
+  elevators.push(fishElevator);
+  fishElevator.floors.forEach((fl, idx) => {
+    interactZones.push({
+      id: `zone_elev_fish_${idx}`,
+      label: `Lift Pasar Ikan (${fl.isRooftop ? 'Atap' : `Lt.${fl.floorNumber}`}) - Tekan (E) Naik/Turun`,
+      type: 'elevator',
+      elevatorId: fishElevator.id,
+      x: fl.spawnX,
+      y: fl.y,
+      z: fl.spawnZ,
+      radius: 4.4,
+    });
+  });
   interactZones.push({
     id: 'zone_fish_market',
-    label: 'Pasar Ikan Segar - Tekan INTERAKSI (E) Jual Semua Ikan',
+    label: 'Pasar Ikan Segar #1 [K0] - Tekan (E) Jual Ikan & Daftar Harga',
     type: 'fish_market',
     x: 58,
-    z: 45,
-    radius: 7.0,
+    z: 47,
+    radius: 8.5,
+  });
+
+  // 2nd Core City Fish Market Stall (Pasar Ikan Barat [K0] at -62, 90)
+  const westFishStall = createFishMarketStallGroup('Pasar Ikan Barat K0', 0x0d9488);
+  westFishStall.position.set(-62, 0, 90);
+  scene.add(westFishStall);
+  walkables.push({ minX: -66.8, maxX: -57.2, minZ: 86.1, maxZ: 95.4, topY: 0.22 });
+  colliders.push({ minX: -66.5, maxX: -57.5, minZ: 86.4, maxZ: 92.8, tag: 'fish_market_stall' });
+  interactZones.push({
+    id: 'zone_fish_market_west',
+    label: 'Pasar Ikan Barat #2 [K0] - Tekan (E) Jual Ikan & Daftar Harga',
+    type: 'fish_market',
+    x: -62,
+    y: 0.22,
+    z: 94.6,
+    radius: 8.0,
   });
 
   // =========================================================================
@@ -2228,6 +2597,14 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
     const w = 9.2;
     const d = 7.4;
+    const frontPadX = facing === 'west' ? x - 1.8 : x + 1.8;
+    walkables.push({
+      minX: frontPadX - 4.4,
+      maxX: frontPadX + 4.4,
+      minZ: z - 5.2,
+      maxZ: z + 5.2,
+      topY: 0.22,
+    });
     colliders.push({
       minX: x - d / 2 - 0.5,
       maxX: x + d / 2 + 0.5,
@@ -2243,6 +2620,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       type: 'retail_shop',
       shopId,
       x: x + frontOffsetX,
+      y: 0.22,
       z,
       radius: 7.5,
     });
@@ -2257,7 +2635,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   // 8c. TAMAN WAHANA REKREASI (Bianglala, Komidi Putar, Ayunan & Kora-Kora!)
   // =========================================================================
   const parkOriginX = 73;
-  const parkOriginZ = 81;
+  const parkOriginZ = 78;
   const parkPlaza = new THREE.Mesh(
     new THREE.BoxGeometry(42, 0.24, 34),
     getPBRMat('parkPlazaTile', 0xfde68a, 0.72, 0.05)
@@ -2266,24 +2644,82 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   parkPlaza.receiveShadow = true;
   scene.add(parkPlaza);
 
-  const amusementParkRes = createAmusementParkRides(parkOriginX, parkOriginZ);
+  const amusementParkRes = createAmusementParkRides(parkOriginX, parkOriginZ, 0);
   scene.add(amusementParkRes.group);
 
-  // Colliders for major ride bases (Ferris wheel legs, Carousel center, Pirate ship supports)
+  // Register walkable surfaces across Park Plaza, Ferris Boarding Deck, and circular Komidi Putar Deck
+  walkables.push(
+    { minX: parkOriginX - 21.0, maxX: parkOriginX + 21.0, minZ: parkOriginZ - 15.5, maxZ: parkOriginZ + 18.5, topY: 0.24 },
+    { minX: parkOriginX + 6.25, maxX: parkOriginX + 15.75, minZ: parkOriginZ - 5.1, maxZ: parkOriginZ + 3.1, topY: 0.55 },
+    {
+      shape: 'circle',
+      centerX: parkOriginX - 11,
+      centerZ: parkOriginZ - 5,
+      radius: 6.7,
+      minX: parkOriginX - 17.7,
+      maxX: parkOriginX - 4.3,
+      minZ: parkOriginZ - 11.7,
+      maxZ: parkOriginZ + 1.7,
+      topY: 0.65,
+    },
+    {
+      shape: 'circle',
+      centerX: parkOriginX - 11,
+      centerZ: parkOriginZ - 5,
+      radius: 5.95,
+      minX: parkOriginX - 17.0,
+      maxX: parkOriginX - 5.0,
+      minZ: parkOriginZ - 11.0,
+      maxZ: parkOriginZ + 1.0,
+      topY: 0.81,
+    }
+  );
+
+  // Colliders for major ride supports (Carousel shrunk to central gold pillar so players step cleanly onto deck!)
   colliders.push(
     { minX: parkOriginX + 7.5, maxX: parkOriginX + 14.5, minZ: parkOriginZ - 7.0, maxZ: parkOriginZ - 1.5, tag: 'ride_ferris' },
-    { minX: parkOriginX - 15.5, maxX: parkOriginX - 6.5, minZ: parkOriginZ - 9.5, maxZ: parkOriginZ - 0.5, tag: 'ride_carousel' },
+    { minX: parkOriginX - 12.5, maxX: parkOriginX - 9.5, minZ: parkOriginZ - 6.5, maxZ: parkOriginZ - 3.5, tag: 'ride_carousel' },
     { minX: parkOriginX - 2.5, maxX: parkOriginX + 4.5, minZ: parkOriginZ + 7.2, maxZ: parkOriginZ + 12.8, tag: 'ride_kora' }
   );
 
-  interactZones.push({
-    id: 'zone_ferris_wheel',
-    label: 'Bianglala Raksasa Taman Wahana - Tekan (E) untuk Naik Wahana',
-    type: 'ferris_wheel',
-    x: parkOriginX + 11,
-    z: parkOriginZ + 3.5,
-    radius: 8.5,
-  });
+  interactZones.push(
+    {
+      id: 'zone_ferris_wheel',
+      label: 'Bianglala Raksasa Taman Wahana - Tekan (E) untuk Naik Wahana',
+      type: 'ferris_wheel',
+      x: parkOriginX + 11,
+      y: 0.24,
+      z: parkOriginZ + 3.5,
+      radius: 8.5,
+    },
+    {
+      id: 'zone_carousel_core',
+      label: 'Komidi Putar Taman Wahana - Tekan (E) untuk Naik Kuda',
+      type: 'carousel',
+      x: parkOriginX - 11,
+      y: 0.81,
+      z: parkOriginZ - 5,
+      radius: 7.8,
+    },
+    {
+      id: 'zone_swing_core',
+      label: 'Ayunan Taman Wahana - Tekan (E) untuk Naik Ayunan',
+      type: 'swing',
+      x: parkOriginX - 11,
+      y: 0.24,
+      z: parkOriginZ + 9,
+      radius: 5.5,
+    },
+    {
+      id: 'zone_kora_core',
+      label: 'Kapal Kora-Kora Taman Wahana - Tekan (E) untuk Naik Kapal',
+      type: 'pirate_ship',
+      x: parkOriginX + 1,
+      y: 0.24,
+      z: parkOriginZ + 10,
+      radius: 6.5,
+    }
+  );
 
   // Suburban Houses (All Enterable with Pitched Genteng Roofs, Porches, Glass Balconies, Fences & Trees!)
   const houseConfigs: { x: number; z: number; wall: number; roof: number; doorSide: 'east' | 'south'; balcony: boolean }[] = [
@@ -2305,6 +2741,299 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     );
   });
 
+  // =========================================================================
+  // 8d. RIVERSIDE FOOTBRIDGE (Z=82), BUMI PERKEMAHAN SUNGAI & TAMAN BUNGA SAKURA
+  // =========================================================================
+  // 1) Scenic Arched Wooden Pedestrian & Bicycle Footbridge over Sungai Lintas Kota (X: 110..162, Z: 82)
+  const footbridgeGroup = new THREE.Group();
+  const fbWoodMat = getPBRMat('fbWood', 0x92400e, 0.82, 0.06);
+  const fbRailMat = getPBRMat('fbRail', 0x78350f, 0.78, 0.08);
+  const fbSegs = 24;
+  for (let i = 0; i < fbSegs; i++) {
+    const x0 = 110 + (52 * i) / fbSegs;
+    const x1 = 110 + (52 * (i + 1)) / fbSegs;
+    const xm = (x0 + x1) * 0.5;
+    const y0 = getRiverFootbridgeHeight(x0, 82);
+    const y1 = getRiverFootbridgeHeight(x1, 82);
+    const ym = (y0 + y1) * 0.5;
+    const segLen = Math.hypot(x1 - x0, y1 - y0) + 0.14;
+    const pitch = Math.atan2(y1 - y0, x1 - x0);
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(segLen, 0.22, 5.2), fbWoodMat);
+    plank.position.set(xm, ym - 0.11, 82);
+    plank.rotation.z = pitch;
+    plank.castShadow = true;
+    plank.receiveShadow = true;
+    footbridgeGroup.add(plank);
+
+    for (const sideZ of [79.55, 84.45]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(segLen, 0.14, 0.16), fbRailMat);
+      rail.position.set(xm, ym + 0.85, sideZ);
+      rail.rotation.z = pitch;
+      footbridgeGroup.add(rail);
+      if (i % 2 === 0) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.92, 0.16), fbRailMat);
+        post.position.set(xm, ym + 0.44, sideZ);
+        footbridgeGroup.add(post);
+      }
+    }
+  }
+  for (const px of [121.5, 150.5]) {
+    for (const pz of [79.8, 84.2]) {
+      const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 4.4, 8), fbRailMat);
+      pier.position.set(px, 1.5, pz);
+      footbridgeGroup.add(pier);
+    }
+  }
+  for (const sideZ of [79.45, 84.55]) {
+    colliders.push({
+      minX: 112,
+      maxX: 160,
+      minZ: sideZ - 0.22,
+      maxZ: sideZ + 0.22,
+      minY: 2.2,
+      maxY: 5.5,
+      tag: 'bridge_rail',
+    });
+  }
+  scene.add(footbridgeGroup);
+
+  // 2) Bumi Perkemahan Sungai (5 Spaced Tents with Individual Campfires & Log Seats beside the River!)
+  const campGroup = new THREE.Group();
+  const campPadMat = getPBRMat('campPad', 0xa8a29e, 0.92, 0.03);
+  const campLogBenchMat = getPBRMat('campBenchLog', 0x7c2d12, 0.88, 0.05);
+
+  // Entrance sign at footbridge landing (165, 76)
+  const campSignPost = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 3.0, 8), fbRailMat);
+  campSignPost.position.set(164.5, 1.5, 76.2);
+  const campSignBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(4.8, 0.92, 0.2),
+    getShopSignMaterial('sign_camping', 'BUMI PERKEMAHAN SUNGAI', '#0f766e')
+  );
+  campSignBoard.position.set(164.5, 2.85, 76.2);
+  campSignBoard.rotation.y = -Math.PI / 2;
+  campGroup.add(campSignPost, campSignBoard);
+
+  const campSites: {
+    tx: number;
+    tz: number;
+    rotY: number;
+    fx: number;
+    fz: number;
+    color: number;
+    trim: number;
+  }[] = [
+    { tx: 174, tz: 64, rotY: 0.25, fx: 177, fz: 70, color: 0xea580c, trim: 0xfef08a },
+    { tx: 210, tz: 64, rotY: -0.35, fx: 207, fz: 70, color: 0x059669, trim: 0xd1fae5 },
+    { tx: 192, tz: 84, rotY: 0, fx: 192, fz: 90, color: 0x0284c7, trim: 0xe0f2fe },
+    { tx: 174, tz: 103, rotY: -2.75, fx: 178, fz: 97, color: 0xdc2626, trim: 0xfee2e2 },
+    { tx: 211, tz: 103, rotY: 2.75, fx: 207, fz: 97, color: 0xd97706, trim: 0xfef3c7 },
+  ];
+
+  campSites.forEach((cs) => {
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.2, 0.12, 16), campPadMat);
+    pad.position.set((cs.tx + cs.fx) * 0.5, 0.06, (cs.tz + cs.fz) * 0.5);
+    pad.receiveShadow = true;
+    campGroup.add(pad);
+
+    const tent = createCampingTentMesh(cs.color, cs.trim);
+    tent.position.set(cs.tx, 0.06, cs.tz);
+    tent.rotation.y = cs.rotY;
+    campGroup.add(tent);
+    colliders.push({
+      minX: cs.tx - 2.3,
+      maxX: cs.tx + 2.3,
+      minZ: cs.tz - 2.3,
+      maxZ: cs.tz + 2.3,
+      tag: 'camping_tent',
+    });
+
+    const fireRes = createCampfireGroup();
+    fireRes.group.position.set(cs.fx, 0.06, cs.fz);
+    campGroup.add(fireRes.group);
+    campfireFlames.push(fireRes.flameGroup);
+    colliders.push({
+      minX: cs.fx - 1.15,
+      maxX: cs.fx + 1.15,
+      minZ: cs.fz - 1.15,
+      maxZ: cs.fz + 1.15,
+      tag: 'campfire',
+    });
+
+    // Two rustic log seats flanking each campfire
+    for (const side of [-1, 1]) {
+      const lx = cs.fx + side * 2.35;
+      const lz = cs.fz + (side > 0 ? 0.5 : -0.5);
+      const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 2.0, 8), campLogBenchMat);
+      seat.rotation.x = Math.PI / 2;
+      seat.position.set(lx, 0.28, lz);
+      seat.castShadow = true;
+      campGroup.add(seat);
+    }
+  });
+  scene.add(campGroup);
+
+  // 3) Taman Bunga Sakura (Half-City Lush Blossom Park with Loop Pedestrian/Bicycle Path & Interactive Benches!)
+  const sakuraGroup = new THREE.Group();
+  const sPathMat = getPBRMat('sakuraPath', 0xe7e5e4, 0.82, 0.04);
+  const sCurbMat = getPBRMat('sakuraCurb', 0xf9a8d4, 0.65, 0.06);
+  const sPetalGroundMat = getPBRMat('sakuraPetalGround', 0xfbcfe8, 0.85, 0.02);
+  const sPondMat = getPBRMat('sakuraPond', 0x38bdf8, 0.2, 0.15);
+
+  const pMinX = SAKURA_PARK_BOUNDS.minX + 12; // 168
+  const pMaxX = SAKURA_PARK_BOUNDS.maxX - 12; // 266
+  const pMinZ = SAKURA_PARK_BOUNDS.minZ + 12; // 132
+  const pMaxZ = SAKURA_PARK_BOUNDS.maxZ - 12; // 260
+  const pCenterX = (pMinX + pMaxX) * 0.5;     // 217
+  const pCenterZ = (pMinZ + pMaxZ) * 0.5;     // 196
+  const pathW = 4.8;
+
+  const addParkPathStrip = (minX: number, maxX: number, minZ: number, maxZ: number) => {
+    const w = maxX - minX;
+    const d = maxZ - minZ;
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(w + 0.8, 0.12, d + 0.8), sCurbMat);
+    curb.position.set(cx, 0.06, cz);
+    curb.receiveShadow = true;
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, d), sPathMat);
+    deck.position.set(cx, 0.08, cz);
+    deck.receiveShadow = true;
+    sakuraGroup.add(curb, deck);
+    walkables.push({ minX, maxX, minZ, maxZ, topY: 0.16 });
+  };
+
+  // Continuous rectangular loop path around Sakura Park + Cross Paths + Connector Spur to Camping/Footbridge & Bus Gate
+  addParkPathStrip(pMinX - pathW * 0.5, pMaxX + pathW * 0.5, pMinZ - pathW * 0.5, pMinZ + pathW * 0.5); // North Loop
+  addParkPathStrip(pMinX - pathW * 0.5, pMaxX + pathW * 0.5, pMaxZ - pathW * 0.5, pMaxZ + pathW * 0.5); // South Loop
+  addParkPathStrip(pMinX - pathW * 0.5, pMinX + pathW * 0.5, pMinZ - pathW * 0.5, pMaxZ + pathW * 0.5); // West Loop
+  addParkPathStrip(pMaxX - pathW * 0.5, pMaxX + pathW * 0.5, pMinZ - pathW * 0.5, pMaxZ + pathW * 0.5); // East Loop
+  addParkPathStrip(pMinX, pMaxX, pCenterZ - 2.0, pCenterZ + 2.0); // East-West Center Promenade
+  addParkPathStrip(pCenterX - 2.0, pCenterX + 2.0, pMinZ, pMaxZ); // North-South Center Promenade
+  // Spur connecting Footbridge (X=162, Z=82) -> Camping Edge -> Sakura Park West Loop (X=168, Z=132) & Bus Gate (158, 126)
+  addParkPathStrip(160.5, 165.5, 80.5, 134.5);
+  addParkPathStrip(154.0, 170.5, 124.0, 134.5);
+
+  // Central Sakura Plaza & Ornamental Koi Pond
+  const centerPlaza = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 14.2, 0.18, 24), sPathMat);
+  centerPlaza.position.set(pCenterX, 0.09, pCenterZ);
+  centerPlaza.receiveShadow = true;
+  const centerRim = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.2, 0.45, 20), sCurbMat);
+  centerRim.position.set(pCenterX, 0.24, pCenterZ);
+  const centerPond = new THREE.Mesh(new THREE.CylinderGeometry(6.0, 6.0, 0.36, 20), sPondMat);
+  centerPond.position.set(pCenterX, 0.32, pCenterZ);
+  sakuraGroup.add(centerPlaza, centerRim, centerPond);
+  walkables.push({
+    shape: 'circle',
+    centerX: pCenterX,
+    centerZ: pCenterZ,
+    radius: 13.5,
+    minX: pCenterX - 13.5,
+    maxX: pCenterX + 13.5,
+    minZ: pCenterZ - 13.5,
+    maxZ: pCenterZ + 13.5,
+    topY: 0.18,
+  });
+  colliders.push({
+    minX: pCenterX - 6.8,
+    maxX: pCenterX + 6.8,
+    minZ: pCenterZ - 6.8,
+    maxZ: pCenterZ + 6.8,
+    tag: 'sakura_pond',
+  });
+
+  // Entrance Signboard at NW Gate (161, 121)
+  const sakSignPost = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 3.4, 8), fbRailMat);
+  sakSignPost.position.set(161, 1.7, 121.5);
+  const sakSignBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(5.6, 1.0, 0.22),
+    getShopSignMaterial('sign_sakura', 'TAMAN BUNGA SAKURA', '#db2777')
+  );
+  sakSignBoard.position.set(161, 3.3, 121.5);
+  sakuraGroup.add(sakSignPost, sakSignBoard);
+
+  // Ring of 34 Sakura Trees surrounding & framing the Park + fallen pink petal circles underneath
+  const sakuraTreeCoords: [number, number, number][] = [];
+  for (let x = 160; x <= 274; x += 19) {
+    sakuraTreeCoords.push([x, 124, 1.05 + ((x % 3) * 0.1)]);
+    sakuraTreeCoords.push([x, 268, 1.05 + (((x + 1) % 3) * 0.1)]);
+  }
+  for (let z = 142; z <= 252; z += 22) {
+    sakuraTreeCoords.push([160, z, 1.0 + ((z % 3) * 0.1)]);
+    sakuraTreeCoords.push([274, z, 1.08 + (((z + 1) % 3) * 0.1)]);
+  }
+  // Inner quadrant groves inside the park
+  const innerGroves: [number, number, number][] = [
+    [186, 152, 1.15],
+    [200, 170, 1.05],
+    [248, 152, 1.18],
+    [235, 172, 1.02],
+    [186, 238, 1.15],
+    [202, 220, 1.08],
+    [248, 238, 1.12],
+    [234, 218, 1.05],
+  ];
+  sakuraTreeCoords.push(...innerGroves);
+
+  sakuraTreeCoords.forEach(([sx, sz, sc], idx) => {
+    const tree = createSakuraTreeGroup(sc);
+    tree.position.set(sx, 0, sz);
+    tree.rotation.y = idx * 1.17;
+    sakuraGroup.add(tree);
+
+    const petalCarpet = new THREE.Mesh(new THREE.CircleGeometry(3.2 * sc, 10), sPetalGroundMat);
+    petalCarpet.rotation.x = -Math.PI / 2;
+    petalCarpet.position.set(sx, 0.03, sz);
+    sakuraGroup.add(petalCarpet);
+
+    colliders.push({
+      minX: sx - 0.45,
+      maxX: sx + 0.45,
+      minZ: sz - 0.45,
+      maxZ: sz + 0.45,
+      tag: 'tree',
+    });
+  });
+
+  // 10 Park Benches around the Loop Path & Central Plaza (all interactive via E to sit!)
+  const parkBenches: { x: number; z: number; rotY: number }[] = [
+    { x: 192, z: 135.6, rotY: 0 },
+    { x: 242, z: 135.6, rotY: 0 },
+    { x: 192, z: 256.4, rotY: Math.PI },
+    { x: 242, z: 256.4, rotY: Math.PI },
+    { x: 171.6, z: 172, rotY: Math.PI / 2 },
+    { x: 171.6, z: 222, rotY: Math.PI / 2 },
+    { x: 262.4, z: 172, rotY: -Math.PI / 2 },
+    { x: 262.4, z: 222, rotY: -Math.PI / 2 },
+    { x: pCenterX - 9.4, z: pCenterZ, rotY: Math.PI / 2 },
+    { x: pCenterX + 9.4, z: pCenterZ, rotY: -Math.PI / 2 },
+  ];
+  parkBenches.forEach((b, idx) => {
+    const bench = createParkBenchMesh(0xb45309);
+    bench.position.set(b.x, 0.14, b.z);
+    bench.rotation.y = b.rotY;
+    sakuraGroup.add(bench);
+    colliders.push({
+      minX: b.x - 1.15,
+      maxX: b.x + 1.15,
+      minZ: b.z - 0.55,
+      maxZ: b.z + 0.55,
+      maxY: 1.1,
+      tag: 'park_bench',
+    });
+    interactZones.push({
+      id: `zone_sakura_bench_${idx}`,
+      label: 'Bangku Taman Sakura - Tekan (E) untuk Duduk Santai',
+      type: 'park_bench',
+      seatYaw: b.rotY,
+      x: b.x,
+      y: 0.16,
+      z: b.z,
+      radius: 3.4,
+    });
+  });
+
+  scene.add(sakuraGroup);
+
   // Hidden Secret Golden Monument (-95, -95)
   const monumentGroup = new THREE.Group();
   monumentGroup.position.set(-95, 0, -95);
@@ -2318,6 +3047,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   obelisk.castShadow = true;
   monumentGroup.add(ped, obelisk);
   scene.add(monumentGroup);
+  walkables.push({ minX: -97.5, maxX: -92.5, minZ: -97.5, maxZ: -92.5, topY: 1.4 });
   colliders.push({ minX: -97.6, maxX: -92.4, minZ: -97.6, maxZ: -92.4, tag: 'monument' });
 
   interactZones.push({
@@ -2339,7 +3069,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
   const lampPoleGeo = new THREE.CylinderGeometry(0.1, 0.14, 5.5, 6);
   const lampHeadGeo = new THREE.BoxGeometry(0.6, 0.2, 0.4);
-  for (let sz = -60; sz <= 60; sz += 30) {
+  for (const sz of [-30, -10, 10, 30, 50, 70]) {
     for (const sx of [-7.5, 7.5]) {
       const lamp = new THREE.Group();
       lamp.position.set(sx, 0, sz);
@@ -2503,11 +3233,39 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
 
       const zoneX = sp.x + rightX * 4.8;
       const zoneZ = sp.z + rightZ * 4.8;
+      const padCorners: [number, number][] = [
+        [0.6, -7.25],
+        [9.0, -7.25],
+        [0.6, 7.25],
+        [9.0, 7.25],
+      ];
+      const cosK = Math.cos(yaw);
+      const sinK = Math.sin(yaw);
+      let kMinX = Infinity;
+      let kMaxX = -Infinity;
+      let kMinZ = Infinity;
+      let kMaxZ = -Infinity;
+      for (const [lx, lz] of padCorners) {
+        const wx = sp.x + lx * cosK + lz * sinK;
+        const wz = sp.z - lx * sinK + lz * cosK;
+        if (wx < kMinX) kMinX = wx;
+        if (wx > kMaxX) kMaxX = wx;
+        if (wz < kMinZ) kMinZ = wz;
+        if (wz > kMaxZ) kMaxZ = wz;
+      }
+      walkables.push({
+        minX: kMinX,
+        maxX: kMaxX,
+        minZ: kMinZ,
+        maxZ: kMaxZ,
+        topY: groundY + 0.3,
+      });
       interactZones.push({
         id: `zone_${t.stationId}`,
         label: `${t.stationName} - Tekan (E) untuk Naik Monorel / KRL Gantung`,
         type: 'cable_car_station',
         x: zoneX,
+        y: groundY + 0.3,
         z: zoneZ,
         radius: 11.5,
       });
@@ -2578,10 +3336,11 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   });
   const initCableSample = sampleCableCarAtDist(0);
 
-  // Freeze static Core City matrices (huge per-frame CPU savings; skip train, monorail KRL, rides, gates, and animated water)
+  // Freeze static Core City matrices (huge per-frame CPU savings; skip train, monorail KRL, rides, gates, flames, and animated water)
   const dynamicCoreRoots = new Set<THREE.Object3D>([train.group, waterMesh, amusementParkRes.group]);
   gateArms.forEach((g) => dynamicCoreRoots.add(g));
   monorailTrains.forEach((m) => dynamicCoreRoots.add(m.group));
+  campfireFlames.forEach((f) => dynamicCoreRoots.add(f));
   scene.updateMatrixWorld(true);
   for (const child of scene.children) {
     if (dynamicCoreRoots.has(child) || child instanceof THREE.Light) continue;
@@ -2663,6 +3422,40 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     return cachedMergedElevs;
   };
 
+  // 9c. CORE CITY [K0] TERMINAL BUS PUSAT & HALTE BUS ANTAR-KOTA
+  for (const dest of CORE_BUS_DESTINATIONS) {
+    if (dest.cityCode !== 'K0') continue;
+    const isTerm = Boolean(dest.isTerminal);
+    const rotY = Math.atan2(dest.busX - dest.x, dest.busZ - dest.z);
+    const stopMesh = createBusStopMesh(isTerm, isTerm ? 0x0284c7 : 0x0ea5e9);
+    stopMesh.position.set(dest.x, 0, dest.z);
+    stopMesh.rotation.y = rotY;
+    scene.add(stopMesh);
+
+    const hw = isTerm ? 4.6 : 2.7;
+    const hd = isTerm ? 1.9 : 1.3;
+    const cosB = Math.cos(rotY);
+    const sinB = Math.sin(rotY);
+    const rxSpan = Math.abs(hw * cosB) + Math.abs(hd * sinB);
+    const rzSpan = Math.abs(hw * sinB) + Math.abs(hd * cosB);
+    walkables.push({
+      minX: dest.x - rxSpan,
+      maxX: dest.x + rxSpan,
+      minZ: dest.z - rzSpan,
+      maxZ: dest.z + rzSpan,
+      topY: 0.18,
+    });
+    interactZones.push({
+      id: `zone_bus_${dest.id}`,
+      label: `[${dest.cityCode}] ${dest.name} - Tekan (E) Mode Transport / Panggil Bus`,
+      type: isTerm ? 'bus_terminal' : 'bus_stop',
+      x: dest.x,
+      y: 0.18,
+      z: dest.z,
+      radius: 8.5,
+    });
+  }
+
   let cachedChunkParksRef: AmusementParkAnimRefs[] | null = null;
   let cachedMergedParks: AmusementParkAnimRefs[] = [amusementParkRes.anim];
   const getAllActiveAmusementParks = (): AmusementParkAnimRefs[] => {
@@ -2673,6 +3466,18 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       cachedMergedParks = [amusementParkRes.anim, ...active];
     }
     return cachedMergedParks;
+  };
+
+  let cachedChunkBusRef: BusStopDestination[] | null = null;
+  let cachedMergedBusStops: BusStopDestination[] = CORE_BUS_DESTINATIONS;
+  const getAllActiveBusStops = (): BusStopDestination[] => {
+    const active = chunkManager.getActiveBusStops();
+    if (active.length === 0) return CORE_BUS_DESTINATIONS;
+    if (active !== cachedChunkBusRef) {
+      cachedChunkBusRef = active;
+      cachedMergedBusStops = CORE_BUS_DESTINATIONS.concat(active);
+    }
+    return cachedMergedBusStops;
   };
 
   const initialSample = sampleRailAtDist(0);
@@ -2706,6 +3511,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
       leadZ: initCableSample.z,
     },
     amusementPark: amusementParkRes.anim,
+    campfireFlames,
     waterMesh,
     streetLightBulbs,
     clouds,
@@ -2716,5 +3522,6 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
     getAllActiveInteractZones,
     getAllActiveElevators,
     getAllActiveAmusementParks,
+    getAllActiveBusStops,
   };
 }

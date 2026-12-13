@@ -7,6 +7,9 @@ class SoundSystem {
   private engineOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
   private engineRunning: boolean = false;
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainRunning: boolean = false;
   private lastStepTime: number = 0;
   private lastBellTime: number = 0;
 
@@ -28,11 +31,93 @@ class SoundSystem {
     this.enabled = enabled;
     if (!enabled) {
       this.stopEngine();
+      this.stopRainAmbience();
     }
   }
 
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  public updateRainAmbience(intensity: number) {
+    if (!this.enabled || intensity <= 0.015) {
+      if (this.rainRunning) {
+        if (this.ctx && this.rainGain) {
+          this.rainGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.18);
+        }
+        if (intensity <= 0.005 || !this.enabled) {
+          this.stopRainAmbience();
+        }
+      }
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    if (!this.rainRunning) {
+      try {
+        const bufLen = Math.floor(ctx.sampleRate * 2.0);
+        const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        let b0 = 0;
+        let b1 = 0;
+        for (let i = 0; i < bufLen; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.99 * b0 + white * 0.055;
+          b1 = 0.96 * b1 + white * 0.09;
+          data[i] = (b0 + b1 + white * 0.14) * 0.65;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1050, ctx.currentTime);
+        filter.Q.setValueAtTime(0.65, ctx.currentTime);
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        src.start();
+
+        this.rainSource = src;
+        this.rainGain = gain;
+        this.rainRunning = true;
+      } catch {
+        return;
+      }
+    }
+
+    if (this.rainGain) {
+      const target = Math.min(0.04, Math.max(0, intensity) * 0.036);
+      this.rainGain.gain.setTargetAtTime(target, ctx.currentTime, 0.25);
+    }
+  }
+
+  public stopRainAmbience() {
+    if (this.rainSource) {
+      try {
+        this.rainSource.stop();
+        this.rainSource.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.rainSource = null;
+    }
+    if (this.rainGain) {
+      try {
+        this.rainGain.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.rainGain = null;
+    }
+    this.rainRunning = false;
   }
 
   public startEngine() {

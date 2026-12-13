@@ -3,13 +3,16 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   BackGraphicId,
+  BusStopDestination,
   CameraMode,
   CharacterAppearance,
   CourierJob,
   FaceEmojiId,
   FISH_CATALOG,
+  FISH_SIZE_TIERS,
   FishItem,
   GameHUDState,
+  getFishSizePrice,
   HairStyleId,
   InteractZone,
   Mission,
@@ -18,6 +21,7 @@ import {
   ShirtPatternId,
   ShoeStyleId,
   SHOP_CATALOG,
+  TRANSIT_FARES,
   VehicleType,
   VEHICLE_SPECS,
 } from './types';
@@ -36,14 +40,20 @@ import {
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
 import {
   CABLE_CAR_STATIONS,
+  CAMPING_AREA_BOUNDS,
+  CORE_BUS_DESTINATIONS,
   RAIL_LOOP_LENGTH,
   RoadSeg,
+  SAKURA_PARK_BOUNDS,
   TRAIN_STATIONS,
   WATER_SURFACE_Y,
   getActiveRoadSegmentsNear,
+  getCityInfoAt,
   getMonorailLoopLength,
   getRailBridgeY,
+  getSnowCoverage,
   getWaterSurfaceAndDepth,
+  isSnowRegionAt,
   sampleCableCarAtDist,
   sampleNearbyRoadPoint,
   sampleRailAtDist,
@@ -65,10 +75,18 @@ const _moveDir = new THREE.Vector3();
 const _camOffset = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 const _desiredCamPos = new THREE.Vector3();
+const _worldRidePos = new THREE.Vector3();
 const _nightColor = new THREE.Color(0x0b132b);
 const _sunsetColor = new THREE.Color(0xf97316);
 const _noonColor = new THREE.Color(0x7dd3fc);
 const _skyColor = new THREE.Color(0x7dd3fc);
+const _rainDaySkyColor = new THREE.Color(0x5b6c80);
+const _rainNightSkyColor = new THREE.Color(0x050914);
+const _snowDaySkyColor = new THREE.Color(0xcbd5e1);
+const _snowNightSkyColor = new THREE.Color(0x0f172a);
+const _overcastNightCol = new THREE.Color();
+const _overcastDayCol = new THREE.Color();
+const _overcastTarget = new THREE.Color();
 
 interface NPCPedestrian {
   rig: CharacterRig;
@@ -157,6 +175,9 @@ export class GameEngine {
   private elapsedTime = 0;
   private walkAnimTime = 0;
   private distanceWalked = 0;
+  private playerBlockedTimer = 0;
+  private vehicleBlockedTimer = 0;
+  private phaseToastCooldown = 0;
 
   private vehicles: VehicleInstance[] = [];
   private dynamicParkedVehicles: VehicleInstance[] = [];
@@ -166,7 +187,9 @@ export class GameEngine {
   private inCableCar = false;
   private cableCarSpeedBoost = false;
   private inFerrisWheel = false;
+  private activeParkRide: 'ferris_wheel' | 'carousel' | 'swing' | 'pirate_ship' | null = null;
   private activeFerrisPark: AmusementParkAnimRefs | null = null;
+  private sittingBench: { x: number; y: number; z: number; yaw: number } | null = null;
   private sleepTimer = 0;
   private speedBoostTimer = 0;
   private emergencySirenCooldown = 0;
@@ -239,6 +262,35 @@ export class GameEngine {
   private perfAdjustTimer = 0;
   private isMobileDevice = false;
 
+  // Dynamic Weather System (Random Day/Night Rain & Snowfall in Snow Regions)
+  private weatherMode: 'clear' | 'rain' = 'clear';
+  private weatherTimer = 18 + Math.random() * 24;
+  private weatherIntensity = 0;
+  private wasInSnowRegion = false;
+  private snowRegionToastCooldown = 0;
+  private baseFogDensity = 0.0044;
+  private rainLines!: THREE.LineSegments;
+  private rainPositions!: Float32Array;
+  private rainSpeeds!: Float32Array;
+  private rainCount = 0;
+  private rainMat!: THREE.LineBasicMaterial;
+  private snowPoints!: THREE.Points;
+  private snowCoords!: Float32Array;
+  private snowPositions!: Float32Array;
+  private snowSpeeds!: Float32Array;
+  private snowPhases!: Float32Array;
+  private snowCount = 0;
+  private snowMat!: THREE.PointsMaterial;
+  private snowSpriteTex: THREE.CanvasTexture | null = null;
+  private sakuraPoints!: THREE.Points;
+  private sakuraCoords!: Float32Array;
+  private sakuraPositions!: Float32Array;
+  private sakuraSpeeds!: Float32Array;
+  private sakuraPhases!: Float32Array;
+  private sakuraCount = 0;
+  private sakuraMat!: THREE.PointsMaterial;
+  private sakuraSpriteTex: THREE.CanvasTexture | null = null;
+
   private saveData: SaveData;
   private missions: Mission[];
   private activeCourierJob: CourierJob | null = null;
@@ -268,6 +320,11 @@ export class GameEngine {
       cableCarStationName: '',
       cableCarSpeedBoost: false,
       inFerrisWheel: false,
+      activeParkRide: null,
+      inBus: false,
+      currentCityCode: 'K0',
+      currentCityName: 'Kota Utama',
+      busDestinations: CORE_BUS_DESTINATIONS,
       sleepingOverlay: false,
       activeRetailShopId: null,
       activeElevator: null,
@@ -277,6 +334,8 @@ export class GameEngine {
       isPillion: false,
       cameraMode: 'third_person',
       timeOfDay: 10.5,
+      weather: 'clear',
+      inSnowRegion: false,
       nearbyPrompt: null,
       nearbyActionType: null,
       canEnterVehicle: false,
@@ -366,9 +425,10 @@ export class GameEngine {
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
+    this.baseFogDensity = isMobile ? 0.0052 : 0.0044;
     this.scene = new THREE.Scene();
     this.scene.background = _skyColor;
-    this.scene.fog = new THREE.FogExp2(0x7dd3fc, isMobile ? 0.0052 : 0.0044);
+    this.scene.fog = new THREE.FogExp2(0x7dd3fc, this.baseFogDensity);
 
     this.camera = new THREE.PerspectiveCamera(
       62,
@@ -412,6 +472,8 @@ export class GameEngine {
 
     this.spawnPlayableVehicles();
     this.spawnCitySimulation();
+    this.initWeatherSystem(isMobile);
+    this.initSakuraPetals(isMobile);
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -430,6 +492,10 @@ export class GameEngine {
       { type: 'suv', x: 49.4, z: 16, rot: Math.PI, color: 0x10b981 },
       { type: 'pickup', x: -24, z: -10.2, rot: -Math.PI / 2, color: 0xf59e0b },
       { type: 'boxtruck', x: 21, z: -8.6, rot: -Math.PI / 2, color: 0x0ea5e9 },
+      { type: 'bus', x: 68, z: -43.2, rot: -Math.PI / 2, color: 0x0ea5e9 },
+      { type: 'bus', x: 54, z: 102.5, rot: -Math.PI / 2, color: 0x0284c7 },
+      { type: 'bus', x: 0, z: -345, rot: Math.PI / 2, color: 0x0ea5e9 },
+      { type: 'bus', x: 320, z: -45, rot: Math.PI / 2, color: 0x0284c7 },
 
       // Core City Parked Motorbikes, Scooters & Bicycles
       { type: 'motorbike', x: 8.8, z: 15, rot: -0.25, color: 0x06b6d4 },
@@ -440,6 +506,9 @@ export class GameEngine {
       { type: 'bicycle', x: -12, z: 99.5, rot: Math.PI / 2, color: 0x38bdf8 },
       { type: 'bicycle', x: -49.5, z: 24, rot: 0, color: 0xf43f5e },
       { type: 'bicycle', x: 8.5, z: -58, rot: Math.PI / 2, color: 0xfacc15 },
+      // Free Bicycles parked by Taman Bunga Sakura walking/cycling loop path
+      { type: 'bicycle', x: 163.5, z: 134, rot: 0, color: 0xf472b6 },
+      { type: 'bicycle', x: 163.5, z: 196, rot: Math.PI / 2, color: 0x22c55e },
 
       // Parked Cars & Motorbikes at Satellite City Stations
       { type: 'sedan', x: 318, z: -226, rot: Math.PI / 2, color: 0x0ea5e9 },
@@ -1020,6 +1089,7 @@ export class GameEngine {
   }
 
   private getVehicleCapsuleSpec(v: VehicleInstance): { axle: number; radius: number } {
+    if (v.type === 'bus') return { axle: 2.35, radius: 1.48 };
     if (v.type === 'boxtruck') return { axle: 1.65, radius: 1.45 };
     if (v.type === 'bicycle') return { axle: 0.52, radius: 0.62 };
     if (v.type === 'motorbike' || v.type === 'scooter') return { axle: 0.65, radius: 0.78 };
@@ -1143,6 +1213,7 @@ export class GameEngine {
     this.hudState.paused = !this.hudState.paused;
     if (this.hudState.paused) {
       soundSystem.stopEngine();
+      soundSystem.stopRainAmbience();
     }
     this.emitHUD();
   }
@@ -1296,8 +1367,8 @@ export class GameEngine {
         this.showNotification('Turun dari kereta gantung (E) terlebih dahulu untuk membuka Studio Karakter.');
         return;
       }
-      if (this.inFerrisWheel) {
-        this.showNotification('Turun dari Bianglala (E) terlebih dahulu untuk membuka Studio Karakter.');
+      if (this.inFerrisWheel || this.activeParkRide) {
+        this.showNotification('Turun dari wahana bermain (E) terlebih dahulu untuk membuka Studio Karakter.');
         return;
       }
       if (this.activeVehicle) {
@@ -1309,6 +1380,9 @@ export class GameEngine {
       this.resetStudioView('front');
     } else if (prevModal === 'character') {
       this.studioControls.enabled = false;
+    }
+    if (nextModal === 'bus_transport') {
+      this.hudState.busDestinations = this.world.getAllActiveBusStops();
     }
     if (nextModal === 'none') {
       this.hudState.activeRetailShopId = null;
@@ -1670,7 +1744,13 @@ export class GameEngine {
   public triggerPrimaryInteract() {
     if (!this.hudState.started || this.hudState.paused || this.sleepTimer > 0) return;
 
-    // 0. If currently riding the train, suspended monorail, or Ferris wheel, disembark cleanly!
+    // 0. Stand up if sitting on a Sakura Park bench
+    if (this.sittingBench) {
+      this.standUpFromBench();
+      return;
+    }
+
+    // 0b. If currently riding the train, suspended monorail, or any Amusement Park ride, disembark cleanly!
     if (this.inTrain) {
       this.exitTrain();
       return;
@@ -1679,8 +1759,8 @@ export class GameEngine {
       this.exitCableCar();
       return;
     }
-    if (this.inFerrisWheel) {
-      this.exitFerrisWheel();
+    if (this.inFerrisWheel || this.activeParkRide) {
+      this.exitParkRide();
       return;
     }
 
@@ -1735,9 +1815,23 @@ export class GameEngine {
       }
     }
 
-    // 4. Interactive zones (Stations, Retail Shops, Ferris Wheel, Beds, Gas, Workshop, Fish Market, Delivery, Secret)
+    // 4. Interactive zones (Stations, Retail Shops, Rides, Beds, Gas, Workshop, Fish Market, Delivery, Secret)
     const zone = this.findNearestZone(actorPos.x, actorPos.z);
-    if (zone && zone.type !== 'fishing') {
+    if (
+      zone &&
+      zone.type !== 'fishing' &&
+      !(
+        this.activeVehicle &&
+        (zone.type === 'bus_stop' ||
+          zone.type === 'bus_terminal' ||
+          zone.type === 'retail_shop' ||
+          zone.type === 'park_bench' ||
+          zone.type === 'ferris_wheel' ||
+          zone.type === 'carousel' ||
+          zone.type === 'swing' ||
+          zone.type === 'pirate_ship')
+      )
+    ) {
       this.handleZoneInteraction(zone);
       return;
     }
@@ -1788,8 +1882,31 @@ export class GameEngine {
     this.emitHUD();
   }
 
-  private boardFerrisWheel(refX = this.playerPos.x, refZ = this.playerPos.z) {
+  private tryPayTransitFare(fare: number, serviceLabel: string): boolean {
+    if (this.saveData.money < fare) {
+      soundSystem.playRailwayBell();
+      this.showNotification(`Uang tidak cukup untuk naik ${serviceLabel}! Butuh $${fare} (jual ikan di Toko Ikan dulu).`);
+      return false;
+    }
+    this.saveData.money -= fare;
+    this.hudState.money = this.saveData.money;
+    saveGameData(this.saveData);
+    soundSystem.playCashRegister();
+    return true;
+  }
+
+  private boardParkRide(
+    rideType: 'ferris_wheel' | 'carousel' | 'swing' | 'pirate_ship',
+    refX = this.playerPos.x,
+    refZ = this.playerPos.z
+  ) {
+    if (!this.tryPayTransitFare(TRANSIT_FARES.park_ride, 'Wahana Permainan')) {
+      return;
+    }
     this.cancelFishing();
+    if (this.sittingBench) {
+      this.standUpFromBench();
+    }
     if (this.activeVehicle) {
       this.exitVehicle();
     }
@@ -1798,39 +1915,210 @@ export class GameEngine {
     let bestDist = Infinity;
     for (let i = 0; i < parks.length; i++) {
       const p = parks[i];
-      const d = Math.hypot(p.ferrisCenterWorld.x - refX, p.ferrisCenterWorld.z - refZ);
+      const d = Math.hypot(p.worldOrigin.x - refX, p.worldOrigin.z - refZ);
       if (d < bestDist) {
         bestDist = d;
         bestPark = p;
       }
     }
+
     this.activeFerrisPark = bestPark;
-    this.inFerrisWheel = true;
-    this.playerRig.root.visible = false;
+    this.activeParkRide = rideType;
+    this.inFerrisWheel = rideType === 'ferris_wheel';
     this.hudState.inFerrisWheel = true;
+    this.hudState.activeParkRide = rideType;
+
+    const rig = this.playerRig;
+    if (rideType === 'ferris_wheel') {
+      rig.root.visible = false;
+      this.showNotification(`Naik Bianglala Raksasa (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
+    } else if (rideType === 'carousel') {
+      const horse = bestPark.carouselHorses[0];
+      if (horse) {
+        rig.root.parent?.remove(rig.root);
+        horse.group.add(rig.root);
+        rig.root.visible = true;
+        rig.root.scale.setScalar(0.86);
+        rig.root.position.set(0, 0.34, -0.04);
+        rig.root.rotation.set(0, 0, 0);
+        rig.leftLegPivot.rotation.set(-1.25, 0, 0.22);
+        rig.rightLegPivot.rotation.set(-1.25, 0, -0.22);
+        rig.leftArmPivot.rotation.set(-0.95, 0, 0.12);
+        rig.rightArmPivot.rotation.set(-0.95, 0, -0.12);
+      }
+      this.showNotification(`Naik Komidi Putar (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
+    } else if (rideType === 'swing') {
+      const swing = bestPark.swingPivots[0];
+      if (swing) {
+        rig.root.parent?.remove(rig.root);
+        swing.add(rig.root);
+        rig.root.visible = true;
+        rig.root.scale.setScalar(0.86);
+        rig.root.position.set(0, -2.76, 0);
+        rig.root.rotation.set(0, 0, 0);
+        rig.leftLegPivot.rotation.set(-1.15, 0, 0.08);
+        rig.rightLegPivot.rotation.set(-1.15, 0, -0.08);
+        rig.leftArmPivot.rotation.set(-0.85, 0, 0.25);
+        rig.rightArmPivot.rotation.set(-0.85, 0, -0.25);
+      }
+      this.showNotification(`Naik Ayunan Taman (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
+    } else {
+      rig.root.parent?.remove(rig.root);
+      bestPark.pirateShipPivot.add(rig.root);
+      rig.root.visible = true;
+      rig.root.scale.setScalar(0.88);
+      rig.root.position.set(0, -4.02, 0);
+      rig.root.rotation.set(0, Math.PI / 2, 0);
+      rig.leftLegPivot.rotation.set(-0.45, 0, 0.08);
+      rig.rightLegPivot.rotation.set(-0.45, 0, -0.08);
+      rig.leftArmPivot.rotation.set(-0.75, 0, 0.14);
+      rig.rightArmPivot.rotation.set(-0.75, 0, -0.14);
+      this.showNotification(`Naik Kapal Kora-Kora (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
+    }
+
     soundSystem.playBikeBell();
-    this.showNotification('Naik Bianglala Raksasa! Putar kamera menikmati pemandangan kota, tekan E untuk turun.');
     this.emitHUD();
   }
 
-  private exitFerrisWheel() {
-    if (!this.inFerrisWheel) return;
-    this.inFerrisWheel = false;
+  private exitParkRide() {
+    if (!this.inFerrisWheel && !this.activeParkRide) return;
     const ridePark = this.activeFerrisPark ?? this.world.amusementPark;
-    const center = ridePark.ferrisCenterWorld;
+    const rideType = this.activeParkRide ?? 'ferris_wheel';
+    this.inFerrisWheel = false;
+    this.activeParkRide = null;
     this.activeFerrisPark = null;
-    const landX = center.x;
-    const landZ = center.z + 7.5;
-    this.playerPos.set(landX, this.world.getGroundHeight(landX, landZ), landZ);
-    this.playerRig.root.position.copy(this.playerPos);
-    this.playerRig.root.visible = true;
+
+    // Detach player back to main scene & reset limb poses
+    const rig = this.playerRig;
+    rig.root.parent?.remove(rig.root);
+    this.scene.add(rig.root);
+    rig.root.scale.set(1, 1, 1);
+    rig.root.rotation.set(0, this.playerYaw, 0);
+    rig.leftArmPivot.rotation.set(0, 0, 0);
+    rig.rightArmPivot.rotation.set(0, 0, 0);
+    rig.leftLegPivot.rotation.set(0, 0, 0);
+    rig.rightLegPivot.rotation.set(0, 0, 0);
+
+    let landX = ridePark.worldOrigin.x - 16;
+    let landZ = ridePark.worldOrigin.z + 12;
+    if (rideType === 'ferris_wheel') {
+      landX = ridePark.ferrisCenterWorld.x;
+      landZ = ridePark.ferrisCenterWorld.z + 7.5;
+    } else if (rideType === 'carousel') {
+      landX = ridePark.worldOrigin.x - 11;
+      landZ = ridePark.worldOrigin.z + 2.4;
+    } else if (rideType === 'swing') {
+      landX = ridePark.worldOrigin.x - 11;
+      landZ = ridePark.worldOrigin.z + 12.6;
+    } else if (rideType === 'pirate_ship') {
+      landX = ridePark.worldOrigin.x + 1;
+      landZ = ridePark.worldOrigin.z + 13.6;
+    }
+
+    const landY = this.world.getGroundHeight(landX, landZ, ridePark.worldOrigin.y + 0.25);
+    this.playerPos.set(landX, landY, landZ);
+    rig.root.position.copy(this.playerPos);
+    rig.root.visible = true;
+
     this.hudState.inFerrisWheel = false;
-    this.showNotification('Turun dari Bianglala Raksasa.');
+    this.hudState.activeParkRide = null;
+    const labelMap: Record<string, string> = {
+      ferris_wheel: 'Bianglala Raksasa',
+      carousel: 'Komidi Putar',
+      swing: 'Ayunan Taman',
+      pirate_ship: 'Kapal Kora-Kora',
+    };
+    this.showNotification(`Turun dari ${labelMap[rideType] || 'Wahana Bermain'}.`);
+    this.emitHUD();
+  }
+
+  public openBusTransportModal() {
+    if (!this.hudState.started || this.hudState.paused) return;
+    this.cancelFishing();
+    this.hudState.busDestinations = this.world.getAllActiveBusStops();
+    this.hudState.activeModal = 'bus_transport';
+    this.emitHUD();
+  }
+
+  public teleportBusToDestination(destId: string) {
+    const allStops = this.world.getAllActiveBusStops();
+    const dest: BusStopDestination =
+      allStops.find((d) => d.id === destId) ||
+      CORE_BUS_DESTINATIONS.find((d) => d.id === destId) ||
+      CORE_BUS_DESTINATIONS[0];
+    if (!dest) return;
+
+    if (!this.tryPayTransitFare(TRANSIT_FARES.bus, 'Bus Transport')) {
+      return;
+    }
+
+    this.cancelFishing();
+    if (this.sittingBench) this.standUpFromBench();
+    if (this.inTrain) this.exitTrain();
+    if (this.inCableCar) this.exitCableCar();
+    if (this.inFerrisWheel || this.activeParkRide) this.exitParkRide();
+
+    if (!this.saveData.ownedVehicles.includes('bus')) {
+      this.saveData = unlockVehicleInSave(this.saveData, 'bus');
+      this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
+    }
+
+    let bus =
+      this.activeVehicle?.type === 'bus'
+        ? this.activeVehicle
+        : this.vehicles.find((veh) => veh.type === 'bus' && !veh.isNpcTraffic);
+
+    if (this.activeVehicle && this.activeVehicle !== bus) {
+      this.exitVehicle();
+    }
+
+    if (!bus) {
+      bus = createVehicleMesh('bus', VEHICLE_SPECS.bus.color, 'transit', { hasNpcRider: false });
+      this.scene.add(bus.group);
+      this.vehicles.push(bus);
+    }
+
+    // Synchronously stream & build chunks at destination first so road/bridge elevation is exact!
+    this.world.chunkManager.update(dest.busX, dest.busZ, true);
+    const groundY = this.world.getGroundHeight(dest.busX, dest.busZ, 0.5);
+
+    bus.speed = 0;
+    bus.steering = 0;
+    bus.fuel = Math.max(bus.fuel, 85);
+    bus.health = 100;
+    bus.group.position.set(dest.busX, groundY, dest.busZ);
+    bus.group.rotation.y = dest.busYaw;
+    bus.bodyGroup.rotation.set(0, 0, 0);
+    bus.group.visible = true;
+
+    if (this.activeVehicle !== bus) {
+      this.enterVehicle(bus, { skipFare: true });
+    }
+    this.playerPos.copy(bus.group.position);
+    this.playerYaw = dest.busYaw;
+    this.camYaw = dest.busYaw;
+    this.playerBlockedTimer = 0;
+    this.vehicleBlockedTimer = 0;
+
+    const cityInfo = getCityInfoAt(dest.busX, dest.busZ);
+    this.hudState.currentCityCode = cityInfo.code;
+    this.hudState.currentCityName = cityInfo.name;
+    this.hudState.inBus = true;
+    this.hudState.busDestinations = this.world.getAllActiveBusStops();
+    this.hudState.activeModal = 'none';
+    soundSystem.playTrainHorn();
+    this.showNotification(`Bus tiba di [${dest.cityCode}] ${dest.name} (-$${TRANSIT_FARES.bus})!`);
     this.emitHUD();
   }
 
   private boardTrain(stationLoopDist?: number, stationName?: string) {
+    if (!this.tryPayTransitFare(TRANSIT_FARES.train, 'Kereta Wisata')) {
+      return;
+    }
     this.cancelFishing();
+    if (this.sittingBench) {
+      this.standUpFromBench();
+    }
     if (this.activeVehicle) {
       this.exitVehicle();
     }
@@ -1854,7 +2142,7 @@ export class GameEngine {
     this.hudState.trainSpeedBoost = false;
     this.hudState.trainStationName = stationName || 'Kereta Wisata Kota';
     soundSystem.playTrainHorn();
-    this.showNotification('Naik Kereta Wisata! Tekan E untuk turun atau W/Tombol untuk percepat.');
+    this.showNotification(`Naik Kereta Wisata (-$${TRANSIT_FARES.train})! Tekan E untuk turun atau W untuk percepat.`);
     this.emitHUD();
   }
 
@@ -1888,7 +2176,13 @@ export class GameEngine {
   }
 
   private boardCableCar(stationLoopDist?: number, stationName?: string) {
+    if (!this.tryPayTransitFare(TRANSIT_FARES.cable_car, 'KRL Gantung / Monorel')) {
+      return;
+    }
     this.cancelFishing();
+    if (this.sittingBench) {
+      this.standUpFromBench();
+    }
     if (this.activeVehicle) {
       this.exitVehicle();
     }
@@ -1926,7 +2220,7 @@ export class GameEngine {
     this.hudState.cableCarSpeedBoost = false;
     this.hudState.cableCarStationName = stationName || 'Monorel / KRL Gantung Antar-Kota';
     soundSystem.playBikeBell();
-    this.showNotification('Naik Monorel / KRL Gantung! Tekan C ganti kamera, W percepat ekspres, E untuk turun.');
+    this.showNotification(`Naik Monorel / KRL Gantung (-$${TRANSIT_FARES.cable_car})! Tekan C kamera, W percepat, E turun.`);
     this.emitHUD();
   }
 
@@ -1998,21 +2292,11 @@ export class GameEngine {
     }
 
     if (zone.type === 'fish_market') {
-      if (this.saveData.inventory.length === 0) {
-        this.showNotification('Inventaris ikan masih kosong! Memancinglah di Dermaga Danau dulu.');
-        return;
-      }
-      const totalEarned = this.saveData.inventory.reduce((acc, f) => acc + f.price, 0);
-      const count = this.saveData.inventory.length;
-      this.saveData.money += totalEarned;
-      this.saveData.inventory = [];
-      this.hudState.money = this.saveData.money;
-      this.hudState.inventory = [];
-      soundSystem.playCashRegister();
-      this.showNotification(`Terjual ${count} ekor ikan seharga +$${totalEarned}!`);
-      this.advanceMission('m_sell_fish', 1);
-      saveGameData(this.saveData);
+      this.cancelFishing();
+      if (this.sittingBench) this.standUpFromBench();
+      this.hudState.activeModal = 'fish_market';
       this.emitHUD();
+      return;
     } else if (zone.type === 'gas_station') {
       const targetCar = this.activeVehicle || this.findNearestVehicle(zone.x, zone.z, 12);
       if (!targetCar) {
@@ -2097,12 +2381,70 @@ export class GameEngine {
         this.hudState.activeModal = 'elevator';
         this.emitHUD();
       }
-    } else if (zone.type === 'ferris_wheel') {
-      this.boardFerrisWheel(zone.x, zone.z);
+    } else if (
+      zone.type === 'ferris_wheel' ||
+      zone.type === 'carousel' ||
+      zone.type === 'swing' ||
+      zone.type === 'pirate_ship'
+    ) {
+      this.boardParkRide(zone.type, zone.x, zone.z);
+    } else if (zone.type === 'bus_stop' || zone.type === 'bus_terminal') {
+      this.openBusTransportModal();
+    } else if (zone.type === 'park_bench') {
+      this.sitOnParkBench(zone);
     } else if (zone.type === 'secret_spot') {
       this.advanceMission('m_secret', 1);
       this.showNotification('Selamat! Kamu menemukan Monumen Emas Rahasia!');
     }
+  }
+
+  private sitOnParkBench(zone: InteractZone) {
+    this.cancelFishing();
+    if (this.activeVehicle) {
+      this.exitVehicle();
+    }
+    const yaw = zone.seatYaw ?? 0;
+    const seatY = zone.y ?? 0.16;
+    const sx = zone.x + Math.sin(yaw) * 0.12;
+    const sz = zone.z + Math.cos(yaw) * 0.12;
+    this.sittingBench = { x: zone.x, y: seatY, z: zone.z, yaw };
+    this.playerPos.set(sx, seatY, sz);
+    this.playerYaw = yaw;
+    this.playerVelY = 0;
+    this.isGrounded = true;
+
+    const rig = this.playerRig;
+    rig.root.position.set(sx, seatY + 0.14, sz);
+    rig.root.rotation.set(0, yaw, 0);
+    rig.root.visible = true;
+    rig.leftLegPivot.rotation.set(-1.35, 0, 0.06);
+    rig.rightLegPivot.rotation.set(-1.35, 0, -0.06);
+    rig.leftArmPivot.rotation.set(-0.22, 0, 0.14);
+    rig.rightArmPivot.rotation.set(-0.22, 0, -0.14);
+    this.showNotification('Duduk santai menikmati Taman Bunga Sakura. Tekan E atau bergerak untuk berdiri.');
+    this.emitHUD();
+  }
+
+  private standUpFromBench() {
+    if (!this.sittingBench) return;
+    const b = this.sittingBench;
+    this.sittingBench = null;
+    const frontX = b.x + Math.sin(b.yaw) * 1.18;
+    const frontZ = b.z + Math.cos(b.yaw) * 1.18;
+    const groundY = this.world.getGroundHeight(frontX, frontZ, b.y);
+    this.playerPos.set(frontX, groundY, frontZ);
+    this.playerYaw = b.yaw;
+    this.playerVelY = 0;
+    this.isGrounded = true;
+
+    const rig = this.playerRig;
+    rig.root.position.copy(this.playerPos);
+    rig.root.rotation.set(0, b.yaw, 0);
+    rig.leftLegPivot.rotation.set(0, 0, 0);
+    rig.rightLegPivot.rotation.set(0, 0, 0);
+    rig.leftArmPivot.rotation.set(0, 0, 0);
+    rig.rightArmPivot.rotation.set(0, 0, 0);
+    this.emitHUD();
   }
 
   private attachPlayerRigToVehicle(vehicle: VehicleInstance) {
@@ -2163,9 +2505,31 @@ export class GameEngine {
     rig.rightLegPivot.rotation.set(0, 0, 0);
   }
 
-  public enterVehicle(vehicle: VehicleInstance) {
+  public enterVehicle(vehicle: VehicleInstance, options?: { skipFare?: boolean }) {
+    if (vehicle.type === 'bus' && !options?.skipFare) {
+      if (!this.tryPayTransitFare(TRANSIT_FARES.bus, 'Bus Kota')) {
+        return;
+      }
+    }
     this.cancelFishing();
+    if (this.sittingBench) {
+      this.standUpFromBench();
+    }
+
+    vehicle.awaitingAutoReturn = false;
+    vehicle.abandonedTimer = 0;
+    if (!vehicle.isNpcTraffic && !vehicle.hasNpcRider && vehicle.type !== 'bus') {
+      vehicle.boardOrigin = {
+        x: vehicle.group.position.x,
+        y: vehicle.group.position.y,
+        z: vehicle.group.position.z,
+        rot: vehicle.group.rotation.y,
+      };
+    }
+
     this.activeVehicle = vehicle;
+    this.playerBlockedTimer = 0;
+    this.vehicleBlockedTimer = 0;
 
     if (!vehicle.hasOpenCabin) {
       this.playerRig.root.visible = false;
@@ -2190,6 +2554,7 @@ export class GameEngine {
 
     this.hudState.inVehicle = true;
     this.hudState.inBoat = vehicle.type === 'boat';
+    this.hudState.inBus = vehicle.type === 'bus';
     this.hudState.activeVehicleName = vehicle.name;
     this.hudState.fuel = vehicle.type === 'bicycle' ? 100 : Math.round(vehicle.fuel);
     this.hudState.vehicleHealth = Math.round(vehicle.health);
@@ -2201,7 +2566,9 @@ export class GameEngine {
       soundSystem.startEngine();
     }
     if (vehicle.type === 'boat') {
-      this.showNotification('Naik Perahu Mancing! Tekan F atau tombol Pancing kapan saja di atas air.');
+      this.showNotification('Naik Perahu Mancing (Gratis)! Tekan F kapan saja di atas air.');
+    } else if (vehicle.type === 'bus' && !options?.skipFare) {
+      this.showNotification(`Naik Bus Kota (-$${TRANSIT_FARES.bus})! Tekan tombol Tujuan Bus untuk langsung ke kota/lokasi tujuan.`);
     }
     this.advanceMission('m_drive', 1);
     this.emitHUD();
@@ -2210,6 +2577,8 @@ export class GameEngine {
   public exitVehicle() {
     if (!this.activeVehicle) return;
     this.cancelFishing();
+    this.playerBlockedTimer = 0;
+    this.vehicleBlockedTimer = 0;
     const v = this.activeVehicle;
     v.speed = 0;
 
@@ -2280,11 +2649,36 @@ export class GameEngine {
     this.playerRig.root.visible = true;
 
     this.activeVehicle = null;
+    if (!v.isNpcTraffic && !v.hasNpcRider && v.type !== 'bus' && v.boardOrigin) {
+      v.awaitingAutoReturn = true;
+      v.abandonedTimer = 30;
+    }
     this.hudState.inVehicle = false;
     this.hudState.inBoat = false;
+    this.hudState.inBus = false;
     this.hudState.isPillion = false;
     this.hudState.speedKmh = 0;
     this.emitHUD();
+  }
+
+  private updateAbandonedVehicles(dt: number) {
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const veh = this.vehicles[i];
+      if (veh === this.activeVehicle || !veh.awaitingAutoReturn || !veh.boardOrigin) continue;
+      veh.abandonedTimer = (veh.abandonedTimer ?? 30) - dt;
+      if (veh.abandonedTimer <= 0) {
+        const orig = veh.boardOrigin;
+        veh.group.position.set(orig.x, orig.y, orig.z);
+        veh.group.rotation.y = orig.rot;
+        veh.bodyGroup.rotation.set(0, 0, 0);
+        veh.speed = 0;
+        veh.steering = 0;
+        veh.awaitingAutoReturn = false;
+        veh.abandonedTimer = 0;
+        veh.boardOrigin = undefined;
+        this.showNotification(`${veh.name} otomatis kembali ke posisi awal karena ditinggalkan 30 detik.`);
+      }
+    }
   }
 
   private findFishingSpot(
@@ -2408,12 +2802,22 @@ export class GameEngine {
     else if (roll > 0.52) template = FISH_CATALOG[2];
     else if (roll > 0.25) template = FISH_CATALOG[1];
 
-    const weight = Number((0.4 + Math.random() * 3.8).toFixed(2));
+    // Weighted random fish size tier (Kecil, Sedang, Cukup Besar, Besar, Sangat Besar)
+    const sizeRoll = Math.random();
+    let tier = FISH_SIZE_TIERS[0];
+    if (sizeRoll > 0.93) tier = FISH_SIZE_TIERS[4];
+    else if (sizeRoll > 0.80) tier = FISH_SIZE_TIERS[3];
+    else if (sizeRoll > 0.58) tier = FISH_SIZE_TIERS[2];
+    else if (sizeRoll > 0.28) tier = FISH_SIZE_TIERS[1];
+
+    const weight = Number((tier.minKg + Math.random() * (tier.maxKg - tier.minKg)).toFixed(2));
+    const finalPrice = getFishSizePrice(template.price, tier.size);
     const caught: FishItem = {
       id: `fish_${Date.now()}_${Math.floor(Math.random() * 999)}`,
       name: template.name,
       rarity: template.rarity,
-      price: template.price,
+      size: tier.size,
+      price: finalPrice,
       color: template.color,
       weight,
     };
@@ -2432,7 +2836,7 @@ export class GameEngine {
     this.hudState.inventory = [...this.saveData.inventory];
 
     soundSystem.playMissionComplete();
-    this.showNotification(`Berhasil menangkap ${caught.name} (${weight} kg) senilai $${caught.price}!`);
+    this.showNotification(`Berhasil menangkap ${caught.name} [${tier.size}] (${weight} kg) senilai $${finalPrice}!`);
     this.advanceMission('m_fish3', 1);
 
     setTimeout(() => {
@@ -2442,6 +2846,38 @@ export class GameEngine {
       }
     }, 2200);
 
+    this.emitHUD();
+  }
+
+  public sellFishById(fishId: string) {
+    const idx = this.saveData.inventory.findIndex((f) => f.id === fishId);
+    if (idx === -1) return;
+    const [fish] = this.saveData.inventory.splice(idx, 1);
+    this.saveData.money += fish.price;
+    this.hudState.money = this.saveData.money;
+    this.hudState.inventory = [...this.saveData.inventory];
+    soundSystem.playCashRegister();
+    this.showNotification(`Menjual ${fish.name} [${fish.size || 'Sedang'}] seharga +$${fish.price}!`);
+    this.advanceMission('m_sell_fish', 1);
+    saveGameData(this.saveData);
+    this.emitHUD();
+  }
+
+  public sellAllFish() {
+    if (this.saveData.inventory.length === 0) {
+      this.showNotification('Belum ada ikan di tas untuk dijual!');
+      return;
+    }
+    const totalEarned = this.saveData.inventory.reduce((acc, f) => acc + f.price, 0);
+    const count = this.saveData.inventory.length;
+    this.saveData.money += totalEarned;
+    this.saveData.inventory = [];
+    this.hudState.money = this.saveData.money;
+    this.hudState.inventory = [];
+    soundSystem.playCashRegister();
+    this.showNotification(`Terjual semua ${count} ekor ikan seharga +$${totalEarned}!`);
+    this.advanceMission('m_sell_fish', 1);
+    saveGameData(this.saveData);
     this.emitHUD();
   }
 
@@ -2748,6 +3184,15 @@ export class GameEngine {
   private effectiveBrake = false;
 
   private updatePlayer(dt: number) {
+    if (this.sittingBench) {
+      const wantsMove = Math.abs(this.effectiveForward) > 0.18 || Math.abs(this.effectiveRight) > 0.18 || this.effectiveJump;
+      if (wantsMove) {
+        this.standUpFromBench();
+      } else {
+        return;
+      }
+    }
+
     if (this.hudState.fishingState === 'waiting' || this.hudState.fishingState === 'biting') {
       if (Math.abs(this.effectiveForward) > 0.2 || Math.abs(this.effectiveRight) > 0.2) {
         this.cancelFishing();
@@ -2764,6 +3209,7 @@ export class GameEngine {
     }
     this.wasInWater = inWaterNow;
 
+    this.phaseToastCooldown = Math.max(0, this.phaseToastCooldown - dt);
     const boostMult = this.speedBoostTimer > 0 ? 1.25 : 1.0;
     const moveSpeed = (this.effectiveSprint ? 15.0 : 6.8) * boostMult * (inWaterNow ? 0.75 : 1.0);
     const hasMoveInput = Math.abs(this.effectiveForward) > 0.05 || Math.abs(this.effectiveRight) > 0.05;
@@ -2781,13 +3227,41 @@ export class GameEngine {
 
       const stepX = _moveDir.x * moveSpeed * dt;
       const stepZ = _moveDir.z * moveSpeed * dt;
+      const prevX = this.playerPos.x;
+      const prevZ = this.playerPos.z;
 
-      if (!this.checkCollision(this.playerPos.x + stepX, this.playerPos.z, 0.52, undefined, this.playerPos.y)) {
+      const canStepX = !this.checkCollision(prevX + stepX, prevZ, 0.52, undefined, this.playerPos.y);
+      if (canStepX) {
         this.playerPos.x += stepX;
       }
-      if (!this.checkCollision(this.playerPos.x, this.playerPos.z + stepZ, 0.52, undefined, this.playerPos.y)) {
+      const canStepZ = !this.checkCollision(this.playerPos.x, prevZ + stepZ, 0.52, undefined, this.playerPos.y);
+      if (canStepZ) {
         this.playerPos.z += stepZ;
       }
+
+      const wantDist = Math.hypot(stepX, stepZ);
+      const actualMoveDist = Math.hypot(this.playerPos.x - prevX, this.playerPos.z - prevZ);
+      const isBlockedOnFoot =
+        (!canStepX && Math.abs(stepX) > 1e-4) ||
+        (!canStepZ && Math.abs(stepZ) > 1e-4) ||
+        actualMoveDist < wantDist * 0.25 ||
+        this.checkCollision(prevX, prevZ, 0.5, undefined, this.playerPos.y);
+
+      if (isBlockedOnFoot) {
+        this.playerBlockedTimer += dt;
+        if (this.playerBlockedTimer >= 1.25) {
+          // Hold 1-2s continuously while trapped/blocked -> cleanly phase through the obstacle
+          this.playerPos.x = prevX + stepX;
+          this.playerPos.z = prevZ + stepZ;
+          if (this.phaseToastCooldown <= 0) {
+            this.showNotification('Menembus objek penghalang...');
+            this.phaseToastCooldown = 4.0;
+          }
+        }
+      } else if (!this.checkCollision(this.playerPos.x, this.playerPos.z, 0.52, undefined, this.playerPos.y)) {
+        this.playerBlockedTimer = 0;
+      }
+
       // Keep pedestrian safely inside Grand Suspension Bridge railings when walking across the deck
       if (
         this.playerPos.y > 2.0 &&
@@ -2822,6 +3296,7 @@ export class GameEngine {
         soundSystem.playFootstep(this.effectiveSprint);
       }
     } else {
+      this.playerBlockedTimer = 0;
       this.playerRig.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftLegPivot.rotation.x, 0, 10, dt);
       this.playerRig.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightLegPivot.rotation.x, 0, 10, dt);
       this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.x, 0, 10, dt);
@@ -2858,6 +3333,7 @@ export class GameEngine {
     const v = this.activeVehicle;
     if (!v) return;
 
+    this.phaseToastCooldown = Math.max(0, this.phaseToastCooldown - dt);
     const throttle = this.effectiveForward;
     const steerInput = -this.effectiveRight;
     const isBicycle = v.type === 'bicycle';
@@ -3033,10 +3509,42 @@ export class GameEngine {
       }
     }
 
+    const holdingDrive = Math.abs(throttle) > 0.2 && canAccelerate && !this.effectiveBrake;
+    const intendedDist = Math.hypot(vx, vz);
+    const actualDist = blocked ? 0 : Math.hypot(finalX - currX, finalZ - currZ);
+    const isVehStuck =
+      blocked ||
+      (slidObstacle && actualDist < intendedDist * 0.25) ||
+      this.checkCollision(currX, currZ, v.halfWidth, undefined, vehY) ||
+      overlapsOtherVehicle(currX, currZ);
+
+    let phasingNow = false;
+    if (holdingDrive && isVehStuck) {
+      this.vehicleBlockedTimer += dt;
+      if (this.vehicleBlockedTimer >= 1.25) {
+        // Hold Gas/Reverse 1-2s while wedged/trapped -> phase cleanly through obstacle or vehicle
+        phasingNow = true;
+        blocked = false;
+        slidObstacle = false;
+        const phaseTarget = Math.sign(throttle) * Math.min(effectiveMaxSpeed, 13.5);
+        v.speed = THREE.MathUtils.damp(v.speed, phaseTarget, 8, dt);
+        finalX = currX + Math.sin(heading) * v.speed * dt;
+        finalZ = currZ + Math.cos(heading) * v.speed * dt;
+        if (this.phaseToastCooldown <= 0) {
+          this.showNotification('Kendaraan menembus objek penghalang...');
+          this.phaseToastCooldown = 4.0;
+        }
+      }
+    } else if (!holdingDrive) {
+      this.vehicleBlockedTimer = 0;
+    } else if (!isVehStuck && !overlapsOtherVehicle(finalX, finalZ)) {
+      this.vehicleBlockedTimer = 0;
+    }
+
     if (!blocked) {
       v.group.position.x = finalX;
       v.group.position.z = finalZ;
-      if (slidObstacle) {
+      if (slidObstacle && !phasingNow) {
         const intended = Math.hypot(vx, vz) || 0.001;
         const actual = Math.hypot(finalX - currX, finalZ - currZ);
         // Keep moving smoothly along the tree/wall tangent with gentle friction instead of bouncing backward
@@ -3210,15 +3718,23 @@ export class GameEngine {
       return;
     }
 
-    if (this.inFerrisWheel) {
-      const dist = this.cameraMode === 'far_chase' ? 24 : 15;
-      _camTarget.set(this.playerPos.x, this.playerPos.y + 0.4, this.playerPos.z);
+    if (this.inFerrisWheel || this.activeParkRide) {
+      const isFerris = this.activeParkRide === 'ferris_wheel' || this.inFerrisWheel;
+      const dist = isFerris
+        ? this.cameraMode === 'far_chase'
+          ? 24
+          : 15
+        : this.cameraMode === 'far_chase'
+        ? 13.5
+        : 8.8;
+      _camTarget.set(this.playerPos.x, this.playerPos.y + (isFerris ? 0.4 : 1.05), this.playerPos.z);
       const horizDist = dist * Math.cos(this.camPitch);
       const vertDist = dist * Math.sin(this.camPitch);
       _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
+      const parkFloorY = (this.activeFerrisPark?.worldOrigin.y ?? 0) + 1.1;
       this.camera.position.set(
         _camTarget.x + _camOffset.x,
-        Math.max(2.5, _camTarget.y + _camOffset.y),
+        Math.max(parkFloorY, _camTarget.y + _camOffset.y),
         _camTarget.z + _camOffset.z
       );
       this.camera.lookAt(_camTarget);
@@ -3230,8 +3746,9 @@ export class GameEngine {
     if (this.activeVehicle && this.cameraMode === 'hood') {
       const heading = this.activeVehicle.group.rotation.y;
       const isBox = this.activeVehicle.type === 'boxtruck';
-      const hoodForward = isBox ? 2.18 : 0.8;
-      const hoodHeight = isBox ? 1.98 : 1.65;
+      const isBus = this.activeVehicle.type === 'bus';
+      const hoodForward = isBus ? 3.55 : isBox ? 2.18 : 0.8;
+      const hoodHeight = isBus ? 2.18 : isBox ? 1.98 : 1.65;
       _desiredCamPos.set(
         targetObjPos.x + Math.sin(heading) * hoodForward,
         targetObjPos.y + hoodHeight,
@@ -3239,7 +3756,7 @@ export class GameEngine {
       );
       _camTarget.set(
         targetObjPos.x + Math.sin(heading) * 18,
-        targetObjPos.y + (isBox ? 1.7 : 1.4),
+        targetObjPos.y + (isBus ? 2.0 : isBox ? 1.7 : 1.4),
         targetObjPos.z + Math.cos(heading) * 18
       );
       this.camera.position.lerp(_desiredCamPos, Math.min(1, dt * 16));
@@ -3258,9 +3775,14 @@ export class GameEngine {
         targetObjPos.y < room.ceilingY - 0.1
     );
 
+    const isBus = this.activeVehicle?.type === 'bus';
     const baseDist = this.activeVehicle
       ? this.cameraMode === 'far_chase'
-        ? 13.5
+        ? isBus
+          ? 16.5
+          : 13.5
+        : isBus
+        ? 11.8
         : this.activeVehicle.type === 'boxtruck'
         ? 10.4
         : 9.2
@@ -3271,7 +3793,9 @@ export class GameEngine {
     const effectivePitch = activeInterior ? Math.min(this.camPitch, 0.34) : this.camPitch;
 
     const heightOffset = this.activeVehicle
-      ? this.activeVehicle.type === 'boxtruck'
+      ? isBus
+        ? 2.85
+        : this.activeVehicle.type === 'boxtruck'
         ? 2.65
         : 2.1
       : activeInterior
@@ -4042,7 +4566,7 @@ export class GameEngine {
         pos.x += fwdX * finalSpeed * dt;
         pos.z += fwdZ * finalSpeed * dt;
 
-        pos.y = this.world.getGroundHeight(pos.x, pos.z);
+        pos.y = this.world.getGroundHeight(pos.x, pos.z, pos.y);
         car.vehicle.wheels.forEach((w) => {
           w.rotation.x += finalSpeed * dt * 2.0;
         });
@@ -4179,7 +4703,7 @@ export class GameEngine {
         car.vehicle.group.visible = isVisible;
         if (!isVisible) continue;
 
-        pos.y = this.world.getGroundHeight(pos.x, pos.z);
+        pos.y = this.world.getGroundHeight(pos.x, pos.z, pos.y);
         car.vehicle.wheels.forEach((w) => {
           w.rotation.x += currentSpeed * dt * 2.0;
         });
@@ -4233,13 +4757,18 @@ export class GameEngine {
       ap.pirateShipPivot.rotation.z = Math.sin(elapsed * 1.55) * 0.62;
     }
 
-    if (this.inFerrisWheel) {
+    if (this.inFerrisWheel || this.activeParkRide) {
       const ridePark = this.activeFerrisPark ?? this.world.amusementPark;
-      const hubAngle = ridePark.ferrisWheelHub.rotation.z;
-      const wx = ridePark.ferrisCenterWorld.x + Math.cos(hubAngle) * ridePark.ferrisRadius;
-      const wy = ridePark.ferrisCenterWorld.y + Math.sin(hubAngle) * ridePark.ferrisRadius - 1.95;
-      const wz = ridePark.ferrisCenterWorld.z;
-      this.playerPos.set(wx, wy, wz);
+      if (this.activeParkRide === 'ferris_wheel' || this.inFerrisWheel) {
+        const hubAngle = ridePark.ferrisWheelHub.rotation.z;
+        const wx = ridePark.ferrisCenterWorld.x + Math.cos(hubAngle) * ridePark.ferrisRadius;
+        const wy = ridePark.ferrisCenterWorld.y + Math.sin(hubAngle) * ridePark.ferrisRadius - 1.95;
+        const wz = ridePark.ferrisCenterWorld.z;
+        this.playerPos.set(wx, wy, wz);
+      } else {
+        this.playerRig.root.getWorldPosition(_worldRidePos);
+        this.playerPos.copy(_worldRidePos);
+      }
     }
 
     // 2. Friendly Cats & Dogs strolling around sidewalks & parks (re-anchor near player if very far)
@@ -4342,11 +4871,21 @@ export class GameEngine {
       _skyColor.copy(_nightColor);
     }
 
-    if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.copy(_skyColor);
+    const snowCov = getSnowCoverage(this.playerPos.x, this.playerPos.z);
+    if (this.weatherIntensity > 0.005) {
+      const dayBlend = THREE.MathUtils.clamp((sunElevation + 0.22) / 0.55, 0, 1);
+      _overcastNightCol.lerpColors(_rainNightSkyColor, _snowNightSkyColor, snowCov);
+      _overcastDayCol.lerpColors(_rainDaySkyColor, _snowDaySkyColor, snowCov);
+      _overcastTarget.lerpColors(_overcastNightCol, _overcastDayCol, dayBlend);
+      _skyColor.lerp(_overcastTarget, this.weatherIntensity * 0.65);
     }
 
-    this.sunLight.intensity = dayFactor * 1.9;
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(_skyColor);
+      this.scene.fog.density = this.baseFogDensity * (1 + this.weatherIntensity * (0.48 + snowCov * 0.25));
+    }
+
+    this.sunLight.intensity = dayFactor * 1.9 * (1 - this.weatherIntensity * 0.44);
     this.sunLight.position.set(
       this.playerPos.x + Math.cos(dayAngle) * 85,
       Math.max(15, Math.sin(dayAngle) * 95),
@@ -4354,7 +4893,7 @@ export class GameEngine {
     );
     this.sunLight.target.position.copy(this.playerPos);
     this.sunLight.target.updateMatrixWorld();
-    this.hemiLight.intensity = 0.25 + dayFactor * 0.55;
+    this.hemiLight.intensity = 0.25 + dayFactor * 0.55 + this.weatherIntensity * snowCov * 0.14;
 
     const isNight = hour < 6.2 || hour > 18.2;
     if (isNight !== this.lastIsNight) {
@@ -4363,6 +4902,362 @@ export class GameEngine {
       for (let i = 0; i < this.world.streetLightBulbs.length; i++) {
         this.world.streetLightBulbs[i].emissiveIntensity = intensity;
       }
+    }
+  }
+
+  private initWeatherSystem(isMobile: boolean) {
+    // 1. Rain Streaks (Single Draw-Call Dynamic LineSegments)
+    this.rainCount = isMobile ? 520 : 920;
+    this.rainPositions = new Float32Array(this.rainCount * 6);
+    this.rainSpeeds = new Float32Array(this.rainCount);
+    for (let i = 0; i < this.rainCount; i++) {
+      const rx = (Math.random() - 0.5) * 48;
+      const ry = Math.random() * 26;
+      const rz = (Math.random() - 0.5) * 48;
+      const idx = i * 6;
+      this.rainPositions[idx] = rx;
+      this.rainPositions[idx + 1] = ry;
+      this.rainPositions[idx + 2] = rz;
+      this.rainPositions[idx + 3] = rx - 0.14;
+      this.rainPositions[idx + 4] = ry - 0.85;
+      this.rainPositions[idx + 5] = rz + 0.06;
+      this.rainSpeeds[i] = 25 + Math.random() * 9;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    const rainAttr = new THREE.BufferAttribute(this.rainPositions, 3);
+    rainAttr.setUsage(THREE.DynamicDrawUsage);
+    rainGeo.setAttribute('position', rainAttr);
+    this.rainMat = new THREE.LineBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, this.rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+
+    // 2. Soft Radial Snowflake Sprite & Swirling Snow Points
+    const snowCanvas = document.createElement('canvas');
+    snowCanvas.width = 32;
+    snowCanvas.height = 32;
+    const sctx = snowCanvas.getContext('2d')!;
+    const grad = sctx.createRadialGradient(16, 16, 1, 16, 16, 15);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.55, 'rgba(241,245,249,0.85)');
+    grad.addColorStop(1, 'rgba(241,245,249,0)');
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, 32, 32);
+    this.snowSpriteTex = new THREE.CanvasTexture(snowCanvas);
+
+    this.snowCount = isMobile ? 460 : 840;
+    this.snowCoords = new Float32Array(this.snowCount * 3);
+    this.snowPositions = new Float32Array(this.snowCount * 3);
+    this.snowSpeeds = new Float32Array(this.snowCount);
+    this.snowPhases = new Float32Array(this.snowCount);
+    for (let i = 0; i < this.snowCount; i++) {
+      const sx = (Math.random() - 0.5) * 50;
+      const sy = Math.random() * 26;
+      const sz = (Math.random() - 0.5) * 50;
+      const idx = i * 3;
+      this.snowCoords[idx] = sx;
+      this.snowCoords[idx + 1] = sy;
+      this.snowCoords[idx + 2] = sz;
+      this.snowPositions[idx] = sx;
+      this.snowPositions[idx + 1] = sy;
+      this.snowPositions[idx + 2] = sz;
+      this.snowSpeeds[i] = 2.6 + Math.random() * 1.9;
+      this.snowPhases[i] = Math.random() * Math.PI * 2;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    const snowAttr = new THREE.BufferAttribute(this.snowPositions, 3);
+    snowAttr.setUsage(THREE.DynamicDrawUsage);
+    snowGeo.setAttribute('position', snowAttr);
+    this.snowMat = new THREE.PointsMaterial({
+      size: 0.36,
+      map: this.snowSpriteTex,
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    this.snowPoints = new THREE.Points(snowGeo, this.snowMat);
+    this.snowPoints.frustumCulled = false;
+    this.snowPoints.visible = false;
+    this.scene.add(this.snowPoints);
+  }
+
+  private initSakuraPetals(isMobile: boolean) {
+    const petalCanvas = document.createElement('canvas');
+    petalCanvas.width = 24;
+    petalCanvas.height = 24;
+    const pctx = petalCanvas.getContext('2d')!;
+    const pGrad = pctx.createRadialGradient(12, 12, 1, 12, 12, 11);
+    pGrad.addColorStop(0, 'rgba(255,228,242,1)');
+    pGrad.addColorStop(0.55, 'rgba(249,168,212,0.92)');
+    pGrad.addColorStop(1, 'rgba(244,114,182,0)');
+    pctx.fillStyle = pGrad;
+    pctx.fillRect(0, 0, 24, 24);
+    this.sakuraSpriteTex = new THREE.CanvasTexture(petalCanvas);
+
+    this.sakuraCount = isMobile ? 320 : 520;
+    this.sakuraCoords = new Float32Array(this.sakuraCount * 3);
+    this.sakuraPositions = new Float32Array(this.sakuraCount * 3);
+    this.sakuraSpeeds = new Float32Array(this.sakuraCount);
+    this.sakuraPhases = new Float32Array(this.sakuraCount);
+    const minX = SAKURA_PARK_BOUNDS.minX - 2;
+    const spanX = SAKURA_PARK_BOUNDS.maxX - SAKURA_PARK_BOUNDS.minX + 4;
+    const minZ = SAKURA_PARK_BOUNDS.minZ - 2;
+    const spanZ = SAKURA_PARK_BOUNDS.maxZ - SAKURA_PARK_BOUNDS.minZ + 4;
+
+    for (let i = 0; i < this.sakuraCount; i++) {
+      const px = minX + Math.random() * spanX;
+      const py = 0.25 + Math.random() * 9.5;
+      const pz = minZ + Math.random() * spanZ;
+      const idx = i * 3;
+      this.sakuraCoords[idx] = px;
+      this.sakuraCoords[idx + 1] = py;
+      this.sakuraCoords[idx + 2] = pz;
+      this.sakuraPositions[idx] = px;
+      this.sakuraPositions[idx + 1] = py;
+      this.sakuraPositions[idx + 2] = pz;
+      this.sakuraSpeeds[i] = 0.9 + Math.random() * 0.95;
+      this.sakuraPhases[i] = Math.random() * Math.PI * 2;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    const attr = new THREE.BufferAttribute(this.sakuraPositions, 3);
+    attr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', attr);
+    this.sakuraMat = new THREE.PointsMaterial({
+      size: 0.42,
+      map: this.sakuraSpriteTex,
+      color: 0xfbcfe8,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    this.sakuraPoints = new THREE.Points(geo, this.sakuraMat);
+    this.sakuraPoints.frustumCulled = false;
+    this.sakuraPoints.visible = false;
+    this.scene.add(this.sakuraPoints);
+  }
+
+  private updateSakuraAndCampfires(dt: number, elapsed: number) {
+    // 1. Flicker Camping Area campfires gently
+    const campMidX = (CAMPING_AREA_BOUNDS.minX + CAMPING_AREA_BOUNDS.maxX) * 0.5;
+    const campMidZ = (CAMPING_AREA_BOUNDS.minZ + CAMPING_AREA_BOUNDS.maxZ) * 0.5;
+    if (Math.hypot(this.playerPos.x - campMidX, this.playerPos.z - campMidZ) < 220) {
+      for (let i = 0; i < this.world.campfireFlames.length; i++) {
+        const fl = this.world.campfireFlames[i];
+        const flickerY = 0.86 + Math.sin(elapsed * 13.5 + i * 2.1) * 0.18 + Math.sin(elapsed * 23 + i) * 0.08;
+        const flickerXZ = 0.92 + Math.cos(elapsed * 10.2 + i * 1.4) * 0.1;
+        fl.scale.set(flickerXZ, flickerY, flickerXZ);
+        fl.rotation.y += dt * 1.6;
+      }
+    }
+
+    // 2. Drifting & swirling falling cherry blossoms inside Taman Bunga Sakura
+    const parkCx = (SAKURA_PARK_BOUNDS.minX + SAKURA_PARK_BOUNDS.maxX) * 0.5;
+    const parkCz = (SAKURA_PARK_BOUNDS.minZ + SAKURA_PARK_BOUNDS.maxZ) * 0.5;
+    const nearSakura = Math.hypot(this.playerPos.x - parkCx, this.playerPos.z - parkCz) < 245;
+    this.sakuraPoints.visible = nearSakura;
+    if (!nearSakura) return;
+
+    const minX = SAKURA_PARK_BOUNDS.minX - 2;
+    const maxX = SAKURA_PARK_BOUNDS.maxX + 2;
+    const spanX = maxX - minX;
+    const minZ = SAKURA_PARK_BOUNDS.minZ - 2;
+    const maxZ = SAKURA_PARK_BOUNDS.maxZ + 2;
+    const spanZ = maxZ - minZ;
+
+    for (let i = 0; i < this.sakuraCount; i++) {
+      const idx = i * 3;
+      const ph = this.sakuraPhases[i];
+      let x = this.sakuraCoords[idx] + Math.sin(elapsed * 1.15 + ph) * 1.2 * dt + 0.35 * dt;
+      let y = this.sakuraCoords[idx + 1] - this.sakuraSpeeds[i] * dt;
+      let z = this.sakuraCoords[idx + 2] + Math.cos(elapsed * 0.95 + ph * 1.4) * 1.05 * dt;
+
+      if (x < minX) x += spanX;
+      else if (x > maxX) x -= spanX;
+      if (z < minZ) z += spanZ;
+      else if (z > maxZ) z -= spanZ;
+      if (y < 0.18) y = 9.2 + Math.random() * 1.2;
+
+      this.sakuraCoords[idx] = x;
+      this.sakuraCoords[idx + 1] = y;
+      this.sakuraCoords[idx + 2] = z;
+
+      this.sakuraPositions[idx] = x;
+      this.sakuraPositions[idx + 1] = y;
+      this.sakuraPositions[idx + 2] = z;
+    }
+    (this.sakuraPoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private updateWeather(dt: number, elapsed: number) {
+    if (this.snowRegionToastCooldown > 0) {
+      this.snowRegionToastCooldown = Math.max(0, this.snowRegionToastCooldown - dt);
+    }
+
+    const px = this.playerPos.x;
+    const py = this.playerPos.y;
+    const pz = this.playerPos.z;
+    const snowCov = getSnowCoverage(px, pz);
+    const inSnowNow = snowCov >= 0.45;
+
+    if (this.hudState.started && !this.hudState.paused && this.sleepTimer <= 0) {
+      this.weatherTimer -= dt;
+      if (this.weatherTimer <= 0) {
+        if (this.weatherMode === 'clear') {
+          this.weatherMode = 'rain';
+          this.weatherTimer = 24 + Math.random() * 26; // 24-50s shower
+          const isNightNow = this.hudState.timeOfDay < 6.0 || this.hudState.timeOfDay >= 18.0;
+          if (inSnowNow) {
+            this.showNotification('Salju mulai turun di wilayah bersalju!');
+          } else if (isNightNow) {
+            this.showNotification('Hujan malam mulai turun...');
+          } else {
+            this.showNotification('Hujan mulai turun di kota...');
+          }
+        } else {
+          this.weatherMode = 'clear';
+          this.weatherTimer = 36 + Math.random() * 54; // 36-90s clear sky
+          this.showNotification('Cuaca kembali cerah.');
+        }
+      }
+    }
+
+    if (inSnowNow !== this.wasInSnowRegion) {
+      this.wasInSnowRegion = inSnowNow;
+      if (this.hudState.started && this.snowRegionToastCooldown <= 0) {
+        this.snowRegionToastCooldown = 8;
+        if (inSnowNow && this.weatherMode === 'rain') {
+          this.showNotification('Memasuki wilayah bersalju — hujan berubah menjadi salju!');
+        } else if (inSnowNow) {
+          this.showNotification('Memasuki wilayah bersalju.');
+        }
+      }
+    }
+
+    const targetIntensity = this.weatherMode === 'rain' ? 1 : 0;
+    const blendRate = this.weatherMode === 'rain' ? 0.45 : 0.35;
+    this.weatherIntensity += (targetIntensity - this.weatherIntensity) * Math.min(1, dt * blendRate);
+    if (this.weatherMode === 'clear' && this.weatherIntensity < 0.004) {
+      this.weatherIntensity = 0;
+    }
+
+    const rainStrength = this.weatherIntensity * (1 - snowCov);
+    const snowStrength = this.weatherIntensity * snowCov;
+
+    this.hudState.inSnowRegion = inSnowNow;
+    this.hudState.weather =
+      this.weatherIntensity < 0.08 ? 'clear' : snowStrength >= rainStrength ? 'snow' : 'rain';
+
+    soundSystem.updateRainAmbience(this.hudState.started && !this.hudState.paused ? rainStrength : 0);
+
+    // Find active indoor ceiling room so rain/snow stays outside transparent windows without clipping indoors
+    let indoorRoom: { minX: number; maxX: number; minZ: number; maxZ: number; ceilingY: number } | null = null;
+    const interiors = this.world.chunkManager.getActiveInteriors();
+    for (let i = 0; i < interiors.length; i++) {
+      const r = interiors[i];
+      const fY = r.floorY ?? -1;
+      if (px >= r.minX && px <= r.maxX && pz >= r.minZ && pz <= r.maxZ && py >= fY - 0.5 && py < r.ceilingY) {
+        indoorRoom = r;
+        break;
+      }
+    }
+
+    const minY = py - 2.0;
+    const maxY = minY + 26.0;
+
+    if (rainStrength > 0.01) {
+      this.rainLines.visible = true;
+      this.rainMat.opacity = Math.min(0.54, rainStrength * 0.5);
+      const halfSpan = 24;
+      const vx = -3.6 * dt;
+      const vz = 1.5 * dt;
+
+      for (let i = 0; i < this.rainCount; i++) {
+        const idx = i * 6;
+        let rx = this.rainPositions[idx] + vx;
+        let ry = this.rainPositions[idx + 1] - this.rainSpeeds[i] * dt;
+        let rz = this.rainPositions[idx + 2] + vz;
+
+        if (rx < px - halfSpan) rx += halfSpan * 2;
+        else if (rx > px + halfSpan) rx -= halfSpan * 2;
+        if (rz < pz - halfSpan) rz += halfSpan * 2;
+        else if (rz > pz + halfSpan) rz -= halfSpan * 2;
+        if (ry < minY) ry = maxY - (minY - ry) % 26.0;
+        else if (ry > maxY) ry = minY + (ry - minY) % 26.0;
+
+        this.rainPositions[idx] = rx;
+        this.rainPositions[idx + 1] = ry;
+        this.rainPositions[idx + 2] = rz;
+
+        const inside =
+          indoorRoom !== null &&
+          rx > indoorRoom.minX &&
+          rx < indoorRoom.maxX &&
+          rz > indoorRoom.minZ &&
+          rz < indoorRoom.maxZ &&
+          ry < indoorRoom.ceilingY + 0.35;
+        if (inside) {
+          this.rainPositions[idx + 3] = rx;
+          this.rainPositions[idx + 4] = ry;
+          this.rainPositions[idx + 5] = rz;
+        } else {
+          this.rainPositions[idx + 3] = rx - 0.14;
+          this.rainPositions[idx + 4] = ry - 0.85;
+          this.rainPositions[idx + 5] = rz + 0.06;
+        }
+      }
+      (this.rainLines.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    } else {
+      this.rainLines.visible = false;
+    }
+
+    if (snowStrength > 0.01) {
+      this.snowPoints.visible = true;
+      this.snowMat.opacity = Math.min(0.92, snowStrength * 0.88);
+      const halfSpan = 25;
+
+      for (let i = 0; i < this.snowCount; i++) {
+        const idx = i * 3;
+        const ph = this.snowPhases[i];
+        let sx = this.snowCoords[idx] + Math.sin(elapsed * 1.35 + ph) * 1.45 * dt;
+        let sy = this.snowCoords[idx + 1] - this.snowSpeeds[i] * dt;
+        let sz = this.snowCoords[idx + 2] + Math.cos(elapsed * 1.05 + ph * 1.3) * 1.15 * dt;
+
+        if (sx < px - halfSpan) sx += halfSpan * 2;
+        else if (sx > px + halfSpan) sx -= halfSpan * 2;
+        if (sz < pz - halfSpan) sz += halfSpan * 2;
+        else if (sz > pz + halfSpan) sz -= halfSpan * 2;
+        if (sy < minY) sy = maxY - (minY - sy) % 26.0;
+        else if (sy > maxY) sy = minY + (sy - minY) % 26.0;
+
+        this.snowCoords[idx] = sx;
+        this.snowCoords[idx + 1] = sy;
+        this.snowCoords[idx + 2] = sz;
+
+        const inside =
+          indoorRoom !== null &&
+          sx > indoorRoom.minX &&
+          sx < indoorRoom.maxX &&
+          sz > indoorRoom.minZ &&
+          sz < indoorRoom.maxZ &&
+          sy < indoorRoom.ceilingY + 0.35;
+
+        this.snowPositions[idx] = sx;
+        this.snowPositions[idx + 1] = inside ? -500 : sy;
+        this.snowPositions[idx + 2] = sz;
+      }
+      (this.snowPoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    } else {
+      this.snowPoints.visible = false;
     }
   }
 
@@ -4427,6 +5322,16 @@ export class GameEngine {
     let canEnter = false;
     let canFish = false;
 
+    if (this.sittingBench) {
+      prompt = 'Sedang Duduk di Bangku Taman Sakura · Tekan E atau Jalan untuk Berdiri';
+      actionType = 'park_bench';
+      this.hudState.nearbyPrompt = prompt;
+      this.hudState.nearbyActionType = actionType;
+      this.hudState.canEnterVehicle = false;
+      this.hudState.canFish = false;
+      return;
+    }
+
     if (this.inTrain) {
       prompt = 'Sedang Naik Kereta Wisata · Tekan E untuk Turun';
       actionType = 'train_ride';
@@ -4447,9 +5352,16 @@ export class GameEngine {
       return;
     }
 
-    if (this.inFerrisWheel) {
-      prompt = 'Sedang Naik Bianglala Raksasa · Tekan E untuk Turun';
-      actionType = 'ferris_wheel';
+    if (this.inFerrisWheel || this.activeParkRide) {
+      const rideLabelMap: Record<string, string> = {
+        ferris_wheel: 'Bianglala Raksasa',
+        carousel: 'Komidi Putar',
+        swing: 'Ayunan Taman',
+        pirate_ship: 'Kapal Kora-Kora',
+      };
+      const rName = rideLabelMap[this.activeParkRide || 'ferris_wheel'] || 'Wahana Bermain';
+      prompt = `Sedang Naik ${rName} · Tekan E untuk Turun`;
+      actionType = this.activeParkRide || 'ferris_wheel';
       this.hudState.nearbyPrompt = prompt;
       this.hudState.nearbyActionType = actionType;
       this.hudState.canEnterVehicle = false;
@@ -4490,7 +5402,7 @@ export class GameEngine {
 
     if (!prompt) {
       const zone = this.findNearestZone(this.playerPos.x, this.playerPos.z);
-      if (zone) {
+      if (zone && !(this.activeVehicle && zone.type === 'park_bench')) {
         if (zone.type === 'bed') {
           const h = this.hudState.timeOfDay;
           const isNightNow = h >= 18.0 || h < 6.0;
@@ -4612,10 +5524,13 @@ export class GameEngine {
           !this.inTrain &&
           !this.inCableCar &&
           !this.inFerrisWheel &&
+          !this.activeParkRide &&
           this.sleepTimer <= 0 &&
           this.hudState.activeModal !== 'character' &&
           this.hudState.activeModal !== 'retail_shop' &&
-          this.hudState.activeModal !== 'elevator'
+          this.hudState.activeModal !== 'elevator' &&
+          this.hudState.activeModal !== 'bus_transport' &&
+          this.hudState.activeModal !== 'fish_market'
         ) {
           if (this.activeVehicle) {
             this.updateActiveVehicle(dt);
@@ -4627,6 +5542,7 @@ export class GameEngine {
         // Infinite Minecraft-style Chunk Streaming around player (or riding train/cable car)
         this.world.chunkManager.update(this.playerPos.x, this.playerPos.z);
 
+        this.updateAbandonedVehicles(dt);
         this.updateCamera(dt);
         this.updateTrafficLights(dt);
         this.updateRailway(dt);
@@ -4634,6 +5550,8 @@ export class GameEngine {
         this.updateNPCs(dt);
         this.updateWildlifeAndRides(dt, elapsed);
         this.updateDayNightAndWater(dt, elapsed);
+        this.updateWeather(dt, elapsed);
+        this.updateSakuraAndCampfires(dt, elapsed);
         this.checkLocationMissionsAndPrompts(dt);
 
         // Throttle React HUD & minimap sync to ~7 Hz with zero per-frame object allocations
@@ -4648,6 +5566,10 @@ export class GameEngine {
             this.hudState.fuel = Math.round(this.activeVehicle.fuel);
             this.hudState.vehicleHealth = Math.round(this.activeVehicle.health);
           }
+          const cityInfo = getCityInfoAt(this.playerPos.x, this.playerPos.z);
+          this.hudState.currentCityCode = cityInfo.code;
+          this.hudState.currentCityName = cityInfo.name;
+          this.hudState.busDestinations = this.world.getAllActiveBusStops();
           this.hudState.playerPos = {
             x: Number(this.playerPos.x.toFixed(1)),
             z: Number(this.playerPos.z.toFixed(1)),
@@ -4673,6 +5595,8 @@ export class GameEngine {
         this.updateNPCs(dt);
         this.updateWildlifeAndRides(dt, elapsed);
         this.updateDayNightAndWater(dt, elapsed);
+        this.updateWeather(dt, elapsed);
+        this.updateSakuraAndCampfires(dt, elapsed);
       }
 
       if (this.hudState.activeModal === 'character') {
@@ -4711,6 +5635,15 @@ export class GameEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     soundSystem.stopEngine();
+    soundSystem.stopRainAmbience();
+    this.rainLines?.geometry.dispose();
+    this.rainMat?.dispose();
+    this.snowPoints?.geometry.dispose();
+    this.snowMat?.dispose();
+    this.snowSpriteTex?.dispose();
+    this.sakuraPoints?.geometry.dispose();
+    this.sakuraMat?.dispose();
+    this.sakuraSpriteTex?.dispose();
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
