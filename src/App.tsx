@@ -39,9 +39,20 @@ import {
   Globe,
   Menu,
   Search,
+  LogIn,
+  Landmark,
 } from 'lucide-react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import { GameEngine } from './game/GameEngine';
 import CharacterCreatorStudio from './components/CharacterCreatorStudio';
+import {
+  OnboardingTutorialCard,
+  ProfileBankModal,
+  TunnelPortalModal,
+} from './components/ProfileAndPortalModals';
+import { authManager } from './systems/AuthManager';
+import { playerManager } from './systems/PlayerManager';
+import { cityPortalManager, createOfflineDemoCity } from './systems/CityPortalManager';
 import {
   CABLE_CAR_LOOP_POINTS,
   CABLE_CAR_STATIONS,
@@ -60,9 +71,11 @@ import {
 } from './game/ChunkManager';
 import {
   AppLanguage,
+  CityAccessMode,
   FISH_CATALOG,
   FISH_SIZE_TIERS,
   GameHUDState,
+  PersonalCityMeta,
   SHOP_CATALOG,
   TRANSIT_FARES,
   VEHICLE_SPECS,
@@ -118,6 +131,19 @@ export default function App() {
     color: string;
   } | null>(null);
 
+  // Firebase Auth, Cloud Profile & Personal City Portal State
+  const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isReturningPlayer, setIsReturningPlayer] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState('Offline');
+  const [ownCity, setOwnCity] = useState<PersonalCityMeta | null>(() =>
+    createOfflineDemoCity()
+  );
+  const [otherCities, setOtherCities] = useState<PersonalCityMeta[]>([]);
+  const [portalLoading, setPortalLoading] = useState(false);
+
   const language: AppLanguage = hud?.language ?? settingsState.language ?? 'id';
   const isEn = language === 'en';
   const t = (idText: string, enText: string) => (isEn ? enText : idText);
@@ -162,10 +188,163 @@ export default function App() {
     engineRef.current = engine;
 
     return () => {
+      engine.setCloudSaveCallback(null);
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
+
+  // Subscribe to Firebase Auth & hydrate Cloud Profile + Personal City
+  useEffect(() => {
+    let cancelled = false;
+    let lastHydratedUid: string | null = null;
+    const unsub = authManager.subscribe(async (snap) => {
+      if (cancelled) return;
+      const user = snap.user;
+      setAuthUser(user);
+      setAuthReady(snap.ready);
+      setAuthBusy(snap.signingIn);
+      setAuthError(snap.error);
+
+      if (!snap.ready) return;
+
+      if (!user) {
+        lastHydratedUid = null;
+        setIsReturningPlayer(false);
+        setCloudSyncStatus(isEn ? 'Local Only' : 'Lokal');
+        setOwnCity(createOfflineDemoCity());
+        setOtherCities([]);
+        engineRef.current?.setCloudSaveCallback(null);
+        return;
+      }
+
+      if (lastHydratedUid === user.uid) return;
+      lastHydratedUid = user.uid;
+
+      setCloudSyncStatus(isEn ? 'Syncing...' : 'Menyinkronkan...');
+      try {
+        const localSeed = engineRef.current?.getCloudSaveSnapshot() ?? loadGameData();
+        const result = await playerManager.loadOrCreateCloudProfile(user, localSeed);
+        if (cancelled) return;
+        setIsReturningPlayer(result.isReturningPlayer);
+        engineRef.current?.applyCloudProfile(result.saveData, result.isReturningPlayer);
+
+        const city = await cityPortalManager.ensureOwnPersonalCity(user);
+        if (cancelled) return;
+        setOwnCity(city);
+        setCloudSyncStatus(isEn ? 'Cloud Synced' : 'Tersinkron Cloud');
+
+        engineRef.current?.setCloudSaveCallback((saveSnap, immediate) => {
+          setCloudSyncStatus(isEn ? 'Saving...' : 'Menyimpan...');
+          playerManager.scheduleCloudSave(user, saveSnap, Boolean(immediate));
+          window.setTimeout(() => {
+            setCloudSyncStatus((prev) =>
+              prev === 'Saving...' || prev === 'Menyimpan...'
+                ? isEn
+                  ? 'Cloud Synced'
+                  : 'Tersinkron Cloud'
+                : prev
+            );
+          }, 1200);
+        });
+      } catch (err) {
+        console.error('[CloudSync] Failed to hydrate player profile:', err);
+        if (!cancelled) {
+          setCloudSyncStatus(isEn ? 'Sync Retry' : 'Gagal Sinkron');
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, []);
+
+  const refreshPortalDestinations = async (userOverride?: FirebaseUser | null) => {
+    const activeUser = userOverride !== undefined ? userOverride : authUser;
+    if (!activeUser) {
+      setOwnCity(createOfflineDemoCity());
+      setOtherCities([]);
+      return;
+    }
+    setPortalLoading(true);
+    try {
+      const { ownCity: own, visitableCities } = await cityPortalManager.listPermittedDestinations(activeUser);
+      setOwnCity(own);
+      setOtherCities(visitableCities);
+    } catch (err) {
+      console.error('[Portal] Failed to load permitted cities:', err);
+    } finally {
+      setPortalLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (hud?.activeModal === 'tunnel_portal') {
+      void refreshPortalDestinations();
+    }
+  }, [hud?.activeModal, authUser?.uid]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await authManager.loginWithGoogle();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAuthError(
+        msg.includes('popup-closed')
+          ? t('Jendela login ditutup sebelum selesai.', 'Sign-in popup was closed before completing.')
+          : t('Gagal masuk dengan Google. Coba lagi.', 'Google Sign-In failed. Please try again.')
+      );
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (authUser && engineRef.current) {
+      await playerManager.flushPendingSave(authUser, engineRef.current.getCloudSaveSnapshot());
+    }
+    await authManager.logout();
+    engineRef.current?.showNotification(t('Berhasil keluar dari akun Google.', 'Signed out of Google account.'));
+  };
+
+  const handleManualCloudSync = async () => {
+    if (!authUser || !engineRef.current) return;
+    setCloudSyncStatus(t('Menyimpan...', 'Saving...'));
+    try {
+      await playerManager.flushPendingSave(authUser, engineRef.current.getCloudSaveSnapshot());
+      setCloudSyncStatus(t('Tersinkron Cloud', 'Cloud Synced'));
+      engineRef.current.showNotification(t('Progres berhasil disimpan ke Cloud!', 'Progress synced to Cloud!'));
+    } catch {
+      setCloudSyncStatus(t('Gagal Sinkron', 'Sync Failed'));
+    }
+  };
+
+  const handleSaveCitySettings = async (
+    name: string,
+    accessMode: CityAccessMode,
+    allowedVisitors: string[]
+  ) => {
+    if (!authUser || !ownCity) return;
+    await cityPortalManager.updateOwnCitySettings(authUser, ownCity.cityId, {
+      name,
+      accessMode,
+      allowedVisitors,
+    });
+    const updatedCity: PersonalCityMeta = {
+      ...ownCity,
+      name: name.trim().slice(0, 64) || ownCity.name,
+      accessMode,
+      allowedVisitors,
+    };
+    setOwnCity(updatedCity);
+    engineRef.current?.showNotification(
+      t(`Kota Pribadi "${updatedCity.name}" (${updatedCity.accessMode}) diperbarui!`, `Personal City "${updatedCity.name}" updated!`)
+    );
+  };
 
   // Camera look drag handlers on the 3D viewport (disabled in Character Studio so OrbitControls owns input)
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -280,6 +459,8 @@ export default function App() {
             >
               <Menu className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="font-semibold text-white">{t('Menu', 'Menu')}</span>
+              <span className="text-slate-600">·</span>
+              <span className="font-mono-num text-amber-300 font-bold">Lv.{hud.level}</span>
               <span className="text-slate-600">·</span>
               <span className="font-mono-num text-emerald-400 font-bold">${hud.money}</span>
               <span className="text-slate-600">·</span>
@@ -407,6 +588,35 @@ export default function App() {
               >
                 <Fish className="w-4 h-4 text-sky-400 shrink-0" />
                 <span>{t('Inventaris Ikan', 'Fish Inventory')} ({hud.inventory.length})</span>
+              </button>
+              <button
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  engineRef.current?.toggleModal('profile');
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-800 transition-colors cursor-pointer ${
+                  hud.activeModal === 'profile' ? 'bg-slate-800 text-amber-400 font-semibold' : 'text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Landmark className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>{t('Profil, Bank & Kota Pribadi', 'Profile, Bank & City')}</span>
+                </span>
+                <span className="text-[10px] font-mono text-emerald-300">${hud.bankBalance}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  engineRef.current?.navigateToDarkValleyTunnel();
+                }}
+                className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2.5 text-cyan-200 hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <Compass className="w-4 h-4 text-cyan-400 shrink-0" />
+                <span>
+                  {hud.worldMode === 'personal_city'
+                    ? t('Terowongan Kembali (Adventure City)', 'Return Tunnel (Adventure City)')
+                    : t('Terowongan Lembah (Kota Pribadi)', 'Dark Valley Tunnel (Personal City)')}
+                </span>
               </button>
               <button
                 onClick={() => {
@@ -1273,6 +1483,7 @@ export default function App() {
           { id: 'lm_bengkel', name: t('Bengkel Kota', 'City Workshop'), subtitle: '[K0] ' + t('Servis Kendaraan', 'Vehicle Repair'), keywords: 'bengkel repair servis workshop', x: -22, z: 48, color: '#0ea5e9' },
           { id: 'lm_spbu', name: t('SPBU Kota', 'City Gas Station'), subtitle: '[K0] ' + t('Isi Bahan Bakar', 'Refuel Station'), keywords: 'spbu bensin fuel gas pom', x: -48, z: 22, color: '#f97316' },
           { id: 'lm_minimarket', name: t('Minimarket Barat', 'West Minimarket'), subtitle: '[K0] ' + t('Belanja & Kurir', 'Groceries & Courier'), keywords: 'minimarket toko belanja kurir', x: -82, z: -18, color: '#22c55e' },
+          { id: 'lm_valley_tunnel', name: t('Terowongan Lembah Gelap', 'Dark Valley Tunnel'), subtitle: '[PORTAL] ' + t('Portal Kota Pribadi & Kota Pemain', 'Personal City & Player Cities Portal'), keywords: 'terowongan lembah gelap tunnel portal kota pribadi valley', x: -115, z: 72, color: '#06b6d4' },
         ];
         coreLandmarks.forEach(pushPlace);
 
@@ -2365,28 +2576,12 @@ export default function App() {
         );
       })()}
 
-      {/* Full-Body 3D Character Creator & Modular Asset Studio */}
+      {/* Full-Body 3D Character Creator & Modular Asset Studio (KobiCraft 3D / caract2) */}
       {hud && hud.activeModal === 'character' && (
         <CharacterCreatorStudio
           config={hud.characterConfig}
-          activeAnimation={hud.characterActiveAnim}
-          activeIdlePose={hud.characterIdlePose}
-          triangleCount={hud.characterTriangles}
-          materialCount={hud.characterMaterials}
+          authUser={authUser}
           onChangeConfig={(next) => engineRef.current?.loadCharacterConfiguration(next)}
-          onRandomize={() => engineRef.current?.randomizeCharacterConfig()}
-          onResetAppearance={() => engineRef.current?.resetCharacterConfig()}
-          onSetCameraPreset={(preset) => engineRef.current?.setStudioCameraPreset(preset)}
-          onSetControlMode={(mode) => engineRef.current?.setStudioControlMode(mode)}
-          onZoom={(factor) => engineRef.current?.zoomStudio(factor)}
-          onSetBackground={(bg) => engineRef.current?.setStudioBackground(bg)}
-          onPlayAnimation={(anim) => engineRef.current?.playCharacterAnimation(anim)}
-          onTriggerIdlePose={() => engineRef.current?.triggerCharacterIdlePose()}
-          onSetEmotion={(emotion) => engineRef.current?.changeCharacterEmotion(emotion)}
-          onExportGLB={async () => {
-            await engineRef.current?.exportStudioCharacterGLB();
-          }}
-          onCapturePreviewPNG={(download) => engineRef.current?.captureStudioPreviewPNG(download) ?? null}
           onClose={() => engineRef.current?.toggleModal('none')}
         />
       )}
@@ -2650,13 +2845,68 @@ export default function App() {
         </div>
       )}
 
-      {/* Start Screen / Pause Overlay */}
+      {/* Interactive Onboarding Tutorial Card (Shown for New Players Only) */}
+      {hud && hud.started && !hud.paused && !hud.tutorialCompleted && hud.activeModal === 'none' && (
+        <OnboardingTutorialCard
+          steps={hud.tutorialSteps}
+          isEn={isEn}
+          onGoToTunnel={() => engineRef.current?.navigateToDarkValleyTunnel()}
+          onSkip={() => engineRef.current?.skipOrFinishTutorial()}
+        />
+      )}
+
+      {/* Dark Valley Tunnel Destination Selector Modal */}
+      {hud && hud.activeModal === 'tunnel_portal' && (
+        <TunnelPortalModal
+          hud={hud}
+          authUser={authUser}
+          ownCity={ownCity}
+          otherCities={otherCities}
+          loading={portalLoading}
+          isEn={isEn}
+          onRefresh={() => void refreshPortalDestinations()}
+          onEnterCity={(city) => engineRef.current?.enterPersonalCity(city)}
+          onReturnAdventure={() => engineRef.current?.returnToAdventureCity()}
+          onBackOut={() => engineRef.current?.backOutFromTunnel()}
+          onSignIn={() => void handleGoogleSignIn()}
+        />
+      )}
+
+      {/* Player Profile, Bank & Personal City Access Settings Modal */}
+      {hud && hud.activeModal === 'profile' && (
+        <ProfileBankModal
+          hud={hud}
+          authUser={authUser}
+          ownCity={ownCity}
+          cloudSyncStatus={cloudSyncStatus}
+          isEn={isEn}
+          onClose={() => engineRef.current?.toggleModal('none')}
+          onSignIn={() => void handleGoogleSignIn()}
+          onSignOut={() => void handleSignOut()}
+          onSyncNow={() => void handleManualCloudSync()}
+          onDeposit={(amt) => {
+            engineRef.current?.depositToBank(amt);
+          }}
+          onWithdraw={(amt) => {
+            engineRef.current?.withdrawFromBank(amt);
+          }}
+          onSaveCitySettings={handleSaveCitySettings}
+          onGoToTunnel={() => engineRef.current?.navigateToDarkValleyTunnel()}
+          onApplyCharacterTemplate={(cfg) => {
+            engineRef.current?.loadCharacterConfiguration(cfg);
+            engineRef.current?.toggleModal('none');
+          }}
+          onOpenCharacterStudio={() => engineRef.current?.toggleModal('character')}
+        />
+      )}
+
+      {/* Start Screen / Login & Pause Overlay */}
       {hud && (!hud.started || hud.paused) && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#090d16]/80 p-4">
-          <div className="max-w-lg w-full bg-[#0f172a] border border-white/15 rounded-2xl p-6 md:p-8 text-center space-y-5 shadow-2xl">
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#090d16]/80 p-4 overflow-y-auto">
+          <div className="max-w-lg w-full bg-[#0f172a] border border-white/15 rounded-2xl p-6 md:p-7 text-center space-y-4 shadow-2xl my-auto">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] font-semibold tracking-widest text-amber-400 text-left">
-                OPEN WORLD 3D SANDBOX & DRIVE SIMULATOR
+                OPEN WORLD CITY LIFE & PERSONAL CITY BUILDING
               </p>
               <div className="inline-flex items-center gap-1 bg-[#090d16] p-1 rounded-lg border border-white/10 text-[11px] shrink-0">
                 <Globe className="w-3.5 h-3.5 text-cyan-400 ml-1" />
@@ -2679,30 +2929,79 @@ export default function App() {
               </div>
             </div>
 
-            <div className="space-y-2">
-              <h1 className="text-2xl md:text-4xl font-bold font-display text-white">
-                Mini Life City: Open World Adventure
+            <div className="space-y-1.5">
+              <h1 className="text-2xl md:text-3xl font-bold font-display text-white">
+                Mini Life City: Adventure City
               </h1>
               <p className="text-xs md:text-sm text-slate-300 leading-relaxed">
                 {t(
-                  'Jelajahi dunia prosedural tak terbatas dengan kota-kota baru, pedesaan, danau, jalan berliku, terowongan bukit, rumah yang bisa dimasuki, hingga kereta wisata lintas kota!',
-                  'Explore an infinite procedural world with lively cities, villages, lakes, winding highways, mountain tunnels, enterable buildings, sky monorails, and cross-city trains!'
+                  'Jelajahi Adventure City, bekerja & kumpulkan uang, lalu masuk ke Terowongan Lembah Gelap menuju Kota Pribadi kamu dan kunjungi kota pemain lain secara online!',
+                  'Explore Adventure City, work & earn money, then drive through the Dark Valley Tunnel to your Personal City Valley and visit other players online!'
                 )}
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 text-left bg-[#090d16] p-3.5 rounded-xl border border-white/10 text-xs">
+            {/* Online Account & Cloud Persistence Card */}
+            <div className="bg-[#090d16] border border-cyan-400/25 rounded-xl p-3.5 text-left space-y-2.5">
+              {authUser ? (
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-emerald-300">
+                      {isReturningPlayer
+                        ? t('Selamat datang kembali! Progres & lokasi terakhir dimuat.', 'Welcome back! Progress & last location restored.')
+                        : t('Akun Cloud Aktif · Siap Memulai!', 'Cloud Account Connected · Ready to Play!')}
+                    </div>
+                    <div className="text-xs text-white font-semibold truncate mt-0.5">
+                      {authUser.displayName || authUser.email} · Lv.{hud.level} · ${hud.money} (+${hud.bankBalance} Bank)
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                    {cloudSyncStatus}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="text-xs text-slate-300">
+                    <div className="font-bold text-cyan-300">
+                      {t('Login Akun Online (Firebase)', 'Online Account Login (Firebase)')}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      {t(
+                        'Simpan uang, kendaraan, progres & akses Kota Pribadi lintas sesi.',
+                        'Save cash, vehicles, progress & Personal City access across sessions.'
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!authReady || authBusy}
+                    onClick={() => void handleGoogleSignIn()}
+                    className="shrink-0 px-3.5 py-2 rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-50 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>
+                      {authBusy
+                        ? t('Menghubungkan...', 'Signing in...')
+                        : t('Masuk dengan Google', 'Sign In with Google')}
+                    </span>
+                  </button>
+                </div>
+              )}
+              {authError && <div className="text-[11px] text-rose-400">{authError}</div>}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-left bg-[#090d16] p-3 rounded-xl border border-white/10 text-xs">
               <div>
-                <div className="font-bold text-amber-400">{t('Dunia Tak Terbatas', 'Infinite World')}</div>
-                <div className="text-slate-400 mt-0.5">{t('Jalan berliku, simpang tiga, jembatan danau & terowongan', 'Winding roads, bridges, grand lake & mountain tunnels')}</div>
+                <div className="font-bold text-amber-400">{t('Adventure City', 'Adventure City')}</div>
+                <div className="text-slate-400 mt-0.5">{t('Kota utama lengkap dengan toko, kerja & transportasi', 'Main city with shops, jobs & transit')}</div>
               </div>
               <div>
-                <div className="font-bold text-sky-400">{t('Rumah & Gedung', 'Homes & Towers')}</div>
-                <div className="text-slate-400 mt-0.5">{t('Masuki Mall, Hotel, Minimarket, & rumah-rumah warga', 'Enter Malls, Hotels, Minimarkets & citizen homes')}</div>
+                <div className="font-bold text-cyan-400">{t('Terowongan Gelap', 'Dark Tunnel')}</div>
+                <div className="text-slate-400 mt-0.5">{t('Portal ke Lembah Kota Pribadi & kota pemain lain', 'Portal to Personal City & other players')}</div>
               </div>
               <div>
-                <div className="font-bold text-emerald-400">{t('Kereta & Kurir', 'Transit & Jobs')}</div>
-                <div className="text-slate-400 mt-0.5">{t('Naik kereta, KRL gantung, bus, atau aktifkan job kurir', 'Ride trains, sky monorail, buses, or courier jobs')}</div>
+                <div className="font-bold text-emerald-400">{t('Cloud Save', 'Cloud Save')}</div>
+                <div className="text-slate-400 mt-0.5">{t('Saldo, bank, level & posisi aman tersimpan', 'Cash, bank, level & safe location saved')}</div>
               </div>
             </div>
 
@@ -2735,13 +3034,15 @@ export default function App() {
             <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
               <button
                 onClick={() => engineRef.current?.startGame()}
-                className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold font-display text-sm md:text-base transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full sm:w-auto px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold font-display text-sm md:text-base transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Gamepad2 className="w-5 h-5" />
                 <span>
                   {hud.started
                     ? t('LANJUTKAN BERMAIN', 'RESUME ADVENTURE')
-                    : t('MULAI PETUALANGAN SEKARANG', 'START ADVENTURE NOW')}
+                    : isReturningPlayer
+                    ? t('LANJUTKAN DI ADVENTURE CITY', 'CONTINUE IN ADVENTURE CITY')
+                    : t('MASUK ADVENTURE CITY', 'ENTER ADVENTURE CITY')}
                 </span>
               </button>
               <button
@@ -2749,16 +3050,16 @@ export default function App() {
                   engineRef.current?.startGame();
                   engineRef.current?.toggleModal('character');
                 }}
-                className="w-full sm:w-auto px-4 py-3.5 rounded-xl bg-pink-500/20 border border-pink-400/50 hover:bg-pink-500/30 text-pink-200 font-semibold text-xs md:text-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full sm:w-auto px-4 py-3 rounded-xl bg-pink-500/20 border border-pink-400/50 hover:bg-pink-500/30 text-pink-200 font-semibold text-xs md:text-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <User className="w-4 h-4" />
-                <span>{t('Ganti Karakter', 'Customize')}</span>
+                <span>{t('Karakter', 'Customize')}</span>
               </button>
               <button
                 onClick={() => engineRef.current?.toggleModal('controls')}
-                className="w-full sm:w-auto px-4 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs md:text-sm transition-colors cursor-pointer"
+                className="w-full sm:w-auto px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs md:text-sm transition-colors cursor-pointer"
               >
-                {t('Lihat Kontrol', 'Controls')}
+                {t('Kontrol', 'Controls')}
               </button>
             </div>
           </div>

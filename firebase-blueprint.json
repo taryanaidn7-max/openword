@@ -1,0 +1,435 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private persistent player profile, economy, vehicles, tutorial state, and last safe spawn position.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "cash": {
+          "type": "number"
+        },
+        "bankBalance": {
+          "type": "number"
+        },
+        "level": {
+          "type": "number"
+        },
+        "xp": {
+          "type": "number"
+        },
+        "stamina": {
+          "type": "number"
+        },
+        "tutorialCompleted": {
+          "type": "boolean"
+        },
+        "ownedVehicles": {
+          "type": "array"
+        },
+        "completedMissions": {
+          "type": "array"
+        },
+        "totalFishCaught": {
+          "type": "number"
+        },
+        "hasDeliveryPackage": {
+          "type": "boolean"
+        },
+        "courierJobActive": {
+          "type": "boolean"
+        },
+        "missionsActive": {
+          "type": "boolean"
+        },
+        "lastWorld": {
+          "type": "string",
+          "enum": ["adventure_city", "personal_city"]
+        },
+        "lastCityId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastSafePos": {
+          "type": "object"
+        },
+        "personalCityId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inventory": {
+          "type": "array"
+        },
+        "characterConfig": {
+          "type": "object"
+        },
+        "settings": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "cash",
+        "bankBalance",
+        "level",
+        "xp",
+        "stamina",
+        "tutorialCompleted",
+        "ownedVehicles",
+        "completedMissions",
+        "totalFishCaught",
+        "lastWorld",
+        "lastSafePos",
+        "personalCityId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public non-PII player directory card for city visits and online discovery.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "level": {
+          "type": "number"
+        },
+        "personalCityId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarColor": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "level",
+        "personalCityId",
+        "updatedAt"
+      ]
+    },
+    "PersonalCity": {
+      "title": "PersonalCity",
+      "description": "Player-owned personal valley city metadata, boundary, stats, and visitor access control.",
+      "type": "object",
+      "properties": {
+        "cityId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "accessMode": {
+          "type": "string",
+          "enum": ["public", "friends", "private"]
+        },
+        "allowedVisitors": {
+          "type": "array"
+        },
+        "bounds": {
+          "type": "object"
+        },
+        "buildingCount": {
+          "type": "number"
+        },
+        "roadCount": {
+          "type": "number"
+        },
+        "npcCount": {
+          "type": "number"
+        },
+        "cityLevel": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "cityId",
+        "ownerId",
+        "ownerName",
+        "name",
+        "accessMode",
+        "allowedVisitors",
+        "bounds",
+        "buildingCount",
+        "roadCount",
+        "npcCount",
+        "cityLevel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CityObject": {
+      "title": "CityObject",
+      "description": "Individual building, road segment, facility, or prop placed inside a player's personal city.",
+      "type": "object",
+      "properties": {
+        "objectId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cityId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["residential", "commercial", "public", "infrastructure"]
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "rotY": {
+          "type": "number"
+        },
+        "level": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "objectId",
+        "cityId",
+        "ownerId",
+        "category",
+        "kind",
+        "x",
+        "z",
+        "rotY",
+        "level",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TransactionRecord": {
+      "title": "TransactionRecord",
+      "description": "Append-only ledger of player earnings and expenses for economy transparency.",
+      "type": "object",
+      "properties": {
+        "txId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["earn", "spend", "rent", "deposit", "withdraw", "reward"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "txId",
+        "userId",
+        "type",
+        "amount",
+        "reason",
+        "createdAt"
+      ]
+    },
+    "CharacterTemplate": {
+      "title": "CharacterTemplate",
+      "description": "User-saved modular 3D character template stored under their private player profile.",
+      "type": "object",
+      "properties": {
+        "templateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "baseModel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "personality": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "emotion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "config": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "templateId",
+        "userId",
+        "name",
+        "baseModel",
+        "personality",
+        "emotion",
+        "config",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private player profile and full persistent save state (owner-only read/write)."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": {
+        "$ref": "#/entities/TransactionRecord"
+      },
+      "description": "Append-only economic transaction history belonging to the player."
+    },
+    "/users/{userId}/characterTemplates/{templateId}": {
+      "schema": {
+        "$ref": "#/entities/CharacterTemplate"
+      },
+      "description": "Saved 3D character templates belonging exclusively to each user profile."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PublicProfile"
+      },
+      "description": "Public non-PII player directory cards for visiting personal cities."
+    },
+    "/cities/{cityId}": {
+      "schema": {
+        "$ref": "#/entities/PersonalCity"
+      },
+      "description": "Personal valley cities in the shared online world with Public/Friends/Private access control."
+    },
+    "/cities/{cityId}/objects/{objectId}": {
+      "schema": {
+        "$ref": "#/entities/CityObject"
+      },
+      "description": "Buildings, roads, and facilities inside a player's personal city."
+    }
+  }
+}

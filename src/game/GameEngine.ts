@@ -18,13 +18,16 @@ import {
   Mission,
   NearbyInteractionOption,
   PantsStyleId,
+  PersonalCityMeta,
   SaveData,
   ShirtPatternId,
   ShoeStyleId,
   SHOP_CATALOG,
   TRANSIT_FARES,
+  TutorialStepItem,
   VehicleType,
   VEHICLE_SPECS,
+  WorldMode,
 } from './types';
 import {
   AmusementParkAnimRefs,
@@ -43,21 +46,29 @@ import {
   VehicleInstance,
 } from './AssetBuilder';
 import {
-  buildModularCharacter,
+  buildWorldPlayerRig,
   CHARACTER_WORLD_SCALE,
-  disposeModularCharacterRig,
-  generateRandomCharacterConfig,
-  ModularCharacterRig,
-} from '../character/characterBuilder';
-import {
-  CharacterAnimationId,
-  CharacterConfigJSON,
+  cloneStudioCharacterConfig,
   DEFAULT_CHARACTER_CONFIG,
-  EmotionId,
-  cloneCharacterConfig,
-} from '../character/types';
-import { exportCharacterGLB } from '../character/characterIO';
+  disposeWorldPlayerRig,
+  hydrateAllCustomHairsFromDb,
+  hydrateAllCustomHeadsFromDb,
+  saveActiveCharacter,
+  subscribeCustomHairs,
+  subscribeCustomHeads,
+  WorldPlayerRig,
+} from '../character/caract2WorldAdapter';
+import { exportGroupToGLB } from '../engine/characterApi';
+import type { AnimationId, CharacterConfig, EmotionId } from '../types/character';
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
+import {
+  ADVENTURE_TUNNEL_SPAWN_EXIT,
+  ADVENTURE_TUNNEL_TRIGGER,
+  buildPersonalCityValley,
+  PERSONAL_CITY_SPAWN,
+  PERSONAL_CITY_TUNNEL_TRIGGER,
+  PersonalCityContext,
+} from './PersonalCityBuilder';
 import {
   CABLE_CAR_STATIONS,
   CAMPING_AREA_BOUNDS,
@@ -197,10 +208,20 @@ export class GameEngine {
   private amusementNightLight!: THREE.PointLight;
   private lastNightFactor = 0;
   private cachedNearbyActions: Array<NearbyInteractionOption & { execute: () => void }> = [];
+  private adventureRoot = new THREE.Group();
+  private personalCityRoot = new THREE.Group();
   private world!: WorldContext;
+  private personalCity!: PersonalCityContext;
+  private worldMode: WorldMode = 'adventure_city';
+  private activePersonalCity: PersonalCityMeta | null = null;
+  private portalTriggerCooldown = 0;
+  private safePosSyncTimer = 0;
+  private onCloudSaveRequested: ((data: SaveData, immediate?: boolean) => void) | null = null;
 
   // Player, Vehicles & Train Riding
-  private playerRig!: ModularCharacterRig;
+  private playerRig!: WorldPlayerRig;
+  private unsubCustomHeads: (() => void) | null = null;
+  private unsubCustomHairs: (() => void) | null = null;
   private playerPos = new THREE.Vector3(0, 0, 14);
   private playerVelY = 0;
   private playerYaw = 0;
@@ -280,7 +301,7 @@ export class GameEngine {
   private studioScene!: THREE.Scene;
   private studioCamera!: THREE.PerspectiveCamera;
   private studioControls!: OrbitControls;
-  private studioRig: ModularCharacterRig | null = null;
+  private studioRig: WorldPlayerRig | null = null;
   private studioKeyLight: THREE.DirectionalLight | null = null;
   private studioFloorMat: THREE.MeshStandardMaterial | null = null;
   private studioPlinthMat: THREE.MeshStandardMaterial | null = null;
@@ -423,7 +444,7 @@ export class GameEngine {
       trainWarning: false,
       ownedVehicles: this.saveData.ownedVehicles,
       character: { ...this.saveData.character },
-      characterConfig: cloneCharacterConfig(this.saveData.characterConfig),
+      characterConfig: cloneStudioCharacterConfig(this.saveData.characterConfig),
       characterActiveAnim: 'idle',
       characterIdlePose: 'none',
       characterTriangles: 0,
@@ -432,11 +453,513 @@ export class GameEngine {
       dockCollapsed: false,
       language: this.saveData.settings.language || 'id',
       webglError: null,
+      worldMode: 'adventure_city',
+      activePersonalCity: null,
+      bankBalance: this.saveData.bankBalance ?? 0,
+      level: this.saveData.level ?? 1,
+      xp: this.saveData.xp ?? 0,
+      xpToNextLevel: this.getXpToNextLevel(this.saveData.level ?? 1),
+      tutorialCompleted: Boolean(this.saveData.tutorialCompleted),
+      tutorialSteps: this.buildTutorialStepItems(),
     };
 
     this.initThree();
     if (this.saveData.courierJobActive) {
       this.assignNextCourierJob(false);
+    }
+  }
+
+  private getXpToNextLevel(level: number): number {
+    return 100 + Math.max(0, level - 1) * 60;
+  }
+
+  private buildTutorialStepItems(): TutorialStepItem[] {
+    const doneSet = new Set(this.saveData.tutorialStepsDone || []);
+    const defs: Array<Omit<TutorialStepItem, 'done'>> = [
+      {
+        id: 'move',
+        titleId: 'Berjalan / Berlari di Adventure City',
+        titleEn: 'Walk or Sprint in Adventure City',
+        descId: 'Gunakan WASD / Joystick & Shift untuk bergerak',
+        descEn: 'Use WASD / Joystick & Shift to move around',
+      },
+      {
+        id: 'drive',
+        titleId: 'Kendarai Kendaraan',
+        titleEn: 'Drive a Vehicle',
+        descId: 'Dekati mobil/motor lalu tekan E untuk mengemudi',
+        descEn: 'Approach any car/bike and press E to drive',
+      },
+      {
+        id: 'work',
+        titleId: 'Bekerja / Memancing / Misi',
+        titleEn: 'Work, Fish, or Complete a Mission',
+        descId: 'Tangkap ikan, jadi kurir, atau selesaikan misi kota',
+        descEn: 'Catch fish, deliver packages, or finish a quest',
+      },
+      {
+        id: 'earn',
+        titleId: 'Kumpulkan Uang & XP',
+        titleEn: 'Earn Cash & XP',
+        descId: 'Jual ikan atau klaim hadiah misi untuk modal kota',
+        descEn: 'Sell fish or claim rewards to grow your balance',
+      },
+      {
+        id: 'valley_tunnel',
+        titleId: 'Temukan Terowongan Lembah Gelap',
+        titleEn: 'Find the Dark Valley Tunnel',
+        descId: 'Berada di sisi Jalan Ring Barat (X: -115, Z: 72)',
+        descEn: 'Located off the West Ring Road (X: -115, Z: 72)',
+      },
+      {
+        id: 'personal_city',
+        titleId: 'Masuk ke Kota Pribadi',
+        titleEn: 'Enter Your Personal City Valley',
+        descId: 'Masuk melalui terowongan gelap ke lahan 240×240m',
+        descEn: 'Pass through the tunnel into your 240×240m valley',
+      },
+    ];
+    return defs.map((d) => ({
+      ...d,
+      done: Boolean(this.saveData.tutorialCompleted) || doneSet.has(d.id),
+    }));
+  }
+
+  private getActiveGroundHeight(x: number, z: number, refY?: number): number {
+    if (this.worldMode === 'personal_city' && this.personalCity) {
+      return this.personalCity.getGroundHeight(x, z);
+    }
+    return this.world.getGroundHeight(x, z, refY);
+  }
+
+  private getActiveColliders() {
+    if (this.worldMode === 'personal_city' && this.personalCity) {
+      return this.personalCity.colliders;
+    }
+    return this.world.getAllActiveColliders();
+  }
+
+  private getActiveInteractZones(): InteractZone[] {
+    if (this.worldMode === 'personal_city' && this.personalCity) {
+      return this.personalCity.interactZones;
+    }
+    return this.world.getAllActiveInteractZones();
+  }
+
+  private getActiveInteriors() {
+    if (this.worldMode === 'personal_city') {
+      return [];
+    }
+    return this.world.getAllActiveInteriors();
+  }
+
+  private isVehicleInActiveWorld(v: VehicleInstance): boolean {
+    if (!v.group.visible) return false;
+    if (v === this.activeVehicle) return true;
+    const parent = v.group.parent;
+    if (parent === this.adventureRoot) return this.worldMode === 'adventure_city';
+    if (parent === this.personalCityRoot) return this.worldMode === 'personal_city';
+    return true;
+  }
+
+  public setCloudSaveCallback(cb: ((data: SaveData, immediate?: boolean) => void) | null) {
+    this.onCloudSaveRequested = cb;
+  }
+
+  public getCloudSaveSnapshot(): SaveData {
+    this.saveData.stamina = Math.round(this.stamina);
+    this.saveData.lastWorld = this.worldMode;
+    if (
+      this.worldMode === 'adventure_city' &&
+      !this.inTrain &&
+      !this.inCableCar &&
+      !this.inFerrisWheel &&
+      !this.activeParkRide &&
+      !getWaterSurfaceAndDepth(this.playerPos.x, this.playerPos.z).inWater
+    ) {
+      this.saveData.lastSafePos = {
+        x: Number(this.playerPos.x.toFixed(1)),
+        y: Number(Math.max(0, this.playerPos.y).toFixed(2)),
+        z: Number(this.playerPos.z.toFixed(1)),
+        yaw: Number(this.playerYaw.toFixed(3)),
+      };
+    }
+    return { ...this.saveData };
+  }
+
+  private persistProgress(immediate = false) {
+    const snap = this.getCloudSaveSnapshot();
+    saveGameData(snap);
+    this.onCloudSaveRequested?.(snap, immediate);
+  }
+
+  public applyCloudProfile(cloudData: SaveData, isReturningPlayer: boolean) {
+    this.saveData = {
+      ...this.saveData,
+      ...cloudData,
+      character: { ...this.saveData.character, ...(cloudData.character || {}) },
+      characterConfig: cloudData.characterConfig
+        ? cloneStudioCharacterConfig(cloudData.characterConfig)
+        : cloneStudioCharacterConfig(this.saveData.characterConfig),
+      settings: { ...this.saveData.settings, ...(cloudData.settings || {}) },
+    };
+
+    this.stamina = typeof this.saveData.stamina === 'number' ? this.saveData.stamina : 100;
+    this.lastSavedStamina = this.stamina;
+    this.missions = hydrateMissions(this.saveData);
+    saveGameData(this.saveData);
+
+    // Rebuild character mesh if appearance loaded from cloud differs
+    if (this.playerRig) {
+      const oldPos = this.playerRig.root.position.clone();
+      const oldRotY = this.playerRig.root.rotation.y;
+      const oldVis = this.playerRig.root.visible;
+      this.scene.remove(this.playerRig.root);
+      this.scene.remove(this.playerRig.bobber);
+      disposeWorldPlayerRig(this.playerRig);
+      this.playerRig = buildWorldPlayerRig(this.saveData.characterConfig, true);
+      this.playerRig.root.position.copy(oldPos);
+      this.playerRig.root.rotation.y = oldRotY;
+      this.playerRig.root.visible = oldVis;
+      this.scene.add(this.playerRig.root);
+      this.scene.add(this.playerRig.bobber);
+    }
+
+    // Restore returning player's safe position in Adventure City (never reset progress or force tutorial)
+    if (isReturningPlayer && this.saveData.lastSafePos && this.worldMode === 'adventure_city') {
+      const sp = this.saveData.lastSafePos;
+      if (
+        Number.isFinite(sp.x) &&
+        Number.isFinite(sp.z) &&
+        Math.abs(sp.x) < 1200 &&
+        Math.abs(sp.z) < 1200 &&
+        !getWaterSurfaceAndDepth(sp.x, sp.z).inWater
+      ) {
+        const safeY = this.world.getGroundHeight(sp.x, sp.z);
+        this.playerPos.set(sp.x, safeY, sp.z);
+        this.playerYaw = Number.isFinite(sp.yaw) ? sp.yaw : 0;
+        this.camYaw = this.playerYaw;
+        this.playerRig.root.position.copy(this.playerPos);
+        this.playerRig.root.rotation.y = this.playerYaw;
+      }
+    }
+
+    this.hudState.money = this.saveData.money;
+    this.hudState.bankBalance = this.saveData.bankBalance ?? 0;
+    this.hudState.level = this.saveData.level ?? 1;
+    this.hudState.xp = this.saveData.xp ?? 0;
+    this.hudState.xpToNextLevel = this.getXpToNextLevel(this.hudState.level);
+    this.hudState.stamina = Math.round(this.stamina);
+    this.hudState.inventory = [...this.saveData.inventory];
+    this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
+    this.hudState.missions = this.missions;
+    this.hudState.activeMission = this.saveData.missionsActive ? this.getFirstIncompleteMission() : null;
+    this.hudState.character = { ...this.saveData.character };
+    this.hudState.characterConfig = cloneStudioCharacterConfig(this.saveData.characterConfig);
+    this.hudState.tutorialCompleted = Boolean(this.saveData.tutorialCompleted);
+    this.hudState.tutorialSteps = this.buildTutorialStepItems();
+    this.emitHUD();
+  }
+
+  public gainXp(amount: number) {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    let level = this.saveData.level ?? 1;
+    let xp = (this.saveData.xp ?? 0) + Math.round(amount);
+    let leveledUp = false;
+    while (xp >= this.getXpToNextLevel(level)) {
+      xp -= this.getXpToNextLevel(level);
+      level += 1;
+      leveledUp = true;
+      this.saveData.money += 75;
+    }
+    this.saveData.level = level;
+    this.saveData.xp = xp;
+    this.hudState.level = level;
+    this.hudState.xp = xp;
+    this.hudState.xpToNextLevel = this.getXpToNextLevel(level);
+    this.hudState.money = this.saveData.money;
+    if (leveledUp) {
+      soundSystem.playMissionComplete();
+      this.showNotification(`Naik ke Level ${level}! Bonus +$75 telah ditambahkan.`);
+    }
+    this.persistProgress(false);
+    this.emitHUD();
+  }
+
+  public depositToBank(amount: number): boolean {
+    const clean = Math.floor(amount);
+    if (!Number.isFinite(clean) || clean <= 0 || clean > this.saveData.money) {
+      this.showNotification('Saldo tunai tidak cukup untuk setor ke Bank.');
+      return false;
+    }
+    this.saveData.money -= clean;
+    this.saveData.bankBalance = (this.saveData.bankBalance ?? 0) + clean;
+    this.hudState.money = this.saveData.money;
+    this.hudState.bankBalance = this.saveData.bankBalance;
+    soundSystem.playCashRegister();
+    this.showNotification(`Setor $${clean} ke Rekening Bank berhasil!`);
+    this.persistProgress(true);
+    this.emitHUD();
+    return true;
+  }
+
+  public withdrawFromBank(amount: number): boolean {
+    const clean = Math.floor(amount);
+    const currentBank = this.saveData.bankBalance ?? 0;
+    if (!Number.isFinite(clean) || clean <= 0 || clean > currentBank) {
+      this.showNotification('Saldo Bank tidak cukup untuk ditarik.');
+      return false;
+    }
+    this.saveData.bankBalance = currentBank - clean;
+    this.saveData.money += clean;
+    this.hudState.money = this.saveData.money;
+    this.hudState.bankBalance = this.saveData.bankBalance;
+    soundSystem.playCashRegister();
+    this.showNotification(`Tarik tunai $${clean} dari Bank berhasil!`);
+    this.persistProgress(true);
+    this.emitHUD();
+    return true;
+  }
+
+  public completeTutorialStep(stepId: TutorialStepItem['id']) {
+    if (this.saveData.tutorialCompleted) return;
+    const list = this.saveData.tutorialStepsDone || [];
+    if (list.includes(stepId)) return;
+    list.push(stepId);
+    this.saveData.tutorialStepsDone = list;
+    this.saveData.money += 40;
+    this.hudState.money = this.saveData.money;
+    this.gainXp(25);
+
+    const allIds: TutorialStepItem['id'][] = ['move', 'drive', 'work', 'earn', 'valley_tunnel', 'personal_city'];
+    if (allIds.every((id) => list.includes(id))) {
+      this.saveData.tutorialCompleted = true;
+      this.hudState.tutorialCompleted = true;
+      this.saveData.money += 150;
+      this.hudState.money = this.saveData.money;
+      soundSystem.playMissionComplete();
+      this.showNotification('Tutorial Awal Selesai! Hadiah +$150 · Kota Pribadi siap kamu kembangkan!');
+    }
+    this.hudState.tutorialSteps = this.buildTutorialStepItems();
+    this.persistProgress(true);
+    this.emitHUD();
+  }
+
+  public skipOrFinishTutorial() {
+    if (this.saveData.tutorialCompleted) return;
+    this.saveData.tutorialCompleted = true;
+    this.saveData.tutorialStepsDone = ['move', 'drive', 'work', 'earn', 'valley_tunnel', 'personal_city'];
+    this.hudState.tutorialCompleted = true;
+    this.hudState.tutorialSteps = this.buildTutorialStepItems();
+    this.showNotification('Tutorial ditutup. Kamu bebas menjelajahi Adventure City & Kota Pribadi!');
+    this.persistProgress(true);
+    this.emitHUD();
+  }
+
+  public openTunnelPortalModal() {
+    if (this.activeVehicle) {
+      this.activeVehicle.speed = 0;
+    }
+    this.completeTutorialStep('valley_tunnel');
+    this.hudState.activeModal = 'tunnel_portal';
+    this.emitHUD();
+  }
+
+  public backOutFromTunnel() {
+    this.portalTriggerCooldown = 3.5;
+    this.hudState.activeModal = 'none';
+    if (this.worldMode === 'adventure_city') {
+      const targetX = ADVENTURE_TUNNEL_SPAWN_EXIT.x;
+      const targetZ = ADVENTURE_TUNNEL_SPAWN_EXIT.z;
+      const targetY = this.world.getGroundHeight(targetX, targetZ);
+      if (this.activeVehicle) {
+        this.activeVehicle.speed = 0;
+        this.activeVehicle.group.position.set(targetX, targetY, targetZ);
+        this.activeVehicle.group.rotation.y = ADVENTURE_TUNNEL_SPAWN_EXIT.yaw;
+      }
+      this.playerPos.set(targetX, targetY, targetZ);
+      this.playerYaw = ADVENTURE_TUNNEL_SPAWN_EXIT.yaw;
+      this.camYaw = this.playerYaw;
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = this.playerYaw;
+    } else {
+      const targetX = PERSONAL_CITY_SPAWN.x;
+      const targetZ = PERSONAL_CITY_SPAWN.z;
+      const targetY = this.personalCity.getGroundHeight(targetX, targetZ);
+      if (this.activeVehicle) {
+        this.activeVehicle.speed = 0;
+        this.activeVehicle.group.position.set(targetX, targetY, targetZ);
+        this.activeVehicle.group.rotation.y = PERSONAL_CITY_SPAWN.yaw;
+      }
+      this.playerPos.set(targetX, targetY, targetZ);
+      this.playerYaw = PERSONAL_CITY_SPAWN.yaw;
+      this.camYaw = this.playerYaw;
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = this.playerYaw;
+    }
+    this.emitHUD();
+  }
+
+  public enterPersonalCity(cityMeta: PersonalCityMeta) {
+    this.cancelFishing();
+    if (this.sittingBench) this.standUpFromBench();
+    if (this.inTrain) this.exitTrain();
+    if (this.inCableCar) this.exitCableCar();
+    if (this.inFerrisWheel || this.activeParkRide) this.exitParkRide();
+
+    // Water vessels cannot drive on dry valley road — exit neatly before transitioning
+    if (this.activeVehicle && (this.activeVehicle.type === 'boat' || this.activeVehicle.type === 'jetski')) {
+      this.exitVehicle();
+    }
+
+    this.worldMode = 'personal_city';
+    this.activePersonalCity = cityMeta;
+    this.adventureRoot.visible = false;
+    this.personalCityRoot.visible = true;
+    this.portalTriggerCooldown = 4.5;
+
+    const sx = PERSONAL_CITY_SPAWN.x;
+    const sz = PERSONAL_CITY_SPAWN.z;
+    const sy = this.personalCity.getGroundHeight(sx, sz);
+
+    if (this.activeVehicle) {
+      if (this.activeVehicle.group.parent !== this.scene) {
+        this.scene.add(this.activeVehicle.group);
+      }
+      this.activeVehicle.speed = 0;
+      this.activeVehicle.group.visible = true;
+      this.activeVehicle.group.position.set(sx, sy, sz);
+      this.activeVehicle.group.rotation.y = PERSONAL_CITY_SPAWN.yaw;
+    }
+
+    this.playerPos.set(sx, sy, sz);
+    this.playerYaw = PERSONAL_CITY_SPAWN.yaw;
+    this.camYaw = PERSONAL_CITY_SPAWN.yaw;
+    this.playerVelY = 0;
+    this.isGrounded = true;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+
+    this.hudState.worldMode = 'personal_city';
+    this.hudState.activePersonalCity = cityMeta;
+    this.hudState.currentCityCode = 'KP';
+    this.hudState.currentCityName = cityMeta.name;
+    this.hudState.activeModal = 'none';
+
+    soundSystem.playMissionComplete();
+    this.completeTutorialStep('valley_tunnel');
+    this.completeTutorialStep('personal_city');
+    const landW = Math.round(cityMeta.bounds.maxX - cityMeta.bounds.minX);
+    const landD = Math.round(cityMeta.bounds.maxZ - cityMeta.bounds.minZ);
+    this.showNotification(`Selamat datang di ${cityMeta.name} (${landW}×${landD}m)!`);
+    this.persistProgress(true);
+    this.emitHUD();
+  }
+
+  public returnToAdventureCity() {
+    this.cancelFishing();
+    this.worldMode = 'adventure_city';
+    this.activePersonalCity = null;
+    this.adventureRoot.visible = true;
+    this.personalCityRoot.visible = false;
+    this.portalTriggerCooldown = 4.5;
+
+    const sx = ADVENTURE_TUNNEL_SPAWN_EXIT.x;
+    const sz = ADVENTURE_TUNNEL_SPAWN_EXIT.z;
+    const sy = this.world.getGroundHeight(sx, sz);
+
+    if (this.activeVehicle) {
+      if (this.activeVehicle.group.parent !== this.scene) {
+        this.scene.add(this.activeVehicle.group);
+      }
+      this.activeVehicle.speed = 0;
+      this.activeVehicle.group.visible = true;
+      this.activeVehicle.group.position.set(sx, sy, sz);
+      this.activeVehicle.group.rotation.y = ADVENTURE_TUNNEL_SPAWN_EXIT.yaw;
+    }
+
+    this.playerPos.set(sx, sy, sz);
+    this.playerYaw = ADVENTURE_TUNNEL_SPAWN_EXIT.yaw;
+    this.camYaw = ADVENTURE_TUNNEL_SPAWN_EXIT.yaw;
+    this.playerVelY = 0;
+    this.isGrounded = true;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+
+    this.hudState.worldMode = 'adventure_city';
+    this.hudState.activePersonalCity = null;
+    this.hudState.currentCityCode = 'K0';
+    this.hudState.currentCityName = 'Adventure City';
+    this.hudState.activeModal = 'none';
+
+    soundSystem.playBikeBell();
+    this.showNotification('Kembali ke Adventure City (Kota Utama) melalui Terowongan Lembah Gelap!');
+    this.persistProgress(true);
+    this.emitHUD();
+  }
+
+  public navigateToDarkValleyTunnel() {
+    if (this.worldMode === 'personal_city') {
+      // Teleport safely near the Personal City return tunnel entrance
+      const tx = 0;
+      const tz = -102;
+      const ty = this.personalCity.getGroundHeight(tx, tz);
+      if (this.activeVehicle) {
+        this.activeVehicle.speed = 0;
+        this.activeVehicle.group.position.set(tx, ty, tz);
+        this.activeVehicle.group.rotation.y = Math.PI;
+      }
+      this.playerPos.set(tx, ty, tz);
+      this.playerYaw = Math.PI;
+      this.camYaw = Math.PI;
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = this.playerYaw;
+      this.hudState.activeModal = 'none';
+      this.showNotification('Tiba di depan Terowongan Lembah! Maju lurus ke dalam terowongan untuk memilih tujuan.');
+      this.emitHUD();
+      return;
+    }
+    const tx = -98;
+    const tz = 72;
+    const ty = this.world.getGroundHeight(tx, tz);
+    if (this.activeVehicle) {
+      this.activeVehicle.speed = 0;
+      this.activeVehicle.group.position.set(tx, ty, tz);
+      this.activeVehicle.group.rotation.y = -Math.PI / 2;
+    }
+    this.playerPos.set(tx, ty, tz);
+    this.playerYaw = -Math.PI / 2;
+    this.camYaw = -Math.PI / 2;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.hudState.activeModal = 'none';
+    this.completeTutorialStep('valley_tunnel');
+    this.showNotification('Tiba di depan Terowongan Lembah Gelap! Masuk ke terowongan untuk memilih Kota Pribadi.');
+    this.emitHUD();
+  }
+
+  private checkDarkValleyTunnelTrigger(dt: number) {
+    if (this.portalTriggerCooldown > 0) {
+      this.portalTriggerCooldown = Math.max(0, this.portalTriggerCooldown - dt);
+      return;
+    }
+    if (this.hudState.activeModal === 'tunnel_portal') return;
+    const actor = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+
+    if (this.worldMode === 'adventure_city') {
+      if (
+        actor.x < ADVENTURE_TUNNEL_TRIGGER.maxX &&
+        Math.abs(actor.z - ADVENTURE_TUNNEL_TRIGGER.centerZ) < ADVENTURE_TUNNEL_TRIGGER.halfWidth
+      ) {
+        this.openTunnelPortalModal();
+      }
+    } else if (this.worldMode === 'personal_city') {
+      if (
+        actor.z < PERSONAL_CITY_TUNNEL_TRIGGER.maxZ &&
+        Math.abs(actor.x) < PERSONAL_CITY_TUNNEL_TRIGGER.halfWidth
+      ) {
+        this.openTunnelPortalModal();
+      }
     }
   }
 
@@ -554,14 +1077,36 @@ export class GameEngine {
     this.amusementNightLight.castShadow = false;
     this.scene.add(this.amusementNightLight);
 
-    this.world = buildOpenWorld(this.scene);
+    this.adventureRoot.name = 'AdventureCityRoot';
+    this.scene.add(this.adventureRoot);
 
-    this.playerRig = buildModularCharacter(this.saveData.characterConfig, true);
+    this.personalCity = buildPersonalCityValley();
+    this.personalCityRoot = this.personalCity.group;
+    this.personalCityRoot.visible = false;
+    this.scene.add(this.personalCityRoot);
+
+    this.world = buildOpenWorld(this.adventureRoot);
+
+    this.playerRig = buildWorldPlayerRig(this.saveData.characterConfig, true);
     this.hudState.characterTriangles = this.playerRig.triangleCount;
     this.hudState.characterMaterials = this.playerRig.materialCount;
     this.playerRig.root.position.copy(this.playerPos);
     this.scene.add(this.playerRig.root);
     this.scene.add(this.playerRig.bobber);
+
+    // Hydrate user-uploaded custom GLB heads & hairs from IndexedDB and refresh world rig when ready
+    this.unsubCustomHeads = subscribeCustomHeads(() => {
+      if (!this.disposed && this.saveData.characterConfig.headModel === 'custom_glb') {
+        this.rebuildPlayerRig();
+      }
+    });
+    this.unsubCustomHairs = subscribeCustomHairs(() => {
+      if (!this.disposed && this.saveData.characterConfig.hair.assetId === 'hair_custom_glb') {
+        this.rebuildPlayerRig();
+      }
+    });
+    void hydrateAllCustomHeadsFromDb();
+    void hydrateAllCustomHairsFromDb();
 
     this.spawnPlayableVehicles();
     this.spawnCitySimulation();
@@ -660,7 +1205,7 @@ export class GameEngine {
       const y = isWaterCraft ? 0.04 : this.world.getGroundHeight(px, pz);
       v.group.position.set(px, y, pz);
       v.group.rotation.y = sp.rot;
-      this.scene.add(v.group);
+      this.adventureRoot.add(v.group);
       this.vehicles.push(v);
       if (sp.isOuter) {
         this.dynamicParkedVehicles.push(v);
@@ -788,7 +1333,7 @@ export class GameEngine {
     corePedRoutes.forEach((route, idx) => {
       const rig = createBlockyCharacter(shirtPalette[idx % shirtPalette.length], 0x334155, 0xfde68a, false);
       rig.root.position.set(route.x, this.world.getGroundHeight(route.x, route.z), route.z);
-      this.scene.add(rig.root);
+      this.adventureRoot.add(rig.root);
       this.pedestrians.push({
         rig,
         x: route.x,
@@ -831,7 +1376,7 @@ export class GameEngine {
       const active = Boolean(pt && isDry);
       rig.root.position.set(startX, this.world.getGroundHeight(startX, startZ), startZ);
       rig.root.visible = active;
-      this.scene.add(rig.root);
+      this.adventureRoot.add(rig.root);
       this.pedestrians.push({
         rig,
         x: startX,
@@ -948,7 +1493,7 @@ export class GameEngine {
       const yaw = Math.atan2(targetWp[0] - cfg.startX, targetWp[1] - cfg.startZ);
       v.group.position.set(cfg.startX, this.world.getGroundHeight(cfg.startX, cfg.startZ), cfg.startZ);
       v.group.rotation.y = yaw;
-      this.scene.add(v.group);
+      this.adventureRoot.add(v.group);
       this.npcCars.push({
         vehicle: v,
         laneXOrZ: cfg.startX,
@@ -1112,7 +1657,7 @@ export class GameEngine {
       const yaw = Math.atan2(targetWp[0] - cfg.startX, targetWp[1] - cfg.startZ);
       v.group.position.set(cfg.startX, this.world.getGroundHeight(cfg.startX, cfg.startZ), cfg.startZ);
       v.group.rotation.y = yaw;
-      this.scene.add(v.group);
+      this.adventureRoot.add(v.group);
       this.vehicles.push(v);
       this.npcCars.push({
         vehicle: v,
@@ -1205,7 +1750,7 @@ export class GameEngine {
 
       v.group.position.set(sx, this.world.getGroundHeight(sx, sz), sz);
       v.group.rotation.y = yaw;
-      this.scene.add(v.group);
+      this.adventureRoot.add(v.group);
       if (isBike) this.vehicles.push(v);
 
       this.npcCars.push({
@@ -1251,7 +1796,7 @@ export class GameEngine {
     petConfigs.forEach((pc, idx) => {
       const pet = createPetAnimalMesh(pc.kind, pc.fur, pc.accent);
       pet.group.position.set(pc.ax, this.world.getGroundHeight(pc.ax, pc.az), pc.az);
-      this.scene.add(pet.group);
+      this.adventureRoot.add(pet.group);
       this.petAnimals.push({
         mesh: pet,
         kind: pc.kind,
@@ -1280,7 +1825,7 @@ export class GameEngine {
       const rz = 24 + ((b + 2) % 4) * 13;
       const angle = (b / 10) * Math.PI * 2;
       bird.group.position.set(cx + Math.cos(angle) * rx, alt, cz + Math.sin(angle) * rz);
-      this.scene.add(bird.group);
+      this.adventureRoot.add(bird.group);
       this.birds.push({
         mesh: bird,
         centerX: cx,
@@ -1556,31 +2101,7 @@ export class GameEngine {
   }
 
   private rebuildStudioRig() {
-    if (!this.studioScene) return;
-    const prevAnim = this.studioRig ? this.hudState.characterActiveAnim : 'idle';
-    if (this.studioRig) {
-      this.studioScene.remove(this.studioRig.root);
-      disposeModularCharacterRig(this.studioRig);
-      this.studioRig = null;
-    }
-    this.studioRig = buildModularCharacter(this.saveData.characterConfig, false);
-    this.studioRig.root.position.set(0, 0, 0);
-    this.studioRig.root.rotation.set(0, 0, 0);
-    this.studioRig.root.visible = true;
-    this.studioRig.torso.visible = true;
-    this.studioRig.root.traverse((o) => {
-      o.frustumCulled = false;
-    });
-    this.studioRig.root.updateMatrixWorld(true);
-    this.studioScene.add(this.studioRig.root);
-    if (this.renderer?.shadowMap.enabled) {
-      this.renderer.shadowMap.needsUpdate = true;
-    }
-    this.hudState.characterTriangles = this.studioRig.triangleCount;
-    this.hudState.characterMaterials = this.studioRig.materialCount;
-    if (prevAnim && prevAnim !== 'idle') {
-      this.studioRig.controller.playAnimation(prevAnim, true);
-    }
+    // Character Studio renders its own dedicated caract2 Viewport3D; no duplicate rig needed.
   }
 
   private resetStudioView(preset: 'front' | 'side' | 'back' | 'reset' = 'front') {
@@ -1644,12 +2165,13 @@ export class GameEngine {
       if (this.activeVehicle) {
         this.exitVehicle();
       }
-      this.rebuildStudioRig();
-      this.studioControls.enabled = true;
-      this.setStudioControlMode('rotate');
-      this.resetStudioView('front');
+      if (this.studioControls) {
+        this.studioControls.enabled = false;
+      }
     } else if (prevModal === 'character') {
-      this.studioControls.enabled = false;
+      if (this.studioControls) {
+        this.studioControls.enabled = false;
+      }
     }
     if (nextModal === 'bus_transport') {
       this.hudState.busDestinations = this.world.getAllActiveBusStops();
@@ -1769,32 +2291,30 @@ export class GameEngine {
     if (this.studioPlinthMat) this.studioPlinthMat.color.setHex(p.plinth);
   }
 
-  public loadCharacterConfiguration(next: CharacterConfigJSON) {
-    const clean = cloneCharacterConfig(next);
-    clean.updatedAt = Date.now();
+  public loadCharacterConfiguration(next: CharacterConfig) {
+    const clean = cloneStudioCharacterConfig(next);
+    clean.updatedAt = new Date().toISOString();
     this.saveData.characterConfig = clean;
-    this.hudState.characterConfig = cloneCharacterConfig(clean);
-    saveGameData(this.saveData);
+    this.hudState.characterConfig = cloneStudioCharacterConfig(clean);
+    saveActiveCharacter(clean);
+    this.persistProgress(false);
     this.rebuildPlayerRig();
-    this.rebuildStudioRig();
     this.emitHUD();
   }
 
   public randomizeCharacterConfig() {
-    const rnd = generateRandomCharacterConfig();
-    this.loadCharacterConfiguration(rnd);
+    this.loadCharacterConfiguration(DEFAULT_CHARACTER_CONFIG);
   }
 
   public resetCharacterConfig() {
-    const fresh = cloneCharacterConfig(DEFAULT_CHARACTER_CONFIG);
+    const fresh = cloneStudioCharacterConfig(DEFAULT_CHARACTER_CONFIG);
     this.hudState.characterActiveAnim = 'idle';
     this.hudState.characterIdlePose = 'none';
     this.loadCharacterConfiguration(fresh);
   }
 
-  public playCharacterAnimation(anim: CharacterAnimationId) {
+  public playCharacterAnimation(anim: AnimationId) {
     this.hudState.characterActiveAnim = anim;
-    this.studioRig?.controller.playAnimation(anim, true);
     if (anim === 'wave' || anim === 'celebrate' || anim === 'dance' || anim === 'interact') {
       this.playerRig?.controller.playAnimation(anim, false);
     }
@@ -1803,39 +2323,29 @@ export class GameEngine {
 
   public triggerCharacterIdlePose() {
     this.hudState.characterActiveAnim = 'idle';
-    this.studioRig?.controller.playAnimation('idle', true);
-    this.studioRig?.controller.triggerRandomIdlePoseNow();
     this.playerRig?.controller.triggerRandomIdlePoseNow();
-    if (this.studioRig) {
-      this.hudState.characterIdlePose = this.studioRig.controller.getActiveIdlePose();
-    }
     this.emitHUD();
   }
 
   public changeCharacterEmotion(emotion: EmotionId) {
     this.saveData.characterConfig.face.emotion = emotion;
-    this.hudState.characterConfig = cloneCharacterConfig(this.saveData.characterConfig);
-    this.studioRig?.faceController.setEmotion(emotion);
+    this.hudState.characterConfig = cloneStudioCharacterConfig(this.saveData.characterConfig);
     this.playerRig?.faceController.setEmotion(emotion);
     saveGameData(this.saveData);
     this.emitHUD();
   }
 
   public async exportStudioCharacterGLB(): Promise<void> {
-    const targetRig = this.studioRig || this.playerRig;
-    if (!targetRig) return;
-    await exportCharacterGLB(targetRig.root, this.saveData.characterConfig.name || 'character');
+    if (!this.playerRig) return;
+    const safe = (this.saveData.characterConfig.name || 'character').replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
+    await exportGroupToGLB(this.playerRig.baseRig.root, `${safe}.glb`);
     this.showNotification('Model 3D karakter berhasil diekspor ke format GLB!');
   }
 
   public captureStudioPreviewPNG(download: boolean): string | null {
-    if (!this.renderer || !this.studioScene || !this.studioCamera) return null;
-    // Render immediately before reading pixels so canvas buffer is fresh even without preserveDrawingBuffer
-    if (this.renderer.shadowMap.enabled) {
-      this.renderer.shadowMap.needsUpdate = true;
-    }
-    this.renderer.render(this.studioScene, this.studioCamera);
+    if (!this.renderer || !this.scene || !this.camera) return null;
     try {
+      this.renderer.render(this.scene, this.camera);
       const dataUrl = this.renderer.domElement.toDataURL('image/png');
       if (download) {
         const a = document.createElement('a');
@@ -1858,7 +2368,6 @@ export class GameEngine {
     this.hudState.character = { ...this.saveData.character };
     saveGameData(this.saveData);
     this.rebuildPlayerRig();
-    this.rebuildStudioRig();
     this.emitHUD();
   }
 
@@ -1876,10 +2385,10 @@ export class GameEngine {
     if (oldRig) {
       oldRig.root.parent?.remove(oldRig.root);
       this.scene.remove(oldRig.bobber);
-      disposeModularCharacterRig(oldRig);
+      disposeWorldPlayerRig(oldRig);
     }
 
-    this.playerRig = buildModularCharacter(this.saveData.characterConfig, true);
+    this.playerRig = buildWorldPlayerRig(this.saveData.characterConfig, true);
     this.hudState.characterTriangles = this.playerRig.triangleCount;
     this.hudState.characterMaterials = this.playerRig.materialCount;
     this.playerRig.root.position.copy(this.playerPos);
@@ -2104,9 +2613,8 @@ export class GameEngine {
     this.hudState.inventory = this.saveData.inventory;
     this.hudState.ownedVehicles = this.saveData.ownedVehicles;
     this.hudState.character = { ...this.saveData.character };
-    this.hudState.characterConfig = cloneCharacterConfig(this.saveData.characterConfig);
+    this.hudState.characterConfig = cloneStudioCharacterConfig(this.saveData.characterConfig);
     this.rebuildPlayerRig();
-    this.rebuildStudioRig();
     this.hudState.missions = this.missions;
     this.hudState.missionsActive = this.saveData.missionsActive;
     this.hudState.courierJobActive = this.saveData.courierJobActive;
@@ -2134,11 +2642,14 @@ export class GameEngine {
       soundSystem.playCashRegister();
     }
 
+    const targetWorldRoot = this.worldMode === 'personal_city' ? this.personalCityRoot : this.adventureRoot;
     let v = this.vehicles.find((veh) => veh.type === type && !veh.isNpcTraffic);
     if (!v) {
       v = createVehicleMesh(type, spec.color, 'custom', { hasNpcRider: false });
-      this.scene.add(v.group);
+      targetWorldRoot.add(v.group);
       this.vehicles.push(v);
+    } else if (v !== this.activeVehicle && v.group.parent !== targetWorldRoot) {
+      targetWorldRoot.add(v.group);
     }
 
     const px = this.activeVehicle ? this.activeVehicle.group.position.x : this.playerPos.x;
@@ -2146,7 +2657,7 @@ export class GameEngine {
     const isWaterCraft = type === 'jetski' || type === 'boat';
     let spawnX = px + 4.5;
     let spawnZ = pz + 2.5;
-    if (isWaterCraft) {
+    if (isWaterCraft && this.worldMode === 'adventure_city') {
       let foundWater = false;
       for (const rad of [3, 5.5, 9, 14, 22, 34]) {
         for (let a = 0; a < 16; a++) {
@@ -2175,7 +2686,7 @@ export class GameEngine {
           spawnZ = 127.8;
         }
       }
-    } else {
+    } else if (!isWaterCraft && this.worldMode === 'adventure_city') {
       const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
       const lawnSpot =
         this.findClearParkedSpot(px, pz, this.playerYaw, checkRad, v, true) ??
@@ -2185,13 +2696,15 @@ export class GameEngine {
         spawnZ = lawnSpot.z;
       }
     }
-    v.group.position.set(spawnX, isWaterCraft ? 0.04 : this.world.getGroundHeight(spawnX, spawnZ), spawnZ);
+    v.group.visible = true;
+    v.group.position.set(spawnX, isWaterCraft ? 0.04 : this.getActiveGroundHeight(spawnX, spawnZ), spawnZ);
     v.fuel = 100;
     v.health = 100;
 
     this.hudState.money = this.saveData.money;
     this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
     this.hudState.activeModal = 'none';
+    this.persistProgress(true);
     this.showNotification(`${spec.name} siap dikendarai di dekatmu!`);
     this.emitHUD();
   }
@@ -2248,6 +2761,8 @@ export class GameEngine {
         return isEn ? 'Deliver Package' : 'Serahkan Paket';
       case 'fishing':
         return isEn ? 'Start Fishing (F)' : 'Mulai Memancing (F)';
+      case 'valley_tunnel':
+        return isEn ? 'Enter Dark Valley Tunnel (Choose City)' : 'Masuk Terowongan Lembah Gelap (Pilih Kota)';
       default:
         return cleanHead || zone.label;
     }
@@ -2330,8 +2845,8 @@ export class GameEngine {
       }
     }
 
-    // 4. All active interactive zones within range (Elevators, Beds, Shops, Stations, Bus Stops, Rides, Benches, Gas, Workshop...)
-    const zones = this.world.getAllActiveInteractZones();
+    // 4. All active interactive zones within range (Elevators, Beds, Shops, Stations, Bus Stops, Rides, Benches, Gas, Workshop, Dark Valley Tunnel...)
+    const zones = this.getActiveInteractZones();
     let nearFishingZone: { zone: InteractZone; dist: number } | null = null;
     for (let i = 0; i < zones.length; i++) {
       const zItem = zones[i];
@@ -2395,6 +2910,7 @@ export class GameEngine {
       const nearCars: Array<{ v: VehicleInstance; dist: number }> = [];
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
+        if (!this.isVehicleInActiveWorld(v)) continue;
         const d = Math.hypot(v.group.position.x - this.playerPos.x, v.group.position.z - this.playerPos.z);
         if (d < 4.9) {
           nearCars.push({ v, dist: d });
@@ -2601,8 +3117,9 @@ export class GameEngine {
         rig.root.parent?.remove(rig.root);
         horse.group.add(rig.root);
         rig.root.visible = true;
-        rig.root.scale.setScalar(0.98);
-        rig.root.position.set(0, 0.34, -0.04);
+        rig.contactShadow.visible = false;
+        rig.root.scale.setScalar(1.36);
+        rig.root.position.set(0, 0.24, -0.04);
         rig.root.rotation.set(0, 0, 0);
         rig.leftLegPivot.rotation.set(-1.12, 0, -0.22);
         rig.rightLegPivot.rotation.set(-1.12, 0, 0.22);
@@ -2620,8 +3137,9 @@ export class GameEngine {
         rig.root.parent?.remove(rig.root);
         swing.add(rig.root);
         rig.root.visible = true;
-        rig.root.scale.setScalar(0.98);
-        rig.root.position.set(0, -2.76, 0);
+        rig.contactShadow.visible = false;
+        rig.root.scale.setScalar(1.36);
+        rig.root.position.set(0, -2.84, 0);
         rig.root.rotation.set(0, 0, 0);
         rig.leftLegPivot.rotation.set(-1.15, 0, -0.06);
         rig.rightLegPivot.rotation.set(-1.15, 0, 0.06);
@@ -2637,8 +3155,9 @@ export class GameEngine {
       rig.root.parent?.remove(rig.root);
       bestPark.pirateShipPivot.add(rig.root);
       rig.root.visible = true;
-      rig.root.scale.setScalar(0.98);
-      rig.root.position.set(0, -4.02, 0);
+      rig.contactShadow.visible = false;
+      rig.root.scale.setScalar(1.36);
+      rig.root.position.set(0, -4.10, 0);
       rig.root.rotation.set(0, Math.PI / 2, 0);
       rig.leftLegPivot.rotation.set(-0.52, 0, -0.08);
       rig.rightLegPivot.rotation.set(-0.52, 0, 0.08);
@@ -2668,6 +3187,7 @@ export class GameEngine {
     rig.root.parent?.remove(rig.root);
     this.scene.add(rig.root);
     rig.root.scale.setScalar((rig.root.userData.baseScale as number) || CHARACTER_WORLD_SCALE);
+    rig.contactShadow.visible = true;
     rig.root.rotation.set(0, this.playerYaw, 0);
     rig.leftArmPivot.rotation.set(0, 0, 0);
     rig.rightArmPivot.rotation.set(0, 0, 0);
@@ -3078,6 +3598,8 @@ export class GameEngine {
       this.openBusTransportModal();
     } else if (zone.type === 'park_bench') {
       this.sitOnParkBench(zone);
+    } else if (zone.type === 'valley_tunnel') {
+      this.openTunnelPortalModal();
     } else if (zone.type === 'secret_spot') {
       this.advanceMission('m_secret', 1);
       this.showNotification('Selamat! Kamu menemukan Monumen Emas Rahasia!');
@@ -3097,7 +3619,8 @@ export class GameEngine {
     // Modular character seated thighs rest at rig.root.y + ~0.61m -> place root at seatTopY - 0.61m for flush seating!
     const seatTopY = zone.y ?? 0.70;
     const scaleRatio = this.playerRig.root.scale.y || CHARACTER_WORLD_SCALE;
-    const rootSitY = seatTopY - 0.61 * scaleRatio;
+    const seatedBottomLocalY = Math.max(0.08, this.playerRig.baseRig.basePelvisY - 0.32);
+    const rootSitY = seatTopY - seatedBottomLocalY * scaleRatio;
     const sx = zone.x + Math.sin(yaw) * 0.05;
     const sz = zone.z + Math.cos(yaw) * 0.05;
     this.sittingBench = {
@@ -3235,25 +3758,26 @@ export class GameEngine {
     rig.root.parent?.remove(rig.root);
     vehicle.bodyGroup.add(rig.root);
     rig.root.visible = true;
-    rig.root.scale.setScalar(0.98);
+    rig.contactShadow.visible = false;
+    rig.root.scale.setScalar(1.48);
     rig.root.rotation.set(0, 0, 0);
 
     const isPillion = vehicle.hasNpcRider;
     if (vehicle.type === 'motorbike' || vehicle.type === 'street_naked') {
-      rig.root.position.set(0, isPillion ? 0.42 : 0.38, isPillion ? -0.58 : -0.06);
+      rig.root.position.set(0, isPillion ? 0.30 : 0.27, isPillion ? -0.58 : -0.06);
     } else if (vehicle.type === 'motorsport') {
-      rig.root.position.set(0, isPillion ? 0.43 : 0.37, isPillion ? -0.58 : -0.03);
+      rig.root.position.set(0, isPillion ? 0.31 : 0.26, isPillion ? -0.58 : -0.03);
     } else if (vehicle.type === 'cub') {
-      rig.root.position.set(0, isPillion ? 0.42 : 0.39, isPillion ? -0.56 : -0.10);
+      rig.root.position.set(0, isPillion ? 0.30 : 0.28, isPillion ? -0.56 : -0.10);
     } else if (vehicle.type === 'scooter') {
-      rig.root.position.set(0, isPillion ? 0.43 : 0.41, isPillion ? -0.56 : -0.14);
+      rig.root.position.set(0, isPillion ? 0.31 : 0.30, isPillion ? -0.56 : -0.14);
     } else if (vehicle.type === 'bicycle') {
-      rig.root.position.set(0, isPillion ? 0.30 : 0.40, isPillion ? -0.62 : -0.22);
+      rig.root.position.set(0, isPillion ? 0.19 : 0.29, isPillion ? -0.62 : -0.22);
     } else if (vehicle.type === 'boat') {
-      rig.root.position.set(0, 0.28, 0.02);
+      rig.root.position.set(0, 0.17, 0.02);
     } else {
       // jetski
-      rig.root.position.set(0, 0.24, -0.16);
+      rig.root.position.set(0, 0.13, -0.16);
     }
 
     // Natural seated riding pose (arms gripping handlebars / waist / boat helm with bent elbows & knees!)
@@ -3310,6 +3834,7 @@ export class GameEngine {
     rig.root.parent?.remove(rig.root);
     this.scene.add(rig.root);
     rig.root.scale.setScalar((rig.root.userData.baseScale as number) || CHARACTER_WORLD_SCALE);
+    rig.contactShadow.visible = true;
     rig.root.rotation.set(0, this.playerYaw, 0);
     rig.leftArmPivot.rotation.set(0, 0, 0);
     rig.rightArmPivot.rotation.set(0, 0, 0);
@@ -3386,7 +3911,11 @@ export class GameEngine {
     } else if (vehicle.type === 'bus' && !options?.skipFare) {
       this.showNotification(`Naik Bus Kota (-$${TRANSIT_FARES.bus})! Tekan tombol Tujuan Bus untuk langsung ke kota/lokasi tujuan.`);
     }
+    if (vehicle.group.parent !== this.scene) {
+      this.scene.add(vehicle.group);
+    }
     this.advanceMission('m_drive', 1);
+    this.completeTutorialStep('drive');
     this.emitHUD();
   }
 
@@ -3457,7 +3986,7 @@ export class GameEngine {
       }
     }
 
-    const groundY = this.world.getGroundHeight(targetX, targetZ);
+    const groundY = this.getActiveGroundHeight(targetX, targetZ);
 
     this.playerPos.set(targetX, groundY, targetZ);
     this.playerYaw = angle;
@@ -3465,8 +3994,13 @@ export class GameEngine {
     this.playerRig.root.rotation.y = this.playerYaw;
     this.playerRig.root.visible = true;
 
+    const targetRoot = this.worldMode === 'personal_city' ? this.personalCityRoot : this.adventureRoot;
+    if (v.group.parent !== targetRoot) {
+      targetRoot.add(v.group);
+    }
+
     this.activeVehicle = null;
-    if (!v.isNpcTraffic && !v.hasNpcRider && v.type !== 'bus' && v.boardOrigin) {
+    if (this.worldMode === 'adventure_city' && !v.isNpcTraffic && !v.hasNpcRider && v.type !== 'bus' && v.boardOrigin) {
       v.awaitingAutoReturn = true;
       v.abandonedTimer = 30;
     }
@@ -3660,6 +4194,8 @@ export class GameEngine {
     soundSystem.playMissionComplete();
     this.showNotification(`Berhasil menangkap ${caught.name} [${tier.size}] (${weight} kg) senilai $${finalPrice}!`);
     this.advanceMission('m_fish3', 1);
+    this.gainXp(18);
+    this.completeTutorialStep('work');
 
     setTimeout(() => {
       if (this.hudState.fishingState === 'caught') {
@@ -3681,7 +4217,10 @@ export class GameEngine {
     soundSystem.playCashRegister();
     this.showNotification(`Menjual ${fish.name} [${fish.size || 'Sedang'}] seharga +$${fish.price}!`);
     this.advanceMission('m_sell_fish', 1);
-    saveGameData(this.saveData);
+    this.gainXp(12);
+    this.completeTutorialStep('work');
+    this.completeTutorialStep('earn');
+    this.persistProgress(false);
     this.emitHUD();
   }
 
@@ -3699,7 +4238,10 @@ export class GameEngine {
     soundSystem.playCashRegister();
     this.showNotification(`Terjual semua ${count} ekor ikan seharga +$${totalEarned}!`);
     this.advanceMission('m_sell_fish', 1);
-    saveGameData(this.saveData);
+    this.gainXp(Math.min(80, count * 10));
+    this.completeTutorialStep('work');
+    this.completeTutorialStep('earn');
+    this.persistProgress(true);
     this.emitHUD();
   }
 
@@ -3730,7 +4272,10 @@ export class GameEngine {
       this.saveData.money += m.reward;
       this.hudState.money = this.saveData.money;
       this.hudState.activeMission = this.getFirstIncompleteMission();
-      saveGameData(this.saveData);
+      this.gainXp(45);
+      this.completeTutorialStep('work');
+      this.completeTutorialStep('earn');
+      this.persistProgress(true);
       soundSystem.playMissionComplete();
       this.showNotification(`Misi Selesai: ${m.title}! Hadiah +$${m.reward}`);
     }
@@ -3747,6 +4292,7 @@ export class GameEngine {
     let best: VehicleInstance | null = null;
     let bestDist = maxDist;
     for (const v of this.vehicles) {
+      if (!this.isVehicleInActiveWorld(v)) continue;
       const d = Math.hypot(v.group.position.x - x, v.group.position.z - z);
       if (d < bestDist) {
         bestDist = d;
@@ -3757,7 +4303,7 @@ export class GameEngine {
   }
 
   private findNearestZone(x: number, z: number, y = this.playerPos.y): InteractZone | null {
-    const zones = this.world.getAllActiveInteractZones();
+    const zones = this.getActiveInteractZones();
     let best: InteractZone | null = null;
     let bestDist = Infinity;
     for (let i = 0; i < zones.length; i++) {
@@ -3784,7 +4330,7 @@ export class GameEngine {
     // - Inside a house/building (or wedged in a wall) moving OUTWARD -> can pass cleanly out through the wall!
     let insideRoomCenter: { x: number; z: number } | null = null;
     if (escapeOrigin) {
-      const interiors = this.world.getAllActiveInteriors();
+      const interiors = this.getActiveInteriors();
       for (let r = 0; r < interiors.length; r++) {
         const room = interiors[r];
         if (
@@ -3809,7 +4355,7 @@ export class GameEngine {
     }
 
     // Infinite open-world: only solid buildings, walls, trees, rocks, and closed crossing barriers collide!
-    const activeColliders = this.world.getAllActiveColliders();
+    const activeColliders = this.getActiveColliders();
     for (let i = 0; i < activeColliders.length; i++) {
       const box = activeColliders[i];
       if (currentY !== undefined) {
@@ -3912,7 +4458,7 @@ export class GameEngine {
       return { x: nextX, z: nextZ, hit: false, slid: false };
     }
 
-    const activeColliders = this.world.getAllActiveColliders();
+    const activeColliders = this.getActiveColliders();
     let rx = nextX;
     let rz = nextZ;
     let touchedRound = false;
@@ -4026,7 +4572,10 @@ export class GameEngine {
       }
     }
 
-    const waterInfo = getWaterSurfaceAndDepth(this.playerPos.x, this.playerPos.z);
+    const waterInfo =
+      this.worldMode === 'personal_city'
+        ? { inWater: false, waterSurfaceY: -10, depth: 0 }
+        : getWaterSurfaceAndDepth(this.playerPos.x, this.playerPos.z);
     const inWaterNow = waterInfo.inWater && this.playerPos.y <= waterInfo.waterSurfaceY + 0.08;
 
     if (inWaterNow && !this.wasInWater) {
@@ -4103,6 +4652,7 @@ export class GameEngine {
       this.distanceWalked += movedDist;
       if (this.distanceWalked >= 1) {
         this.advanceMission('m_explore', this.distanceWalked);
+        this.completeTutorialStep('move');
         this.distanceWalked = 0;
       }
 
@@ -4119,7 +4669,7 @@ export class GameEngine {
       this.playerBlockedTimer = 0;
     }
 
-    const updatedGroundY = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z, this.playerPos.y);
+    const updatedGroundY = this.getActiveGroundHeight(this.playerPos.x, this.playerPos.z, this.playerPos.y);
     if (this.effectiveJump && this.isGrounded) {
       this.playerVelY = inWaterNow ? 7.4 : 8.2;
       this.isGrounded = false;
@@ -4160,7 +4710,10 @@ export class GameEngine {
       v.fuel = Math.max(0, v.fuel - dt * 0.45);
     }
 
-    const waterInfo = getWaterSurfaceAndDepth(v.group.position.x, v.group.position.z);
+    const waterInfo =
+      this.worldMode === 'personal_city'
+        ? { inWater: false, waterSurfaceY: -10, depth: 0 }
+        : getWaterSurfaceAndDepth(v.group.position.x, v.group.position.z);
     const isWaterVehicle = v.type === 'jetski' || v.type === 'boat';
     const isSubmerged = !isWaterVehicle && waterInfo.inWater && v.group.position.y < WATER_SURFACE_Y + 0.45;
 
@@ -4280,7 +4833,7 @@ export class GameEngine {
     // Prevent user's vehicle from overlapping ANY other vehicle (parked or NPC)
     const overlapsOtherVehicle = (tx: number, tz: number): boolean => {
       for (const other of this.vehicles) {
-        if (other === v || !other.group.visible) continue;
+        if (other === v || !this.isVehicleInActiveWorld(other)) continue;
         if (
           this.vehiclesWouldOverlap(
             tx,
@@ -4299,6 +4852,7 @@ export class GameEngine {
           return true;
         }
       }
+      if (this.worldMode !== 'adventure_city') return false;
       for (const nc of this.npcCars) {
         if (nc.vehicle === v || !nc.vehicle.group.visible || nc.vehicle.hasNpcRider) continue;
         if (
@@ -4388,11 +4942,11 @@ export class GameEngine {
       }
     }
 
-    let groundY = this.world.getGroundHeight(v.group.position.x, v.group.position.z, v.group.position.y);
+    let groundY = this.getActiveGroundHeight(v.group.position.x, v.group.position.z, v.group.position.y);
     if (isWaterVehicle) {
       const waterBob = Math.sin(this.elapsedTime * 4.5) * 0.055 + Math.min(0.08, Math.abs(v.speed) * 0.003);
       groundY = 0.04 + waterBob;
-    } else if (isSubmerged) {
+    } else if (isSubmerged && this.worldMode === 'adventure_city') {
       groundY += Math.sin(this.elapsedTime * 3.8) * 0.02;
     }
     v.group.position.y = THREE.MathUtils.damp(v.group.position.y, groundY, 14, dt);
@@ -4400,12 +4954,12 @@ export class GameEngine {
     let slopePitch = 0;
     if (!isWaterVehicle) {
       const sampleDist = 1.4;
-      const aheadY = this.world.getGroundHeight(
+      const aheadY = this.getActiveGroundHeight(
         v.group.position.x + Math.sin(heading) * sampleDist,
         v.group.position.z + Math.cos(heading) * sampleDist,
         v.group.position.y
       );
-      const behindY = this.world.getGroundHeight(
+      const behindY = this.getActiveGroundHeight(
         v.group.position.x - Math.sin(heading) * sampleDist,
         v.group.position.z - Math.cos(heading) * sampleDist,
         v.group.position.y
@@ -4477,7 +5031,7 @@ export class GameEngine {
       }
 
       _desiredCamPos.copy(_camTarget).add(_camOffset);
-      const minY = this.world.getGroundHeight(_desiredCamPos.x, _desiredCamPos.z) + 0.55;
+      const minY = this.getActiveGroundHeight(_desiredCamPos.x, _desiredCamPos.z) + 0.55;
       _desiredCamPos.y = Math.max(minY, _desiredCamPos.y);
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _desiredCamPos.x, 14, dt);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _desiredCamPos.y, 14, dt);
@@ -4676,12 +5230,22 @@ export class GameEngine {
       }
       _desiredCamPos.y = Math.min(_desiredCamPos.y, activeInterior.ceilingY - 0.45);
     } else {
-      const minGroundAtCam = this.world.getGroundHeight(_desiredCamPos.x, _desiredCamPos.z, targetObjPos.y) + 0.52;
+      const minGroundAtCam = this.getActiveGroundHeight(_desiredCamPos.x, _desiredCamPos.z, targetObjPos.y) + 0.52;
       if (_desiredCamPos.y < minGroundAtCam) {
         // When tilting upward toward the sky, keep camera safely above ground and smoothly lift the look target skyward
         const skyDeficit = minGroundAtCam - _desiredCamPos.y;
         _desiredCamPos.y = minGroundAtCam;
         _camTarget.y += skyDeficit * 1.38;
+      }
+      // Keep camera smoothly inside the underground dark box tunnel ceiling when descending below ground
+      if (
+        this.worldMode === 'adventure_city' &&
+        targetObjPos.y < -2.0 &&
+        targetObjPos.x < -129 &&
+        Math.abs(targetObjPos.z - 72) < 7.5 &&
+        _desiredCamPos.x < -130.5
+      ) {
+        _desiredCamPos.y = Math.min(_desiredCamPos.y, 0.15);
       }
     }
 
@@ -6876,7 +7440,9 @@ export class GameEngine {
           this.hudState.activeModal !== 'retail_shop' &&
           this.hudState.activeModal !== 'elevator' &&
           this.hudState.activeModal !== 'bus_transport' &&
-          this.hudState.activeModal !== 'fish_market'
+          this.hudState.activeModal !== 'fish_market' &&
+          this.hudState.activeModal !== 'tunnel_portal' &&
+          this.hudState.activeModal !== 'profile'
         ) {
           if (this.activeVehicle) {
             this.playerIsMovingNow = false;
@@ -6913,20 +7479,30 @@ export class GameEngine {
           });
         }
 
-        // Infinite Minecraft-style Chunk Streaming around player (or riding train/cable car)
-        this.world.chunkManager.update(this.playerPos.x, this.playerPos.z);
+        if (this.worldMode === 'adventure_city') {
+          // Infinite Minecraft-style Chunk Streaming around player (or riding train/cable car)
+          this.world.chunkManager.update(this.playerPos.x, this.playerPos.z);
+          this.updateAbandonedVehicles(dt);
+          this.updateTrafficLights(dt);
+          this.updateRailway(dt);
+          this.updateCableCar(dt);
+          this.updateNPCs(dt);
+          this.updateWildlifeAndRides(dt, elapsed);
+          this.updateSakuraAndCampfires(dt, elapsed);
+        }
 
-        this.updateAbandonedVehicles(dt);
         this.updateCamera(dt);
-        this.updateTrafficLights(dt);
-        this.updateRailway(dt);
-        this.updateCableCar(dt);
-        this.updateNPCs(dt);
-        this.updateWildlifeAndRides(dt, elapsed);
         this.updateDayNightAndWater(dt, elapsed);
         this.updateWeather(dt, elapsed);
-        this.updateSakuraAndCampfires(dt, elapsed);
         this.checkLocationMissionsAndPrompts(dt);
+        this.checkDarkValleyTunnelTrigger(dt);
+
+        // Periodic safe-position snapshot every 12s so returning players resume where they left off
+        this.safePosSyncTimer += dt;
+        if (this.safePosSyncTimer >= 12) {
+          this.safePosSyncTimer = 0;
+          this.persistProgress(false);
+        }
 
         // Throttle React HUD & minimap sync to ~7 Hz with zero per-frame object allocations
         this.hudSyncTimer += dt;
@@ -6941,10 +7517,15 @@ export class GameEngine {
             this.hudState.fuel = Math.round(this.activeVehicle.fuel);
             this.hudState.vehicleHealth = Math.round(this.activeVehicle.health);
           }
-          const cityInfo = getCityInfoAt(this.playerPos.x, this.playerPos.z);
-          this.hudState.currentCityCode = cityInfo.code;
-          this.hudState.currentCityName = cityInfo.name;
-          this.hudState.busDestinations = this.world.getAllActiveBusStops();
+          if (this.worldMode === 'personal_city') {
+            this.hudState.currentCityCode = 'KP';
+            this.hudState.currentCityName = this.activePersonalCity?.name || 'Kota Pribadi';
+          } else {
+            const cityInfo = getCityInfoAt(this.playerPos.x, this.playerPos.z);
+            this.hudState.currentCityCode = cityInfo.code;
+            this.hudState.currentCityName = cityInfo.name === 'Kota Utama' ? 'Adventure City' : cityInfo.name;
+            this.hudState.busDestinations = this.world.getAllActiveBusStops();
+          }
           this.hudState.playerPos = {
             x: Number(this.playerPos.x.toFixed(1)),
             z: Number(this.playerPos.z.toFixed(1)),
@@ -6993,41 +7574,7 @@ export class GameEngine {
       }
 
       if (this.hudState.activeModal === 'character') {
-        if (this.studioRig) {
-          this.studioRig.controller.update(dt, elapsed, {
-            isMoving: false,
-            isSprinting: false,
-            isGrounded: true,
-            velY: 0,
-            isSitting: false,
-            isSleeping: false,
-            isCarrying: false,
-            isInVehicle: false,
-            isFishing: false,
-            speedRatio: 0,
-            inStudio: true,
-          });
-          this.studioHudSyncTimer += dt;
-          if (this.studioHudSyncTimer >= 0.2) {
-            this.studioHudSyncTimer = 0;
-            const pose = this.studioRig.controller.getActiveIdlePose();
-            if (pose !== this.hudState.characterIdlePose) {
-              this.hudState.characterIdlePose = pose;
-              this.emitHUD();
-            }
-          }
-        }
-        this.studioControls.update();
-        this.studioControls.target.x = THREE.MathUtils.clamp(this.studioControls.target.x, -2.2, 2.2);
-        this.studioControls.target.y = THREE.MathUtils.clamp(this.studioControls.target.y, 0.05, 2.25);
-        this.studioControls.target.z = THREE.MathUtils.clamp(this.studioControls.target.z, -2.2, 2.2);
-        if (this.studioCamera.position.y < 0.08) {
-          this.studioCamera.position.y = 0.08;
-        }
-        if (this.renderer.shadowMap.enabled) {
-          this.renderer.shadowMap.needsUpdate = true;
-        }
-        this.renderer.render(this.studioScene, this.studioCamera);
+        // caract2 CharacterCreatorStudio renders its own Viewport3D canvas; pause world WebGL render while open.
       } else {
         // Throttled shadow map refresh halves GPU shadow pass load on mobile & busy cities
         if (this.renderer.shadowMap.enabled) {
@@ -7069,13 +7616,15 @@ export class GameEngine {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    this.unsubCustomHeads?.();
+    this.unsubCustomHairs?.();
     this.studioControls?.dispose();
     if (this.studioRig) {
-      disposeModularCharacterRig(this.studioRig);
+      disposeWorldPlayerRig(this.studioRig);
       this.studioRig = null;
     }
     if (this.playerRig) {
-      disposeModularCharacterRig(this.playerRig);
+      disposeWorldPlayerRig(this.playerRig);
     }
     if (this.renderer) {
       this.renderer.dispose();

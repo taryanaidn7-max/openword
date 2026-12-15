@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CharacterAnimationId, CharacterConfigJSON, IdlePoseId } from '../character/types';
+import type { AnimationId, CharacterConfig } from '../types/character';
 
 export type VehicleType =
   | 'sedan'
@@ -275,9 +275,57 @@ export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
 
 export type AppLanguage = 'id' | 'en';
 
+export type WorldMode = 'adventure_city' | 'personal_city';
+
+export type CityAccessMode = 'public' | 'friends' | 'private';
+
+export interface SafeSpawnPosition {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface PersonalCityMeta {
+  cityId: string;
+  ownerId: string;
+  ownerName: string;
+  name: string;
+  accessMode: CityAccessMode;
+  allowedVisitors: string[];
+  bounds: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  };
+  buildingCount: number;
+  roadCount: number;
+  npcCount: number;
+  cityLevel: number;
+}
+
+export interface TutorialStepItem {
+  id: 'move' | 'drive' | 'work' | 'earn' | 'valley_tunnel' | 'personal_city';
+  titleId: string;
+  titleEn: string;
+  descId: string;
+  descEn: string;
+  done: boolean;
+}
+
 export interface SaveData {
   money: number;
+  bankBalance: number;
+  level: number;
+  xp: number;
   stamina: number;
+  tutorialCompleted: boolean;
+  tutorialStepsDone: string[];
+  lastWorld: WorldMode;
+  lastCityId?: string;
+  lastSafePos: SafeSpawnPosition;
+  personalCityId?: string;
   inventory: FishItem[];
   ownedVehicles: VehicleType[];
   completedMissions: string[];
@@ -287,7 +335,7 @@ export interface SaveData {
   courierJobActive: boolean;
   missionsActive: boolean;
   character: CharacterAppearance;
-  characterConfig: CharacterConfigJSON;
+  characterConfig: CharacterConfig;
   settings: {
     soundEnabled: boolean;
     musicVolume: number;
@@ -350,7 +398,8 @@ export interface InteractZone {
     | 'bus_stop'
     | 'bus_terminal'
     | 'elevator'
-    | 'park_bench';
+    | 'park_bench'
+    | 'valley_tunnel';
   shopId?: string;
   elevatorId?: string;
   seatYaw?: number;
@@ -449,9 +498,9 @@ export interface GameHUDState {
   trainWarning: boolean;
   ownedVehicles: VehicleType[];
   character: CharacterAppearance;
-  characterConfig: CharacterConfigJSON;
-  characterActiveAnim: CharacterAnimationId;
-  characterIdlePose: IdlePoseId;
+  characterConfig: CharacterConfig;
+  characterActiveAnim: AnimationId;
+  characterIdlePose: string;
   characterTriangles: number;
   characterMaterials: number;
   activeModal:
@@ -465,9 +514,19 @@ export interface GameHUDState {
     | 'bus_transport'
     | 'settings'
     | 'controls'
-    | 'character';
+    | 'character'
+    | 'profile'
+    | 'tunnel_portal';
   dockCollapsed: boolean;
   language: AppLanguage;
+  worldMode: WorldMode;
+  activePersonalCity: PersonalCityMeta | null;
+  bankBalance: number;
+  level: number;
+  xp: number;
+  xpToNextLevel: number;
+  tutorialCompleted: boolean;
+  tutorialSteps: TutorialStepItem[];
   webglError: string | null;
 }
 

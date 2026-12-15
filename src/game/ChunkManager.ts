@@ -539,11 +539,11 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     cityName: 'Kota Utama',
     name: 'Taman Bunga Sakura',
     category: 'taman',
-    x: 150.5,
-    z: 121.5,
-    busX: 156.8,
-    busZ: 125.5,
-    busYaw: Math.PI,
+    x: 95.6,
+    z: 82.0,
+    busX: 98.8,
+    busZ: 82.0,
+    busYaw: 0,
   },
 ];
 
@@ -1919,7 +1919,40 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
 /**
  * Smooth continuous non-blocky terrain height across the infinite procedural world.
  */
+export const ADVENTURE_UNDERGROUND_TUNNEL = {
+  centerZ: 72,
+  halfRoadWidth: 6.0,
+  wallOuterHalfWidth: 7.4,
+  apronStartX: -111.0,
+  rampStartX: -113.0,
+  boxPortalX: -131.0,
+  rampEndX: -139.0,
+  tunnelEndX: -156.0,
+  topY: 0.16,
+  bottomY: -6.2,
+} as const;
+
+export function getAdventureUndergroundTunnelFloorY(x: number): number {
+  const { rampStartX, rampEndX, topY, bottomY } = ADVENTURE_UNDERGROUND_TUNNEL;
+  if (x >= rampStartX) return topY;
+  if (x <= rampEndX) return bottomY;
+  const t = (rampStartX - x) / (rampStartX - rampEndX);
+  return topY + (bottomY - topY) * t;
+}
+
 export function getTerrainHeight(x: number, z: number): number {
+  // Carve open-cut descending trench & underground dark box tunnel to Personal City (X in [-164..-111.5], Z in [60..84])
+  if (x >= -164 && x <= -111.5 && z >= 60 && z <= 84) {
+    const dz = Math.abs(z - ADVENTURE_UNDERGROUND_TUNNEL.centerZ);
+    const floorY = getAdventureUndergroundTunnelFloorY(x);
+    const cutDepth = Math.min(-0.65, floorY - 0.95);
+    if (dz <= 9.5) {
+      return cutDepth;
+    }
+    const edgeBlend = smoothstep(9.5, 12.0, dz);
+    return cutDepth * (1 - edgeBlend);
+  }
+
   // Grand City-Sized Lake Basin & Smooth Sandy Shores (X in [-160..160], Z in [115..365])
   if (x >= -160 && x <= 160 && z >= 115 && z <= 368) {
     if (
@@ -2062,7 +2095,24 @@ function getCoreCityRoadSurfaceHeight(x: number, z: number): number {
 /**
  * Full ground height including bridges, train stations, docks, boardwalk, roads, and infinite terrain.
  */
-export function getWorldGroundHeight(x: number, z: number): number {
+export function getWorldGroundHeight(x: number, z: number, refY?: number): number {
+  // 0. Underground descending box tunnel to Personal City (X in [-157..-111], Z in [65.2..78.8])
+  if (
+    x >= ADVENTURE_UNDERGROUND_TUNNEL.tunnelEndX - 1.5 &&
+    x <= ADVENTURE_UNDERGROUND_TUNNEL.apronStartX &&
+    Math.abs(z - ADVENTURE_UNDERGROUND_TUNNEL.centerZ) <= ADVENTURE_UNDERGROUND_TUNNEL.halfRoadWidth + 0.8
+  ) {
+    // Keep players/vehicles arriving on top of the buried roof cap at surface level (y = 0.04)
+    if (refY !== undefined && refY > -1.2 && x < ADVENTURE_UNDERGROUND_TUNNEL.boxPortalX - 1.0) {
+      return 0.04;
+    }
+    return getAdventureUndergroundTunnelFloorY(x);
+  }
+  // Flat grass collar aprons sealing the terrain depression beside the concrete retaining walls & above the buried box
+  if (x >= -166 && x <= -111.5 && z >= 56 && z <= 88) {
+    return 0.02;
+  }
+
   // 1. All 4 Grand Train Station Platforms (top at 0.55m) & Back Access Stairs
   for (const st of TRAIN_STATIONS) {
     const dx = x - st.x;
@@ -2494,7 +2544,7 @@ interface LoadedChunk {
 }
 
 export class ChunkManager {
-  private scene: THREE.Scene;
+  private scene: THREE.Object3D;
   private loadedChunks = new Map<string, LoadedChunk>();
   private lastPlayerChunkX = Number.NaN;
   private lastPlayerChunkZ = Number.NaN;
@@ -2552,7 +2602,7 @@ export class ChunkManager {
   private snowBroadCapGeo: THREE.BufferGeometry;
   private rockGeo: THREE.BufferGeometry;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Object3D) {
     this.scene = scene;
     this.isMobile = typeof window !== 'undefined' && (window.innerWidth < 900 || navigator.maxTouchPoints > 0);
     this.loadRadius = this.isMobile ? 2 : CHUNK_LOAD_RADIUS;
@@ -2805,7 +2855,8 @@ export class ChunkManager {
       posAttr.setY(i, wy);
 
       const snowCov = getSnowCoverage(wx, wz);
-      if (wy < -0.12 || (wz > 113 && wz < 356 && Math.abs(wx) < 158)) {
+      const isUndergroundTunnelCut = wx >= -166 && wx <= -110 && wz >= 56 && wz <= 88;
+      if (!isUndergroundTunnelCut && (wy < -0.12 || (wz > 113 && wz < 356 && Math.abs(wx) < 158))) {
         tmpCol.copy(colSand);
         if (snowCov > 0.01) {
           tmpCol.lerp(colSnowSand, snowCov * 0.65);

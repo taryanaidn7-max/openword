@@ -1,0 +1,410 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidBoundedStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    function isValidBoundedMapList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || arr[0] is map);
+    }
+
+    function isValidSafePos(pos) {
+      return pos is map
+        && pos.keys().hasAll(['x', 'y', 'z', 'yaw'])
+        && pos.keys().hasOnly(['x', 'y', 'z', 'yaw'])
+        && pos.x is number && pos.x >= -100000 && pos.x <= 100000
+        && pos.y is number && pos.y >= -50 && pos.y <= 500
+        && pos.z is number && pos.z >= -100000 && pos.z <= 100000
+        && pos.yaw is number && pos.yaw >= -10 && pos.yaw <= 10;
+    }
+
+    function isValidCityBounds(b) {
+      return b is map
+        && b.keys().hasAll(['minX', 'maxX', 'minZ', 'maxZ'])
+        && b.keys().hasOnly(['minX', 'maxX', 'minZ', 'maxZ'])
+        && b.minX is number && b.maxX is number && b.minX < b.maxX
+        && b.minZ is number && b.maxZ is number && b.minZ < b.maxZ
+        && b.minX >= -500 && b.maxX <= 500 && b.minZ >= -500 && b.maxZ <= 500;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Pillar 2 - Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'cash', 'bankBalance', 'level', 'xp',
+          'stamina', 'tutorialCompleted', 'ownedVehicles', 'completedMissions',
+          'totalFishCaught', 'lastWorld', 'lastSafePos', 'personalCityId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL', 'cash', 'bankBalance', 'level', 'xp',
+          'stamina', 'tutorialCompleted', 'ownedVehicles', 'completedMissions',
+          'totalFishCaught', 'hasDeliveryPackage', 'courierJobActive', 'missionsActive',
+          'lastWorld', 'lastCityId', 'lastSafePos', 'personalCityId',
+          'inventory', 'characterConfig', 'settings', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.cash is number && data.cash >= 0 && data.cash <= 1000000000
+        && data.bankBalance is number && data.bankBalance >= 0 && data.bankBalance <= 1000000000
+        && data.level is number && data.level >= 1 && data.level <= 999
+        && data.xp is number && data.xp >= 0 && data.xp <= 1000000000
+        && data.stamina is number && data.stamina >= 0 && data.stamina <= 100
+        && data.tutorialCompleted is bool
+        && isValidBoundedStringList(data.ownedVehicles, 40)
+        && isValidBoundedStringList(data.completedMissions, 100)
+        && data.totalFishCaught is number && data.totalFishCaught >= 0 && data.totalFishCaught <= 1000000
+        && (!('hasDeliveryPackage' in data) || data.hasDeliveryPackage is bool)
+        && (!('courierJobActive' in data) || data.courierJobActive is bool)
+        && (!('missionsActive' in data) || data.missionsActive is bool)
+        && data.lastWorld in ['adventure_city', 'personal_city']
+        && (!('lastCityId' in data) || isValidId(data.lastCityId))
+        && isValidSafePos(data.lastSafePos)
+        && isValidId(data.personalCityId)
+        && (!('inventory' in data) || isValidBoundedMapList(data.inventory, 120))
+        && (!('characterConfig' in data) || data.characterConfig is map)
+        && (!('settings' in data) || data.settings is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCharacterTemplate(data, userId, templateId) {
+      return data.keys().hasAll([
+          'templateId', 'userId', 'name', 'baseModel', 'personality',
+          'emotion', 'config', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'templateId', 'userId', 'name', 'baseModel', 'personality',
+          'emotion', 'config', 'createdAt', 'updatedAt'
+        ])
+        && data.templateId == templateId
+        && isValidId(data.templateId)
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 64
+        && data.baseModel is string && data.baseModel.size() >= 1 && data.baseModel.size() <= 48
+        && data.personality is string && data.personality.size() >= 1 && data.personality.size() <= 32
+        && data.emotion is string && data.emotion.size() >= 1 && data.emotion.size() <= 32
+        && data.config is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'level', 'personalCityId', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'level', 'personalCityId', 'avatarColor', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.level is number && data.level >= 1 && data.level <= 999
+        && isValidId(data.personalCityId)
+        && (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.size() <= 16))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPersonalCity(data, cityId) {
+      return data.keys().hasAll([
+          'cityId', 'ownerId', 'ownerName', 'name', 'accessMode',
+          'allowedVisitors', 'bounds', 'buildingCount', 'roadCount',
+          'npcCount', 'cityLevel', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cityId', 'ownerId', 'ownerName', 'name', 'accessMode',
+          'allowedVisitors', 'bounds', 'buildingCount', 'roadCount',
+          'npcCount', 'cityLevel', 'createdAt', 'updatedAt'
+        ])
+        && data.cityId == cityId
+        && isValidId(data.cityId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 64
+        && data.accessMode in ['public', 'friends', 'private']
+        && isValidBoundedStringList(data.allowedVisitors, 50)
+        && isValidCityBounds(data.bounds)
+        && data.buildingCount is number && data.buildingCount >= 0 && data.buildingCount <= 500
+        && data.roadCount is number && data.roadCount >= 0 && data.roadCount <= 500
+        && data.npcCount is number && data.npcCount >= 0 && data.npcCount <= 200
+        && data.cityLevel is number && data.cityLevel >= 1 && data.cityLevel <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCityObject(data, cityId, objectId) {
+      return data.keys().hasAll([
+          'objectId', 'cityId', 'ownerId', 'category', 'kind',
+          'x', 'z', 'rotY', 'level', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'objectId', 'cityId', 'ownerId', 'category', 'kind',
+          'x', 'z', 'rotY', 'level', 'createdAt', 'updatedAt'
+        ])
+        && data.objectId == objectId
+        && isValidId(data.objectId)
+        && data.cityId == cityId
+        && isValidId(data.cityId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.category in ['residential', 'commercial', 'public', 'infrastructure']
+        && data.kind is string && data.kind.size() >= 1 && data.kind.size() <= 48
+        && data.x is number && data.x >= -120 && data.x <= 120
+        && data.z is number && data.z >= -120 && data.z <= 120
+        && data.rotY is number && data.rotY >= -10 && data.rotY <= 10
+        && data.level is number && data.level >= 1 && data.level <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransactionRecord(data, userId, txId) {
+      return data.keys().hasAll(['txId', 'userId', 'type', 'amount', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['txId', 'userId', 'type', 'amount', 'reason', 'createdAt'])
+        && data.txId == txId
+        && isValidId(data.txId)
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.type in ['earn', 'spend', 'rent', 'deposit', 'withdraw', 'reward']
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000000
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function canViewCityData(cityData) {
+      return isSignedIn() && (
+        cityData.ownerId == request.auth.uid
+        || cityData.accessMode == 'public'
+        || (cityData.accessMode == 'friends' && request.auth.uid in cityData.allowedVisitors)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. Private User Profiles (PII Isolated — Owner-Only)
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoURL', 'cash', 'bankBalance', 'level', 'xp',
+          'stamina', 'tutorialCompleted', 'ownedVehicles', 'completedMissions',
+          'totalFishCaught', 'hasDeliveryPackage', 'courierJobActive', 'missionsActive',
+          'lastWorld', 'lastCityId', 'lastSafePos', 'personalCityId',
+          'inventory', 'characterConfig', 'settings', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // Append-only Transaction Ledger
+      match /transactions/{txId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(txId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(txId)
+          && isOwner(userId)
+          && isValidTransactionRecord(incoming(), userId, txId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update, delete: if false;
+      }
+
+      // Per-User Saved Character Templates (Owner-Only, Master Gate Verified)
+      match /characterTemplates/{templateId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(templateId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(templateId)
+          && isOwner(userId)
+          && isValidCharacterTemplate(incoming(), userId, templateId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(templateId)
+          && isOwner(userId)
+          && isValidCharacterTemplate(incoming(), userId, templateId)
+          && incoming().templateId == existing().templateId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Rename character template
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+            ||
+            // Action 2: Overwrite / update character template configuration
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'baseModel', 'personality', 'emotion', 'config', 'updatedAt'
+            ])
+          )
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerified()
+          && isValidId(userId)
+          && isValidId(templateId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Public Non-PII Player Directory Cards
+    // -------------------------------------------------------------------------
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'level', 'personalCityId', 'avatarColor', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Personal Valley Cities (Shared Online World with Access Permissions)
+    // -------------------------------------------------------------------------
+    match /cities/{cityId} {
+      allow get: if isSignedIn() && isValidId(cityId) && canViewCityData(existing());
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid
+        || resource.data.accessMode == 'public'
+        || (resource.data.accessMode == 'friends' && request.auth.uid in resource.data.allowedVisitors)
+      );
+      allow create: if isVerified()
+        && isValidId(cityId)
+        && isValidPersonalCity(incoming(), cityId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update: if isVerified()
+        && isValidId(cityId)
+        && isValidPersonalCity(incoming(), cityId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().cityId == existing().cityId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update city identity & visitor permissions
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'ownerName', 'accessMode', 'allowedVisitors', 'updatedAt'
+          ])
+          ||
+          // Action 2: Update city build metrics
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'buildingCount', 'roadCount', 'npcCount', 'cityLevel', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      // Subcollection: Placed City Buildings, Roads & Facilities (Master Gate)
+      match /objects/{objectId} {
+        allow get: if isSignedIn()
+          && isValidId(cityId)
+          && isValidId(objectId)
+          && exists(/databases/$(database)/documents/cities/$(cityId))
+          && canViewCityData(get(/databases/$(database)/documents/cities/$(cityId)).data);
+        allow list: if isSignedIn()
+          && isValidId(cityId)
+          && exists(/databases/$(database)/documents/cities/$(cityId))
+          && canViewCityData(get(/databases/$(database)/documents/cities/$(cityId)).data)
+          && resource.data.cityId == cityId;
+        allow create: if isVerified()
+          && isValidId(cityId)
+          && isValidId(objectId)
+          && isValidCityObject(incoming(), cityId, objectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/cities/$(cityId))
+          && get(/databases/$(database)/documents/cities/$(cityId)).data.ownerId == request.auth.uid;
+        allow update: if isVerified()
+          && isValidId(cityId)
+          && isValidId(objectId)
+          && isValidCityObject(incoming(), cityId, objectId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().cityId == existing().cityId
+          && incoming().objectId == existing().objectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['x', 'z', 'rotY', 'level', 'updatedAt'])
+          && exists(/databases/$(database)/documents/cities/$(cityId))
+          && get(/databases/$(database)/documents/cities/$(cityId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerified()
+          && isValidId(cityId)
+          && isValidId(objectId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/cities/$(cityId))
+          && get(/databases/$(database)/documents/cities/$(cityId)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}

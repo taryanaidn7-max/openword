@@ -56,6 +56,7 @@ import {
   sampleCableCarAtDist,
   sampleRailAtDist,
 } from './ChunkManager';
+import { createUndergroundBoxTunnelAssembly } from './PersonalCityBuilder';
 
 export type { InteriorBounds };
 
@@ -123,7 +124,7 @@ export interface WorldContext {
  * railway, and initializes the ChunkManager that streams terrain, outer highways,
  * countryside districts, and varied foliage as the player explores.
  */
-export function buildOpenWorld(scene: THREE.Scene): WorldContext {
+export function buildOpenWorld(scene: THREE.Object3D): WorldContext {
   const colliders: ColliderBox[] = [];
   const interiors: InteriorBounds[] = [];
   const walkables: WalkableSurface[] = [];
@@ -145,7 +146,7 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   };
 
   const getGroundHeight = (x: number, z: number, refY?: number): number => {
-    let h = getWorldGroundHeight(x, z);
+    let h = getWorldGroundHeight(x, z, refY);
     const maxStepY = refY !== undefined ? refY + 1.35 : h + 2.5;
     for (let i = 0; i < walkables.length; i++) {
       const w = walkables[i];
@@ -3247,9 +3248,9 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
   addParkPathStrip(pMaxX - pathW * 0.5, pMaxX + pathW * 0.5, pMinZ - pathW * 0.5, pMaxZ + pathW * 0.5); // East Loop
   addParkPathStrip(pMinX, pMaxX, pCenterZ - 2.0, pCenterZ + 2.0); // East-West Center Promenade
   addParkPathStrip(pCenterX - 2.0, pCenterX + 2.0, pMinZ, pMaxZ); // North-South Center Promenade
-  // Spur connecting Footbridge (X=162, Z=82) -> Camping Edge -> Sakura Park West Loop (X=168, Z=132) & Bus Gate (158, 126)
+  // Spur connecting Footbridge (X=162, Z=82) -> Camping Edge -> Sakura Park West Loop (X=168, Z=132)
   addParkPathStrip(160.5, 165.5, 80.5, 134.5);
-  addParkPathStrip(154.0, 170.5, 124.0, 134.5);
+  addParkPathStrip(160.5, 170.5, 124.0, 134.5);
 
   // Central Sakura Plaza & Ornamental Koi Pond
   const centerPlaza = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 14.2, 0.18, 24), sPathMat);
@@ -3947,6 +3948,48 @@ export function buildOpenWorld(scene: THREE.Scene): WorldContext {
         seatYaw: rotY,
         radius: 3.4,
       });
+    });
+  }
+
+  // =========================================================================
+  // UNDERGROUND DESCENDING DARK BOX TUNNEL (Adventure City -> Personal City)
+  // Branches flush West from Western Ring Road edge (X = -111.0, Z = 72) with
+  // ZERO road overlap, sloping smoothly underground into a dark rectangular box tunnel.
+  // =========================================================================
+  {
+    const tunnelEdgeX = -111.0;
+    const tunnelZ = 72;
+
+    // Clean junction lane markings guiding drivers off Western Ring Road west edge (X = -111) into ramp
+    const dashMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 });
+    const guideDash = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.03, 0.24), dashMat);
+    guideDash.position.set(-110.2, 0.175, tunnelZ);
+    scene.add(guideDash);
+
+    // Underground descending dark rectangular box-tunnel rotated so local -Z goes West (-X)
+    const undergroundTunnel = createUndergroundBoxTunnelAssembly(
+      'TEROWONGAN BAWAH TANAH',
+      'MENUJU KOTA PRIBADI & KOTA PEMAIN'
+    );
+    undergroundTunnel.position.set(tunnelEdgeX, 0, tunnelZ);
+    undergroundTunnel.rotation.y = Math.PI / 2;
+    scene.add(undergroundTunnel);
+
+    // Retaining wall colliders strictly west of Western Ring Road (maxX = -112.2, zero road protrusion)
+    colliders.push(
+      { minX: -158, maxX: -112.2, minZ: tunnelZ - 7.6, maxZ: tunnelZ - 6.0, maxY: 7.5 },
+      { minX: -158, maxX: -112.2, minZ: tunnelZ + 6.0, maxZ: tunnelZ + 7.6, maxY: 7.5 },
+      { minX: -159, maxX: -149.2, minZ: tunnelZ - 7.6, maxZ: tunnelZ + 7.6, maxY: 7.5 }
+    );
+
+    interactZones.push({
+      id: 'adventure_dark_valley_tunnel',
+      type: 'valley_tunnel',
+      label: 'Terowongan Bawah Tanah (Pilih Kota Pribadi)',
+      x: -136,
+      y: -5.4,
+      z: tunnelZ,
+      radius: 11.5,
     });
   }
 

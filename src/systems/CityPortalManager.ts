@@ -1,0 +1,213 @@
+import { User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import { CityAccessMode, PersonalCityMeta } from '../game/types';
+import { buildPersonalCityId } from './PlayerManager';
+
+const DEFAULT_CITY_BOUNDS = {
+  minX: -120,
+  maxX: 120,
+  minZ: -120,
+  maxZ: 120,
+};
+
+function sanitizeCityName(raw: string, fallback: string): string {
+  const trimmed = raw.trim().slice(0, 64);
+  return trimmed.length >= 2 ? trimmed : fallback;
+}
+
+function parseCityDoc(id: string, data: Record<string, unknown>): PersonalCityMeta {
+  const access: CityAccessMode =
+    data.accessMode === 'friends' || data.accessMode === 'private'
+      ? data.accessMode
+      : 'public';
+  const b = (data.bounds as Record<string, number> | undefined) || DEFAULT_CITY_BOUNDS;
+  return {
+    cityId: typeof data.cityId === 'string' ? data.cityId : id,
+    ownerId: typeof data.ownerId === 'string' ? data.ownerId : '',
+    ownerName: typeof data.ownerName === 'string' ? data.ownerName : 'Warga Kota',
+    name: typeof data.name === 'string' ? data.name : 'Lembah Kota Pribadi',
+    accessMode: access,
+    allowedVisitors: Array.isArray(data.allowedVisitors)
+      ? data.allowedVisitors.filter((v): v is string => typeof v === 'string').slice(0, 50)
+      : [],
+    bounds: {
+      minX: typeof b.minX === 'number' ? b.minX : DEFAULT_CITY_BOUNDS.minX,
+      maxX: typeof b.maxX === 'number' ? b.maxX : DEFAULT_CITY_BOUNDS.maxX,
+      minZ: typeof b.minZ === 'number' ? b.minZ : DEFAULT_CITY_BOUNDS.minZ,
+      maxZ: typeof b.maxZ === 'number' ? b.maxZ : DEFAULT_CITY_BOUNDS.maxZ,
+    },
+    buildingCount: typeof data.buildingCount === 'number' ? data.buildingCount : 0,
+    roadCount: typeof data.roadCount === 'number' ? data.roadCount : 1,
+    npcCount: typeof data.npcCount === 'number' ? data.npcCount : 0,
+    cityLevel: typeof data.cityLevel === 'number' ? data.cityLevel : 1,
+  };
+}
+
+export function createOfflineDemoCity(): PersonalCityMeta {
+  return {
+    cityId: 'city_local_preview',
+    ownerId: 'local_guest',
+    ownerName: 'Tamu',
+    name: 'Lembah Kota Pribadi (Lokal)',
+    accessMode: 'private',
+    allowedVisitors: [],
+    bounds: { ...DEFAULT_CITY_BOUNDS },
+    buildingCount: 0,
+    roadCount: 1,
+    npcCount: 0,
+    cityLevel: 1,
+  };
+}
+
+class CityPortalManagerImpl {
+  public async ensureOwnPersonalCity(user: User): Promise<PersonalCityMeta> {
+    const cityId = buildPersonalCityId(user.uid);
+    const cityPath = `cities/${cityId}`;
+    const cityRef = doc(db, 'cities', cityId);
+
+    let snap;
+    try {
+      snap = await getDoc(cityRef);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, cityPath);
+    }
+
+    if (snap.exists()) {
+      return parseCityDoc(cityId, snap.data());
+    }
+
+    const ownerName = (user.displayName || user.email?.split('@')[0] || 'Warga Kota').trim().slice(0, 60) || 'Warga Kota';
+    const cityName = sanitizeCityName(`Kota ${ownerName}`, 'Kota Lembah Baru');
+
+    const payload = {
+      cityId,
+      ownerId: user.uid,
+      ownerName,
+      name: cityName,
+      accessMode: 'public' as CityAccessMode,
+      allowedVisitors: [] as string[],
+      bounds: { ...DEFAULT_CITY_BOUNDS },
+      buildingCount: 0,
+      roadCount: 1,
+      npcCount: 0,
+      cityLevel: 1,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      await setDoc(cityRef, payload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, cityPath);
+    }
+
+    return {
+      cityId,
+      ownerId: user.uid,
+      ownerName,
+      name: cityName,
+      accessMode: 'public',
+      allowedVisitors: [],
+      bounds: { ...DEFAULT_CITY_BOUNDS },
+      buildingCount: 0,
+      roadCount: 1,
+      npcCount: 0,
+      cityLevel: 1,
+    };
+  }
+
+  public async listPermittedDestinations(user: User | null): Promise<{
+    ownCity: PersonalCityMeta;
+    visitableCities: PersonalCityMeta[];
+  }> {
+    if (!user) {
+      return {
+        ownCity: createOfflineDemoCity(),
+        visitableCities: [],
+      };
+    }
+
+    const ownCity = await this.ensureOwnPersonalCity(user);
+    const seen = new Map<string, PersonalCityMeta>();
+
+    // 1. Public cities across the online world (bounded by limit(20) for quota safety)
+    try {
+      const publicQ = query(
+        collection(db, 'cities'),
+        where('accessMode', '==', 'public'),
+        limit(20)
+      );
+      const publicSnaps = await getDocs(publicQ);
+      publicSnaps.forEach((d) => {
+        if (d.id !== ownCity.cityId) {
+          seen.set(d.id, parseCityDoc(d.id, d.data()));
+        }
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'cities');
+    }
+
+    // 2. Friends-only cities where caller is in allowedVisitors
+    try {
+      const friendsQ = query(
+        collection(db, 'cities'),
+        where('accessMode', '==', 'friends'),
+        where('allowedVisitors', 'array-contains', user.uid),
+        limit(15)
+      );
+      const friendSnaps = await getDocs(friendsQ);
+      friendSnaps.forEach((d) => {
+        if (d.id !== ownCity.cityId) {
+          seen.set(d.id, parseCityDoc(d.id, d.data()));
+        }
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'cities');
+    }
+
+    return {
+      ownCity,
+      visitableCities: Array.from(seen.values()),
+    };
+  }
+
+  public async updateOwnCitySettings(
+    user: User,
+    cityId: string,
+    updates: { name: string; accessMode: CityAccessMode; allowedVisitors?: string[] }
+  ): Promise<void> {
+    const cityPath = `cities/${cityId}`;
+    const cityRef = doc(db, 'cities', cityId);
+    const ownerName = (user.displayName || user.email?.split('@')[0] || 'Warga Kota').trim().slice(0, 60) || 'Warga Kota';
+    const cleanVisitors = (updates.allowedVisitors || [])
+      .map((v) => v.trim())
+      .filter((v) => /^[a-zA-Z0-9_-]{1,128}$/.test(v))
+      .slice(0, 50);
+
+    try {
+      await updateDoc(cityRef, {
+        name: sanitizeCityName(updates.name, 'Lembah Kota Pribadi'),
+        ownerName,
+        accessMode: updates.accessMode,
+        allowedVisitors: cleanVisitors,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, cityPath);
+    }
+  }
+}
+
+export const cityPortalManager = new CityPortalManagerImpl();
