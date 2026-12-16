@@ -3,7 +3,7 @@
   "version": 2,
   "framework": null,
   "installCommand": "echo 'Backend-only Vercel deployment'",
-  "buildCommand": "mkdir -p .vercel-api-dist",
+  "buildCommand": "mkdir -p .vercel-api-dist && printf 'User-agent: *\\nDisallow: /\\n' > .vercel-api-dist/robots.txt",
   "outputDirectory": ".vercel-api-dist",
   "rewrites": [
     {
