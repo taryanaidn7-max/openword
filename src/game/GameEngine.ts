@@ -2742,7 +2742,7 @@ export class GameEngine {
     if (this.sakuraPoints?.geometry) {
       this.sakuraPoints.geometry.setDrawRange(0, Math.floor(this.sakuraCount * particleScale));
     }
-    updateStreetLampGlowEffects(this.lastNightFactor, quality === 'high');
+    updateStreetLampGlowEffects(this.lastNightFactor, quality);
     this.applyPopulationAndChunkVisibility();
   }
 
@@ -6853,16 +6853,17 @@ export class GameEngine {
     // Warm interior, window, bus stop, station, shop & house lamp lighting at night
     this.lastNightFactor = nightFactor;
     setWorldNightLighting(nightFactor);
-    updateStreetLampGlowEffects(nightFactor, this.saveData.settings.graphicsQuality === 'high');
+    updateStreetLampGlowEffects(nightFactor, this.saveData.settings.graphicsQuality);
     updateNightLandmarkLights(nightFactor, elapsed);
+
+    const bulbIntensity = THREE.MathUtils.lerp(0.18, 3.0, nightFactor);
+    for (let i = 0; i < this.world.streetLightBulbs.length; i++) {
+      this.world.streetLightBulbs[i].emissiveIntensity = bulbIntensity;
+    }
 
     const isNight = hour < 6.2 || hour > 18.2;
     if (isNight !== this.lastIsNight) {
       this.lastIsNight = isNight;
-      const intensity = isNight ? 2.8 : 0.15;
-      for (let i = 0; i < this.world.streetLightBulbs.length; i++) {
-        this.world.streetLightBulbs[i].emissiveIntensity = intensity;
-      }
       // Update parked player-owned vehicles when day/night flips
       for (let i = 0; i < this.vehicles.length; i++) {
         const veh = this.vehicles[i];

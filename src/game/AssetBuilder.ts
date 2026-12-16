@@ -201,15 +201,21 @@ export function getStreetLampGlowMaterials(): {
   return { coneMat: _streetLampConeMat, poolMat: _streetLampPoolMat };
 }
 
-export function updateStreetLampGlowEffects(nightFactor: number, isHighQuality: boolean): void {
+export function updateStreetLampGlowEffects(
+  nightFactor: number,
+  quality: 'low' | 'medium' | 'high' | boolean = 'medium'
+): void {
   const { coneMat, poolMat } = getStreetLampGlowMaterials();
-  const active = isHighQuality && nightFactor > 0.04;
+  const active = nightFactor > 0.04;
   coneMat.visible = active;
   poolMat.visible = active;
   if (active) {
     const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
-    coneMat.opacity = nf * 0.16;
-    poolMat.opacity = nf * 0.34;
+    const q = typeof quality === 'boolean' ? (quality ? 'high' : 'medium') : quality;
+    const coneScale = q === 'high' ? 0.28 : q === 'medium' ? 0.23 : 0.16;
+    const poolScale = q === 'high' ? 0.50 : q === 'medium' ? 0.42 : 0.30;
+    coneMat.opacity = nf * coneScale;
+    poolMat.opacity = nf * poolScale;
   } else {
     coneMat.opacity = 0;
     poolMat.opacity = 0;

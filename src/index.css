@@ -44,3 +44,25 @@
 .studio-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.65);
 }
+
+/* Always-visible vertical scrollbar for Settings & modal lists */
+.settings-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #64748b #090d16;
+  scrollbar-gutter: stable;
+}
+.settings-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.settings-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.9);
+  border-radius: 9999px;
+}
+.settings-scroll::-webkit-scrollbar-thumb {
+  background: #475569;
+  border-radius: 9999px;
+  border: 2px solid rgba(15, 23, 42, 0.9);
+}
+.settings-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}

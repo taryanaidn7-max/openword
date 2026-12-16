@@ -2644,8 +2644,8 @@ export default function App() {
       {/* Modal: Controls Guide */}
       {hud && hud.activeModal === 'controls' && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
-          <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-lg w-full p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+          <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-4 shrink-0">
               <h2 className="text-lg font-bold font-display text-white">
                 {t('Panduan Kontrol PC & Mobile', 'PC & Mobile Controls Guide')}
               </h2>
@@ -2656,6 +2656,7 @@ export default function App() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <div className="p-5 pt-4 overflow-y-auto settings-scroll touch-pan-y">
             {isEn ? (
               <div className="space-y-2.5 text-xs text-slate-300">
                 <p><strong className="text-white">W, A, S, D / Arrows:</strong> Walk (including house stairs), Drive (automatic headlights at night, red brake lights, & amber turn signals), or accelerate the City Train.</p>
@@ -2677,6 +2678,7 @@ export default function App() {
                 <p><strong className="text-white">C / V / M / Drag Layar:</strong> Ganti Sudut Kamera (C), Hide Karakter / Mode POV Kokpit Stang & Stir (V), Peta Dunia & Misi (M), Putar Kamera 360 Derajat.</p>
               </div>
             )}
+            </div>
           </div>
         </div>
       )}
@@ -2684,18 +2686,18 @@ export default function App() {
       {/* Modal: Settings, Language, Menu Toggles & Save Reset */}
       {hud && hud.activeModal === 'settings' && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
-          <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+          <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-md w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-4 shrink-0">
               <h2 className="text-lg font-bold font-display text-white">{t('Menu & Pengaturan', 'Menu & Settings')}</h2>
               <button
                 onClick={() => engineRef.current?.toggleModal('none')}
-                className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
+                className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
+            <div className="p-5 pt-4 overflow-y-scroll settings-scroll touch-pan-y space-y-3 text-xs">
               {/* System Language Selector (Updates UI + all 3D public signboards live!) */}
               <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-cyan-400/30">
                 <div>
