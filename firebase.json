@@ -6,6 +6,7 @@
       "**/.*",
       "**/node_modules/**",
       "api/**",
+      "api-public/**",
       "vercel.json",
       "security_spec.md",
       "firestore.rules.test.ts"
