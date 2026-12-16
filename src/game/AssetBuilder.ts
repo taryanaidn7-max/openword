@@ -3304,39 +3304,52 @@ export function createVehicleMesh(
   } else if (type === 'helicopter') {
     // ------------------------------------------------------------------
     // Glossy Crimson Twin-Engine Utility/Executive Helicopter (H145 / BK117 style)
-    // Oriented with Nose at +Z, Tail Boom at -Z, Landing Skids resting flush at y = 0
+    // Built with smooth parametric superellipse lofted BufferGeometry + flush surface-conforming
+    // curved wrap-around windshield, chin glass, rear clamshell, and side sliding doors.
+    // Oriented with Nose at +Z, Tail Boom at -Z, Landing Skids resting flush at y = 0.
     // ------------------------------------------------------------------
     halfWidth = 1.55;
     halfLength = 4.2;
 
     const heliRedMat = new THREE.MeshPhysicalMaterial({
       color: paintColor,
-      roughness: 0.19,
-      metalness: 0.26,
-      clearcoat: 0.96,
-      clearcoatRoughness: 0.1,
+      roughness: 0.16,
+      metalness: 0.24,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
     });
     const heliDarkMatte = getPBRMat('heliDarkMatte', 0x181c24, 0.78, 0.24);
     const heliBladeMat = getPBRMat('heliBladeMat', 0x111318, 0.62, 0.22);
-    const heliGunmetal = getPBRMat('heliGunmetal', 0x334155, 0.44, 0.68);
-    const heliSkidMat = getPBRMat('heliSkidSilver', 0x94a3b8, 0.34, 0.72);
-    const heliHubSteel = getPBRMat('heliHubSteel', 0xcbd5e1, 0.24, 0.88);
-    const heliSmokedGlass = new THREE.MeshPhysicalMaterial({
-      color: 0x0f172a,
+    const heliGunmetal = getPBRMat('heliGunmetal', 0x3b4759, 0.4, 0.65);
+    const heliSkidMat = getPBRMat('heliSkidSilver', 0x94a3b8, 0.32, 0.74);
+    const heliHubSteel = getPBRMat('heliHubSteel', 0xcbd5e1, 0.22, 0.9);
+    const heliWindshieldGlass = new THREE.MeshPhysicalMaterial({
+      color: 0x0b1220,
+      roughness: 0.04,
+      metalness: 0.18,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      reflectivity: 0.95,
+      transparent: true,
+      opacity: 0.86,
+    });
+    const heliSideGlass = new THREE.MeshPhysicalMaterial({
+      color: 0x1e293b,
       roughness: 0.06,
-      metalness: 0.14,
+      metalness: 0.22,
       clearcoat: 1.0,
       clearcoatRoughness: 0.04,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.88,
     });
     const heliChinGlass = new THREE.MeshPhysicalMaterial({
-      color: 0x64748b,
+      color: 0x94a3b8,
       roughness: 0.08,
-      metalness: 0.35,
+      metalness: 0.48,
       clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
       transparent: true,
-      opacity: 0.74,
+      opacity: 0.85,
     });
     const portRedNavMat = new THREE.MeshStandardMaterial({
       color: 0xef4444,
@@ -3351,201 +3364,291 @@ export function createVehicleMesh(
       roughness: 0.2,
     });
 
-    // 1. Main Sculpted Glossy Red Fuselage + Raised Twin-Engine Upper Deck
-    const mainFuselageGeo = createSculptedExtrudedHull(
-      [
-        [-2.35, 1.56], // Rear clamshell junction
-        [-2.25, 2.15], // Rear upper engine fairing
-        [-1.45, 2.58], // Twin-engine deck rear crown
-        [-0.35, 2.74], // Main mast transmission cowling crest
-        [0.98, 2.56],  // Forward transmission brow
-        [1.82, 2.16],  // Upper cockpit windshield brow
-        [2.72, 1.46],  // Windshield base / nose bridge
-        [3.38, 1.12],  // Rounded aerodynamic nose tip
-        [3.22, 0.78],  // Chin nose underside
-        [2.32, 0.62],  // Lower forward belly
-        [-0.85, 0.62], // Flat mid-cabin belly
-        [-1.38, 0.78], // Start of rear clamshell taper
-      ],
-      1.78,
-      0.16
-    );
+    // Parametric smooth fuselage station table: [z, yBottom, yTop, halfW, superellipsePower]
+    type LoftStation = [number, number, number, number, number];
+    const fuselageStations: LoftStation[] = [
+      [-2.48, 1.78, 2.20, 0.27, 2.0], // Rear tail-boom transition collar
+      [-2.05, 1.54, 2.24, 0.46, 2.05],
+      [-1.55, 1.12, 2.28, 0.68, 2.2], // Rear belly clamshell ramp slope
+      [-1.02, 0.74, 2.31, 0.86, 2.55],
+      [-0.35, 0.64, 2.32, 0.93, 2.85], // Full aft cabin
+      [0.65, 0.64, 2.31, 0.94, 2.85],  // Mid cabin sliding door section
+      [1.42, 0.65, 2.24, 0.92, 2.65],  // Cockpit upper windshield brow
+      [1.92, 0.67, 2.02, 0.88, 2.40],  // Sloped curved panoramic windshield upper
+      [2.38, 0.70, 1.68, 0.82, 2.20],  // Sloped curved panoramic windshield lower
+      [2.72, 0.73, 1.43, 0.74, 2.08],  // Windshield base / rounded nose collar
+    ];
+    const noseCapStartZ = 2.72;
+    const noseCapEndZ = 3.24;
+
+    const engineDeckStations: LoftStation[] = [
+      [-2.02, 2.02, 2.14, 0.30, 2.0],
+      [-1.62, 2.04, 2.44, 0.54, 2.1],
+      [-1.08, 2.06, 2.68, 0.69, 2.3],
+      [-0.25, 2.08, 2.77, 0.73, 2.45],
+      [0.58, 2.08, 2.68, 0.69, 2.3],
+      [1.14, 2.06, 2.46, 0.56, 2.1],
+      [1.52, 2.04, 2.21, 0.34, 2.0],
+    ];
+
+    // Smooth monotonic-safe Catmull-Rom / cubic Hermite interpolation across control stations
+    // with analytical blunt rounded ellipsoid nose dome forward of noseCapStartZ
+    const sampleLoftStation = (stations: LoftStation[], z: number): [number, number, number, number] => {
+      const n = stations.length;
+      if (z <= stations[0][0]) {
+        return [stations[0][1], stations[0][2], stations[0][3], stations[0][4]];
+      }
+      if (stations === fuselageStations && z > noseCapStartZ) {
+        const u = Math.min(1, Math.max(0, (z - noseCapStartZ) / (noseCapEndZ - noseCapStartZ)));
+        // Full blunt rounded dome profile: stays plump near the front and curves smoothly to apex
+        const k = Math.pow(Math.max(0, 1 - Math.pow(u, 2.2)), 0.46);
+        const yMid = 1.08 - 0.045 * u * u;
+        const ry = Math.max(0.001, 0.35 * k);
+        const rx = Math.max(0.001, 0.74 * k);
+        const sqPow = 2.0 + 0.08 * (1 - u);
+        return [yMid - ry, yMid + ry, rx, sqPow];
+      }
+      if (z >= stations[n - 1][0]) {
+        return [stations[n - 1][1], stations[n - 1][2], stations[n - 1][3], stations[n - 1][4]];
+      }
+      let seg = 0;
+      for (let i = 0; i < n - 1; i++) {
+        if (z >= stations[i][0] && z <= stations[i + 1][0]) {
+          seg = i;
+          break;
+        }
+      }
+      const p0 = stations[Math.max(0, seg - 1)];
+      const p1 = stations[seg];
+      const p2 = stations[seg + 1];
+      const p3 = stations[Math.min(n - 1, seg + 2)];
+      const t = (z - p1[0]) / Math.max(1e-5, p2[0] - p1[0]);
+      const t2 = t * t;
+      const t3 = t2 * t;
+
+      const interpCol = (col: number) => {
+        const v0 = p0[col];
+        const v1 = p1[col];
+        const v2 = p2[col];
+        const v3 = p3[col];
+        // Fritsch-Carlson style clamped tangents so nose/belly never overshoot or bulge
+        const d1 = v2 - v1;
+        const m1 = seg === 0 ? d1 : (v2 - v0) * 0.5;
+        const m2 = seg === n - 2 ? d1 : (v3 - v1) * 0.5;
+        const c1 = Math.sign(m1) === Math.sign(d1) ? Math.sign(m1) * Math.min(Math.abs(m1), Math.abs(d1) * 1.45) : 0;
+        const c2 = Math.sign(m2) === Math.sign(d1) ? Math.sign(m2) * Math.min(Math.abs(m2), Math.abs(d1) * 1.45) : 0;
+        return (
+          (2 * t3 - 3 * t2 + 1) * v1 +
+          (t3 - 2 * t2 + t) * c1 +
+          (-2 * t3 + 3 * t2) * v2 +
+          (t3 - t2) * c2
+        );
+      };
+
+      return [
+        interpCol(1),
+        interpCol(2),
+        Math.max(0.001, interpCol(3)),
+        Math.max(1.8, interpCol(4)),
+      ];
+    };
+
+    const evalLoftPoint = (stations: LoftStation[], z: number, theta: number): [number, number, number] => {
+      const [yBot, yTop, rx, sqPow] = sampleLoftStation(stations, z);
+      const yMid = (yBot + yTop) * 0.5;
+      const ry = Math.max(0.001, (yTop - yBot) * 0.5);
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+      const exp = 2 / sqPow;
+      const x = Math.sign(sinT) * Math.pow(Math.abs(sinT), exp) * rx;
+      const y = yMid + Math.sign(cosT) * Math.pow(Math.abs(cosT), exp) * ry;
+      return [x, y, z];
+    };
+
+    const buildLoftedShell = (
+      stations: LoftStation[],
+      zMin: number,
+      zMax: number,
+      thetaMin: number,
+      thetaMax: number,
+      zSteps: number,
+      tSteps: number,
+      normalOffset = 0,
+      clusterFrontTip = false
+    ): THREE.BufferGeometry => {
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      const epsZ = 0.012;
+      const epsT = 0.015;
+      const maxDomainZ = stations === fuselageStations ? noseCapEndZ : stations[stations.length - 1][0];
+
+      for (let iz = 0; iz <= zSteps; iz++) {
+        const uz = iz / zSteps;
+        const easedUz = clusterFrontTip ? Math.sin(uz * Math.PI * 0.5) : uz;
+        const z = zMin + (zMax - zMin) * easedUz;
+        for (let it = 0; it <= tSteps; it++) {
+          const ut = it / tSteps;
+          const theta = thetaMin + (thetaMax - thetaMin) * ut;
+          let [px, py, pz] = evalLoftPoint(stations, z, theta);
+
+          if (normalOffset !== 0) {
+            const zA = Math.max(stations[0][0], z - epsZ);
+            const zB = Math.min(maxDomainZ, z + epsZ);
+            const [ax, ay, az] = evalLoftPoint(stations, zA, theta);
+            const [bx, by, bz] = evalLoftPoint(stations, zB, theta);
+            const [cx, cy, cz] = evalLoftPoint(stations, z, theta - epsT);
+            const [dx, dy, dz] = evalLoftPoint(stations, z, theta + epsT);
+            // Tangent along +z and +theta -> cross product points OUTWARD
+            const tzX = bx - ax, tzY = by - ay, tzZ = bz - az;
+            const ttX = dx - cx, ttY = dy - cy, ttZ = dz - cz;
+            let nx = tzY * ttZ - tzZ * ttY;
+            let ny = tzZ * ttX - tzX * ttZ;
+            let nz = tzX * ttY - tzY * ttX;
+            const len = Math.hypot(nx, ny, nz) || 1;
+            nx /= len;
+            ny /= len;
+            nz /= len;
+            px += nx * normalOffset;
+            py += ny * normalOffset;
+            pz += nz * normalOffset;
+          }
+
+          positions.push(px, py, pz);
+          uvs.push(uz, ut);
+        }
+      }
+
+      const row = tSteps + 1;
+      for (let iz = 0; iz < zSteps; iz++) {
+        for (let it = 0; it < tSteps; it++) {
+          const a = iz * row + it;
+          const b = (iz + 1) * row + it;
+          const c = (iz + 1) * row + (it + 1);
+          const d = iz * row + (it + 1);
+          indices.push(a, b, d, b, c, d);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+
+      // Weld normals smoothly across the 360-degree seam on closed shells
+      if (Math.abs(thetaMax - thetaMin - Math.PI * 2) < 1e-3) {
+        const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
+        for (let iz = 0; iz <= zSteps; iz++) {
+          const i0 = iz * row;
+          const i1 = iz * row + tSteps;
+          const nx = normAttr.getX(i0) + normAttr.getX(i1);
+          const ny = normAttr.getY(i0) + normAttr.getY(i1);
+          const nz = normAttr.getZ(i0) + normAttr.getZ(i1);
+          const l = Math.hypot(nx, ny, nz) || 1;
+          normAttr.setXYZ(i0, nx / l, ny / l, nz / l);
+          normAttr.setXYZ(i1, nx / l, ny / l, nz / l);
+        }
+        normAttr.needsUpdate = true;
+      }
+      return geo;
+    };
+
+    // 1. Silky Smooth Lofted Glossy Red Main Fuselage + Sculpted Upper Twin-Engine Cowling
+    const mainFuselageGeo = buildLoftedShell(fuselageStations, -2.48, noseCapEndZ, -Math.PI, Math.PI, 84, 44, 0, true);
     const mainFuselage = new THREE.Mesh(mainFuselageGeo, heliRedMat);
     mainFuselage.castShadow = true;
     mainFuselage.receiveShadow = true;
     bodyGroup.add(mainFuselage);
 
-    // Sculpted rounded nose cone tip cap & lower chin curved glass panel
-    const noseDome = new THREE.Mesh(new THREE.SphereGeometry(0.68, 16, 12), heliRedMat);
-    noseDome.scale.set(1.06, 0.62, 0.92);
-    noseDome.position.set(0, 1.02, 3.06);
-    noseDome.castShadow = true;
-    bodyGroup.add(noseDome);
+    const upperCowlingGeo = buildLoftedShell(engineDeckStations, -2.02, 1.52, -Math.PI * 0.72, Math.PI * 0.72, 24, 22, 0);
+    const upperCowling = new THREE.Mesh(upperCowlingGeo, heliRedMat);
+    upperCowling.castShadow = true;
+    bodyGroup.add(upperCowling);
 
-    const chinGlass = new THREE.Mesh(new THREE.SphereGeometry(0.58, 14, 10), heliChinGlass);
-    chinGlass.scale.set(1.16, 0.36, 0.72);
-    chinGlass.position.set(0, 0.86, 3.08);
-    bodyGroup.add(chinGlass);
+    // 2. 100% Flush Wrap-Around Sloped Panoramic Cockpit Windshield + Curved Frame Mullions
+    const windshieldGeo = buildLoftedShell(fuselageStations, 1.48, 2.70, -Math.PI * 0.38, Math.PI * 0.38, 16, 22, 0.014);
+    const windshieldMesh = new THREE.Mesh(windshieldGeo, heliWindshieldGlass);
+    bodyGroup.add(windshieldMesh);
 
-    // 2. Distinctive Matte-Black Rear Belly Clamshell Ramp Wedge (iconic H145/BK117 detail)
-    const clamshellGeo = createSculptedExtrudedHull(
-      [
-        [-2.82, 1.72],
-        [-1.88, 1.76],
-        [-1.18, 0.74],
-        [-1.42, 0.68],
-      ],
-      1.36,
-      0.08
+    // Flush curved center divider & perimeter frame trims hugging the exact windshield surface
+    const centerMullionGeo = buildLoftedShell(fuselageStations, 1.46, 2.72, -0.024, 0.024, 14, 2, 0.021);
+    const browSealGeo = buildLoftedShell(fuselageStations, 1.43, 1.51, -Math.PI * 0.40, Math.PI * 0.40, 2, 20, 0.020);
+    const baseSealGeo = buildLoftedShell(fuselageStations, 2.67, 2.74, -Math.PI * 0.39, Math.PI * 0.39, 2, 20, 0.020);
+    const leftPillarGeo = buildLoftedShell(fuselageStations, 1.46, 2.72, Math.PI * 0.365, Math.PI * 0.405, 14, 2, 0.020);
+    const rightPillarGeo = buildLoftedShell(fuselageStations, 1.46, 2.72, -Math.PI * 0.405, -Math.PI * 0.365, 14, 2, 0.020);
+    bodyGroup.add(
+      new THREE.Mesh(centerMullionGeo, heliDarkMatte),
+      new THREE.Mesh(browSealGeo, heliDarkMatte),
+      new THREE.Mesh(baseSealGeo, heliDarkMatte),
+      new THREE.Mesh(leftPillarGeo, heliDarkMatte),
+      new THREE.Mesh(rightPillarGeo, heliDarkMatte)
     );
-    const clamshellWedge = new THREE.Mesh(clamshellGeo, heliDarkMatte);
-    clamshellWedge.castShadow = true;
-    bodyGroup.add(clamshellWedge);
 
-    // 3. Upper Twin-Engine Cowling Details (Side Intake Vents, Rounded Black Maintenance Hatch, Dual Exhausts)
-    const upperDeckCap = new THREE.Mesh(
-      new THREE.BoxGeometry(1.36, 0.44, 2.55),
-      heliRedMat
-    );
-    upperDeckCap.position.set(0, 2.46, -0.35);
-    upperDeckCap.castShadow = true;
-    bodyGroup.add(upperDeckCap);
+    // 3. Flush Curved Lower Chin Window (silver-tinted curved panel tucked smoothly under the blunt nose)
+    const chinGlassGeo = buildLoftedShell(fuselageStations, 2.58, 3.12, Math.PI * 0.62, Math.PI * 1.38, 12, 16, 0.013);
+    const chinGlassMesh = new THREE.Mesh(chinGlassGeo, heliChinGlass);
+    bodyGroup.add(chinGlassMesh);
 
-    // Forward windshield brow fairing / air intake scoop above cockpit
-    const browFairing = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.22, 0.68), heliRedMat);
-    browFairing.position.set(0, 2.28, 1.54);
-    browFairing.rotation.x = 0.22;
-    bodyGroup.add(browFairing);
+    // 4. Flush Matte-Black Rear Belly Clamshell Ramp Wedge (wraps seamlessly around rear taper)
+    const clamshellGeo = buildLoftedShell(fuselageStations, -2.42, -1.08, Math.PI * 0.56, Math.PI * 1.44, 12, 16, 0.012);
+    const clamshellMesh = new THREE.Mesh(clamshellGeo, heliDarkMatte);
+    bodyGroup.add(clamshellMesh);
 
+    // 5. Flush Contoured Side Cockpit Doors, Mid-Cabin Dark Sliding Door & Rear Windows
     for (const side of [-1, 1]) {
-      // Rounded black vertical engine maintenance hatch (prominent on upper deck side)
-      const hatchFrame = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, 0.44, 0.36),
-        heliDarkMatte
-      );
-      hatchFrame.position.set(side * 0.78, 2.38, -0.68);
-      bodyGroup.add(hatchFrame);
+      const tSpan = (a: number, b: number): [number, number] => (side > 0 ? [a, b] : [-b, -a]);
 
-      const hatchInner = new THREE.Mesh(
-        new THREE.BoxGeometry(0.09, 0.34, 0.26),
-        heliRedMat
-      );
-      hatchInner.position.set(side * 0.79, 2.38, -0.68);
-      bodyGroup.add(hatchInner);
+      // Front cockpit door outer frame + upper glass + lower observation window
+      const [fd0, fd1] = tSpan(Math.PI * 0.37, Math.PI * 0.67);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(fuselageStations, 1.24, 2.02, fd0, fd1, 8, 8, 0.010), heliDarkMatte));
+      const [fu0, fu1] = tSpan(Math.PI * 0.39, Math.PI * 0.54);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(fuselageStations, 1.30, 1.94, fu0, fu1, 8, 6, 0.016), heliSideGlass));
+      const [fl0, fl1] = tSpan(Math.PI * 0.57, Math.PI * 0.65);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(fuselageStations, 1.34, 1.88, fl0, fl1, 6, 4, 0.016), heliGunmetal));
 
-      // Dark black rear turbine exhaust nozzle recess
-      const exhaust = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.16, 0.19, 0.42, 12),
-        heliDarkMatte
-      );
-      exhaust.rotation.x = Math.PI / 2;
-      exhaust.rotation.z = side * 0.14;
-      exhaust.position.set(side * 0.62, 2.22, -1.78);
-      bodyGroup.add(exhaust);
+      // Distinctive mid-cabin dark metallic sliding door (gunmetal lower + smoked glass upper)
+      const [sd0, sd1] = tSpan(Math.PI * 0.34, Math.PI * 0.72);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(fuselageStations, 0.04, 1.15, sd0, sd1, 8, 10, 0.013), heliDarkMatte));
+      const [su0, su1] = tSpan(Math.PI * 0.36, Math.PI * 0.52);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(fuselageStations, 0.10, 1.08, su0, su1, 8, 6, 0.019), heliSideGlass));
+      const [sl0, sl1] = tSpan(Math.PI * 0.54, Math.PI * 0.70);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(fuselageStations, 0.10, 1.08, sl0, sl1, 8, 6, 0.018), heliGunmetal));
 
-      // Forward engine deck louvered vent grille
-      const intakeVent = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, 0.16, 0.44),
-        heliDarkMatte
-      );
-      intakeVent.position.set(side * 0.76, 2.38, 0.62);
-      bodyGroup.add(intakeVent);
-    }
-
-    // 4. Wrap-Around Sloped Tinted Cockpit Windshield, Doors & Iconic Mid-Cabin Sliding Door
-    const windshieldPane = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.92, 0.96, 1.24, 16, 1, false, -Math.PI * 0.42, Math.PI * 0.84),
-      heliSmokedGlass
-    );
-    windshieldPane.rotation.x = 0.78;
-    windshieldPane.position.set(0, 1.78, 2.18);
-    bodyGroup.add(windshieldPane);
-
-    // Center & side windshield mullions
-    const centerPillar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.18, 0.08), heliDarkMatte);
-    centerPillar.position.set(0, 1.84, 2.46);
-    centerPillar.rotation.x = 0.76;
-    bodyGroup.add(centerPillar);
-
-    for (const side of [-1, 1]) {
-      // Front cockpit side door glass + dark door frame
-      const frontDoorFrame = new THREE.Mesh(
-        new THREE.BoxGeometry(0.07, 1.12, 0.82),
-        heliDarkMatte
-      );
-      frontDoorFrame.position.set(side * 0.9, 1.44, 1.66);
-      bodyGroup.add(frontDoorFrame);
-
-      const frontDoorGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(0.09, 0.56, 0.68),
-        heliSmokedGlass
-      );
-      frontDoorGlass.position.set(side * 0.91, 1.66, 1.68);
-      bodyGroup.add(frontDoorGlass);
-
-      const frontDoorLowerGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(0.09, 0.34, 0.54),
-        heliGunmetal
-      );
-      frontDoorLowerGlass.position.set(side * 0.91, 1.12, 1.72);
-      bodyGroup.add(frontDoorLowerGlass);
-
-      // Distinctive mid-cabin dark metallic sliding door panel (gunmetal lower + smoked glass upper)
-      const slideDoorBacking = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, 1.32, 1.14),
-        heliDarkMatte
-      );
-      slideDoorBacking.position.set(side * 0.92, 1.42, 0.62);
-      bodyGroup.add(slideDoorBacking);
-
-      const slideDoorUpperGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(0.1, 0.52, 0.98),
-        heliSmokedGlass
-      );
-      slideDoorUpperGlass.position.set(side * 0.93, 1.72, 0.62);
-      bodyGroup.add(slideDoorUpperGlass);
-
-      const slideDoorLowerPanel = new THREE.Mesh(
-        new THREE.BoxGeometry(0.1, 0.62, 1.04),
-        heliGunmetal
-      );
-      slideDoorLowerPanel.position.set(side * 0.93, 1.08, 0.62);
-      bodyGroup.add(slideDoorLowerPanel);
-
-      // Horizontal silver sliding door track rail running back along red fuselage
-      const slideRail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.07, 0.06, 1.38),
-        heliSkidMat
-      );
-      slideRail.position.set(side * 0.93, 1.24, -0.58);
+      // Horizontal silver sliding door track rail running aft along glossy red fuselage
+      const slideRail = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 1.32), heliSkidMat);
+      slideRail.position.set(side * 0.94, 1.26, -0.58);
       bodyGroup.add(slideRail);
 
       // Rear cabin side passenger window
-      const rearWinFrame = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.54, 0.86),
-        heliDarkMatte
-      );
-      rearWinFrame.position.set(side * 0.91, 1.68, -0.52);
-      bodyGroup.add(rearWinFrame);
+      const [rw0, rw1] = tSpan(Math.PI * 0.37, Math.PI * 0.54);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(fuselageStations, -1.04, -0.10, rw0, rw1, 8, 6, 0.010), heliDarkMatte));
+      const [rg0, rg1] = tSpan(Math.PI * 0.39, Math.PI * 0.52);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(fuselageStations, -0.98, -0.16, rg0, rg1, 8, 6, 0.016), heliSideGlass));
 
-      const rearWinGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, 0.44, 0.76),
-        heliSmokedGlass
-      );
-      rearWinGlass.position.set(side * 0.92, 1.68, -0.52);
-      bodyGroup.add(rearWinGlass);
+      // Flush upper engine deck details: dark maintenance hatch, turbine exhaust & forward intake vent
+      const [mh0, mh1] = tSpan(Math.PI * 0.24, Math.PI * 0.52);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(engineDeckStations, -0.96, -0.52, mh0, mh1, 4, 4, 0.012), heliDarkMatte));
+      const [mi0, mi1] = tSpan(Math.PI * 0.28, Math.PI * 0.48);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(engineDeckStations, -0.90, -0.58, mi0, mi1, 4, 4, 0.017), heliRedMat));
 
-      // Door handles
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.05), heliRedMat);
-      handle.position.set(side * 0.98, 1.44, 1.1);
+      const [iv0, iv1] = tSpan(Math.PI * 0.26, Math.PI * 0.44);
+      bodyGroup.add(new THREE.Mesh(buildLoftedShell(engineDeckStations, 0.35, 0.88, iv0, iv1, 4, 4, 0.012), heliDarkMatte));
+
+      const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.46, 12), heliDarkMatte);
+      exhaust.rotation.x = Math.PI / 2;
+      exhaust.rotation.z = side * 0.14;
+      exhaust.position.set(side * 0.54, 2.26, -1.78);
+      bodyGroup.add(exhaust);
+
+      // Slim red door handle
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 0.04), heliRedMat);
+      handle.position.set(side * 0.96, 1.46, 1.06);
       bodyGroup.add(handle);
     }
 
-    // 5. Elevated Tapered Crimson Tail Boom + Swept Vertical Fin + Stabilizer w/ Twin Black Endplates
-    const tailBoom = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.4, 3.65, 12),
-      heliRedMat
-    );
+    // 6. Elevated Tapered Crimson Tail Boom + Swept Vertical Fin + Stabilizer w/ Twin Black Endplates
+    const tailBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.21, 3.65, 20), heliRedMat);
     tailBoom.rotation.x = Math.PI / 2;
     tailBoom.position.set(0, 1.98, -3.72);
     tailBoom.castShadow = true;
@@ -3560,14 +3663,15 @@ export function createVehicleMesh(
         [-4.92, 2.02],
       ],
       0.24,
-      0.04
+      0.05
     );
     const tailFin = new THREE.Mesh(tailFinGeo, heliRedMat);
     tailFin.castShadow = true;
     bodyGroup.add(tailFin);
 
-    // Small top fairing gearbox pod on tail fin
-    const tailGearbox = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.44), heliRedMat);
+    // Small rounded top fairing gearbox pod on tail fin
+    const tailGearbox = new THREE.Mesh(new THREE.SphereGeometry(0.20, 12, 10), heliRedMat);
+    tailGearbox.scale.set(0.85, 0.72, 1.35);
     tailGearbox.position.set(0, 3.16, -6.02);
     bodyGroup.add(tailGearbox);
 
@@ -3595,21 +3699,15 @@ export function createVehicleMesh(
       bodyGroup.add(endplate);
     }
 
-    // 6. Distinctive Silver HF Towel-Bar Antenna Rail & Rear Tail Skid Guard Loop
+    // 7. Distinctive Silver HF Towel-Bar Antenna Rail & Rear Tail Skid Guard Loop
     for (const side of [-1, 1]) {
-      const hfRail = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.025, 0.025, 3.05, 8),
-        heliSkidMat
-      );
+      const hfRail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 3.05, 8), heliSkidMat);
       hfRail.rotation.x = Math.PI / 2;
       hfRail.position.set(side * 0.28, 1.62, -3.72);
       bodyGroup.add(hfRail);
 
       for (const sz of [-2.45, -3.55, -4.65]) {
-        const standoff = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.02, 0.02, 0.34, 6),
-          heliSkidMat
-        );
+        const standoff = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.34, 6), heliSkidMat);
         standoff.rotation.x = 0.22;
         standoff.position.set(side * 0.22, 1.78, sz);
         bodyGroup.add(standoff);
@@ -3625,34 +3723,22 @@ export function createVehicleMesh(
     tailSkidTip.position.set(0, 1.46, -5.66);
     bodyGroup.add(tailSkidDown, tailSkidTip);
 
-    // 7. Twin Tubular Light-Metallic-Gray Landing Skids (resting flush at y = 0)
+    // 8. Twin Tubular Light-Metallic-Gray Landing Skids (resting flush at y = 0)
     for (const side of [-1, 1]) {
       const sx = side * 1.14;
-      // Main horizontal ground runner tube
-      const runner = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.068, 0.068, 3.52, 10),
-        heliSkidMat
-      );
+      const runner = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 3.52, 12), heliSkidMat);
       runner.rotation.x = Math.PI / 2;
       runner.position.set(sx, 0.072, 0.52);
       runner.castShadow = true;
       bodyGroup.add(runner);
 
-      // Upturned front skid toe curve
-      const frontTip = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.062, 0.068, 0.58, 10),
-        heliSkidMat
-      );
+      const frontTip = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.068, 0.58, 12), heliSkidMat);
       frontTip.rotation.x = Math.PI / 2 - 0.52;
       frontTip.position.set(sx, 0.21, 2.48);
       bodyGroup.add(frontTip);
 
-      // Front & rear angled support struts connecting skid runner to fuselage belly
       for (const strutZ of [1.46, -0.48]) {
-        const strut = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.052, 0.056, 0.86, 8),
-          heliSkidMat
-        );
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.056, 0.86, 10), heliSkidMat);
         strut.rotation.z = side * 0.42;
         strut.rotation.x = strutZ > 0 ? 0.14 : -0.1;
         strut.position.set(side * 0.96, 0.44, strutZ);
@@ -3660,29 +3746,19 @@ export function createVehicleMesh(
         bodyGroup.add(strut);
       }
     }
-    // Two lateral cross-tubes linking left & right skids underneath belly
     for (const cz of [1.42, -0.46]) {
-      const crossTube = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.048, 0.048, 1.82, 8),
-        heliSkidMat
-      );
+      const crossTube = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 1.82, 10), heliSkidMat);
       crossTube.rotation.z = Math.PI / 2;
       crossTube.position.set(0, 0.64, cz);
       bodyGroup.add(crossTube);
     }
 
-    // 8. Detailed Steel/Silver Swashplate Mast & 4-Blade Matte-Black Main Rotor
-    const mastShaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.14, 0.46, 12),
-      heliHubSteel
-    );
+    // 9. Detailed Steel/Silver Swashplate Mast & 4-Blade Matte-Black Main Rotor
+    const mastShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.46, 14), heliHubSteel);
     mastShaft.position.set(0, 2.86, 0.24);
     bodyGroup.add(mastShaft);
 
-    const swashplate = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.34, 0.09, 14),
-      heliGunmetal
-    );
+    const swashplate = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.09, 16), heliGunmetal);
     swashplate.position.set(0, 2.94, 0.24);
     bodyGroup.add(swashplate);
 
@@ -3690,13 +3766,9 @@ export function createVehicleMesh(
     mainRotorPivot.position.set(0, 3.09, 0.24);
     bodyGroup.add(mainRotorPivot);
 
-    const rotorCap = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.28, 0.14, 14),
-      heliHubSteel
-    );
+    const rotorCap = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.14, 16), heliHubSteel);
     mainRotorPivot.add(rotorCap);
 
-    // 4 sleek matte-black airfoil main rotor blades (radius ~4.55m)
     const bladeGeo = new THREE.BoxGeometry(0.24, 0.032, 4.35);
     const bladeGripGeo = new THREE.BoxGeometry(0.16, 0.09, 0.48);
     const bladeTipGeo = new THREE.BoxGeometry(0.244, 0.036, 0.28);
@@ -3718,7 +3790,7 @@ export function createVehicleMesh(
       mainRotorPivot.add(bladeArm);
     }
 
-    // Translucent spinning main rotor blur disc (cached procedural radial streak CanvasTexture)
+    // Translucent spinning main rotor blur disc
     let blurTex = texCache.get('heli_rotor_blur_tex');
     if (!blurTex) {
       const c = document.createElement('canvas');
@@ -3739,7 +3811,6 @@ export function createVehicleMesh(
         ctx.arc(cx, cy, 124, 0, Math.PI * 2);
         ctx.fill();
 
-        // Subtle 4-blade motion blur wedges
         for (let k = 0; k < 4; k++) {
           ctx.save();
           ctx.translate(cx, cy);
@@ -3772,15 +3843,12 @@ export function createVehicleMesh(
     rotorBlurDisc.visible = false;
     bodyGroup.add(rotorBlurDisc);
 
-    // 9. 4-Blade Matte-Black Tail Rotor (mounted on side of swept vertical tail fin)
+    // 10. 4-Blade Matte-Black Tail Rotor (mounted on side of swept vertical tail fin)
     tailRotorPivot = new THREE.Group();
     tailRotorPivot.position.set(-0.24, 3.16, -6.12);
     bodyGroup.add(tailRotorPivot);
 
-    const tailHub = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.11, 0.14, 10),
-      heliHubSteel
-    );
+    const tailHub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 12), heliHubSteel);
     tailHub.rotation.z = Math.PI / 2;
     tailRotorPivot.add(tailHub);
 
@@ -3794,22 +3862,22 @@ export function createVehicleMesh(
       tailRotorPivot.add(tbArm);
     }
 
-    // 10. Navigation Lights, Tail Strobe & Nose Landing Searchlight
-    const noseLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12), headlightMat);
-    noseLamp.rotation.x = Math.PI / 2 + 0.25;
-    noseLamp.position.set(0, 0.82, 3.42);
+    // 11. Navigation Lights, Tail Strobe & Nose Landing Searchlight
+    const noseLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 12), headlightMat);
+    noseLamp.rotation.x = Math.PI / 2 + 0.42;
+    noseLamp.position.set(0, 0.77, 2.98);
     bodyGroup.add(noseLamp);
-    addHeadlightBeam(0, 0.85, 3.52, 11.5, 2.2);
+    addHeadlightBeam(0, 0.77, 3.10, 11.5, 2.2);
 
-    const portNav = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), portRedNavMat);
+    const portNav = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), portRedNavMat);
     portNav.position.set(0.95, 1.56, 0.12);
-    const stbdNav = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), stbdGreenNavMat);
+    const stbdNav = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), stbdGreenNavMat);
     stbdNav.position.set(-0.95, 1.56, 0.12);
-    const tailStrobe = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), brakeMat);
+    const tailStrobe = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), brakeMat);
     tailStrobe.position.set(0, 3.32, -6.02);
     bodyGroup.add(portNav, stbdNav, tailStrobe);
 
-    // 11. Seated Pilot visible through cockpit glass in 3rd-person view
+    // 12. Seated Pilot visible through cockpit glass in 3rd-person view
     driverDummy = createSeatedRider(0x1e293b, 0xb91c1c, false, true, 0.12);
     driverDummy.position.set(0.32, 1.24, 1.62);
     driverDummy.visible = false;
