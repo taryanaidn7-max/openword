@@ -20,7 +20,8 @@ export type VehicleType =
   | 'firetruck'
   | 'police'
   | 'bus'
-  | 'citybus';
+  | 'citybus'
+  | 'helicopter';
 
 export interface ShopItem {
   id: string;
@@ -100,6 +101,7 @@ export interface VehicleSpec {
   color: number;
   price: number;
   isWaterVehicle?: boolean;
+  isAirVehicle?: boolean;
   tierLabel?: string;
   tierBadgeColor?: string;
 }
@@ -454,6 +456,8 @@ export interface GameHUDState {
   vehicleHealth: number;
   inVehicle: boolean;
   inBoat: boolean;
+  inHelicopter: boolean;
+  altitude: number;
   inTrain: boolean;
   trainStationName: string;
   trainSpeedBoost: boolean;
@@ -740,6 +744,19 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 2.0,
     color: 0x0ea5e9,
     price: 0,
+  },
+  helicopter: {
+    id: 'helicopter',
+    name: 'Helikopter Crimson H145',
+    type: 'helicopter',
+    maxSpeed: 195,
+    acceleration: 40,
+    handling: 2.35,
+    color: 0xb91c1c,
+    price: 3500,
+    isAirVehicle: true,
+    tierLabel: 'VIP · UDARA',
+    tierBadgeColor: '#ef4444',
   },
 };
 

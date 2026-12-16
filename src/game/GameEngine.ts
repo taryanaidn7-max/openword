@@ -191,7 +191,7 @@ const COURIER_NODES: { label: string; x: number; z: number }[] = [
   { label: 'Stasiun Kota Timur', x: 328, z: -240 },
   { label: 'Stasiun Bukit Utara', x: 0, z: -548 },
   { label: 'Stasiun Lembah Barat', x: -328, z: -240 },
-  { label: 'Perumahan Barat', x: -58, z: 45 },
+  { label: 'Perumahan Barat', x: -54, z: 57 },
   { label: 'Pasar Ikan Danau', x: 58, z: 45 },
 ];
 
@@ -328,6 +328,8 @@ export class GameEngine {
     jump: false,
     sprint: false,
     brake: false,
+    ascend: false,
+    descend: false,
   };
   private keys: Record<string, boolean> = {};
 
@@ -416,6 +418,8 @@ export class GameEngine {
       vehicleHealth: 100,
       inVehicle: false,
       inBoat: false,
+      inHelicopter: false,
+      altitude: 0,
       inTrain: false,
       trainStationName: '',
       trainSpeedBoost: false,
@@ -1172,7 +1176,7 @@ export class GameEngine {
       { type: 'suv', x: 49.4, z: 16, rot: Math.PI, color: 0x10b981 },
       { type: 'pickup', x: -82, z: -9.2, rot: -Math.PI / 2, color: 0xf59e0b },
       { type: 'boxtruck', x: 21, z: -9.2, rot: -Math.PI / 2, color: 0xeab308 },
-      { type: 'citybus', x: -64, z: 49.4, rot: -Math.PI / 2, color: 0xdc2626 },
+      { type: 'citybus', x: 82, z: -49.6, rot: -Math.PI / 2, color: 0xdc2626 },
       { type: 'bus', x: 68, z: -49.6, rot: -Math.PI / 2, color: 0x0ea5e9 },
       { type: 'bus', x: 47.3, z: 92.0, rot: 0, color: 0x0284c7 },
       { type: 'bus', x: 0, z: -338.6, rot: Math.PI / 2, color: 0x0ea5e9 },
@@ -1226,6 +1230,9 @@ export class GameEngine {
       { type: 'boat', x: 138.0, z: -26.0, rot: 0, color: 0x10b981 },
       { type: 'jetski', x: 141.5, z: -32.0, rot: Math.PI, color: 0x22d3ee },
       { type: 'boat', x: 255.0, z: 22.0, rot: Math.PI / 2, color: 0x0ea5e9 },
+
+      // VIP Crimson Helicopter parked dead-center on Compact Helipad Kota Utama (-86, 62)
+      { type: 'helicopter', x: -86, z: 62, rot: Math.PI / 2, color: 0xb91c1c },
     ];
 
     initialSpawns.forEach((sp, i) => {
@@ -1233,9 +1240,10 @@ export class GameEngine {
       let px = sp.x;
       let pz = sp.z;
       const isWaterCraft = sp.type === 'jetski' || sp.type === 'boat';
-      const isBusBayStop = sp.type === 'bus';
+      const isBusBayStop = sp.type === 'bus' || sp.type === 'citybus';
+      const isHelipadCraft = sp.type === 'helicopter';
       const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
-      if (!isWaterCraft && !isBusBayStop) {
+      if (!isWaterCraft && !isBusBayStop && !isHelipadCraft) {
         const clearSpot = this.findClearParkedSpot(px, pz, sp.rot, checkRad, v, true);
         if (clearSpot) {
           px = clearSpot.x;
@@ -1248,7 +1256,7 @@ export class GameEngine {
       this.adventureRoot.add(v.group);
       this.vehicles.push(v);
       this.parkedAmbientMeta.set(v, {
-        popRank: (i * 0.61803398875) % 1,
+        popRank: isHelipadCraft ? 0 : (i * 0.61803398875) % 1,
         isOuter: Boolean(sp.isOuter),
       });
       if (sp.isOuter) {
@@ -2059,6 +2067,7 @@ export class GameEngine {
     this.hudState.paused = !this.hudState.paused;
     if (this.hudState.paused) {
       soundSystem.stopEngine();
+      soundSystem.stopHelicopterRotor();
       soundSystem.stopRainAmbience();
     }
     this.emitHUD();
@@ -2853,6 +2862,16 @@ export class GameEngine {
           spawnZ = 127.8;
         }
       }
+    } else if (type === 'helicopter' && this.worldMode === 'adventure_city') {
+      const clearHeliSpot = this.findClearParkedSpot(px, pz, this.playerYaw, 3.8, v, false);
+      if (clearHeliSpot) {
+        spawnX = clearHeliSpot.x;
+        spawnZ = clearHeliSpot.z;
+      } else {
+        // Fallback cleanly to Helipad Kota Utama
+        spawnX = -86;
+        spawnZ = 62;
+      }
     } else if (!isWaterCraft && this.worldMode === 'adventure_city') {
       const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
       const lawnSpot =
@@ -2865,6 +2884,9 @@ export class GameEngine {
     }
     v.group.visible = true;
     v.group.position.set(spawnX, isWaterCraft ? 0.04 : this.getActiveGroundHeight(spawnX, spawnZ), spawnZ);
+    v.bodyGroup.rotation.set(0, 0, 0);
+    v.speed = 0;
+    v.verticalSpeed = 0;
     v.fuel = 100;
     v.health = 100;
 
@@ -2872,7 +2894,11 @@ export class GameEngine {
     this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
     this.hudState.activeModal = 'none';
     this.persistProgress(true);
-    this.showNotification(`${spec.name} siap dikendarai di dekatmu!`);
+    this.showNotification(
+      type === 'helicopter' && spawnX === -86 && spawnZ === 62
+        ? `${spec.name} siap di Helipad Kota Utama (-86, 62)!`
+        : `${spec.name} siap dikendarai di dekatmu!`
+    );
     this.emitHUD();
   }
 
@@ -3079,24 +3105,35 @@ export class GameEngine {
         const v = this.vehicles[i];
         if (!this.isVehicleInActiveWorld(v)) continue;
         const d = Math.hypot(v.group.position.x - this.playerPos.x, v.group.position.z - this.playerPos.z);
-        if (d < 4.9) {
+        const reach = v.type === 'helicopter' ? 6.8 : 4.9;
+        if (d < reach) {
           nearCars.push({ v, dist: d });
         }
       }
       nearCars.sort((a, b) => a.dist - b.dist);
       for (let i = 0; i < Math.min(2, nearCars.length); i++) {
         const { v, dist } = nearCars[i];
-        const vLabel = v.hasOpenCabin && v.hasNpcRider
-          ? isEn
-            ? `Ride Pillion on ${v.name}`
-            : `Bonceng ${v.name}`
-          : v.hasOpenCabin
-          ? isEn
-            ? `Ride ${v.name}`
-            : `Naik ${v.name}`
-          : isEn
-          ? `Drive ${v.name}`
-          : `Mengemudi ${v.name}`;
+        const heliOwned = v.type !== 'helicopter' || this.saveData.ownedVehicles.includes('helicopter');
+        const vLabel =
+          v.type === 'helicopter'
+            ? heliOwned
+              ? isEn
+                ? `Fly ${v.name}`
+                : `Terbangkan ${v.name}`
+              : isEn
+              ? `Buy & Fly Helicopter ($${VEHICLE_SPECS.helicopter.price})`
+              : `Beli & Naik Helikopter ($${VEHICLE_SPECS.helicopter.price})`
+            : v.hasOpenCabin && v.hasNpcRider
+            ? isEn
+              ? `Ride Pillion on ${v.name}`
+              : `Bonceng ${v.name}`
+            : v.hasOpenCabin
+            ? isEn
+              ? `Ride ${v.name}`
+              : `Naik ${v.name}`
+            : isEn
+            ? `Drive ${v.name}`
+            : `Mengemudi ${v.name}`;
         options.push({
           id: `veh_${v.group.id}`,
           label: vLabel,
@@ -3516,7 +3553,7 @@ export class GameEngine {
     this.inTrain = true;
     this.trainSpeedBoost = false;
     this.playerRig.root.visible = false;
-    rw.train.passengerDummy.visible = true;
+    rw.train.passengerDummy.visible = !(this.hideCharacter || this.cameraMode === 'hood');
     this.hudState.inTrain = true;
     this.hudState.trainSpeedBoost = false;
     this.hudState.trainStationName = stationName || 'Kereta Wisata Kota';
@@ -3547,7 +3584,7 @@ export class GameEngine {
     }
 
     this.playerRig.root.position.copy(this.playerPos);
-    this.playerRig.root.visible = true;
+    this.playerRig.root.visible = !this.hideCharacter;
     this.hudState.inTrain = false;
     this.hudState.trainSpeedBoost = false;
     this.showNotification(nearStation ? `Turun di ${nearStation.name}` : 'Turun dari Kereta Wisata.');
@@ -3588,8 +3625,9 @@ export class GameEngine {
       }
     }
     cc.activeTrainIdx = bestIdx;
+    const insideCableNow = this.hideCharacter || this.cameraMode === 'hood';
     cc.trains.forEach((tr, idx) => {
-      tr.passengerDummy.visible = idx === bestIdx;
+      tr.passengerDummy.visible = idx === bestIdx && !insideCableNow;
     });
 
     this.inCableCar = true;
@@ -3647,7 +3685,7 @@ export class GameEngine {
     }
 
     this.playerRig.root.position.copy(this.playerPos);
-    this.playerRig.root.visible = true;
+    this.playerRig.root.visible = !this.hideCharacter;
     this.hudState.inCableCar = false;
     this.hudState.cableCarSpeedBoost = false;
     this.hudState.speedKmh = 0;
@@ -4020,6 +4058,22 @@ export class GameEngine {
   }
 
   public enterVehicle(vehicle: VehicleInstance, options?: { skipFare?: boolean }) {
+    if (vehicle.type === 'helicopter' && !this.saveData.ownedVehicles.includes('helicopter')) {
+      const heliPrice = VEHICLE_SPECS.helicopter.price;
+      if (this.saveData.money < heliPrice) {
+        this.showNotification(
+          `Helikopter VIP mahal! Butuh $${heliPrice} untuk membeli & menerbangkannya (Uangmu: $${this.saveData.money}).`
+        );
+        return;
+      }
+      this.saveData.money -= heliPrice;
+      this.saveData = unlockVehicleInSave(this.saveData, 'helicopter');
+      this.hudState.money = this.saveData.money;
+      this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
+      soundSystem.playCashRegister();
+      this.persistProgress(true);
+    }
+
     if (vehicle.type === 'bus' && !options?.skipFare) {
       if (!this.tryPayTransitFare(TRANSIT_FARES.bus, 'Bus Kota')) {
         return;
@@ -4032,7 +4086,7 @@ export class GameEngine {
 
     vehicle.awaitingAutoReturn = false;
     vehicle.abandonedTimer = 0;
-    if (!vehicle.isNpcTraffic && !vehicle.hasNpcRider && vehicle.type !== 'bus') {
+    if (!vehicle.isNpcTraffic && !vehicle.hasNpcRider && vehicle.type !== 'bus' && vehicle.type !== 'helicopter') {
       vehicle.boardOrigin = {
         x: vehicle.group.position.x,
         y: vehicle.group.position.y,
@@ -4051,7 +4105,7 @@ export class GameEngine {
 
     if (!vehicle.hasOpenCabin) {
       this.playerRig.root.visible = false;
-      vehicle.driverDummy.visible = false;
+      vehicle.driverDummy.visible = vehicle.type === 'helicopter' && !this.hideCharacter;
       vehicle.passengerDummy.visible = false;
       this.hudState.isPillion = false;
     } else if (vehicle.hasNpcRider) {
@@ -4070,8 +4124,19 @@ export class GameEngine {
       this.hudState.isPillion = false;
     }
 
+    const isHeli = vehicle.type === 'helicopter';
     this.hudState.inVehicle = true;
     this.hudState.inBoat = vehicle.type === 'boat';
+    this.hudState.inHelicopter = isHeli;
+    this.hudState.altitude = isHeli
+      ? Math.max(
+          0,
+          Math.round(
+            vehicle.group.position.y -
+              this.getActiveGroundHeight(vehicle.group.position.x, vehicle.group.position.z, vehicle.group.position.y)
+          )
+        )
+      : 0;
     this.hudState.inBus = vehicle.type === 'bus';
     this.hudState.activeVehicleName = vehicle.name;
     this.hudState.fuel = vehicle.type === 'bicycle' ? 100 : Math.round(vehicle.fuel);
@@ -4079,11 +4144,18 @@ export class GameEngine {
     this.camYaw = vehicle.group.rotation.y;
     if (vehicle.type === 'bicycle') {
       soundSystem.stopEngine();
+      soundSystem.stopHelicopterRotor();
       soundSystem.playBikeBell();
+    } else if (isHeli) {
+      soundSystem.stopEngine();
+      soundSystem.startHelicopterRotor();
     } else {
+      soundSystem.stopHelicopterRotor();
       soundSystem.startEngine();
     }
-    if (vehicle.type === 'boat') {
+    if (isHeli) {
+      this.showNotification('Terbang Helikopter! Space/R Naik · Shift/Q Turun · WASD Terbang & Belok · E Turun saat rendah.');
+    } else if (vehicle.type === 'boat') {
       this.showNotification('Naik Perahu Mancing (Gratis)! Tekan F kapan saja di atas air.');
     } else if (vehicle.type === 'bus' && !options?.skipFare) {
       this.showNotification(`Naik Bus Kota (-$${TRANSIT_FARES.bus})! Tekan tombol Tujuan Bus untuk langsung ke kota/lokasi tujuan.`);
@@ -4098,10 +4170,21 @@ export class GameEngine {
 
   public exitVehicle() {
     if (!this.activeVehicle) return;
+    const v = this.activeVehicle;
+    if (v.type === 'helicopter') {
+      const gY = this.getActiveGroundHeight(v.group.position.x, v.group.position.z, v.group.position.y);
+      if (v.group.position.y - gY > 4.5) {
+        this.showNotification('Terlalu tinggi! Turunkan helikopter (Shift / Q) lebih dekat ke tanah untuk keluar.');
+        return;
+      }
+      v.group.position.y = gY;
+      v.verticalSpeed = 0;
+      v.bodyGroup.rotation.set(0, 0, 0);
+    }
+
     this.cancelFishing();
     this.playerBlockedTimer = 0;
     this.vehicleBlockedTimer = 0;
-    const v = this.activeVehicle;
     v.speed = 0;
     this.updateVehicleLighting(v, Boolean(this.lastIsNight), false, true, 0, false, true);
 
@@ -4137,10 +4220,12 @@ export class GameEngine {
     }
 
     soundSystem.stopEngine();
+    soundSystem.stopHelicopterRotor();
 
     const angle = v.group.rotation.y;
-    let targetX = v.group.position.x + Math.cos(angle) * (v.halfWidth + 1.15);
-    let targetZ = v.group.position.z - Math.sin(angle) * (v.halfWidth + 1.15);
+    const exitSideOffset = v.type === 'helicopter' ? v.halfWidth + 1.55 : v.halfWidth + 1.15;
+    let targetX = v.group.position.x + Math.cos(angle) * exitSideOffset;
+    let targetZ = v.group.position.z - Math.sin(angle) * exitSideOffset;
 
     // If disembarking a boat or jetski near a pier or shoreline, step neatly onto dry land/pier
     if (v.type === 'boat' || v.type === 'jetski') {
@@ -4179,12 +4264,21 @@ export class GameEngine {
     }
 
     this.activeVehicle = null;
-    if (this.worldMode === 'adventure_city' && !v.isNpcTraffic && !v.hasNpcRider && v.type !== 'bus' && v.boardOrigin) {
+    if (
+      this.worldMode === 'adventure_city' &&
+      !v.isNpcTraffic &&
+      !v.hasNpcRider &&
+      v.type !== 'bus' &&
+      v.type !== 'helicopter' &&
+      v.boardOrigin
+    ) {
       v.awaitingAutoReturn = true;
       v.abandonedTimer = 30;
     }
     this.hudState.inVehicle = false;
     this.hudState.inBoat = false;
+    this.hudState.inHelicopter = false;
+    this.hudState.altitude = 0;
     this.hudState.inBus = false;
     this.hudState.isPillion = false;
     this.hudState.speedKmh = 0;
@@ -4194,7 +4288,22 @@ export class GameEngine {
   private updateAbandonedVehicles(dt: number) {
     for (let i = 0; i < this.vehicles.length; i++) {
       const veh = this.vehicles[i];
-      if (veh === this.activeVehicle || !veh.awaitingAutoReturn || !veh.boardOrigin) continue;
+      if (veh === this.activeVehicle) continue;
+
+      // Smoothly spool down parked helicopter rotors after pilot exits
+      if (veh.type === 'helicopter' && (veh.rotorRpm ?? 0) > 0.005) {
+        veh.rotorRpm = THREE.MathUtils.damp(veh.rotorRpm ?? 0, 0, 1.35, dt);
+        if (veh.rotorRpm < 0.01) veh.rotorRpm = 0;
+        if (veh.mainRotorPivot) veh.mainRotorPivot.rotation.y += (veh.rotorRpm * 24) * dt;
+        if (veh.tailRotorPivot) veh.tailRotorPivot.rotation.x += (veh.rotorRpm * 38) * dt;
+        if (veh.rotorBlurDisc) {
+          const blurOp = THREE.MathUtils.clamp((veh.rotorRpm - 0.45) * 1.4, 0, 0.72);
+          veh.rotorBlurDisc.visible = blurOp > 0.02;
+          (veh.rotorBlurDisc.material as THREE.MeshBasicMaterial).opacity = blurOp;
+        }
+      }
+
+      if (!veh.awaitingAutoReturn || !veh.boardOrigin) continue;
       veh.abandonedTimer = (veh.abandonedTimer ?? 30) - dt;
       if (veh.abandonedTimer <= 0) {
         const orig = veh.boardOrigin;
@@ -4725,6 +4834,10 @@ export class GameEngine {
     this.effectiveJump = Boolean(this.keys['Space']) || this.input.jump;
     this.effectiveSprint = Boolean(this.keys['ShiftLeft'] || this.keys['ShiftRight']) || this.input.sprint;
     this.effectiveBrake = Boolean(this.keys['Space']) || this.input.brake;
+    this.effectiveAscend = Boolean(this.keys['Space'] || this.keys['KeyR']) || this.input.ascend;
+    this.effectiveDescend =
+      Boolean(this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.keys['ControlLeft'] || this.keys['KeyQ']) ||
+      this.input.descend;
   }
 
   private effectiveForward = 0;
@@ -4732,6 +4845,8 @@ export class GameEngine {
   private effectiveJump = false;
   private effectiveSprint = false;
   private effectiveBrake = false;
+  private effectiveAscend = false;
+  private effectiveDescend = false;
 
   private updatePlayer(dt: number) {
     if (this.sittingBench) {
@@ -4882,6 +4997,134 @@ export class GameEngine {
     const throttle = this.effectiveForward;
     const steerInput = -this.effectiveRight;
     const isBicycle = v.type === 'bicycle';
+
+    // -----------------------------------------------------------------------
+    // DEDICATED 3D HELICOPTER FLIGHT PHYSICS (Free-Roam Anywhere Over Infinite Map)
+    // -----------------------------------------------------------------------
+    if (v.type === 'helicopter') {
+      const hasFuel = v.fuel > 0;
+      const liftDir = (this.effectiveAscend ? 1 : 0) - (this.effectiveDescend ? 1 : 0);
+
+      // Spool main & tail rotors smoothly
+      const targetRpm = hasFuel ? 1.0 : 0.08;
+      v.rotorRpm = THREE.MathUtils.damp(v.rotorRpm ?? 0, targetRpm, 2.6, dt);
+      if (v.mainRotorPivot) {
+        v.mainRotorPivot.rotation.y += (5 + v.rotorRpm * 24) * dt;
+      }
+      if (v.tailRotorPivot) {
+        v.tailRotorPivot.rotation.x += (12 + v.rotorRpm * 36) * dt;
+      }
+      if (v.rotorBlurDisc) {
+        const blurOp = THREE.MathUtils.clamp((v.rotorRpm - 0.45) * 1.4, 0, 0.72);
+        v.rotorBlurDisc.visible = blurOp > 0.02;
+        (v.rotorBlurDisc.material as THREE.MeshBasicMaterial).opacity = blurOp;
+        v.rotorBlurDisc.rotation.z -= v.rotorRpm * 14 * dt;
+      }
+
+      const rawGroundY = this.getActiveGroundHeight(v.group.position.x, v.group.position.z, v.group.position.y);
+      const waterAtPos =
+        this.worldMode === 'personal_city'
+          ? { inWater: false, waterSurfaceY: -10, depth: 0 }
+          : getWaterSurfaceAndDepth(v.group.position.x, v.group.position.z);
+      const minFloorY = waterAtPos.inWater ? Math.max(rawGroundY, WATER_SURFACE_Y + 0.18) : rawGroundY;
+
+      // Vertical collective thrust & gentle hover stabilization
+      const canFly = hasFuel && v.rotorRpm > 0.55;
+      const targetVertVel = !canFly
+        ? v.group.position.y > minFloorY + 0.1
+          ? -7.5
+          : 0
+        : liftDir > 0
+        ? 14.5
+        : liftDir < 0
+        ? -12.5
+        : 0;
+      v.verticalSpeed = THREE.MathUtils.damp(v.verticalSpeed ?? 0, targetVertVel, 5.2, dt);
+
+      const nextY = THREE.MathUtils.clamp(v.group.position.y + v.verticalSpeed * dt, minFloorY, 165);
+      v.group.position.y = nextY;
+      const altitudeAboveGround = Math.max(0, nextY - minFloorY);
+      const isAirborne = altitudeAboveGround > 0.45;
+
+      // Fuel consumption (gentle so players can tour cities freely)
+      if (hasFuel && (isAirborne || Math.abs(throttle) > 0.1 || liftDir > 0)) {
+        v.fuel = Math.max(0, v.fuel - dt * (0.22 + Math.abs(throttle) * 0.14 + (liftDir > 0 ? 0.1 : 0)));
+      }
+
+      // Yaw rotation & cyclic bank/pitch attitude
+      v.steering = THREE.MathUtils.damp(v.steering, steerInput, 7.5, dt);
+      const yawRate = isAirborne ? v.handling * 0.82 : 0.72;
+      v.group.rotation.y += v.steering * yawRate * dt;
+
+      // Forward / reverse flight airspeed
+      const targetAirSpeed = canFly && isAirborne
+        ? throttle > 0
+          ? throttle * v.maxSpeed
+          : throttle * 16
+        : 0;
+      const dragRate = Math.abs(throttle) > 0.08 ? 2.4 : 1.7;
+      v.speed = THREE.MathUtils.damp(v.speed, targetAirSpeed, dragRate, dt);
+
+      const heading = v.group.rotation.y;
+      const dx = Math.sin(heading) * v.speed * dt;
+      const dz = Math.cos(heading) * v.speed * dt;
+
+      if (altitudeAboveGround < 1.6) {
+        // Low-altitude ground clearance check
+        const nextX = v.group.position.x + dx;
+        const nextZ = v.group.position.z + dz;
+        if (!this.checkCollision(nextX, nextZ, v.halfWidth * 0.85, undefined, nextY)) {
+          v.group.position.x = nextX;
+          v.group.position.z = nextZ;
+        } else {
+          v.speed *= 0.4;
+        }
+      } else {
+        // High-altitude unobstructed 3D flight across skyscrapers, lakes & mountains!
+        v.group.position.x += dx;
+        v.group.position.z += dz;
+      }
+
+      // Dynamic helicopter fuselage pitch (nose dips when accelerating forward) + bank roll + subtle hover bob
+      const speedRatio = v.speed / Math.max(1, v.maxSpeed);
+      const targetPitch = isAirborne ? THREE.MathUtils.clamp(speedRatio * 0.24 + throttle * 0.06, -0.22, 0.26) : 0;
+      const targetRoll = isAirborne ? THREE.MathUtils.clamp(-v.steering * (0.18 + Math.abs(speedRatio) * 0.14), -0.32, 0.32) : 0;
+      v.bodyGroup.rotation.x = THREE.MathUtils.damp(v.bodyGroup.rotation.x, targetPitch, 5.2, dt);
+      v.bodyGroup.rotation.z = THREE.MathUtils.damp(v.bodyGroup.rotation.z, targetRoll, 5.5, dt);
+      v.bodyGroup.position.y = isAirborne ? Math.sin(this.elapsedTime * 3.1) * 0.06 : 0;
+
+      // Pilot visibility (visible through glass in 3rd-person, hidden in POV/hood)
+      v.driverDummy.visible = !this.hideCharacter && this.cameraMode !== 'hood';
+
+      // Auto-follow chase camera smoothly behind flying helicopter
+      if (!this.hideCharacter && Math.abs(v.speed) > 2.5) {
+        let diff = heading - this.camYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.camYaw += diff * Math.min(1, dt * 2.4);
+      }
+
+      // Sync lights, audio, player coordinates & HUD
+      const thrustNorm = Math.min(1, Math.abs(speedRatio) * 0.7 + (liftDir > 0 ? 0.55 : 0));
+      soundSystem.updateHelicopterRotor(v.rotorRpm, thrustNorm);
+      this.updateVehicleLighting(v, Boolean(this.lastIsNight), false, true, 0, false, false);
+
+      this.playerPos.copy(v.group.position);
+      this.playerYaw = heading;
+      this.hudState.speedKmh = Math.round(Math.hypot(v.speed, v.verticalSpeed) * 3.6);
+      this.hudState.altitude = Math.round(altitudeAboveGround);
+      this.hudState.fuel = Math.round(v.fuel);
+
+      const movedDist = Math.hypot(dx, dz);
+      if (movedDist > 0.02) {
+        this.distanceWalked += movedDist;
+        if (this.distanceWalked >= 2) {
+          this.advanceMission('m_explore', this.distanceWalked);
+          this.distanceWalked = 0;
+        }
+      }
+      return;
+    }
 
     if (isBicycle) {
       v.fuel = 100;
@@ -5233,6 +5476,10 @@ export class GameEngine {
       const rw = this.world.railway;
       const w1 = rw.train.wagons[0];
       const trainTarget = w1.position;
+      // Hide character / masinis whenever interior camera (POV or Hood) is active so view stays 100% clear
+      const insideTrain = this.hideCharacter || this.cameraMode === 'hood';
+      rw.train.passengerDummy.visible = !insideTrain;
+      this.playerRig.root.visible = false;
       if (this.hideCharacter) {
         const yaw = w1.rotation.y;
         const cosY = Math.cos(yaw);
@@ -5298,15 +5545,20 @@ export class GameEngine {
       this.restoreHiddenCockpitTargets();
       this.cockpitSystem?.hide();
       const cc = this.world.cableCar;
-      const leadCar = cc.trains[cc.activeTrainIdx].cars[0];
+      const activeTrain = cc.trains[cc.activeTrainIdx];
+      const leadCar = activeTrain.cars[0];
       const cPos = leadCar.position;
+      // Hide masinis/character inside suspended monorail when interior camera (POV or Hood) is active
+      const insideCable = this.hideCharacter || this.cameraMode === 'hood';
+      activeTrain.passengerDummy.visible = !insideCable;
+      this.playerRig.root.visible = false;
       if (this.hideCharacter) {
         const yaw = leadCar.rotation.y;
         const fx = Math.sin(yaw);
         const fz = Math.cos(yaw);
-        const eyeX = cPos.x + fx * 1.2;
-        const eyeY = cPos.y - 2.58;
-        const eyeZ = cPos.z + fz * 1.2;
+        const eyeX = cPos.x + fx * 1.45;
+        const eyeY = cPos.y - 2.56;
+        const eyeZ = cPos.z + fz * 1.45;
         const fpPitch = THREE.MathUtils.clamp(this.camPitch, -0.68, 0.85);
         const cp = Math.cos(fpPitch);
         this.camera.position.set(eyeX, eyeY, eyeZ);
@@ -5322,8 +5574,8 @@ export class GameEngine {
         const yaw = leadCar.rotation.y;
         const fx = Math.sin(yaw);
         const fz = Math.cos(yaw);
-        this.camera.position.set(cPos.x + fx * 3.8, cPos.y - 2.55, cPos.z + fz * 3.8);
-        _camTarget.set(cPos.x + fx * 38, cPos.y - 5.4, cPos.z + fz * 38);
+        this.camera.position.set(cPos.x + fx * 2.55, cPos.y - 2.56, cPos.z + fz * 2.55);
+        _camTarget.set(cPos.x + fx * 38, cPos.y - 5.2, cPos.z + fz * 38);
         this.camera.lookAt(_camTarget);
         return;
       }
@@ -5462,10 +5714,11 @@ export class GameEngine {
         fuel: v.fuel,
         isNight: isNightNow,
         elapsed: this.elapsedTime,
+        altitude: v.type === 'helicopter' ? this.hudState.altitude : undefined,
       });
 
       const cockpitKind = classifyVehicleCockpit(v.type);
-      const maxHeadYaw = cockpitKind === 'car' ? 1.48 : 2.08;
+      const maxHeadYaw = cockpitKind === 'car' ? 1.48 : cockpitKind === 'helicopter' ? 1.95 : 2.08;
       let relYaw = this.camYaw - v.group.rotation.y;
       while (relYaw > Math.PI) relYaw -= Math.PI * 2;
       while (relYaw < -Math.PI) relYaw += Math.PI * 2;
@@ -5478,7 +5731,10 @@ export class GameEngine {
       }
 
       const lookYaw = v.group.rotation.y + relYaw;
-      const lookPitch = THREE.MathUtils.clamp(this.camPitch, -0.45, 0.52);
+      const lookPitch =
+        cockpitKind === 'helicopter'
+          ? THREE.MathUtils.clamp(this.camPitch, -0.45, 0.78)
+          : THREE.MathUtils.clamp(this.camPitch, -0.45, 0.52);
       const cp = Math.cos(lookPitch);
       this.camera.position.copy(eyePos);
       _camTarget.set(
@@ -5524,8 +5780,9 @@ export class GameEngine {
       const heading = this.activeVehicle.group.rotation.y;
       const isBox = this.activeVehicle.type === 'boxtruck';
       const isBus = this.activeVehicle.type === 'bus' || this.activeVehicle.type === 'citybus';
-      const hoodForward = isBus ? 3.55 : isBox ? 2.18 : 0.8;
-      const hoodHeight = isBus ? 2.18 : isBox ? 1.98 : 1.65;
+      const isHeli = this.activeVehicle.type === 'helicopter';
+      const hoodForward = isHeli ? 2.75 : isBus ? 3.55 : isBox ? 2.18 : 0.8;
+      const hoodHeight = isHeli ? 1.58 : isBus ? 2.18 : isBox ? 1.98 : 1.65;
       _desiredCamPos.set(
         targetObjPos.x + Math.sin(heading) * hoodForward,
         targetObjPos.y + hoodHeight,
@@ -5533,7 +5790,7 @@ export class GameEngine {
       );
       _camTarget.set(
         targetObjPos.x + Math.sin(heading) * 18,
-        targetObjPos.y + (isBus ? 2.0 : isBox ? 1.7 : 1.4),
+        targetObjPos.y + (isHeli ? 0.65 : isBus ? 2.0 : isBox ? 1.7 : 1.4),
         targetObjPos.z + Math.cos(heading) * 18
       );
       this.camera.position.lerp(_desiredCamPos, Math.min(1, dt * 16));
@@ -5553,11 +5810,16 @@ export class GameEngine {
     );
 
     const isBus = this.activeVehicle?.type === 'bus' || this.activeVehicle?.type === 'citybus';
+    const isHeli = this.activeVehicle?.type === 'helicopter';
     const baseDist = this.activeVehicle
       ? this.cameraMode === 'far_chase'
-        ? isBus
+        ? isHeli
+          ? 18.2
+          : isBus
           ? 16.5
           : 13.5
+        : isHeli
+        ? 13.2
         : isBus
         ? 11.8
         : this.activeVehicle.type === 'boxtruck'
@@ -5572,7 +5834,9 @@ export class GameEngine {
       : this.camPitch;
 
     const heightOffset = this.activeVehicle
-      ? isBus
+      ? isHeli
+        ? 2.75
+        : isBus
         ? 2.85
         : this.activeVehicle.type === 'boxtruck'
         ? 2.65
@@ -8059,6 +8323,7 @@ export class GameEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     soundSystem.stopEngine();
+    soundSystem.stopHelicopterRotor();
     soundSystem.stopRainAmbience();
     this.rainLines?.geometry.dispose();
     this.rainMat?.dispose();

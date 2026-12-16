@@ -29,6 +29,7 @@ import {
   getStreetLampConeGeometry,
   getStreetLampPoolGeometry,
   getStreetLampGlowMaterials,
+  createHelipadGroup,
 } from './AssetBuilder';
 import {
   CABLE_CAR_TOWERS,
@@ -54,6 +55,7 @@ import {
   getTerrainHeight,
   getWaterSurfaceAndDepth,
   getWorldGroundHeight,
+  isBlockedByAnyBusStop,
   sampleCableCarAtDist,
   sampleRailAtDist,
 } from './ChunkManager';
@@ -988,6 +990,7 @@ export function buildOpenWorld(
     ];
 
     corners.forEach((c) => {
+      if (isBlockedByAnyBusStop(inter.x + c.dx, inter.z + c.dz)) return;
       const tlGroup = new THREE.Group();
       tlGroup.position.set(inter.x + c.dx, 0, inter.z + c.dz);
       tlGroup.rotation.y = c.rotY;
@@ -2830,6 +2833,24 @@ export function buildOpenWorld(
     radius: 8.0,
   });
 
+  // Compact Helipad Kota Utama (Lapangan Helikopter 16m x 16m at x=-86, z=62)
+  const helipadGroup = createHelipadGroup();
+  helipadGroup.position.set(-86, 0, 62);
+  scene.add(helipadGroup);
+  walkables.push({ minX: -94.2, maxX: -77.8, minZ: 53.8, maxZ: 70.2, topY: 0.2 });
+  // Compact colliders only for windsock pole & east signboard (pad itself stays open & walkable)
+  colliders.push({ minX: -93.8, maxX: -92.9, minZ: 54.2, maxZ: 55.1, tag: 'helipad_windsock' });
+  colliders.push({ minX: -78.5, maxX: -77.8, minZ: 65.1, maxZ: 67.7, tag: 'helipad_sign' });
+  interactZones.push({
+    id: 'zone_helipad',
+    label: 'Helipad Kota Utama - Tekan (E) Buka Garasi / Panggil Helikopter',
+    type: 'car_shop',
+    x: -78.4,
+    y: 0.2,
+    z: 62,
+    radius: 5.2,
+  });
+
   // =========================================================================
   // 8b. INTERACTIVE RETAIL SHOPS WITH FRONT ILLUSTRATED ETALASE SHOWCASE ARTWORK!
   // =========================================================================
@@ -3023,9 +3044,9 @@ export function buildOpenWorld(
 
   // Suburban Houses (All Enterable with Pitched Genteng Roofs, Porches, Glass Balconies, Fences & Trees!)
   const houseConfigs: { x: number; z: number; wall: number; roof: number; doorSide: 'east' | 'south'; balcony: boolean }[] = [
-    { x: -65, z: 20, wall: 0xfef3c7, roof: 0xb91c1c, doorSide: 'east', balcony: true },
-    { x: -65, z: 45, wall: 0xfde2e4, roof: 0xc2410c, doorSide: 'east', balcony: false },
-    { x: -65, z: 70, wall: 0xd1fae5, roof: 0x334155, doorSide: 'east', balcony: true },
+    { x: -62, z: 20, wall: 0xfef3c7, roof: 0xb91c1c, doorSide: 'east', balcony: true },
+    { x: -62, z: 56.5, wall: 0xfde2e4, roof: 0xc2410c, doorSide: 'east', balcony: false },
+    { x: -62, z: 72.5, wall: 0xd1fae5, roof: 0x334155, doorSide: 'east', balcony: true },
     { x: -20, z: -57, wall: 0xdbeafe, roof: 0x9a3412, doorSide: 'south', balcony: true },
     { x: 20, z: -57, wall: 0xffedd5, roof: 0xb91c1c, doorSide: 'south', balcony: false },
   ];
@@ -3462,6 +3483,7 @@ export function buildOpenWorld(
   const lampHeadGeo = new THREE.BoxGeometry(0.6, 0.2, 0.4);
   for (const sz of [-30, -10, 10, 30, 50, 70]) {
     for (const sx of [-7.5, 7.5]) {
+      if (isBlockedByAnyBusStop(sx, sz)) continue;
       const lamp = new THREE.Group();
       lamp.position.set(sx, 0, sz);
       const p = new THREE.Mesh(lampPoleGeo, poleMat);
@@ -3889,7 +3911,7 @@ export function buildOpenWorld(
     const hw = isTerm ? 4.6 : 2.7;
     const hd = isTerm ? 1.9 : 1.3;
     const distToBus = Math.hypot(dest.busX - dest.x, dest.busZ - dest.z);
-    const bayDepth = Math.max(4.4, distToBus - hd + 4.4);
+    const bayDepth = Math.max(3.8, distToBus - hd + (isTerm ? 3.8 : 2.5));
     const stopMesh = createBusStopMesh(
       isTerm,
       isTerm ? 0x0284c7 : 0x0ea5e9,

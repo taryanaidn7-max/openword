@@ -18,8 +18,9 @@ import {
   VEHICLE_SPECS,
 } from './types';
 
-// Shared materials cache to keep draw calls and shader compilations fast
+// Shared materials & procedural texture caches to keep draw calls and shader compilations fast
 const matCache = new Map<string, THREE.Material>();
+const texCache = new Map<string, THREE.CanvasTexture>();
 
 // Nighttime interior, window, lamp & shelter illumination registries
 const nightLampMats = new Set<THREE.MeshStandardMaterial>();
@@ -2187,6 +2188,12 @@ export interface VehicleInstance {
   boardOrigin?: { x: number; y: number; z: number; rot: number };
   abandonedTimer?: number;
   awaitingAutoReturn?: boolean;
+  mainRotorPivot?: THREE.Group;
+  tailRotorPivot?: THREE.Group;
+  rotorBlurDisc?: THREE.Mesh;
+  rotorRpm?: number;
+  verticalSpeed?: number;
+  isAirVehicle?: boolean;
 }
 
 /**
@@ -2358,6 +2365,9 @@ export function createVehicleMesh(
   let halfLength = 2.3;
   let driverDummy = new THREE.Group();
   let passengerDummy = new THREE.Group();
+  let mainRotorPivot: THREE.Group | undefined;
+  let tailRotorPivot: THREE.Group | undefined;
+  let rotorBlurDisc: THREE.Mesh | undefined;
 
   if (type === 'motorbike') {
     halfWidth = 0.56;
@@ -3291,6 +3301,519 @@ export function createVehicleMesh(
     driverDummy.position.set(0, 0.76, -0.05);
     driverDummy.visible = false;
     bodyGroup.add(driverDummy);
+  } else if (type === 'helicopter') {
+    // ------------------------------------------------------------------
+    // Glossy Crimson Twin-Engine Utility/Executive Helicopter (H145 / BK117 style)
+    // Oriented with Nose at +Z, Tail Boom at -Z, Landing Skids resting flush at y = 0
+    // ------------------------------------------------------------------
+    halfWidth = 1.55;
+    halfLength = 4.2;
+
+    const heliRedMat = new THREE.MeshPhysicalMaterial({
+      color: paintColor,
+      roughness: 0.19,
+      metalness: 0.26,
+      clearcoat: 0.96,
+      clearcoatRoughness: 0.1,
+    });
+    const heliDarkMatte = getPBRMat('heliDarkMatte', 0x181c24, 0.78, 0.24);
+    const heliBladeMat = getPBRMat('heliBladeMat', 0x111318, 0.62, 0.22);
+    const heliGunmetal = getPBRMat('heliGunmetal', 0x334155, 0.44, 0.68);
+    const heliSkidMat = getPBRMat('heliSkidSilver', 0x94a3b8, 0.34, 0.72);
+    const heliHubSteel = getPBRMat('heliHubSteel', 0xcbd5e1, 0.24, 0.88);
+    const heliSmokedGlass = new THREE.MeshPhysicalMaterial({
+      color: 0x0f172a,
+      roughness: 0.06,
+      metalness: 0.14,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      transparent: true,
+      opacity: 0.68,
+    });
+    const heliChinGlass = new THREE.MeshPhysicalMaterial({
+      color: 0x64748b,
+      roughness: 0.08,
+      metalness: 0.35,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.74,
+    });
+    const portRedNavMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+    });
+    const stbdGreenNavMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x22c55e,
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+    });
+
+    // 1. Main Sculpted Glossy Red Fuselage + Raised Twin-Engine Upper Deck
+    const mainFuselageGeo = createSculptedExtrudedHull(
+      [
+        [-2.35, 1.56], // Rear clamshell junction
+        [-2.25, 2.15], // Rear upper engine fairing
+        [-1.45, 2.58], // Twin-engine deck rear crown
+        [-0.35, 2.74], // Main mast transmission cowling crest
+        [0.98, 2.56],  // Forward transmission brow
+        [1.82, 2.16],  // Upper cockpit windshield brow
+        [2.72, 1.46],  // Windshield base / nose bridge
+        [3.38, 1.12],  // Rounded aerodynamic nose tip
+        [3.22, 0.78],  // Chin nose underside
+        [2.32, 0.62],  // Lower forward belly
+        [-0.85, 0.62], // Flat mid-cabin belly
+        [-1.38, 0.78], // Start of rear clamshell taper
+      ],
+      1.78,
+      0.16
+    );
+    const mainFuselage = new THREE.Mesh(mainFuselageGeo, heliRedMat);
+    mainFuselage.castShadow = true;
+    mainFuselage.receiveShadow = true;
+    bodyGroup.add(mainFuselage);
+
+    // Sculpted rounded nose cone tip cap & lower chin curved glass panel
+    const noseDome = new THREE.Mesh(new THREE.SphereGeometry(0.68, 16, 12), heliRedMat);
+    noseDome.scale.set(1.06, 0.62, 0.92);
+    noseDome.position.set(0, 1.02, 3.06);
+    noseDome.castShadow = true;
+    bodyGroup.add(noseDome);
+
+    const chinGlass = new THREE.Mesh(new THREE.SphereGeometry(0.58, 14, 10), heliChinGlass);
+    chinGlass.scale.set(1.16, 0.36, 0.72);
+    chinGlass.position.set(0, 0.86, 3.08);
+    bodyGroup.add(chinGlass);
+
+    // 2. Distinctive Matte-Black Rear Belly Clamshell Ramp Wedge (iconic H145/BK117 detail)
+    const clamshellGeo = createSculptedExtrudedHull(
+      [
+        [-2.82, 1.72],
+        [-1.88, 1.76],
+        [-1.18, 0.74],
+        [-1.42, 0.68],
+      ],
+      1.36,
+      0.08
+    );
+    const clamshellWedge = new THREE.Mesh(clamshellGeo, heliDarkMatte);
+    clamshellWedge.castShadow = true;
+    bodyGroup.add(clamshellWedge);
+
+    // 3. Upper Twin-Engine Cowling Details (Side Intake Vents, Rounded Black Maintenance Hatch, Dual Exhausts)
+    const upperDeckCap = new THREE.Mesh(
+      new THREE.BoxGeometry(1.36, 0.44, 2.55),
+      heliRedMat
+    );
+    upperDeckCap.position.set(0, 2.46, -0.35);
+    upperDeckCap.castShadow = true;
+    bodyGroup.add(upperDeckCap);
+
+    // Forward windshield brow fairing / air intake scoop above cockpit
+    const browFairing = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.22, 0.68), heliRedMat);
+    browFairing.position.set(0, 2.28, 1.54);
+    browFairing.rotation.x = 0.22;
+    bodyGroup.add(browFairing);
+
+    for (const side of [-1, 1]) {
+      // Rounded black vertical engine maintenance hatch (prominent on upper deck side)
+      const hatchFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.44, 0.36),
+        heliDarkMatte
+      );
+      hatchFrame.position.set(side * 0.78, 2.38, -0.68);
+      bodyGroup.add(hatchFrame);
+
+      const hatchInner = new THREE.Mesh(
+        new THREE.BoxGeometry(0.09, 0.34, 0.26),
+        heliRedMat
+      );
+      hatchInner.position.set(side * 0.79, 2.38, -0.68);
+      bodyGroup.add(hatchInner);
+
+      // Dark black rear turbine exhaust nozzle recess
+      const exhaust = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.19, 0.42, 12),
+        heliDarkMatte
+      );
+      exhaust.rotation.x = Math.PI / 2;
+      exhaust.rotation.z = side * 0.14;
+      exhaust.position.set(side * 0.62, 2.22, -1.78);
+      bodyGroup.add(exhaust);
+
+      // Forward engine deck louvered vent grille
+      const intakeVent = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.16, 0.44),
+        heliDarkMatte
+      );
+      intakeVent.position.set(side * 0.76, 2.38, 0.62);
+      bodyGroup.add(intakeVent);
+    }
+
+    // 4. Wrap-Around Sloped Tinted Cockpit Windshield, Doors & Iconic Mid-Cabin Sliding Door
+    const windshieldPane = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.92, 0.96, 1.24, 16, 1, false, -Math.PI * 0.42, Math.PI * 0.84),
+      heliSmokedGlass
+    );
+    windshieldPane.rotation.x = 0.78;
+    windshieldPane.position.set(0, 1.78, 2.18);
+    bodyGroup.add(windshieldPane);
+
+    // Center & side windshield mullions
+    const centerPillar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.18, 0.08), heliDarkMatte);
+    centerPillar.position.set(0, 1.84, 2.46);
+    centerPillar.rotation.x = 0.76;
+    bodyGroup.add(centerPillar);
+
+    for (const side of [-1, 1]) {
+      // Front cockpit side door glass + dark door frame
+      const frontDoorFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(0.07, 1.12, 0.82),
+        heliDarkMatte
+      );
+      frontDoorFrame.position.set(side * 0.9, 1.44, 1.66);
+      bodyGroup.add(frontDoorFrame);
+
+      const frontDoorGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(0.09, 0.56, 0.68),
+        heliSmokedGlass
+      );
+      frontDoorGlass.position.set(side * 0.91, 1.66, 1.68);
+      bodyGroup.add(frontDoorGlass);
+
+      const frontDoorLowerGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(0.09, 0.34, 0.54),
+        heliGunmetal
+      );
+      frontDoorLowerGlass.position.set(side * 0.91, 1.12, 1.72);
+      bodyGroup.add(frontDoorLowerGlass);
+
+      // Distinctive mid-cabin dark metallic sliding door panel (gunmetal lower + smoked glass upper)
+      const slideDoorBacking = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 1.32, 1.14),
+        heliDarkMatte
+      );
+      slideDoorBacking.position.set(side * 0.92, 1.42, 0.62);
+      bodyGroup.add(slideDoorBacking);
+
+      const slideDoorUpperGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 0.52, 0.98),
+        heliSmokedGlass
+      );
+      slideDoorUpperGlass.position.set(side * 0.93, 1.72, 0.62);
+      bodyGroup.add(slideDoorUpperGlass);
+
+      const slideDoorLowerPanel = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 0.62, 1.04),
+        heliGunmetal
+      );
+      slideDoorLowerPanel.position.set(side * 0.93, 1.08, 0.62);
+      bodyGroup.add(slideDoorLowerPanel);
+
+      // Horizontal silver sliding door track rail running back along red fuselage
+      const slideRail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.07, 0.06, 1.38),
+        heliSkidMat
+      );
+      slideRail.position.set(side * 0.93, 1.24, -0.58);
+      bodyGroup.add(slideRail);
+
+      // Rear cabin side passenger window
+      const rearWinFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.54, 0.86),
+        heliDarkMatte
+      );
+      rearWinFrame.position.set(side * 0.91, 1.68, -0.52);
+      bodyGroup.add(rearWinFrame);
+
+      const rearWinGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.44, 0.76),
+        heliSmokedGlass
+      );
+      rearWinGlass.position.set(side * 0.92, 1.68, -0.52);
+      bodyGroup.add(rearWinGlass);
+
+      // Door handles
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.05), heliRedMat);
+      handle.position.set(side * 0.98, 1.44, 1.1);
+      bodyGroup.add(handle);
+    }
+
+    // 5. Elevated Tapered Crimson Tail Boom + Swept Vertical Fin + Stabilizer w/ Twin Black Endplates
+    const tailBoom = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.4, 3.65, 12),
+      heliRedMat
+    );
+    tailBoom.rotation.x = Math.PI / 2;
+    tailBoom.position.set(0, 1.98, -3.72);
+    tailBoom.castShadow = true;
+    bodyGroup.add(tailBoom);
+
+    // Swept-back red vertical tail fin
+    const tailFinGeo = createSculptedExtrudedHull(
+      [
+        [-5.35, 1.82],
+        [-6.26, 3.22],
+        [-5.78, 3.26],
+        [-4.92, 2.02],
+      ],
+      0.24,
+      0.04
+    );
+    const tailFin = new THREE.Mesh(tailFinGeo, heliRedMat);
+    tailFin.castShadow = true;
+    bodyGroup.add(tailFin);
+
+    // Small top fairing gearbox pod on tail fin
+    const tailGearbox = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.44), heliRedMat);
+    tailGearbox.position.set(0, 3.16, -6.02);
+    bodyGroup.add(tailGearbox);
+
+    // Horizontal stabilizer bar + Twin canted matte-black vertical endplate fins
+    const hStab = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.07, 0.48), heliDarkMatte);
+    hStab.position.set(0, 1.98, -5.32);
+    hStab.castShadow = true;
+    bodyGroup.add(hStab);
+
+    const endplateGeo = createSculptedExtrudedHull(
+      [
+        [-5.62, 1.66],
+        [-5.96, 2.42],
+        [-5.52, 2.42],
+        [-5.18, 1.66],
+      ],
+      0.07,
+      0.015
+    );
+    for (const side of [-1, 1]) {
+      const endplate = new THREE.Mesh(endplateGeo, heliDarkMatte);
+      endplate.position.set(side * 1.12, 0, 0);
+      endplate.rotation.z = side * 0.08;
+      endplate.castShadow = true;
+      bodyGroup.add(endplate);
+    }
+
+    // 6. Distinctive Silver HF Towel-Bar Antenna Rail & Rear Tail Skid Guard Loop
+    for (const side of [-1, 1]) {
+      const hfRail = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.025, 0.025, 3.05, 8),
+        heliSkidMat
+      );
+      hfRail.rotation.x = Math.PI / 2;
+      hfRail.position.set(side * 0.28, 1.62, -3.72);
+      bodyGroup.add(hfRail);
+
+      for (const sz of [-2.45, -3.55, -4.65]) {
+        const standoff = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.02, 0.02, 0.34, 6),
+          heliSkidMat
+        );
+        standoff.rotation.x = 0.22;
+        standoff.position.set(side * 0.22, 1.78, sz);
+        bodyGroup.add(standoff);
+      }
+    }
+
+    // Tail skid guard loop underneath rear tail boom
+    const tailSkidDown = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.56, 6), heliSkidMat);
+    tailSkidDown.rotation.x = -0.58;
+    tailSkidDown.position.set(0, 1.66, -5.38);
+    const tailSkidTip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.42, 6), heliSkidMat);
+    tailSkidTip.rotation.x = Math.PI / 2 - 0.14;
+    tailSkidTip.position.set(0, 1.46, -5.66);
+    bodyGroup.add(tailSkidDown, tailSkidTip);
+
+    // 7. Twin Tubular Light-Metallic-Gray Landing Skids (resting flush at y = 0)
+    for (const side of [-1, 1]) {
+      const sx = side * 1.14;
+      // Main horizontal ground runner tube
+      const runner = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.068, 0.068, 3.52, 10),
+        heliSkidMat
+      );
+      runner.rotation.x = Math.PI / 2;
+      runner.position.set(sx, 0.072, 0.52);
+      runner.castShadow = true;
+      bodyGroup.add(runner);
+
+      // Upturned front skid toe curve
+      const frontTip = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.062, 0.068, 0.58, 10),
+        heliSkidMat
+      );
+      frontTip.rotation.x = Math.PI / 2 - 0.52;
+      frontTip.position.set(sx, 0.21, 2.48);
+      bodyGroup.add(frontTip);
+
+      // Front & rear angled support struts connecting skid runner to fuselage belly
+      for (const strutZ of [1.46, -0.48]) {
+        const strut = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.052, 0.056, 0.86, 8),
+          heliSkidMat
+        );
+        strut.rotation.z = side * 0.42;
+        strut.rotation.x = strutZ > 0 ? 0.14 : -0.1;
+        strut.position.set(side * 0.96, 0.44, strutZ);
+        strut.castShadow = true;
+        bodyGroup.add(strut);
+      }
+    }
+    // Two lateral cross-tubes linking left & right skids underneath belly
+    for (const cz of [1.42, -0.46]) {
+      const crossTube = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.048, 0.048, 1.82, 8),
+        heliSkidMat
+      );
+      crossTube.rotation.z = Math.PI / 2;
+      crossTube.position.set(0, 0.64, cz);
+      bodyGroup.add(crossTube);
+    }
+
+    // 8. Detailed Steel/Silver Swashplate Mast & 4-Blade Matte-Black Main Rotor
+    const mastShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.14, 0.46, 12),
+      heliHubSteel
+    );
+    mastShaft.position.set(0, 2.86, 0.24);
+    bodyGroup.add(mastShaft);
+
+    const swashplate = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.34, 0.09, 14),
+      heliGunmetal
+    );
+    swashplate.position.set(0, 2.94, 0.24);
+    bodyGroup.add(swashplate);
+
+    mainRotorPivot = new THREE.Group();
+    mainRotorPivot.position.set(0, 3.09, 0.24);
+    bodyGroup.add(mainRotorPivot);
+
+    const rotorCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.28, 0.14, 14),
+      heliHubSteel
+    );
+    mainRotorPivot.add(rotorCap);
+
+    // 4 sleek matte-black airfoil main rotor blades (radius ~4.55m)
+    const bladeGeo = new THREE.BoxGeometry(0.24, 0.032, 4.35);
+    const bladeGripGeo = new THREE.BoxGeometry(0.16, 0.09, 0.48);
+    const bladeTipGeo = new THREE.BoxGeometry(0.244, 0.036, 0.28);
+    for (let i = 0; i < 4; i++) {
+      const bladeArm = new THREE.Group();
+      bladeArm.rotation.y = (i * Math.PI) / 2 + Math.PI / 4;
+
+      const grip = new THREE.Mesh(bladeGripGeo, heliHubSteel);
+      grip.position.set(0, 0, 0.36);
+
+      const blade = new THREE.Mesh(bladeGeo, heliBladeMat);
+      blade.position.set(0, 0.01, 2.52);
+      blade.castShadow = true;
+
+      const tipStripe = new THREE.Mesh(bladeTipGeo, heliSkidMat);
+      tipStripe.position.set(0, 0.012, 4.46);
+
+      bladeArm.add(grip, blade, tipStripe);
+      mainRotorPivot.add(bladeArm);
+    }
+
+    // Translucent spinning main rotor blur disc (cached procedural radial streak CanvasTexture)
+    let blurTex = texCache.get('heli_rotor_blur_tex');
+    if (!blurTex) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        const cx = 128;
+        const cy = 128;
+        const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 124);
+        grad.addColorStop(0.0, 'rgba(30, 41, 59, 0.0)');
+        grad.addColorStop(0.18, 'rgba(30, 41, 59, 0.22)');
+        grad.addColorStop(0.76, 'rgba(15, 23, 42, 0.18)');
+        grad.addColorStop(0.92, 'rgba(203, 213, 225, 0.34)');
+        grad.addColorStop(1.0, 'rgba(15, 23, 42, 0.0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 124, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle 4-blade motion blur wedges
+        for (let k = 0; k < 4; k++) {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate((k * Math.PI) / 2);
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, 122, -0.18, 0.18);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      blurTex = new THREE.CanvasTexture(c);
+      blurTex.colorSpace = THREE.SRGBColorSpace;
+      blurTex.needsUpdate = true;
+      texCache.set('heli_rotor_blur_tex', blurTex);
+    }
+
+    const blurMat = new THREE.MeshBasicMaterial({
+      map: blurTex,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    rotorBlurDisc = new THREE.Mesh(new THREE.CircleGeometry(4.65, 32), blurMat);
+    rotorBlurDisc.rotation.x = -Math.PI / 2;
+    rotorBlurDisc.position.set(0, 3.12, 0.24);
+    rotorBlurDisc.visible = false;
+    bodyGroup.add(rotorBlurDisc);
+
+    // 9. 4-Blade Matte-Black Tail Rotor (mounted on side of swept vertical tail fin)
+    tailRotorPivot = new THREE.Group();
+    tailRotorPivot.position.set(-0.24, 3.16, -6.12);
+    bodyGroup.add(tailRotorPivot);
+
+    const tailHub = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.11, 0.14, 10),
+      heliHubSteel
+    );
+    tailHub.rotation.z = Math.PI / 2;
+    tailRotorPivot.add(tailHub);
+
+    const tailBladeGeo = new THREE.BoxGeometry(0.025, 0.84, 0.11);
+    for (let i = 0; i < 4; i++) {
+      const tbArm = new THREE.Group();
+      tbArm.rotation.x = (i * Math.PI) / 2 + 0.35;
+      const tb = new THREE.Mesh(tailBladeGeo, heliBladeMat);
+      tb.position.set(-0.04, 0.44, 0);
+      tbArm.add(tb);
+      tailRotorPivot.add(tbArm);
+    }
+
+    // 10. Navigation Lights, Tail Strobe & Nose Landing Searchlight
+    const noseLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12), headlightMat);
+    noseLamp.rotation.x = Math.PI / 2 + 0.25;
+    noseLamp.position.set(0, 0.82, 3.42);
+    bodyGroup.add(noseLamp);
+    addHeadlightBeam(0, 0.85, 3.52, 11.5, 2.2);
+
+    const portNav = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), portRedNavMat);
+    portNav.position.set(0.95, 1.56, 0.12);
+    const stbdNav = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), stbdGreenNavMat);
+    stbdNav.position.set(-0.95, 1.56, 0.12);
+    const tailStrobe = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), brakeMat);
+    tailStrobe.position.set(0, 3.32, -6.02);
+    bodyGroup.add(portNav, stbdNav, tailStrobe);
+
+    // 11. Seated Pilot visible through cockpit glass in 3rd-person view
+    driverDummy = createSeatedRider(0x1e293b, 0xb91c1c, false, true, 0.12);
+    driverDummy.position.set(0.32, 1.24, 1.62);
+    driverDummy.visible = false;
+    bodyGroup.add(driverDummy);
   } else {
     // ------------------------------------------------------------------
     // 4-Wheeled Sculpted Cars & Commercial Box Truck
@@ -3885,6 +4408,12 @@ export function createVehicleMesh(
     halfWidth,
     halfLength,
     paintColor,
+    mainRotorPivot,
+    tailRotorPivot,
+    rotorBlurDisc,
+    rotorRpm: 0,
+    verticalSpeed: 0,
+    isAirVehicle: type === 'helicopter',
   };
 }
 
@@ -4169,12 +4698,19 @@ export function createSuspendedMonorailSet(accentColor: number): SuspendedMonora
       const noseStripe = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.34, 0.98), accentMat);
       noseStripe.position.set(0, -3.26, noseZ);
 
-      const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.28, 1.24, 0.72), darkNavyMat);
-      windshield.position.set(0, -2.44, dir * (carLen * 0.5 + 0.16));
-      windshield.rotation.x = dir * 0.24;
+      const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.14, 1.18, 0.08), glassMat);
+      windshield.position.set(0, -2.44, dir * (carLen * 0.5 + 0.44));
+      windshield.rotation.x = dir * 0.22;
+
+      for (const px of [-1.14, 1.14]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.24, 0.16), darkNavyMat);
+        pillar.position.set(px, -2.44, dir * (carLen * 0.5 + 0.44));
+        pillar.rotation.x = dir * 0.22;
+        carPivot.add(pillar);
+      }
 
       const destSign = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.24, 0.14), ledDestMat);
-      destSign.position.set(0, -1.92, dir * (carLen * 0.5 + 0.32));
+      destSign.position.set(0, -1.92, dir * (carLen * 0.5 + 0.36));
 
       const lightMat = isLead ? headLightMat : tailLightMat;
       for (const lx of [-0.78, 0.78]) {
@@ -4211,6 +4747,211 @@ export function createSuspendedMonorailSet(accentColor: number): SuspendedMonora
   }
 
   return { group, cars, carPivots, passengerDummy: passengerDummy! };
+}
+
+/**
+ * Creates a compact 16m x 16m city Helipad (Lapangan Helikopter) with procedural H marking,
+ * amber/green perimeter beacons, windsock mast outside rotor clearance, and compact signboard.
+ */
+export function createHelipadGroup(): THREE.Group {
+  const group = new THREE.Group();
+
+  // Procedural high-contrast concrete + yellow circle + bold white H texture
+  let padTex = texCache.get('helipad_deck_tex');
+  if (!padTex) {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      // Asphalt/concrete deck base
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Subtle concrete aggregate noise & expansion joints
+      ctx.fillStyle = 'rgba(255,255,255,0.035)';
+      for (let i = 0; i < 480; i++) {
+        const nx = (i * 73) % 512;
+        const ny = (i * 137) % 512;
+        ctx.fillRect(nx, ny, 3, 3);
+      }
+      ctx.strokeStyle = 'rgba(15,23,42,0.38)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(256, 0);
+      ctx.lineTo(256, 512);
+      ctx.moveTo(0, 256);
+      ctx.lineTo(512, 256);
+      ctx.stroke();
+
+      // Perimeter safety dashed border
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(20, 20, 472, 472);
+
+      // Corner hazard chevrons
+      ctx.fillStyle = '#ef4444';
+      const cornerLen = 46;
+      ctx.fillRect(16, 16, cornerLen, 14);
+      ctx.fillRect(16, 16, 14, cornerLen);
+      ctx.fillRect(512 - 16 - cornerLen, 16, cornerLen, 14);
+      ctx.fillRect(512 - 30, 16, 14, cornerLen);
+      ctx.fillRect(16, 512 - 30, cornerLen, 14);
+      ctx.fillRect(16, 512 - 16 - cornerLen, 14, cornerLen);
+      ctx.fillRect(512 - 16 - cornerLen, 512 - 30, cornerLen, 14);
+      ctx.fillRect(512 - 30, 512 - 16 - cornerLen, 14, cornerLen);
+
+      // Outer aiming yellow ring
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 18;
+      ctx.beginPath();
+      ctx.arc(256, 256, 178, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner dark slate pad circle
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(256, 256, 152, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crisp bold white "H"
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(184, 154, 34, 204);
+      ctx.fillRect(294, 154, 34, 204);
+      ctx.fillRect(184, 238, 144, 34);
+    }
+    padTex = new THREE.CanvasTexture(c);
+    padTex.colorSpace = THREE.SRGBColorSpace;
+    padTex.needsUpdate = true;
+    texCache.set('helipad_deck_tex', padTex);
+  }
+
+  const deckSideMat = getPBRMat('helipadConcreteSide', 0x64748b, 0.85, 0.08);
+  const deckTopMat = new THREE.MeshStandardMaterial({
+    map: padTex,
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+
+  // Compact 16m x 16m x 0.20m raised concrete pad
+  const padMaterials = [
+    deckSideMat,
+    deckSideMat,
+    deckTopMat,
+    deckSideMat,
+    deckSideMat,
+    deckSideMat,
+  ];
+  const padMesh = new THREE.Mesh(new THREE.BoxGeometry(16, 0.2, 16), padMaterials);
+  padMesh.position.y = 0.1;
+  padMesh.receiveShadow = true;
+  group.add(padMesh);
+
+  // Subtle concrete apron curb bevel around perimeter
+  const curbMat = getPBRMat('helipadCurb', 0x475569, 0.86, 0.1);
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.1, 16.5), curbMat);
+  apron.position.y = 0.05;
+  apron.receiveShadow = true;
+  group.add(apron);
+
+  // 4 Corner glowing perimeter approach lights + 4 mid-edge flush green beacons
+  const steelMat = getPBRMat('helipadSteel', 0x334155, 0.45, 0.7);
+  const amberLightMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.8,
+    roughness: 0.2,
+  });
+  const greenLightMat = new THREE.MeshStandardMaterial({
+    color: 0x86efac,
+    emissive: 0x22c55e,
+    emissiveIntensity: 1.7,
+    roughness: 0.2,
+  });
+
+  for (const cx of [-7.4, 7.4]) {
+    for (const cz of [-7.4, 7.4]) {
+      const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.16, 10), steelMat);
+      housing.position.set(cx, 0.26, cz);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), amberLightMat);
+      dome.position.set(cx, 0.36, cz);
+      group.add(housing, dome);
+    }
+  }
+  const midBeacons: [number, number][] = [
+    [0, -7.45],
+    [0, 7.45],
+    [-7.45, 0],
+    [7.45, 0],
+  ];
+  for (const [mx, mz] of midBeacons) {
+    const mBulb = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.08, 10), greenLightMat);
+    mBulb.position.set(mx, 0.22, mz);
+    group.add(mBulb);
+  }
+
+  // Compact NW corner windsock pole (positioned well outside rotor sweep at -7.3, -7.3)
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 4.2, 8), steelMat);
+  pole.position.set(-7.35, 2.2, -7.35);
+  pole.castShadow = true;
+  group.add(pole);
+
+  const sockRedMat = getPBRMat('windsockRed', 0xef4444, 0.65, 0.05);
+  const sockWhiteMat = getPBRMat('windsockWhite', 0xf8fafc, 0.65, 0.05);
+  const sockPivot = new THREE.Group();
+  sockPivot.position.set(-7.35, 4.18, -7.35);
+  for (let s = 0; s < 4; s++) {
+    const seg = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18 - s * 0.025, 0.21 - s * 0.025, 0.34, 10, 1, true),
+      s % 2 === 0 ? sockRedMat : sockWhiteMat
+    );
+    seg.rotation.z = Math.PI / 2;
+    seg.position.set(0.24 + s * 0.32, -s * 0.035, 0);
+    sockPivot.add(seg);
+  }
+  group.add(sockPivot);
+
+  // Compact Helipad Signboard on the East edge facing approaching players
+  let signTex = texCache.get('helipad_sign_tex');
+  if (!signTex) {
+    const sc = document.createElement('canvas');
+    sc.width = 384;
+    sc.height = 128;
+    const sctx = sc.getContext('2d');
+    if (sctx) {
+      sctx.fillStyle = '#0f172a';
+      sctx.fillRect(0, 0, 384, 128);
+      sctx.strokeStyle = '#ef4444';
+      sctx.lineWidth = 8;
+      sctx.strokeRect(4, 4, 376, 120);
+      sctx.fillStyle = '#facc15';
+      sctx.font = 'bold 34px sans-serif';
+      sctx.textAlign = 'center';
+      sctx.fillText('HELIPAD KOTA', 192, 56);
+      sctx.fillStyle = '#e2e8f0';
+      sctx.font = '600 20px sans-serif';
+      sctx.fillText('VIP HELICOPTER ZONE', 192, 96);
+    }
+    signTex = new THREE.CanvasTexture(sc);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    signTex.needsUpdate = true;
+    texCache.set('helipad_sign_tex', signTex);
+  }
+
+  const signBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 0.92, 2.45),
+    new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.4, metalness: 0.15 })
+  );
+  signBoard.position.set(7.85, 1.38, 4.4);
+  signBoard.castShadow = true;
+  for (const pz of [3.55, 5.25]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.35, 8), steelMat);
+    post.position.set(7.85, 0.68, pz);
+    group.add(post);
+  }
+  group.add(signBoard);
+
+  return group;
 }
 
 // =========================================================================

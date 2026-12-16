@@ -8,6 +8,12 @@ class SoundSystem {
   private engineOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
   private engineRunning: boolean = false;
+  private heliNoiseSrc: AudioBufferSourceNode | null = null;
+  private heliTurbineOsc: OscillatorNode | null = null;
+  private heliLfoOsc: OscillatorNode | null = null;
+  private heliFilter: BiquadFilterNode | null = null;
+  private heliGain: GainNode | null = null;
+  private heliRunning: boolean = false;
   private rainSource: AudioBufferSourceNode | null = null;
   private rainGain: GainNode | null = null;
   private rainRunning: boolean = false;
@@ -33,6 +39,7 @@ class SoundSystem {
     this.enabled = enabled;
     if (!enabled) {
       this.stopEngine();
+      this.stopHelicopterRotor();
       this.stopRainAmbience();
     }
   }
@@ -46,8 +53,14 @@ class SoundSystem {
     this.vehicleVolume = clamped;
     if (clamped <= 0.005) {
       if (this.engineRunning) this.stopEngine();
-    } else if (this.engineRunning && this.ctx && this.engineGain) {
-      this.engineGain.gain.setTargetAtTime(0.022 * clamped, this.ctx.currentTime, 0.08);
+      if (this.heliRunning) this.stopHelicopterRotor();
+    } else {
+      if (this.engineRunning && this.ctx && this.engineGain) {
+        this.engineGain.gain.setTargetAtTime(0.022 * clamped, this.ctx.currentTime, 0.08);
+      }
+      if (this.heliRunning && this.ctx && this.heliGain) {
+        this.heliGain.gain.setTargetAtTime(0.055 * clamped, this.ctx.currentTime, 0.08);
+      }
     }
   }
 
@@ -230,6 +243,147 @@ class SoundSystem {
       this.engineGain = null;
     }
     this.engineRunning = false;
+  }
+
+  public startHelicopterRotor() {
+    if (this.vehicleVolume <= 0.005) return;
+    const ctx = this.ensureContext();
+    if (!ctx || this.heliRunning) return;
+    try {
+      const now = ctx.currentTime;
+      // Filtered pink-ish rotor wash noise loop modulated by rhythmic LFO blade chop
+      const bufLen = Math.floor(ctx.sampleRate * 1.5);
+      const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let b0 = 0;
+      let b1 = 0;
+      for (let i = 0; i < bufLen; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.985 * b0 + w * 0.06;
+        b1 = 0.93 * b1 + w * 0.11;
+        data[i] = (b0 * 1.5 + b1 * 0.7 + w * 0.12) * 0.72;
+      }
+
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = buf;
+      noiseSrc.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(195, now);
+      filter.Q.setValueAtTime(1.4, now);
+
+      const chopGain = ctx.createGain();
+      chopGain.gain.setValueAtTime(0.62, now);
+
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(7.5, now);
+      const lfoDepth = ctx.createGain();
+      lfoDepth.gain.setValueAtTime(0.36, now);
+      lfo.connect(lfoDepth);
+      lfoDepth.connect(chopGain.gain);
+
+      // Smooth subtle twin-turbine whine layer
+      const turbineOsc = ctx.createOscillator();
+      turbineOsc.type = 'triangle';
+      turbineOsc.frequency.setValueAtTime(210, now);
+      const turbineGain = ctx.createGain();
+      turbineGain.gain.setValueAtTime(0.08, now);
+
+      const masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(0.001, now);
+      masterGain.gain.linearRampToValueAtTime(0.048 * this.vehicleVolume, now + 0.35);
+
+      noiseSrc.connect(filter);
+      filter.connect(chopGain);
+      chopGain.connect(masterGain);
+
+      turbineOsc.connect(turbineGain);
+      turbineGain.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      noiseSrc.start(now);
+      lfo.start(now);
+      turbineOsc.start(now);
+
+      this.heliNoiseSrc = noiseSrc;
+      this.heliTurbineOsc = turbineOsc;
+      this.heliLfoOsc = lfo;
+      this.heliFilter = filter;
+      this.heliGain = masterGain;
+      this.heliRunning = true;
+    } catch {
+      // Ignore audio errors
+    }
+  }
+
+  public updateHelicopterRotor(rpm: number, thrust: number) {
+    if (!this.enabled || this.vehicleVolume <= 0.005) {
+      if (this.heliRunning) this.stopHelicopterRotor();
+      return;
+    }
+    if (!this.heliRunning) {
+      this.startHelicopterRotor();
+    }
+    if (this.ctx && this.heliLfoOsc && this.heliFilter && this.heliGain && this.heliTurbineOsc) {
+      const now = this.ctx.currentTime;
+      const clampedRpm = Math.max(0.1, Math.min(1.2, rpm));
+      const clampedThrust = Math.max(0, Math.min(1, thrust));
+      // 4-blade chop cadence (~7-14 Hz) + turbine whine + collective wash
+      this.heliLfoOsc.frequency.setTargetAtTime(5.5 + clampedRpm * 7.8 + clampedThrust * 2.0, now, 0.08);
+      this.heliFilter.frequency.setTargetAtTime(160 + clampedRpm * 145 + clampedThrust * 120, now, 0.08);
+      this.heliTurbineOsc.frequency.setTargetAtTime(165 + clampedRpm * 140 + clampedThrust * 45, now, 0.1);
+      const targetVol = (0.025 + clampedRpm * 0.036 + clampedThrust * 0.024) * this.vehicleVolume;
+      this.heliGain.gain.setTargetAtTime(targetVol, now, 0.08);
+    }
+  }
+
+  public stopHelicopterRotor() {
+    if (this.heliNoiseSrc) {
+      try {
+        this.heliNoiseSrc.stop();
+        this.heliNoiseSrc.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.heliNoiseSrc = null;
+    }
+    if (this.heliTurbineOsc) {
+      try {
+        this.heliTurbineOsc.stop();
+        this.heliTurbineOsc.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.heliTurbineOsc = null;
+    }
+    if (this.heliLfoOsc) {
+      try {
+        this.heliLfoOsc.stop();
+        this.heliLfoOsc.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.heliLfoOsc = null;
+    }
+    if (this.heliFilter) {
+      try {
+        this.heliFilter.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.heliFilter = null;
+    }
+    if (this.heliGain) {
+      try {
+        this.heliGain.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.heliGain = null;
+    }
+    this.heliRunning = false;
   }
 
   private lastBrakeTime = 0;

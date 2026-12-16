@@ -793,6 +793,11 @@ export default function App() {
                   </span>
                 )}
                 <span className="font-mono-num font-bold text-amber-400">{hud.speedKmh} KM/H</span>
+                {hud.inHelicopter && (
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 font-mono-num font-bold text-sky-300 text-[11px]">
+                    ALT {hud.altitude}m
+                  </span>
+                )}
                 <span className="flex items-center gap-1 text-slate-300 font-mono-num">
                   <Fuel className="w-3 h-3 text-amber-400" />
                   {hud.fuel}%
@@ -801,6 +806,11 @@ export default function App() {
                   <Wrench className="w-3 h-3 text-sky-400" />
                   {hud.vehicleHealth}%
                 </span>
+                {hud.inHelicopter && (
+                  <span className="text-[10px] text-slate-400 hidden sm:inline">
+                    {t('Space/R Naik · Shift/Q Turun', 'Space/R Up · Shift/Q Down')}
+                  </span>
+                )}
                 {hud.inBus && (
                   <button
                     onClick={() => engineRef.current?.openBusTransportModal()}
@@ -1390,6 +1400,103 @@ export default function App() {
                   Lompat
                 </button>
               </div>
+            ) : hud.inVehicle && hud.inHelicopter ? (
+              <div className="flex flex-col items-end gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      if (engineRef.current) engineRef.current.input.descend = true;
+                    }}
+                    onPointerUp={() => {
+                      if (engineRef.current) engineRef.current.input.descend = false;
+                    }}
+                    onPointerLeave={() => {
+                      if (engineRef.current) engineRef.current.input.descend = false;
+                    }}
+                    className="w-20 h-11 rounded-xl bg-amber-500 active:bg-amber-400 text-slate-950 text-xs font-bold"
+                  >
+                    {t('▼ TURUN', '▼ DOWN')}
+                  </button>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      if (engineRef.current) engineRef.current.input.ascend = true;
+                    }}
+                    onPointerUp={() => {
+                      if (engineRef.current) engineRef.current.input.ascend = false;
+                    }}
+                    onPointerLeave={() => {
+                      if (engineRef.current) engineRef.current.input.ascend = false;
+                    }}
+                    className="w-20 h-11 rounded-xl bg-sky-500 active:bg-sky-400 text-slate-950 text-xs font-bold"
+                  >
+                    {t('▲ NAIK', '▲ UP')}
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      if (engineRef.current) engineRef.current.input.right = -1;
+                    }}
+                    onPointerUp={() => {
+                      if (engineRef.current) engineRef.current.input.right = 0;
+                    }}
+                    onPointerLeave={() => {
+                      if (engineRef.current) engineRef.current.input.right = 0;
+                    }}
+                    className="w-12 h-12 rounded-xl bg-[#090d16]/85 border border-white/20 active:bg-white/20 text-white text-xs font-bold"
+                  >
+                    ◀
+                  </button>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      if (engineRef.current) engineRef.current.input.right = 1;
+                    }}
+                    onPointerUp={() => {
+                      if (engineRef.current) engineRef.current.input.right = 0;
+                    }}
+                    onPointerLeave={() => {
+                      if (engineRef.current) engineRef.current.input.right = 0;
+                    }}
+                    className="w-12 h-12 rounded-xl bg-[#090d16]/85 border border-white/20 active:bg-white/20 text-white text-xs font-bold"
+                  >
+                    ▶
+                  </button>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      if (engineRef.current) engineRef.current.input.forward = -1;
+                    }}
+                    onPointerUp={() => {
+                      if (engineRef.current) engineRef.current.input.forward = 0;
+                    }}
+                    onPointerLeave={() => {
+                      if (engineRef.current) engineRef.current.input.forward = 0;
+                    }}
+                    className="w-16 h-12 rounded-xl bg-red-500 active:bg-red-400 text-white text-[11px] font-bold"
+                  >
+                    {t('MUNDUR', 'BACK')}
+                  </button>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      if (engineRef.current) engineRef.current.input.forward = 1;
+                    }}
+                    onPointerUp={() => {
+                      if (engineRef.current) engineRef.current.input.forward = 0;
+                    }}
+                    onPointerLeave={() => {
+                      if (engineRef.current) engineRef.current.input.forward = 0;
+                    }}
+                    className="w-16 h-12 rounded-xl bg-emerald-500 active:bg-emerald-400 text-slate-950 text-xs font-bold"
+                  >
+                    {t('MAJU', 'FLY')}
+                  </button>
+                </div>
+              </div>
             ) : hud.inVehicle ? (
               <div className="flex items-center gap-2">
                 <button
@@ -1536,6 +1643,7 @@ export default function App() {
           { id: 'lm_bengkel', name: t('Bengkel Kota', 'City Workshop'), subtitle: '[K0] ' + t('Servis Kendaraan', 'Vehicle Repair'), keywords: 'bengkel repair servis workshop', x: -22, z: 48, color: '#0ea5e9' },
           { id: 'lm_spbu', name: t('SPBU Kota', 'City Gas Station'), subtitle: '[K0] ' + t('Isi Bahan Bakar', 'Refuel Station'), keywords: 'spbu bensin fuel gas pom', x: -48, z: 22, color: '#f97316' },
           { id: 'lm_minimarket', name: t('Minimarket Barat', 'West Minimarket'), subtitle: '[K0] ' + t('Belanja & Kurir', 'Groceries & Courier'), keywords: 'minimarket toko belanja kurir', x: -82, z: -18, color: '#22c55e' },
+          { id: 'lm_helipad', name: t('Helipad Kota Utama', 'Main City Helipad'), subtitle: '[K0] ' + t('Lapangan Helikopter VIP ($3500)', 'VIP Helicopter Pad ($3500)'), keywords: 'helipad helicopter helikopter lapangan terbang udara vip', x: -86, z: 62, color: '#ef4444' },
           { id: 'lm_valley_tunnel', name: t('Terowongan Lembah Gelap', 'Dark Valley Tunnel'), subtitle: '[PORTAL] ' + t('Portal Kota Pribadi & Kota Pemain', 'Personal City & Player Cities Portal'), keywords: 'terowongan lembah gelap tunnel portal kota pribadi valley', x: -115, z: 72, color: '#06b6d4' },
         ];
         coreLandmarks.forEach(pushPlace);
@@ -1832,6 +1940,11 @@ export default function App() {
                       {/* 260m Long Suspension Bridge */}
                       <line x1={0} y1={105} x2={0} y2={365} stroke="#f8fafc" strokeWidth={15} strokeLinecap="round" />
                       <line x1={0} y1={105} x2={0} y2={365} stroke="#ef4444" strokeWidth={4} strokeDasharray="14 10" />
+                      {/* Compact Helipad Kota Utama (-86, 62) */}
+                      <g>
+                        <rect x={-94} y={54} width={16} height={16} rx={2} fill="#1e293b" stroke="#facc15" strokeWidth={2.5} />
+                        <text x={-86} y={66} textAnchor="middle" fill="#f8fafc" fontSize={12} fontWeight="bold">H</text>
+                      </g>
                       <text x={0} y={8} textAnchor="middle" fill="#f8fafc" fontSize={28} fontWeight="bold">[K0] KOTA UTAMA</text>
                       <text x={0} y={240} textAnchor="middle" fill="#e0f2fe" fontSize={24} fontWeight="bold">DANAU RAYA [K0]</text>
 
@@ -2665,13 +2778,15 @@ export default function App() {
                 <p><strong className="text-white">E (Interact):</strong> Enter/Exit Vehicles, Sit on Sakura Park Benches, Open Shops, Ride Amusement Park Rides (${TRANSIT_FARES.park_ride}), Train (${TRANSIT_FARES.train}), Sky Monorail (${TRANSIT_FARES.cable_car}), or Bus (${TRANSIT_FARES.bus}).</p>
                 <p><strong className="text-white">F (Fish) & Fish Market:</strong> Catch random fish (Small to Giant) and sell them at Fish Market stalls in any city.</p>
                 <p><strong className="text-white">Camping & Sakura Park:</strong> Cross the East wooden bridge (Z: 82) for Riverside Camping, or cycle through the blooming Sakura Blossom Park.</p>
+                <p><strong className="text-white">Helicopter (Helipad Kota Utama):</strong> Buy ($3500) at Helipad (-86, 62) or Showroom. Hold <strong className="text-sky-300">Space / R</strong> to ascend, <strong className="text-amber-300">Shift / Q</strong> to descend, <strong className="text-white">W/A/S/D</strong> to fly anywhere, and press <strong className="text-white">E</strong> when close to the ground to exit.</p>
                 <p><strong className="text-white">C / V / M / Drag Screen:</strong> Switch Camera (C), Hide Character / First-Person POV Cockpit (V), World Map & Quests (M), Rotate Camera 360° (also look left/right inside Ferris Wheel cabin).</p>
               </div>
             ) : (
               <div className="space-y-2.5 text-xs text-slate-300">
                 <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan (termasuk naik tangga dalam rumah), Mengemudi (lampu depan otomatis malam, lampu rem merah, & sein kuning saat belok), atau menengok kanan-kiri saat naik Bianglala</p>
-                <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi)</p>
-                <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint)</p>
+                <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi) / Naik Terbang (Helikopter)</p>
+                <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint) / Turun Terbang (Helikopter)</p>
+                <p><strong className="text-white">Helikopter VIP (Helipad -86, 62):</strong> Beli seharga $3500 di Helipad atau Showroom. Tahan <strong className="text-sky-300">Space / R</strong> untuk naik, <strong className="text-amber-300">Shift / Q</strong> untuk turun, <strong className="text-white">W/A/S/D</strong> terbang bebas keliling peta, lalu tekan <strong className="text-white">E</strong> saat rendah untuk keluar.</p>
                 <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan, Duduk di Bangku Taman Sakura, Buka Toko Ikan, Naik Wahana Bermain (${TRANSIT_FARES.park_ride}), Kereta (${TRANSIT_FARES.train}), KRL Gantung (${TRANSIT_FARES.cable_car}), atau Bus (${TRANSIT_FARES.bus}). Mobil, motor, sepeda & perahu gratis dan otomatis kembali ke posisi awal bila ditinggal 30 detik!</p>
                 <p><strong className="text-white">F (Mancing) & Toko Ikan:</strong> Memancing ikan acak (Kecil hingga Sangat Besar) lalu jual di maksimal 2 Toko Ikan di setiap kota.</p>
                 <p><strong className="text-white">Kemah Sungai & Taman Bunga Sakura:</strong> Seberangi jembatan kayu Timur (Z: 82) menuju 5 Tenda Kemah & Api Unggun di tepi sungai, atau bersepeda santai di jalur Taman Bunga Sakura.</p>

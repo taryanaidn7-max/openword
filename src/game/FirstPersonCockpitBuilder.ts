@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { VEHICLE_SPECS, VehicleType } from './types';
 
-export type CockpitMode = 'none' | 'bicycle' | 'motorbike' | 'car' | 'boat' | 'ferris_cabin';
+export type CockpitMode = 'none' | 'bicycle' | 'motorbike' | 'car' | 'boat' | 'helicopter' | 'ferris_cabin';
 
 const _tempColor = new THREE.Color();
 const _whiteColor = new THREE.Color(0xffffff);
@@ -100,6 +100,7 @@ export function classifyVehicleCockpit(type: VehicleType): CockpitMode {
     return 'motorbike';
   }
   if (type === 'boat') return 'boat';
+  if (type === 'helicopter') return 'helicopter';
   return 'car';
 }
 
@@ -123,6 +124,12 @@ export class FirstPersonCockpitSystem {
   private readonly boatGroup = new THREE.Group();
   private readonly boatWheelPivot = new THREE.Group();
   private readonly boatPaintMat: THREE.MeshStandardMaterial;
+
+  private readonly heliGroup = new THREE.Group();
+  private readonly heliCyclicPivot = new THREE.Group();
+  private readonly heliRotorPivot = new THREE.Group();
+  private readonly heliPaintMat: THREE.MeshStandardMaterial;
+  private readonly heliGaugeMat: THREE.MeshStandardMaterial;
 
   private readonly ferrisCabinGroup = new THREE.Group();
   private readonly ferrisCabinLightMat: THREE.MeshStandardMaterial;
@@ -239,6 +246,19 @@ export class FirstPersonCockpitSystem {
         metalness: 0.1,
       })
     );
+    this.heliPaintMat = this.reg(
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.22, metalness: 0.3 })
+    );
+    this.heliGaugeMat = this.reg(
+      new THREE.MeshStandardMaterial({
+        map: this.gaugeCanvas.texture,
+        emissiveMap: this.gaugeCanvas.texture,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.78,
+        roughness: 0.24,
+        metalness: 0.12,
+      })
+    );
     this.ferrisCabinLightMat = this.reg(
       new THREE.MeshStandardMaterial({
         color: 0xfef08a,
@@ -275,6 +295,15 @@ export class FirstPersonCockpitSystem {
       tintedScreen,
       brushedAlu
     );
+    this.buildHelicopterCockpit(
+      dashSoftMat,
+      darkLeather,
+      pillarMat,
+      chromeMat,
+      brushedAlu,
+      clearWindshield,
+      redAccent
+    );
     this.buildFerrisCabinInterior(
       chromeMat,
       darkLeather,
@@ -286,6 +315,7 @@ export class FirstPersonCockpitSystem {
       this.motorbikeGroup,
       this.carGroup,
       this.boatGroup,
+      this.heliGroup,
       this.ferrisCabinGroup
     );
     this.hideAllSubGroups();
@@ -302,6 +332,7 @@ export class FirstPersonCockpitSystem {
     this.motorbikeGroup.visible = false;
     this.carGroup.visible = false;
     this.boatGroup.visible = false;
+    this.heliGroup.visible = false;
     this.ferrisCabinGroup.visible = false;
   }
 
@@ -1058,8 +1089,193 @@ export class FirstPersonCockpitSystem {
     );
   }
 
-  private redrawGauge(speedKmh: number, fuel: number, isNight: boolean, isMoto: boolean) {
-    const key = `${Math.round(speedKmh)}_${Math.round(fuel)}_${isNight ? 1 : 0}_${isMoto ? 1 : 0}`;
+  private buildHelicopterCockpit(
+    dashSoftMat: THREE.MeshStandardMaterial,
+    darkLeather: THREE.MeshStandardMaterial,
+    pillarMat: THREE.MeshStandardMaterial,
+    chromeMat: THREE.MeshStandardMaterial,
+    brushedAlu: THREE.MeshStandardMaterial,
+    clearWindshield: THREE.MeshStandardMaterial,
+    redAccent: THREE.MeshStandardMaterial
+  ) {
+    // 1. Sloped Glass-Cockpit Avionics Glare Shield & Console
+    const glareShield = new THREE.Mesh(
+      this.reg(new THREE.BoxGeometry(1.18, 0.14, 0.42)),
+      dashSoftMat
+    );
+    glareShield.position.set(0, 1.32, 2.24);
+    glareShield.rotation.x = 0.12;
+
+    const instrumentPanel = new THREE.Mesh(
+      this.reg(new THREE.BoxGeometry(1.1, 0.34, 0.14)),
+      pillarMat
+    );
+    instrumentPanel.position.set(0, 1.14, 2.16);
+    instrumentPanel.rotation.x = -0.24;
+
+    // Dual illuminated MFD avionics screens (Left: Speed/ALT/Fuel, Right: City Nav Radar)
+    const primaryMfd = new THREE.Mesh(
+      this.reg(new THREE.PlaneGeometry(0.46, 0.24)),
+      this.heliGaugeMat
+    );
+    primaryMfd.position.set(-0.24, 1.15, 2.085);
+    primaryMfd.rotation.y = Math.PI;
+    primaryMfd.rotation.x = 0.24;
+
+    const navMfdMat = this.reg(
+      new THREE.MeshStandardMaterial({
+        map: this.infoTex,
+        emissiveMap: this.infoTex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.72,
+        roughness: 0.24,
+      })
+    );
+    const navMfd = new THREE.Mesh(
+      this.reg(new THREE.PlaneGeometry(0.42, 0.24)),
+      navMfdMat
+    );
+    navMfd.position.set(0.24, 1.15, 2.085);
+    navMfd.rotation.y = Math.PI;
+    navMfd.rotation.x = 0.24;
+
+    // Center pedestal & throttle/avionics radio stack
+    const pedestal = new THREE.Mesh(
+      this.reg(new THREE.BoxGeometry(0.32, 0.52, 0.62)),
+      dashSoftMat
+    );
+    pedestal.position.set(0, 0.88, 1.92);
+
+    // 2. Animated Cyclic Control Stick in front of pilot
+    this.heliCyclicPivot.position.set(0.22, 0.88, 1.88);
+    const stickBoot = new THREE.Mesh(
+      this.reg(new THREE.ConeGeometry(0.08, 0.12, 10)),
+      darkLeather
+    );
+    stickBoot.position.set(0, 0.05, 0);
+    const stickShaft = new THREE.Mesh(
+      this.reg(new THREE.CylinderGeometry(0.02, 0.024, 0.42, 8)),
+      chromeMat
+    );
+    stickShaft.position.set(0, 0.24, -0.04);
+    stickShaft.rotation.x = -0.18;
+    const stickGrip = new THREE.Mesh(
+      this.reg(new THREE.CylinderGeometry(0.032, 0.028, 0.16, 10)),
+      darkLeather
+    );
+    stickGrip.position.set(0, 0.45, -0.08);
+    const triggerCap = new THREE.Mesh(
+      this.reg(new THREE.SphereGeometry(0.024, 8, 8)),
+      redAccent
+    );
+    triggerCap.position.set(0, 0.53, -0.07);
+    this.heliCyclicPivot.add(stickBoot, stickShaft, stickGrip, triggerCap);
+
+    // 3. Wrap-around Red & Matte-Black Helicopter Canopy Pillars + Overhead Switch Console
+    const centerMullion = new THREE.Mesh(
+      this.reg(new THREE.BoxGeometry(0.055, 1.02, 0.06)),
+      pillarMat
+    );
+    centerMullion.position.set(0, 1.78, 2.38);
+    centerMullion.rotation.x = 0.56;
+
+    for (const side of [-1, 1]) {
+      const sidePillar = new THREE.Mesh(
+        this.reg(new THREE.BoxGeometry(0.08, 1.06, 0.09)),
+        this.heliPaintMat
+      );
+      sidePillar.position.set(side * 0.72, 1.76, 2.22);
+      sidePillar.rotation.x = 0.48;
+      sidePillar.rotation.z = side * 0.14;
+
+      const doorFrameRail = new THREE.Mesh(
+        this.reg(new THREE.BoxGeometry(0.07, 0.09, 1.15)),
+        this.heliPaintMat
+      );
+      doorFrameRail.position.set(side * 0.82, 1.12, 1.65);
+
+      const upperRail = new THREE.Mesh(
+        this.reg(new THREE.BoxGeometry(0.07, 0.08, 1.1)),
+        pillarMat
+      );
+      upperRail.position.set(side * 0.74, 2.18, 1.56);
+
+      this.heliGroup.add(sidePillar, doorFrameRail, upperRail);
+    }
+
+    const overheadConsole = new THREE.Mesh(
+      this.reg(new THREE.BoxGeometry(1.42, 0.12, 0.56)),
+      dashSoftMat
+    );
+    overheadConsole.position.set(0, 2.22, 1.88);
+    const overheadTrim = new THREE.Mesh(
+      this.reg(new THREE.BoxGeometry(0.68, 0.05, 0.34)),
+      brushedAlu
+    );
+    overheadTrim.position.set(0, 2.15, 1.86);
+
+    // Subtle tinted panoramic windshield glass pane
+    const canopyGlass = new THREE.Mesh(
+      this.reg(new THREE.PlaneGeometry(1.48, 0.96)),
+      clearWindshield
+    );
+    canopyGlass.position.set(0, 1.78, 2.39);
+    canopyGlass.rotation.y = Math.PI;
+    canopyGlass.rotation.x = -0.56;
+
+    // 4. Overhead Spinning Rotor Silhouette Visible Above Upper Canopy Glass
+    this.heliRotorPivot.position.set(0, 2.95, 0.55);
+    const bladeMat = this.reg(
+      new THREE.MeshBasicMaterial({
+        color: 0x0f172a,
+        transparent: true,
+        opacity: 0.32,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    const bladeGeo = this.reg(new THREE.PlaneGeometry(0.24, 4.4));
+    for (let i = 0; i < 4; i++) {
+      const b = new THREE.Mesh(bladeGeo, bladeMat);
+      b.rotation.x = -Math.PI / 2;
+      b.rotation.z = (i * Math.PI) / 2;
+      this.heliRotorPivot.add(b);
+    }
+
+    // Subtle red nose tip visible below lower windshield edge
+    const noseCap = new THREE.Mesh(
+      this.reg(new THREE.BoxGeometry(1.06, 0.16, 0.65)),
+      this.heliPaintMat
+    );
+    noseCap.position.set(0, 1.18, 2.66);
+    noseCap.rotation.x = 0.24;
+
+    this.heliGroup.add(
+      glareShield,
+      instrumentPanel,
+      primaryMfd,
+      navMfd,
+      pedestal,
+      this.heliCyclicPivot,
+      centerMullion,
+      overheadConsole,
+      overheadTrim,
+      canopyGlass,
+      this.heliRotorPivot,
+      noseCap
+    );
+  }
+
+  private redrawGauge(
+    speedKmh: number,
+    fuel: number,
+    isNight: boolean,
+    isMoto: boolean,
+    altitude?: number
+  ) {
+    const isHeli = altitude !== undefined;
+    const altInt = isHeli ? Math.round(altitude) : -1;
+    const key = `${Math.round(speedKmh)}_${Math.round(fuel)}_${isNight ? 1 : 0}_${isMoto ? 1 : 0}_${altInt}`;
     if (key === this.lastGaugeKey) return;
     this.lastGaugeKey = key;
 
@@ -1068,7 +1284,7 @@ export class FirstPersonCockpitSystem {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     // Outer frame border
-    ctx.strokeStyle = isNight ? '#38bdf8' : '#475569';
+    ctx.strokeStyle = isHeli ? '#ef4444' : isNight ? '#38bdf8' : '#475569';
     ctx.lineWidth = 4;
     ctx.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
 
@@ -1082,8 +1298,9 @@ export class FirstPersonCockpitSystem {
     ctx.arc(cx, cy, r, Math.PI * 0.78, Math.PI * 2.22);
     ctx.stroke();
 
-    const ratio = Math.min(1, Math.max(0, speedKmh / (isMoto ? 140 : 160)));
-    ctx.strokeStyle = ratio > 0.78 ? '#f43f5e' : '#38bdf8';
+    const maxScale = isHeli ? 200 : isMoto ? 140 : 160;
+    const ratio = Math.min(1, Math.max(0, speedKmh / maxScale));
+    ctx.strokeStyle = ratio > 0.78 ? '#f43f5e' : isHeli ? '#22c55e' : '#38bdf8';
     ctx.lineWidth = 8;
     ctx.beginPath();
     ctx.arc(cx, cy, r, Math.PI * 0.78, Math.PI * (0.78 + ratio * 1.44));
@@ -1096,14 +1313,20 @@ export class FirstPersonCockpitSystem {
     ctx.fillText(String(Math.round(speedKmh)), cx, cy + 8);
     ctx.fillStyle = '#94a3b8';
     ctx.font = 'bold 11px sans-serif';
-    ctx.fillText('KM/H', cx, cy + 26);
+    ctx.fillText(isHeli ? 'AIR KM/H' : 'KM/H', cx, cy + 26);
 
-    // Right panel: Gear + Fuel Bar
+    // Right panel: Altitude (Heli) or Gear (Car/Moto) + Fuel Bar
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#34d399';
-    ctx.font = 'bold 18px monospace';
-    const gear = speedKmh < 1 ? 'N' : speedKmh < 22 ? '1' : speedKmh < 45 ? '2' : speedKmh < 75 ? '3' : speedKmh < 105 ? '4' : '5';
-    ctx.fillText(`GEAR ${gear}`, 144, 42);
+    if (isHeli) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText(`ALT ${altInt}m`, 140, 42);
+    } else {
+      ctx.fillStyle = '#34d399';
+      ctx.font = 'bold 18px monospace';
+      const gear = speedKmh < 1 ? 'N' : speedKmh < 22 ? '1' : speedKmh < 45 ? '2' : speedKmh < 75 ? '3' : speedKmh < 105 ? '4' : '5';
+      ctx.fillText(`GEAR ${gear}`, 144, 42);
+    }
 
     ctx.fillStyle = '#cbd5e1';
     ctx.font = 'bold 12px sans-serif';
@@ -1137,6 +1360,7 @@ export class FirstPersonCockpitSystem {
     fuel: number;
     isNight: boolean;
     elapsed: number;
+    altitude?: number;
   }): THREE.Vector3 {
     const mode = classifyVehicleCockpit(params.vehicleType);
     if (this.activeMode !== mode) {
@@ -1146,6 +1370,7 @@ export class FirstPersonCockpitSystem {
       if (mode === 'bicycle') this.bicycleGroup.visible = true;
       else if (mode === 'motorbike') this.motorbikeGroup.visible = true;
       else if (mode === 'boat') this.boatGroup.visible = true;
+      else if (mode === 'helicopter') this.heliGroup.visible = true;
       else this.carGroup.visible = true;
     }
 
@@ -1194,6 +1419,17 @@ export class FirstPersonCockpitSystem {
       eyeLocalX = -0.20;
       eyeLocalY = 1.48;
       eyeLocalZ = -0.12;
+    } else if (mode === 'helicopter') {
+      this.heliPaintMat.color.copy(_tempColor);
+      this.heliCyclicPivot.rotation.z = -params.steering * 0.32;
+      this.heliCyclicPivot.rotation.x = params.pitch * 0.85;
+      this.heliRotorPivot.rotation.y = params.elapsed * 24;
+      this.heliGaugeMat.emissiveIntensity = params.isNight ? 0.98 : 0.74;
+      this.redrawGauge(params.speedKmh, params.fuel, params.isNight, false, params.altitude ?? 0);
+      this.cabinFillLight.position.set(0, 1.95, 1.85);
+      eyeLocalX = 0.22;
+      eyeLocalY = 1.66;
+      eyeLocalZ = 1.52;
     } else {
       // Car / SUV / Truck / Bus interior
       this.carPaintMat.color.copy(_tempColor);

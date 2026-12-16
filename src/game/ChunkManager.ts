@@ -388,11 +388,11 @@ export const CORE_BUS_DESTINATIONS: BusStopDestination[] = [
     cityName: 'Kota Utama',
     name: 'Grand Mall & Hotel',
     category: 'belanja',
-    x: -11.6,
-    z: 32.8,
-    busX: -8.2,
-    busZ: 32.8,
-    busYaw: Math.PI,
+    x: -82.0,
+    z: 12.6,
+    busX: -82.0,
+    busZ: 8.4,
+    busYaw: Math.PI / 2,
   },
   {
     id: 'bus_k0_bengkel',
@@ -2062,6 +2062,130 @@ export function getTerrainHeight(x: number, z: number): number {
   return hills * flatMask;
 }
 
+const dynamicBusStopCache = new Map<string, BusStopDestination | null>();
+
+export function getDynamicBusStopForCell(mx: number, mz: number): BusStopDestination | null {
+  if (mx === 0 && mz === 0) return null;
+  const key = `${mx},${mz}`;
+  if (dynamicBusStopCache.has(key)) {
+    return dynamicBusStopCache.get(key) ?? null;
+  }
+
+  const cell = getMacroCellData(mx, mz);
+  if (cell.biome !== 'city' && cell.biome !== 'village' && cell.biome !== 'lake') {
+    dynamicBusStopCache.set(key, null);
+    return null;
+  }
+
+  const alreadyNamedStatic = CORE_BUS_DESTINATIONS.some(
+    (d) => d.cityCode !== 'K0' && Math.hypot(d.x - cell.hubX, d.z - cell.hubZ) < 95
+  );
+  if (alreadyNamedStatic) {
+    dynamicBusStopCache.set(key, null);
+    return null;
+  }
+
+  const cInfo = getCityInfo(mx, mz);
+  let hx = cell.hubX;
+  let hz = cell.hubZ - 14.2;
+  let bx = cell.hubX;
+  let bz = cell.hubZ - 18.6;
+  let bYaw = Math.PI / 2;
+  let validSpot = false;
+
+  if (cell.biome === 'city') {
+    validSpot =
+      getInterCityRiverDepth(hx, hz) < 0.02 &&
+      getInterCityRiverDepth(bx, bz) < 0.02 &&
+      getMinDistToRailLoop(hx, hz) > 14 &&
+      getProceduralRoadAndLakeMask(hx, hz).roadDist >= 7.8 &&
+      getProceduralRoadAndLakeMask(hx - 4.5, hz).roadDist >= 7.6 &&
+      getProceduralRoadAndLakeMask(hx + 4.5, hz).roadDist >= 7.6;
+  } else {
+    const roadPt = sampleNearbyRoadPoint(cell.hubX, cell.hubZ, 4, 85, mx * 31 + mz * 17, false);
+    if (roadPt && getInterCityRiverDepth(roadPt.x, roadPt.z) < 0.02) {
+      const rx = Math.cos(roadPt.yaw);
+      const rz = -Math.sin(roadPt.yaw);
+      hx = roadPt.x + rx * 11.4;
+      hz = roadPt.z + rz * 11.4;
+      bx = roadPt.x + rx * 8.1;
+      bz = roadPt.z + rz * 8.1;
+      bYaw = roadPt.yaw;
+      const hMask = getProceduralRoadAndLakeMask(hx, hz);
+      validSpot =
+        getInterCityRiverDepth(hx, hz) < 0.02 &&
+        getInterCityRiverDepth(bx, bz) < 0.02 &&
+        getMinDistToRailLoop(hx, hz) > 13.5 &&
+        hMask.roadDist >= 8.8 &&
+        hMask.lakeDepth < 0.02 &&
+        getWaterSurfaceAndDepth(hx, hz).depth === 0 &&
+        getTerrainHeight(hx, hz) >= -0.02 &&
+        getTerrainHeight(hx, hz) <= 1.2;
+    }
+  }
+
+  let result: BusStopDestination | null = null;
+  if (validSpot) {
+    const isTerm = cell.biome === 'city';
+    const stopName = isTerm
+      ? `Terminal ${cInfo.name}`
+      : cell.biome === 'lake'
+        ? `Halte Danau ${cInfo.code}`
+        : `Halte ${cInfo.name}`;
+    result = {
+      id: `bus_dyn_${mx}_${mz}`,
+      cityCode: cInfo.code,
+      cityName: cInfo.name,
+      name: stopName,
+      category: isTerm ? 'terminal' : cell.biome === 'lake' ? 'danau' : 'layanan',
+      x: hx,
+      z: hz,
+      busX: bx,
+      busZ: bz,
+      busYaw: bYaw,
+      isTerminal: isTerm,
+    };
+  }
+
+  if (dynamicBusStopCache.size > 240) {
+    const firstKey = dynamicBusStopCache.keys().next().value;
+    if (firstKey) dynamicBusStopCache.delete(firstKey);
+  }
+  dynamicBusStopCache.set(key, result);
+  return result;
+}
+
+function isPointInBusStopFrontage(px: number, pz: number, dest: BusStopDestination): boolean {
+  if (Math.abs(px - dest.x) > 16 || Math.abs(pz - dest.z) > 16) return false;
+  const fdx = dest.busX - dest.x;
+  const fdz = dest.busZ - dest.z;
+  const fLen = Math.hypot(fdx, fdz) || 1;
+  const fx = fdx / fLen;
+  const fz = fdz / fLen;
+  const rx = -fz;
+  const rz = fx;
+  const dx = px - dest.x;
+  const dz = pz - dest.z;
+  const dFwd = dx * fx + dz * fz;
+  const dRight = dx * rx + dz * rz;
+  const halfClearW = dest.isTerminal ? 9.5 : 7.5;
+  return dFwd >= -3.5 && dFwd <= 11.5 && Math.abs(dRight) <= halfClearW;
+}
+
+export function isBlockedByAnyBusStop(px: number, pz: number): boolean {
+  for (let i = 0; i < CORE_BUS_DESTINATIONS.length; i++) {
+    if (isPointInBusStopFrontage(px, pz, CORE_BUS_DESTINATIONS[i])) return true;
+  }
+  const { mx, mz } = getMacroCellCoords(px, pz);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const dyn = getDynamicBusStopForCell(mx + dx, mz + dz);
+      if (dyn && isPointInBusStopFrontage(px, pz, dyn)) return true;
+    }
+  }
+  return false;
+}
+
 function getCoreCityRoadSurfaceHeight(x: number, z: number): number {
   if (x < -162 || x > 162 || z < -162 || z > 115) return 0;
 
@@ -3575,11 +3699,15 @@ export class ChunkManager {
         }
       }
 
-      // Streetlamp every second segment (strictly on outer road shoulder, never inside intersecting road)
+      // Streetlamp every second segment (strictly on outer road shoulder, never inside intersecting road or in front of a bus stop)
       if (Math.floor(Math.abs(s.mx + s.mz)) % 2 === 0 && !s.isTunnel) {
         const lx = s.mx + rx * 6.85;
         const lz = s.mz + rz * 6.85;
-        if (!isPointBlockedByOtherRoad(lx, lz, s, 7.6 * 7.6) && getProceduralRoadAndLakeMask(lx, lz).roadDist >= 6.7) {
+        if (
+          !isPointBlockedByOtherRoad(lx, lz, s, 7.6 * 7.6) &&
+          getProceduralRoadAndLakeMask(lx, lz).roadDist >= 6.7 &&
+          !isBlockedByAnyBusStop(lx, lz)
+        ) {
           const roadY = 0.16 + liftM;
           const poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 4.8, 6);
           const bulbGeo = new THREE.BoxGeometry(0.55, 0.2, 0.38);
@@ -3806,6 +3934,7 @@ export class ChunkManager {
       for (const bs of CORE_BUS_DESTINATIONS) {
         if (bs.cityCode !== 'K0' && Math.hypot(wx - bs.x, wz - bs.z) < 10.5) return false;
       }
+      if (isBlockedByAnyBusStop(wx, wz)) return false;
       return true;
     };
 
@@ -4136,7 +4265,7 @@ export class ChunkManager {
           const hw = isTerm ? 4.6 : 2.7;
           const hd = isTerm ? 1.9 : 1.3;
           const distToBus = Math.hypot(dest.busX - dest.x, dest.busZ - dest.z);
-          const bayDepth = Math.max(4.4, distToBus - hd + 4.4);
+          const bayDepth = Math.max(3.8, distToBus - hd + (isTerm ? 3.8 : 2.5));
           const stopMesh = createBusStopMesh(
             isTerm,
             isTerm ? 0x0284c7 : 0x0d9488,
@@ -4208,145 +4337,92 @@ export class ChunkManager {
       }
 
       // Dynamic Halte / Terminal Bus for procedural Cities, Villages & Lakes outside static list
-      const cellCenterInside = cell.hubX >= startX && cell.hubX < endX && cell.hubZ >= startZ && cell.hubZ < endZ;
-      const alreadyNamedStatic = CORE_BUS_DESTINATIONS.some(
-        (d) => d.cityCode !== 'K0' && Math.hypot(d.x - cell.hubX, d.z - cell.hubZ) < 95
-      );
-      if (!alreadyNamedStatic && cellCenterInside && (cell.biome === 'city' || cell.biome === 'village' || cell.biome === 'lake')) {
+      const dynDest = getDynamicBusStopForCell(mx, mz);
+      if (dynDest && dynDest.x >= startX && dynDest.x < endX && dynDest.z >= startZ && dynDest.z < endZ) {
         const cInfo = getCityInfo(mx, mz);
-        let hx = cell.hubX;
-        let hz = cell.hubZ - 14.2;
-        let bx = cell.hubX;
-        let bz = cell.hubZ - 18.6;
-        let bYaw = Math.PI / 2;
-        let validSpot = false;
-
-        if (cell.biome === 'city') {
-          validSpot =
-            getInterCityRiverDepth(hx, hz) < 0.02 &&
-            getInterCityRiverDepth(bx, bz) < 0.02 &&
-            getMinDistToRailLoop(hx, hz) > 14 &&
-            getProceduralRoadAndLakeMask(hx, hz).roadDist >= 7.8 &&
-            getProceduralRoadAndLakeMask(hx - 4.5, hz).roadDist >= 7.6 &&
-            getProceduralRoadAndLakeMask(hx + 4.5, hz).roadDist >= 7.6;
-        } else {
-          const roadPt = sampleNearbyRoadPoint(cell.hubX, cell.hubZ, 4, 85, mx * 31 + mz * 17, false);
-          if (roadPt && getInterCityRiverDepth(roadPt.x, roadPt.z) < 0.02) {
-            const rx = Math.cos(roadPt.yaw);
-            const rz = -Math.sin(roadPt.yaw);
-            hx = roadPt.x + rx * 11.4;
-            hz = roadPt.z + rz * 11.4;
-            bx = roadPt.x + rx * 8.1;
-            bz = roadPt.z + rz * 8.1;
-            bYaw = roadPt.yaw;
-            const hMask = getProceduralRoadAndLakeMask(hx, hz);
-            validSpot =
-              hMask.roadDist >= 8.8 &&
-              hMask.lakeDepth < 0.02 &&
-              getWaterSurfaceAndDepth(hx, hz).depth === 0 &&
-              getTerrainHeight(hx, hz) >= -0.02 &&
-              getTerrainHeight(hx, hz) <= 1.2;
-          }
-        }
-
-        if (validSpot) {
-          const isTerm = cell.biome === 'city';
-          const by = Math.max(0, getTerrainHeight(hx, hz));
-          const rotY = Math.atan2(bx - hx, bz - hz);
-          const stopName = isTerm
-            ? `Terminal ${cInfo.name}`
-            : cell.biome === 'lake'
-              ? `Halte Danau ${cInfo.code}`
-              : `Halte ${cInfo.name}`;
-          const stopNameEn = isTerm
-            ? `${cInfo.code} Bus Terminal`
-            : cell.biome === 'lake'
-              ? `${cInfo.code} Lake Bus Stop`
-              : `${cInfo.code} Bus Stop`;
-          const hw = isTerm ? 4.6 : 2.7;
-          const hd = isTerm ? 1.9 : 1.3;
-          const distToBus = Math.hypot(bx - hx, bz - hz);
-          const bayDepth = Math.max(4.4, distToBus - hd + 4.4);
-          const stopMesh = createBusStopMesh(
-            isTerm,
-            isTerm ? 0x0284c7 : 0x10b981,
-            `[${cInfo.code}] ${stopName}`,
-            `[${cInfo.code}] ${stopNameEn}`,
-            bayDepth,
-            0.188
-          );
-          stopMesh.position.set(hx, by, hz);
-          stopMesh.rotation.y = rotY;
-          group.add(stopMesh);
-          const cosB = Math.cos(rotY);
-          const sinB = Math.sin(rotY);
-          const rxSpan = Math.abs(hw * cosB) + Math.abs(hd * sinB);
-          const rzSpan = Math.abs(hw * sinB) + Math.abs(hd * cosB);
-          walkables.push({
-            minX: hx - rxSpan,
-            maxX: hx + rxSpan,
-            minZ: hz - rzSpan,
-            maxZ: hz + rzSpan,
-            topY: by + 0.18,
-          });
-          const bayCenterDist = hd + bayDepth * 0.5;
-          const bayCx = hx + bayCenterDist * sinB;
-          const bayCz = hz + bayCenterDist * cosB;
-          const bayHalfW = (isTerm ? 13.4 : 10.4) * 0.5;
-          const bayHalfD = bayDepth * 0.5;
-          walkables.push({
-            minX: bayCx - (Math.abs(bayHalfW * cosB) + Math.abs(bayHalfD * sinB)),
-            maxX: bayCx + (Math.abs(bayHalfW * cosB) + Math.abs(bayHalfD * sinB)),
-            minZ: bayCz - (Math.abs(bayHalfW * sinB) + Math.abs(bayHalfD * cosB)),
-            maxZ: bayCz + (Math.abs(bayHalfW * sinB) + Math.abs(bayHalfD * cosB)),
-            topY: by + 0.188,
-          });
-          landmarkBoxes.push({
-            minX: hx - rxSpan - 1.5,
-            maxX: hx + rxSpan + 1.5,
-            minZ: hz - rzSpan - 1.5,
-            maxZ: hz + rzSpan + 1.5,
-          });
-          const destObj: BusStopDestination = {
-            id: `bus_dyn_${mx}_${mz}`,
-            cityCode: cInfo.code,
-            cityName: cInfo.name,
-            name: stopName,
-            category: isTerm ? 'terminal' : cell.biome === 'lake' ? 'danau' : 'layanan',
-            x: hx,
-            z: hz,
-            busX: bx,
-            busZ: bz,
-            busYaw: bYaw,
-            isTerminal: isTerm,
-          };
-          busStops.push(destObj);
+        const hx = dynDest.x;
+        const hz = dynDest.z;
+        const bx = dynDest.busX;
+        const bz = dynDest.busZ;
+        const isTerm = Boolean(dynDest.isTerminal);
+        const by = Math.max(0, getTerrainHeight(hx, hz));
+        const rotY = Math.atan2(bx - hx, bz - hz);
+        const stopName = dynDest.name;
+        const stopNameEn = isTerm
+          ? `${cInfo.code} Bus Terminal`
+          : cell.biome === 'lake'
+            ? `${cInfo.code} Lake Bus Stop`
+            : `${cInfo.code} Bus Stop`;
+        const hw = isTerm ? 4.6 : 2.7;
+        const hd = isTerm ? 1.9 : 1.3;
+        const distToBus = Math.hypot(bx - hx, bz - hz);
+        const bayDepth = Math.max(3.8, distToBus - hd + (isTerm ? 3.8 : 2.5));
+        const stopMesh = createBusStopMesh(
+          isTerm,
+          isTerm ? 0x0284c7 : 0x10b981,
+          `[${cInfo.code}] ${stopName}`,
+          `[${cInfo.code}] ${stopNameEn}`,
+          bayDepth,
+          0.188
+        );
+        stopMesh.position.set(hx, by, hz);
+        stopMesh.rotation.y = rotY;
+        group.add(stopMesh);
+        const cosB = Math.cos(rotY);
+        const sinB = Math.sin(rotY);
+        const rxSpan = Math.abs(hw * cosB) + Math.abs(hd * sinB);
+        const rzSpan = Math.abs(hw * sinB) + Math.abs(hd * cosB);
+        walkables.push({
+          minX: hx - rxSpan,
+          maxX: hx + rxSpan,
+          minZ: hz - rzSpan,
+          maxZ: hz + rzSpan,
+          topY: by + 0.18,
+        });
+        const bayCenterDist = hd + bayDepth * 0.5;
+        const bayCx = hx + bayCenterDist * sinB;
+        const bayCz = hz + bayCenterDist * cosB;
+        const bayHalfW = (isTerm ? 13.4 : 10.4) * 0.5;
+        const bayHalfD = bayDepth * 0.5;
+        walkables.push({
+          minX: bayCx - (Math.abs(bayHalfW * cosB) + Math.abs(bayHalfD * sinB)),
+          maxX: bayCx + (Math.abs(bayHalfW * cosB) + Math.abs(bayHalfD * sinB)),
+          minZ: bayCz - (Math.abs(bayHalfW * sinB) + Math.abs(bayHalfD * cosB)),
+          maxZ: bayCz + (Math.abs(bayHalfW * sinB) + Math.abs(bayHalfD * cosB)),
+          topY: by + 0.188,
+        });
+        landmarkBoxes.push({
+          minX: hx - rxSpan - 1.5,
+          maxX: hx + rxSpan + 1.5,
+          minZ: hz - rzSpan - 1.5,
+          maxZ: hz + rzSpan + 1.5,
+        });
+        busStops.push(dynDest);
+        interactZones.push({
+          id: `zone_bus_dyn_${mx}_${mz}`,
+          label: `[${cInfo.code}] ${stopName} - Tekan (E) Mode Transport / Panggil Bus`,
+          type: isTerm ? 'bus_terminal' : 'bus_stop',
+          x: hx,
+          y: by + 0.18,
+          z: hz,
+          radius: 8.5,
+        });
+        const dynBenchLocalZ = -(isTerm ? 3.8 : 2.6) * 0.5 + 0.85;
+        const dynBenchOffsets = isTerm ? [-2.0, 2.0] : [0];
+        dynBenchOffsets.forEach((bxOff, bIdx) => {
+          const bwx = hx + bxOff * cosB + dynBenchLocalZ * sinB;
+          const bwz = hz - bxOff * sinB + dynBenchLocalZ * cosB;
           interactZones.push({
-            id: `zone_bus_dyn_${mx}_${mz}`,
-            label: `[${cInfo.code}] ${stopName} - Tekan (E) Mode Transport / Panggil Bus`,
-            type: isTerm ? 'bus_terminal' : 'bus_stop',
-            x: hx,
-            y: by + 0.18,
-            z: hz,
-            radius: 8.5,
+            id: `zone_bus_bench_dyn_${mx}_${mz}_${bIdx}`,
+            label: `Bangku Halte ${stopName} - Tekan (E) untuk Duduk`,
+            type: 'park_bench',
+            x: bwx,
+            y: by + 0.70,
+            z: bwz,
+            seatYaw: rotY,
+            radius: 3.4,
           });
-          const dynBenchLocalZ = -(isTerm ? 3.8 : 2.6) * 0.5 + 0.85;
-          const dynBenchOffsets = isTerm ? [-2.0, 2.0] : [0];
-          dynBenchOffsets.forEach((bxOff, bIdx) => {
-            const bwx = hx + bxOff * cosB + dynBenchLocalZ * sinB;
-            const bwz = hz - bxOff * sinB + dynBenchLocalZ * cosB;
-            interactZones.push({
-              id: `zone_bus_bench_dyn_${mx}_${mz}_${bIdx}`,
-              label: `Bangku Halte ${stopName} - Tekan (E) untuk Duduk`,
-              type: 'park_bench',
-              x: bwx,
-              y: by + 0.70,
-              z: bwz,
-              seatYaw: rotY,
-              radius: 3.4,
-            });
-          });
-        }
+        });
       }
     }
 
@@ -5569,6 +5645,8 @@ export class ChunkManager {
     for (const t of CABLE_CAR_TOWERS) {
       if (Math.hypot(tx - t.x, tz - t.z) < (t.isStation ? 18 : 6.5)) return false;
     }
+    // Keep all bus stops & bays clear of trees/rocks
+    if (isBlockedByAnyBusStop(tx, tz)) return false;
     // Keep curvy procedural roads & lakes clear (extra margin so tall tree canopies never overhang onto asphalt!)
     const { roadDist, lakeDepth } = getProceduralRoadAndLakeMask(tx, tz);
     if (roadDist < 12.5 + margin || lakeDepth > 0.05) return false;
