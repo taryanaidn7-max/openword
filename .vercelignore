@@ -1,0 +1,20 @@
+# Backend-only Vercel deployment: exclude all frontend, static, and Firebase files
+src/
+public/
+dist/
+index.html
+vite.config.ts
+firebase.json
+.firebaserc
+firebase-applet-config.json
+firebase-blueprint.json
+firestore.rules
+firestore.rules.test.ts
+security_spec.md
+metadata.json
+eslint.config.js
+.github/
+.aistudio/
+.env
+.env.*
+node_modules/

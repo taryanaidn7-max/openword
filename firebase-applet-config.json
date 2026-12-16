@@ -1,12 +1,12 @@
 {
-  "projectId": "direct-setting-dggh3",
-  "appId": "1:259289576482:web:204b8ada4e163668eb467b",
-  "apiKey": "AIzaSyDF-ZDMBaQxcfdMkJCulkmV4elftKoehKI",
-  "authDomain": "direct-setting-dggh3.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-minilifecity-2b624a1f-496f-4f42-9a9f-d7a15d47523d",
-  "storageBucket": "direct-setting-dggh3.firebasestorage.app",
-  "messagingSenderId": "259289576482",
-  "measurementId": "",
+  "projectId": "city7-adv",
+  "appId": "1:474680969716:web:cf1872644f0d837136d1a1",
+  "apiKey": "AIzaSyB4_9SE1H_-7uiR16SloyqJkLmYDXbvZQ0",
+  "authDomain": "city7-adv.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "city7-adv.firebasestorage.app",
+  "messagingSenderId": "474680969716",
+  "measurementId": "G-0DB81WVEZ5",
   "oAuthClientId": "259289576482-uhel3lt5efgu5tg67qvs2r8ho1svmtvs.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

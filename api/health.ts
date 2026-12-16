@@ -14,8 +14,8 @@ interface ApiResponse {
 }
 
 const DEFAULT_FIREBASE_ORIGINS = new Set([
-  'https://direct-setting-dggh3.web.app',
-  'https://direct-setting-dggh3.firebaseapp.com',
+  'https://city7-adv.web.app',
+  'https://city7-adv.firebaseapp.com',
 ]);
 
 function getAllowedOrigin(reqOrigin: string | undefined): string | null {
@@ -25,12 +25,12 @@ function getAllowedOrigin(reqOrigin: string | undefined): string | null {
     .map((s) => s.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
-  if (!reqOrigin) return configured[0] || 'https://direct-setting-dggh3.web.app';
+  if (!reqOrigin) return configured[0] || 'https://city7-adv.web.app';
   const normalized = reqOrigin.trim().replace(/\/+$/, '');
   if (configured.includes(normalized) || DEFAULT_FIREBASE_ORIGINS.has(normalized)) {
     return reqOrigin;
   }
-  if (/^https:\/\/direct-setting-dggh3--[a-z0-9-]+\.web\.app$/i.test(normalized)) {
+  if (/^https:\/\/city7-adv--[a-z0-9-]+\.web\.app$/i.test(normalized)) {
     return reqOrigin;
   }
   // Allow localhost development origin explicitly when running local preview
