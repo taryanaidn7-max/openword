@@ -1,18 +1,8 @@
 // Vercel Serverless Economy Validation Endpoint (POST /api/economy/validate)
-// Validates economy & transfer payloads server-side when deployed to Vercel.
+// Cryptographically verifies Firebase ID Token and validates economy payload bounds.
 
-interface ApiRequest {
-  method?: string;
-  headers: Record<string, string | string[] | undefined>;
-  body?: unknown;
-}
-
-interface ApiResponse {
-  status: (code: number) => ApiResponse;
-  setHeader: (name: string, value: string) => void;
-  json: (body: unknown) => void;
-  end: () => void;
-}
+import { applyCors, getBearerToken, parseJsonBody, type ApiRequest, type ApiResponse } from '../_lib/cors.js';
+import { verifyFirebaseIdToken } from '../_lib/firebaseRest.js';
 
 const VALID_KINDS = new Set([
   'job_reward',
@@ -23,72 +13,32 @@ const VALID_KINDS = new Set([
   'rent_income',
 ]);
 
-const DEFAULT_FIREBASE_ORIGINS = new Set([
-  'https://city7-adv.web.app',
-  'https://city7-adv.firebaseapp.com',
-]);
-
-function getAllowedOrigin(reqOrigin: string | undefined): string | null {
-  const raw = `${process.env.ALLOWED_ORIGIN || ''},${process.env.APP_URL || ''}`;
-  const configured = raw
-    .split(',')
-    .map((s) => s.trim().replace(/\/+$/, ''))
-    .filter(Boolean);
-
-  if (!reqOrigin) return configured[0] || 'https://city7-adv.web.app';
-  const normalized = reqOrigin.trim().replace(/\/+$/, '');
-  if (configured.includes(normalized) || DEFAULT_FIREBASE_ORIGINS.has(normalized)) {
-    return reqOrigin;
-  }
-  if (/^https:\/\/city7-adv--[a-z0-9-]+\.web\.app$/i.test(normalized)) {
-    return reqOrigin;
-  }
-  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized)) {
-    return reqOrigin;
-  }
-  return null;
-}
-
-export default function handler(req: ApiRequest, res: ApiResponse) {
-  const originHeader = Array.isArray(req.headers.origin)
-    ? req.headers.origin[0]
-    : req.headers.origin;
-  const allowed = getAllowedOrigin(originHeader);
-  if (allowed) {
-    res.setHeader('Access-Control-Allow-Origin', allowed);
-    res.setHeader('Vary', 'Origin');
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  res.setHeader('Access-Control-Max-Age', '86400');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).end();
-    return;
-  }
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (applyCors(req, res, 'POST, OPTIONS')) return;
 
   if (req.method !== 'POST') {
     res.status(405).json({ ok: false, error: 'Method not allowed' });
     return;
   }
 
-  const authHeader = Array.isArray(req.headers.authorization)
-    ? req.headers.authorization[0]
-    : req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ') || authHeader.length < 24) {
+  const token = getBearerToken(req);
+  if (!token) {
     res.status(401).json({ ok: false, error: 'Missing or invalid Bearer authorization token' });
     return;
   }
 
-  let rawBody = req.body;
-  if (typeof rawBody === 'string') {
-    try {
-      rawBody = JSON.parse(rawBody);
-    } catch {
-      rawBody = null;
-    }
+  let user;
+  try {
+    user = await verifyFirebaseIdToken(token);
+  } catch (err) {
+    res.status(401).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unauthorized Firebase ID token',
+    });
+    return;
   }
-  const payload = (rawBody && typeof rawBody === 'object' ? rawBody : null) as Record<string, unknown> | null;
+
+  const payload = parseJsonBody(req);
   if (!payload) {
     res.status(400).json({ ok: false, error: 'Invalid JSON request body' });
     return;
@@ -142,6 +92,7 @@ export default function handler(req: ApiRequest, res: ApiResponse) {
   res.status(200).json({
     ok: true,
     validated: true,
+    uid: user.uid,
     kind,
     amount: Math.round(amount),
     nextMoney,

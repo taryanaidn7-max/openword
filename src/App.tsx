@@ -55,6 +55,9 @@ const ProfileBankModal = lazy(() =>
 const TunnelPortalModal = lazy(() =>
   import('./components/ProfileAndPortalModals').then((m) => ({ default: m.TunnelPortalModal }))
 );
+const PersonalCityBuilderDrawer = lazy(() =>
+  import('./components/PersonalCityBuilderDrawer').then((m) => ({ default: m.PersonalCityBuilderDrawer }))
+);
 import { authManager } from './systems/AuthManager';
 import { playerManager } from './systems/PlayerManager';
 import { cityPortalManager, createOfflineDemoCity } from './systems/CityPortalManager';
@@ -219,6 +222,8 @@ export default function App() {
         setCloudSyncStatus(isEn ? 'Local Only' : 'Lokal');
         setOwnCity(createOfflineDemoCity());
         setOtherCities([]);
+        engineRef.current?.setVaultProtected(false);
+        engineRef.current?.setVaultCityMetaCallback(null);
         engineRef.current?.setCloudSaveCallback(null);
         return;
       }
@@ -232,12 +237,34 @@ export default function App() {
         const result = await playerManager.loadOrCreateCloudProfile(user, localSeed);
         if (cancelled) return;
         setIsReturningPlayer(result.isReturningPlayer);
+        engineRef.current?.setVaultProtected(result.vaultProtected);
         engineRef.current?.applyCloudProfile(result.saveData, result.isReturningPlayer);
 
         const city = await cityPortalManager.ensureOwnPersonalCity(user);
         if (cancelled) return;
-        setOwnCity(city);
-        setCloudSyncStatus(isEn ? 'Cloud Synced' : 'Tersinkron Cloud');
+        const mergedCity: PersonalCityMeta = result.vaultSnapshot?.personalCity
+          ? {
+              ...city,
+              buildingCount: result.vaultSnapshot.personalCity.buildingCount,
+              roadCount: result.vaultSnapshot.personalCity.roadCount,
+              npcCount: result.vaultSnapshot.personalCity.npcCount,
+              cityLevel: result.vaultSnapshot.personalCity.cityLevel,
+            }
+          : city;
+        setOwnCity(mergedCity);
+        setCloudSyncStatus(
+          result.vaultProtected
+            ? isEn
+              ? 'Encrypted Vault'
+              : 'Brankas Terenkripsi'
+            : isEn
+              ? 'Cloud Synced'
+              : 'Tersinkron Cloud'
+        );
+
+        engineRef.current?.setVaultCityMetaCallback((metaPatch) => {
+          setOwnCity((prev) => (prev ? { ...prev, ...metaPatch } : prev));
+        });
 
         engineRef.current?.setCloudSaveCallback((saveSnap, immediate) => {
           setCloudSyncStatus(isEn ? 'Saving...' : 'Menyimpan...');
@@ -245,9 +272,13 @@ export default function App() {
           window.setTimeout(() => {
             setCloudSyncStatus((prev) =>
               prev === 'Saving...' || prev === 'Menyimpan...'
-                ? isEn
-                  ? 'Cloud Synced'
-                  : 'Tersinkron Cloud'
+                ? result.vaultProtected
+                  ? isEn
+                    ? 'Encrypted Vault'
+                    : 'Brankas Terenkripsi'
+                  : isEn
+                    ? 'Cloud Synced'
+                    : 'Tersinkron Cloud'
                 : prev
             );
           }, 1200);
@@ -1662,13 +1693,13 @@ export default function App() {
           });
         }
 
-        // 3. Train Stations
+        // 3. Train Stations (All 8 Inter-City Stations)
         for (const st of TRAIN_STATIONS) {
           pushPlace({
-            id: `train_${st.name}`,
+            id: `train_${st.id}`,
             name: st.name,
-            subtitle: t('Stasiun Kereta Wisata', 'City Train Station'),
-            keywords: 'kereta stasiun train rel',
+            subtitle: `${st.cityName} · ${t('Stasiun Kereta Api', 'City Train Station')}`,
+            keywords: `kereta stasiun train rel ${st.cityName}`,
             x: st.x,
             z: st.z,
             color: '#f59e0b',
@@ -3079,6 +3110,37 @@ export default function App() {
         </Suspense>
       )}
 
+      {/* Personal City Builder HUD Drawer (Owner Only, Saved Encrypted With Balance) */}
+      {hud &&
+        hud.started &&
+        !hud.paused &&
+        hud.activeModal === 'none' &&
+        hud.worldMode === 'personal_city' &&
+        hud.activePersonalCity && (
+          <Suspense fallback={null}>
+            <PersonalCityBuilderDrawer
+              city={hud.activePersonalCity}
+              objects={hud.personalCityObjects}
+              money={hud.money}
+              vaultProtected={hud.vaultProtected}
+              isOwner={
+                !authUser
+                  ? hud.activePersonalCity.cityId === 'city_local_preview'
+                  : hud.activePersonalCity.ownerId === authUser.uid
+              }
+              isEn={isEn}
+              onPlace={(kind) => engineRef.current?.placePersonalCityObject(kind) ?? Promise.resolve(false)}
+              onUpgrade={(objectId) =>
+                engineRef.current?.upgradePersonalCityObject(objectId) ?? Promise.resolve(false)
+              }
+              onDelete={(objectId) =>
+                engineRef.current?.deletePersonalCityObject(objectId) ?? Promise.resolve(false)
+              }
+              onCollectRent={() => engineRef.current?.collectPersonalCityRent() ?? Promise.resolve(false)}
+            />
+          </Suspense>
+        )}
+
       {/* Dark Valley Tunnel Destination Selector Modal */}
       {hud && hud.activeModal === 'tunnel_portal' && (
         <Suspense fallback={null}>
@@ -3090,7 +3152,18 @@ export default function App() {
             loading={portalLoading}
             isEn={isEn}
             onRefresh={() => void refreshPortalDestinations()}
-            onEnterCity={(city) => engineRef.current?.enterPersonalCity(city)}
+            onEnterCity={(city) => {
+              engineRef.current?.enterPersonalCity(city);
+              const isOwn = Boolean(
+                (!authUser && city.cityId === 'city_local_preview') ||
+                  (authUser && city.ownerId === authUser.uid)
+              );
+              if (!isOwn) {
+                void cityPortalManager.loadCityObjectsForVisitor(city.cityId).then((objs) => {
+                  engineRef.current?.applyPersonalCityObjects(objs);
+                });
+              }
+            }}
             onReturnAdventure={() => engineRef.current?.returnToAdventureCity()}
             onBackOut={() => engineRef.current?.backOutFromTunnel()}
             onSignIn={() => void handleGoogleSignIn()}

@@ -1212,10 +1212,14 @@ export function buildOpenWorld(
     const signBar = new THREE.Mesh(new THREE.BoxGeometry(10.4, 1.05, 0.35), stationTrimMat);
     signBar.position.set(0, 4.75, 2.25);
     const stNameEnMap: Record<string, string> = {
-      st_core: 'Central Train Station',
+      st_core: 'Central City Train Station',
       st_east: 'East City Train Station',
-      st_north: 'North Snow Train Station',
-      st_west: 'West Valley Train Station',
+      st_northeast: 'Northeast Hub Train Station',
+      st_snow_east: 'East Snow City Train Station',
+      st_north: 'North Snow City Train Station',
+      st_snow_west: 'West Snow City Train Station',
+      st_northwest: 'Northwest Hub Train Station',
+      st_west: 'West City Train Station',
     };
     const stSignMat = getBilingualSignMaterial(
       `rail_${st.id}`,

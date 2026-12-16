@@ -250,8 +250,8 @@ export function isSnowMacroCell(mx: number, mz: number): boolean {
   // Keep Core City (0,0), inner ring (|mx|<=1 && |mz|<=1), and South City (0,2) snow-free
   if (Math.max(Math.abs(mx), Math.abs(mz)) <= 1) return false;
   if (mx === 0 && mz === 2) return false;
-  // Distant northern snow mountain city KU2 (0,-2) & selected outer east/west/northern regions
-  if (mx === 0 && mz === -2) return true;
+  // Distant northern snow mountain cities KU2 (0,-2), KTU2 (1,-2), KBU2 (-1,-2) & outer regions
+  if (mz === -2 && Math.abs(mx) <= 1) return true;
   if (mx === 2 && mz === 0) return true;
   if (mx === -2 && mz === 0) return true;
   if (mz <= -2) return hash2D(mx, mz, 919) < 0.72;
@@ -290,6 +290,8 @@ export function getCityInfo(mx: number, mz: number): { code: string; name: strin
   if (mx === 1 && mz === -1) return { code: 'KTE1', name: 'Kota Stasiun Timur' };
   if (mx === -1 && mz === -1) return { code: 'KBE1', name: 'Kota Stasiun Barat' };
   if (mx === 0 && mz === -2) return { code: 'KU2', name: 'Kota Salju Utara' };
+  if (mx === 1 && mz === -2) return { code: 'KTU2', name: 'Kota Salju Timur' };
+  if (mx === -1 && mz === -2) return { code: 'KBU2', name: 'Kota Salju Barat' };
   const biome = getMacroBiome(mx, mz);
   const isSnow = isSnowMacroCell(mx, mz);
   const prefix = biome === 'city' ? 'K' : biome === 'village' ? 'D' : biome === 'lake' ? 'L' : 'B';
@@ -604,23 +606,44 @@ interface RailPoint {
   yaw: number;
 }
 
+// 8-City Grand Inter-City Railway Loop:
+// K0 Kota Utama -> KT1 Kota Timur -> KTE1 Kota Stasiun Timur -> KTU2 Kota Salju Timur
+// -> KU2 Kota Salju Utara -> KBU2 Kota Salju Barat -> KBE1 Kota Stasiun Barat -> KB1 Kota Barat -> K0
 const RAIL_CONTROL_PTS: [number, number][] = [
   [-170, -70],
   [0, -70],
-  [170, -70],
-  [275, -96],
-  [320, -165],
-  [320, -240], // Stasiun Kota Timur
-  [316, -345],
-  [235, -468],
-  [110, -532],
-  [0, -540],   // Stasiun Kota Utara
-  [-110, -532],
-  [-235, -468],
-  [-316, -345],
-  [-320, -240], // Stasiun Kota Barat
-  [-320, -165],
-  [-275, -96],
+  [170, -70],   // Core City straightaway (Stasiun Kota Utama at 20, -77)
+  [222, -82],
+  [275, -120],
+  [320, -120],  // Stasiun Kota Timur (KT1)
+  [365, -120],
+  [412, -168],
+  [416, -255],
+  [416, -310],  // Stasiun Kota Stasiun Timur (KTE1)
+  [416, -365],
+  [416, -490],
+  [416, -580],
+  [416, -635],  // Stasiun Salju Timur (KTU2)
+  [416, -685],
+  [372, -734],
+  [240, -740],
+  [90, -740],
+  [0, -740],    // Stasiun Salju Utara (KU2)
+  [-90, -740],
+  [-240, -740],
+  [-372, -734],
+  [-416, -685],
+  [-416, -635], // Stasiun Salju Barat (KBU2)
+  [-416, -580],
+  [-416, -490],
+  [-416, -365],
+  [-416, -310], // Stasiun Kota Stasiun Barat (KBE1)
+  [-416, -255],
+  [-412, -162],
+  [-365, -108],
+  [-320, -108], // Stasiun Kota Barat (KB1)
+  [-275, -108],
+  [-222, -80],
 ];
 
 function buildClosedRailSamples(): { points: RailPoint[]; totalLen: number } {
@@ -732,28 +755,64 @@ export const TRAIN_STATIONS: TrainStationDef[] = [
     id: 'st_east',
     name: 'Stasiun Kota Timur',
     cityName: 'Kota Timur',
-    x: 328,
-    z: -240,
-    rotY: -Math.PI / 2,
-    loopDist: findClosestRailDist(320, -240),
+    x: 320,
+    z: -113,
+    rotY: Math.PI,
+    loopDist: findClosestRailDist(320, -120),
+  },
+  {
+    id: 'st_northeast',
+    name: 'Stasiun Kota Stasiun Timur',
+    cityName: 'Kota Stasiun Timur',
+    x: 409,
+    z: -310,
+    rotY: Math.PI / 2,
+    loopDist: findClosestRailDist(416, -310),
+  },
+  {
+    id: 'st_snow_east',
+    name: 'Stasiun Salju Timur',
+    cityName: 'Kota Salju Timur',
+    x: 409,
+    z: -635,
+    rotY: Math.PI / 2,
+    loopDist: findClosestRailDist(416, -635),
   },
   {
     id: 'st_north',
     name: 'Stasiun Salju Utara',
     cityName: 'Kota Salju Utara',
     x: 0,
-    z: -548,
+    z: -733,
     rotY: Math.PI,
-    loopDist: findClosestRailDist(0, -540),
+    loopDist: findClosestRailDist(0, -740),
+  },
+  {
+    id: 'st_snow_west',
+    name: 'Stasiun Salju Barat',
+    cityName: 'Kota Salju Barat',
+    x: -409,
+    z: -635,
+    rotY: -Math.PI / 2,
+    loopDist: findClosestRailDist(-416, -635),
+  },
+  {
+    id: 'st_northwest',
+    name: 'Stasiun Kota Stasiun Barat',
+    cityName: 'Kota Stasiun Barat',
+    x: -409,
+    z: -310,
+    rotY: -Math.PI / 2,
+    loopDist: findClosestRailDist(-416, -310),
   },
   {
     id: 'st_west',
-    name: 'Stasiun Lembah Barat',
-    cityName: 'Kota Lembah Barat',
-    x: -328,
-    z: -240,
-    rotY: Math.PI / 2,
-    loopDist: findClosestRailDist(-320, -240),
+    name: 'Stasiun Kota Barat',
+    cityName: 'Kota Barat',
+    x: -320,
+    z: -101,
+    rotY: Math.PI,
+    loopDist: findClosestRailDist(-320, -108),
   },
 ];
 
@@ -838,9 +897,26 @@ const RAIL_CHUNK_BOXES: RailChunkBox[] = (() => {
   return boxes;
 })();
 
+const RAIL_BOUNDS = RAIL_CHUNK_BOXES.reduce(
+  (acc, b) => ({
+    minX: Math.min(acc.minX, b.minX),
+    maxX: Math.max(acc.maxX, b.maxX),
+    minZ: Math.min(acc.minZ, b.minZ),
+    maxZ: Math.max(acc.maxZ, b.maxZ),
+  }),
+  { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
+);
+
 function getMinDistToRailLoop(x: number, z: number): number {
   // Broad bounding reject for infinite chunks far outside the railway loop
-  if (x < -360 || x > 360 || z < -580 || z > -35) return 999;
+  if (
+    x < RAIL_BOUNDS.minX - 45 ||
+    x > RAIL_BOUNDS.maxX + 45 ||
+    z < RAIL_BOUNDS.minZ - 45 ||
+    z > RAIL_BOUNDS.maxZ + 45
+  ) {
+    return 999;
+  }
 
   let minSq = 999999;
   const pts = RAIL_LOOP_POINTS;
@@ -1297,11 +1373,13 @@ export function getMacroBiome(mx: number, mz: number): MacroBiome {
   if (mx === 0 && mz === 0) return 'core';
   if (mx === 0 && mz === 1) return 'village'; // South Landmass across Grand Lake!
   if (mx === 0 && mz === 2) return 'city';    // Bustling South City connected beyond the Long Bridge!
-  // Force major bustling cities at all 3 outer Train Station hubs AND right beyond main tunnels!
+  // Force major bustling cities at all outer Train Station hubs AND right beyond main tunnels!
   if (
     (mx === 1 && mz === -1) ||
     (mx === -1 && mz === -1) ||
     (mx === 0 && mz === -2) ||
+    (mx === 1 && mz === -2) ||
+    (mx === -1 && mz === -2) ||
     (mx === -1 && mz === 0) ||
     (mx === 0 && mz === -1) ||
     (mx === 1 && mz === 0)
@@ -1382,6 +1460,12 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
     hubZ = -310;
   } else if (mx === 0 && mz === -2) {
     hubX = 0;
+    hubZ = -635;
+  } else if (mx === 1 && mz === -2) {
+    hubX = 310;
+    hubZ = -635;
+  } else if (mx === -1 && mz === -2) {
+    hubX = -310;
     hubZ = -635;
   } else if (mx === -1 && mz === 0) {
     hubX = -320;
@@ -3841,8 +3925,13 @@ export class ChunkManager {
     addStub(-147.5, 0, 27, 11.4);
     addStub(0, -147.5, 11.4, 27);
 
-    // 4. Grand Closed-Loop Railway Tracks streamed cleanly per chunk (with High Boat-Clearance River Bridges!)
-    if (endX >= -340 && startX <= 340 && endZ >= -560 && startZ <= -55) {
+    // 4. Grand 8-City Closed-Loop Railway Tracks streamed cleanly per chunk (with High Boat-Clearance River Bridges!)
+    if (
+      endX >= RAIL_BOUNDS.minX - 24 &&
+      startX <= RAIL_BOUNDS.maxX + 24 &&
+      endZ >= RAIL_BOUNDS.minZ - 24 &&
+      startZ <= RAIL_BOUNDS.maxZ + 24
+    ) {
       const pts = RAIL_LOOP_POINTS;
       const n = pts.length;
       for (let i = 0; i < n; i++) {

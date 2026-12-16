@@ -288,6 +288,45 @@ export interface SafeSpawnPosition {
   yaw: number;
 }
 
+export type CityObjectCategory = 'residential' | 'commercial' | 'public' | 'infrastructure';
+
+export interface CityBuildObject {
+  objectId: string;
+  category: CityObjectCategory;
+  kind: string;
+  x: number;
+  z: number;
+  rotY: number;
+  level: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CityBuildCatalogItem {
+  kind: string;
+  category: CityObjectCategory;
+  nameId: string;
+  nameEn: string;
+  emoji: string;
+  price: number;
+  npcBonus: number;
+  roadBonus: number;
+  rentPerCycle: number;
+  maxLevel: number;
+}
+
+export const CITY_BUILD_CATALOG: CityBuildCatalogItem[] = [
+  { kind: 'house_cozy', category: 'residential', nameId: 'Rumah Minimalis', nameEn: 'Cozy House', emoji: '🏠', price: 150, npcBonus: 2, roadBonus: 0, rentPerCycle: 18, maxLevel: 5 },
+  { kind: 'villa_modern', category: 'residential', nameId: 'Villa Modern', nameEn: 'Modern Villa', emoji: '🏡', price: 380, npcBonus: 4, roadBonus: 0, rentPerCycle: 45, maxLevel: 5 },
+  { kind: 'shop_mini', category: 'commercial', nameId: 'Minimarket Kota', nameEn: 'Mini Market', emoji: '🏪', price: 260, npcBonus: 3, roadBonus: 0, rentPerCycle: 36, maxLevel: 5 },
+  { kind: 'cafe_plaza', category: 'commercial', nameId: 'Kafe Taman', nameEn: 'Garden Cafe', emoji: '☕', price: 320, npcBonus: 3, roadBonus: 0, rentPerCycle: 44, maxLevel: 5 },
+  { kind: 'office_tower', category: 'commercial', nameId: 'Menara Kantor', nameEn: 'Office Tower', emoji: '🏢', price: 650, npcBonus: 6, roadBonus: 0, rentPerCycle: 90, maxLevel: 5 },
+  { kind: 'park_fountain', category: 'public', nameId: 'Taman Air Mancur', nameEn: 'Fountain Park', emoji: '⛲', price: 180, npcBonus: 2, roadBonus: 0, rentPerCycle: 12, maxLevel: 5 },
+  { kind: 'hospital_clinic', category: 'public', nameId: 'Klinik Kesehatan', nameEn: 'Health Clinic', emoji: '🏥', price: 500, npcBonus: 4, roadBonus: 0, rentPerCycle: 30, maxLevel: 5 },
+  { kind: 'road_segment', category: 'infrastructure', nameId: 'Jalan Aspal 12m', nameEn: 'Asphalt Road 12m', emoji: '🛣️', price: 60, npcBonus: 0, roadBonus: 1, rentPerCycle: 0, maxLevel: 3 },
+  { kind: 'street_lamp', category: 'infrastructure', nameId: 'Lampu Jalan LED', nameEn: 'LED Street Lamp', emoji: '💡', price: 40, npcBonus: 0, roadBonus: 0, rentPerCycle: 0, maxLevel: 3 },
+];
+
 export interface PersonalCityMeta {
   cityId: string;
   ownerId: string;
@@ -328,6 +367,7 @@ export interface SaveData {
   lastCityId?: string;
   lastSafePos: SafeSpawnPosition;
   personalCityId?: string;
+  personalCityObjects?: CityBuildObject[];
   inventory: FishItem[];
   ownedVehicles: VehicleType[];
   completedMissions: string[];
@@ -527,6 +567,8 @@ export interface GameHUDState {
   language: AppLanguage;
   worldMode: WorldMode;
   activePersonalCity: PersonalCityMeta | null;
+  personalCityObjects: CityBuildObject[];
+  vaultProtected: boolean;
   bankBalance: number;
   level: number;
   xp: number;

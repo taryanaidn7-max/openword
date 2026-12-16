@@ -66,7 +66,7 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // Entity Validation Blueprints (Pillar 2 - Anti-Update-Gap)
+    // Entity Validation Blueprints (Full Anti-Cheat Mode)
     // -------------------------------------------------------------------------
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
@@ -175,45 +175,6 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidCityObject(data, cityId, objectId) {
-      return data.keys().hasAll([
-          'objectId', 'cityId', 'ownerId', 'category', 'kind',
-          'x', 'z', 'rotY', 'level', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'objectId', 'cityId', 'ownerId', 'category', 'kind',
-          'x', 'z', 'rotY', 'level', 'createdAt', 'updatedAt'
-        ])
-        && data.objectId == objectId
-        && isValidId(data.objectId)
-        && data.cityId == cityId
-        && isValidId(data.cityId)
-        && data.ownerId == request.auth.uid
-        && isValidId(data.ownerId)
-        && data.category in ['residential', 'commercial', 'public', 'infrastructure']
-        && data.kind is string && data.kind.size() >= 1 && data.kind.size() <= 48
-        && data.x is number && data.x >= -120 && data.x <= 120
-        && data.z is number && data.z >= -120 && data.z <= 120
-        && data.rotY is number && data.rotY >= -10 && data.rotY <= 10
-        && data.level is number && data.level >= 1 && data.level <= 20
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidTransactionRecord(data, userId, txId) {
-      return data.keys().hasAll(['txId', 'userId', 'type', 'amount', 'reason', 'createdAt'])
-        && data.keys().hasOnly(['txId', 'userId', 'type', 'amount', 'reason', 'createdAt'])
-        && data.txId == txId
-        && isValidId(data.txId)
-        && data.userId == request.auth.uid
-        && data.userId == userId
-        && isValidId(data.userId)
-        && data.type in ['earn', 'spend', 'rent', 'deposit', 'withdraw', 'reward']
-        && data.amount is number && data.amount >= 0 && data.amount <= 100000000
-        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120
-        && data.createdAt is timestamp;
-    }
-
     function canViewCityData(cityData) {
       return isSignedIn() && (
         cityData.ownerId == request.auth.uid
@@ -223,7 +184,7 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // 1. Private User Profiles (PII Isolated — Owner-Only)
+    // 1. Private User Profiles (Financial & Vehicle Fields Locked to Backend)
     // -------------------------------------------------------------------------
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
@@ -232,6 +193,13 @@ service cloud.firestore {
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
+        // Strict Anti-Cheat Starter Bounds on initial account creation
+        && incoming().cash >= 0 && incoming().cash <= 200
+        && incoming().bankBalance >= 0 && incoming().bankBalance <= 500
+        && incoming().level == 1
+        && incoming().xp == 0
+        && incoming().ownedVehicles.size() <= 4
+        && incoming().completedMissions.size() == 0
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerified()
@@ -241,28 +209,33 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
+        // Financial, level, vehicle & mission fields are SERVER-LOCKED (modified only via Encrypted Vault API)
+        && incoming().cash == existing().cash
+        && incoming().bankBalance == existing().bankBalance
+        && incoming().level == existing().level
+        && incoming().xp == existing().xp
+        && incoming().ownedVehicles == existing().ownedVehicles
+        && incoming().completedMissions == existing().completedMissions
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'photoURL', 'cash', 'bankBalance', 'level', 'xp',
-          'stamina', 'tutorialCompleted', 'ownedVehicles', 'completedMissions',
+          'displayName', 'photoURL', 'stamina', 'tutorialCompleted',
           'totalFishCaught', 'hasDeliveryPackage', 'courierJobActive', 'missionsActive',
           'lastWorld', 'lastCityId', 'lastSafePos', 'personalCityId',
           'inventory', 'characterConfig', 'settings', 'updatedAt'
         ]);
       allow delete: if false;
 
-      // Append-only Transaction Ledger
+      // Server-Only AES-256-GCM Encrypted Vault (Wallet + Personal City Buildings)
+      // Zero client access — ONLY Vercel Backend with Service Account Admin can read/write!
+      match /vault/{vaultId} {
+        allow read, write: if false;
+      }
+
+      // Server-Only Transaction Ledger (Owner Read-Only)
       match /transactions/{txId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(txId) && isOwner(userId);
         allow list: if isSignedIn() && isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
-        allow create: if isVerified()
-          && isValidId(userId)
-          && isValidId(txId)
-          && isOwner(userId)
-          && isValidTransactionRecord(incoming(), userId, txId)
-          && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
-        allow update, delete: if false;
+        allow create, update, delete: if false;
       }
 
       // Per-User Saved Character Templates (Owner-Only, Master Gate Verified)
@@ -315,21 +288,23 @@ service cloud.firestore {
         && isValidId(userId)
         && isOwner(userId)
         && isValidPublicProfile(incoming(), userId)
+        && incoming().level == 1
         && incoming().updatedAt == request.time;
       allow update: if isVerified()
         && isValidId(userId)
         && isOwner(userId)
         && isValidPublicProfile(incoming(), userId)
         && incoming().uid == existing().uid
+        && incoming().level == existing().level
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'level', 'personalCityId', 'avatarColor', 'updatedAt'
+          'displayName', 'personalCityId', 'avatarColor', 'updatedAt'
         ]);
       allow delete: if false;
     }
 
     // -------------------------------------------------------------------------
-    // 3. Personal Valley Cities (Shared Online World with Access Permissions)
+    // 3. Personal Valley Cities (Build Metrics & Objects Locked to Backend)
     // -------------------------------------------------------------------------
     match /cities/{cityId} {
       allow get: if isSignedIn() && isValidId(cityId) && canViewCityData(existing());
@@ -341,6 +316,11 @@ service cloud.firestore {
       allow create: if isVerified()
         && isValidId(cityId)
         && isValidPersonalCity(incoming(), cityId)
+        // Strict starter city stats on client create
+        && incoming().buildingCount == 0
+        && incoming().roadCount == 1
+        && incoming().npcCount == 0
+        && incoming().cityLevel == 1
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/users/$(request.auth.uid));
@@ -351,21 +331,19 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().cityId == existing().cityId
         && incoming().createdAt == existing().createdAt
+        // Build metrics are SERVER-LOCKED (updated only by Vercel Backend Encrypted Vault)
+        && incoming().buildingCount == existing().buildingCount
+        && incoming().roadCount == existing().roadCount
+        && incoming().npcCount == existing().npcCount
+        && incoming().cityLevel == existing().cityLevel
         && incoming().updatedAt == request.time
-        && (
-          // Action 1: Update city identity & visitor permissions
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'ownerName', 'accessMode', 'allowedVisitors', 'updatedAt'
-          ])
-          ||
-          // Action 2: Update city build metrics
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'buildingCount', 'roadCount', 'npcCount', 'cityLevel', 'updatedAt'
-          ])
-        );
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'ownerName', 'accessMode', 'allowedVisitors', 'updatedAt'
+        ]);
       allow delete: if false;
 
-      // Subcollection: Placed City Buildings, Roads & Facilities (Master Gate)
+      // Subcollection: Placed City Buildings, Roads & Facilities
+      // Read-only for permitted visitors; ALL writes are strictly server-only via Encrypted Vault API!
       match /objects/{objectId} {
         allow get: if isSignedIn()
           && isValidId(cityId)
@@ -377,33 +355,7 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/cities/$(cityId))
           && canViewCityData(get(/databases/$(database)/documents/cities/$(cityId)).data)
           && resource.data.cityId == cityId;
-        allow create: if isVerified()
-          && isValidId(cityId)
-          && isValidId(objectId)
-          && isValidCityObject(incoming(), cityId, objectId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/cities/$(cityId))
-          && get(/databases/$(database)/documents/cities/$(cityId)).data.ownerId == request.auth.uid;
-        allow update: if isVerified()
-          && isValidId(cityId)
-          && isValidId(objectId)
-          && isValidCityObject(incoming(), cityId, objectId)
-          && existing().ownerId == request.auth.uid
-          && incoming().ownerId == existing().ownerId
-          && incoming().cityId == existing().cityId
-          && incoming().objectId == existing().objectId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['x', 'z', 'rotY', 'level', 'updatedAt'])
-          && exists(/databases/$(database)/documents/cities/$(cityId))
-          && get(/databases/$(database)/documents/cities/$(cityId)).data.ownerId == request.auth.uid;
-        allow delete: if isVerified()
-          && isValidId(cityId)
-          && isValidId(objectId)
-          && existing().ownerId == request.auth.uid
-          && exists(/databases/$(database)/documents/cities/$(cityId))
-          && get(/databases/$(database)/documents/cities/$(cityId)).data.ownerId == request.auth.uid;
+        allow create, update, delete: if false;
       }
     }
   }

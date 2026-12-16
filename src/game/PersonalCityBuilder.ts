@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { ColliderBox, InteractZone } from './types';
+import { CityBuildObject, ColliderBox, InteractZone } from './types';
 import { getBilingualSignMaterial, getPBRMat } from './AssetBuilder';
 
 export interface PersonalCityContext {
   group: THREE.Group;
+  placedObjectsGroup: THREE.Group;
   colliders: ColliderBox[];
   interactZones: InteractZone[];
   bounds: {
@@ -13,6 +14,7 @@ export interface PersonalCityContext {
     maxZ: number;
   };
   getGroundHeight: (x: number, z: number) => number;
+  syncPlacedObjects: (objects: CityBuildObject[]) => void;
 }
 
 export const PERSONAL_CITY_SPAWN = {
@@ -721,8 +723,37 @@ export function buildPersonalCityValley(): PersonalCityContext {
     return 0.0;
   };
 
+  const baseCollidersCount = colliders.length;
+  const placedObjectsGroup = new THREE.Group();
+  placedObjectsGroup.name = 'PersonalCityPlacedObjects';
+  group.add(placedObjectsGroup);
+
+  const syncPlacedObjects = (objects: CityBuildObject[]) => {
+    while (placedObjectsGroup.children.length > 0) {
+      placedObjectsGroup.remove(placedObjectsGroup.children[0]);
+    }
+    colliders.length = baseCollidersCount;
+
+    for (const obj of objects) {
+      const built = createPersonalCityObjectMesh(obj);
+      built.group.position.set(obj.x, 0, obj.z);
+      built.group.rotation.y = obj.rotY || 0;
+      placedObjectsGroup.add(built.group);
+      if (built.halfW > 0 && built.halfD > 0) {
+        colliders.push({
+          minX: obj.x - built.halfW,
+          maxX: obj.x + built.halfW,
+          minZ: obj.z - built.halfD,
+          maxZ: obj.z + built.halfD,
+          maxY: built.height,
+        });
+      }
+    }
+  };
+
   return {
     group,
+    placedObjectsGroup,
     colliders,
     interactZones,
     bounds: {
@@ -732,5 +763,228 @@ export function buildPersonalCityValley(): PersonalCityContext {
       maxZ: 120,
     },
     getGroundHeight,
+    syncPlacedObjects,
   };
 }
+
+function createPersonalCityObjectMesh(obj: CityBuildObject): {
+  group: THREE.Group;
+  halfW: number;
+  halfD: number;
+  height: number;
+} {
+  const g = new THREE.Group();
+  const lvl = Math.max(1, Math.min(5, Math.floor(obj.level || 1)));
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    roughness: 0.2,
+    metalness: 0.65,
+    emissive: 0x0c4a6e,
+    emissiveIntensity: 0.25,
+  });
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+
+  switch (obj.kind) {
+    case 'road_segment': {
+      const asphalt = getPBRMat('asphalt', 0x2c3340, 0.88, 0.05);
+      const curbMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 });
+      const dashMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 });
+      const width = 8.4 + (lvl - 1) * 1.2;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(width, 0.14, 12.0), asphalt);
+      slab.position.y = 0.07;
+      slab.receiveShadow = true;
+      g.add(slab);
+      for (const side of [-1, 1]) {
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.18, 12.0), curbMat);
+        curb.position.set(side * (width / 2 + 0.2), 0.09, 0);
+        g.add(curb);
+      }
+      for (const dz of [-3.5, 0, 3.5]) {
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 2.0), dashMat);
+        dash.position.set(0, 0.15, dz);
+        g.add(dash);
+      }
+      return { group: g, halfW: 0, halfD: 0, height: 0.2 };
+    }
+
+    case 'street_lamp': {
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.6 });
+      const glowMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xfacc15,
+        emissiveIntensity: 1.5 + lvl * 0.25,
+        roughness: 0.2,
+      });
+      const h = 4.8 + (lvl - 1) * 0.6;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, h, 8), poleMat);
+      pole.position.y = h / 2;
+      pole.castShadow = true;
+      g.add(pole);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.12, 0.12), poleMat);
+      arm.position.set(0.6, h - 0.12, 0);
+      g.add(arm);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.34), glowMat);
+      lamp.position.set(1.15, h - 0.22, 0);
+      g.add(lamp);
+      return { group: g, halfW: 0.45, halfD: 0.45, height: h };
+    }
+
+    case 'park_fountain': {
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 });
+      const waterMat = new THREE.MeshStandardMaterial({
+        color: 0x0ea5e9,
+        roughness: 0.15,
+        metalness: 0.2,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.3,
+      });
+      const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.9 });
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.9, 0.22, 16), stoneMat);
+      pad.position.y = 0.11;
+      pad.receiveShadow = true;
+      g.add(pad);
+      const basin = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.5, 0.7, 16), stoneMat);
+      basin.position.y = 0.52;
+      g.add(basin);
+      const pool = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 2.8, 0.5, 16), waterMat);
+      pool.position.y = 0.65;
+      g.add(pool);
+      const spireH = 1.6 + lvl * 0.45;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.65, spireH, 10), stoneMat);
+      spire.position.y = 0.8 + spireH / 2;
+      g.add(spire);
+      const crown = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), waterMat);
+      crown.position.y = 0.95 + spireH;
+      g.add(crown);
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        const bush = new THREE.Mesh(new THREE.SphereGeometry(0.95, 8, 6), hedgeMat);
+        bush.position.set(Math.cos(ang) * 4.4, 0.8, Math.sin(ang) * 4.4);
+        g.add(bush);
+      }
+      return { group: g, halfW: 3.4, halfD: 3.4, height: spireH + 1.4 };
+    }
+
+    case 'office_tower': {
+      const h = 11.0 + lvl * 4.2;
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.35 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(10.0, h, 9.2), bodyMat);
+      body.position.y = h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      const stories = 2 + lvl;
+      for (let s = 0; s < stories; s++) {
+        const wy = 2.6 + s * ((h - 3.6) / Math.max(1, stories));
+        const band = new THREE.Mesh(new THREE.BoxGeometry(10.18, 1.35, 9.38), glassMat);
+        band.position.y = wy;
+        g.add(band);
+      }
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.4, 6.4), trimMat);
+      crown.position.y = h + 0.7;
+      g.add(crown);
+      return { group: g, halfW: 5.1, halfD: 4.7, height: h + 1.5 };
+    }
+
+    case 'hospital_clinic': {
+      const h = 5.2 + lvl * 1.4;
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+      const redCrossMat = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xdc2626,
+        emissiveIntensity: 0.65,
+      });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(11.0, h, 8.6), wallMat);
+      body.position.y = h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      const winBand = new THREE.Mesh(new THREE.BoxGeometry(11.15, 1.35, 8.75), glassMat);
+      winBand.position.y = h * 0.62;
+      g.add(winBand);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.65, 2.0, 0.22), redCrossMat);
+      crossV.position.set(0, h + 1.1, 4.1);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.65, 0.22), redCrossMat);
+      crossH.position.set(0, h + 1.1, 4.1);
+      g.add(crossV, crossH);
+      return { group: g, halfW: 5.6, halfD: 4.4, height: h + 2.2 };
+    }
+
+    case 'shop_mini':
+    case 'cafe_plaza': {
+      const isCafe = obj.kind === 'cafe_plaza';
+      const h = 4.2 + (lvl - 1) * 1.5;
+      const wallColor = isCafe ? 0xfef3c7 : 0xe0f2fe;
+      const accentColor = isCafe ? 0xd97706 : 0x0284c7;
+      const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.8 });
+      const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.55 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(8.8, h, 7.6), wallMat);
+      body.position.y = h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.65, 1.6), accentMat);
+      awning.position.set(0, 3.1, 4.3);
+      g.add(awning);
+      const storefront = new THREE.Mesh(new THREE.BoxGeometry(6.8, 2.2, 0.16), glassMat);
+      storefront.position.set(0, 1.35, 3.82);
+      g.add(storefront);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.55, 8.0), accentMat);
+      roof.position.y = h + 0.28;
+      g.add(roof);
+      return { group: g, halfW: 4.5, halfD: 4.0, height: h + 0.6 };
+    }
+
+    case 'villa_modern': {
+      const h = 4.8 + (lvl - 1) * 1.6;
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.72 });
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.82 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(9.6, h, 8.2), wallMat);
+      body.position.y = h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      const woodAccent = new THREE.Mesh(new THREE.BoxGeometry(3.4, h - 0.4, 8.36), woodMat);
+      woodAccent.position.set(-2.4, h / 2, 0);
+      g.add(woodAccent);
+      const balcony = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.32, 1.8), trimMat);
+      balcony.position.set(1.6, Math.min(h - 1.2, 3.2), 4.6);
+      g.add(balcony);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.8, 0.18), glassMat);
+      win.position.set(1.8, h * 0.58, 4.12);
+      g.add(win);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.4, 0.18), doorMat);
+      door.position.set(-2.4, 1.2, 4.18);
+      g.add(door);
+      return { group: g, halfW: 4.9, halfD: 4.3, height: h + 0.4 };
+    }
+
+    case 'house_cozy':
+    default: {
+      const h = 3.8 + (lvl - 1) * 1.3;
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xfefce8, roughness: 0.84 });
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.82 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(7.6, h, 6.8), wallMat);
+      body.position.y = h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(5.8, 2.6, 4), roofMat);
+      roof.position.y = h + 1.3;
+      roof.rotation.y = Math.PI / 4;
+      roof.castShadow = true;
+      g.add(roof);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 0.16), doorMat);
+      door.position.set(0, 1.1, 3.42);
+      g.add(door);
+      for (const sx of [-2.2, 2.2]) {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.3, 0.16), glassMat);
+        win.position.set(sx, 2.0, 3.42);
+        g.add(win);
+      }
+      return { group: g, halfW: 3.9, halfD: 3.5, height: h + 2.6 };
+    }
+  }
+}
+

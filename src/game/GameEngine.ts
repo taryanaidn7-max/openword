@@ -6,6 +6,8 @@ import {
   BusStopDestination,
   CameraMode,
   CharacterAppearance,
+  CITY_BUILD_CATALOG,
+  CityBuildObject,
   CourierJob,
   FaceEmojiId,
   FISH_CATALOG,
@@ -59,7 +61,12 @@ import {
   WorldPlayerRig,
 } from '../character/caract2WorldAdapter';
 import { exportGroupToGLB } from '../engine/characterApi';
-import { validateEconomyTransaction } from '../services/backendApi';
+import {
+  dispatchVaultAction,
+  isVaultBackendConfigured,
+  type SecureVaultSnapshot,
+  type VaultActionPayload,
+} from '../services/backendApi';
 import type { AnimationId, CharacterConfig, EmotionId } from '../types/character';
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
 import {
@@ -188,9 +195,11 @@ const COURIER_NODES: { label: string; x: number; z: number }[] = [
   { label: 'Skyline Hotel & Apartemen', x: 10, z: -20 },
   { label: 'Bengkel Kota', x: -22, z: 49 },
   { label: 'Stasiun Kota Utama', x: 18, z: -77 },
-  { label: 'Stasiun Kota Timur', x: 328, z: -240 },
-  { label: 'Stasiun Bukit Utara', x: 0, z: -548 },
-  { label: 'Stasiun Lembah Barat', x: -328, z: -240 },
+  { label: 'Stasiun Kota Timur', x: 320, z: -113 },
+  { label: 'Stasiun Kota Stasiun Timur', x: 409, z: -310 },
+  { label: 'Stasiun Salju Utara', x: 0, z: -733 },
+  { label: 'Stasiun Kota Stasiun Barat', x: -409, z: -310 },
+  { label: 'Stasiun Kota Barat', x: -320, z: -101 },
   { label: 'Perumahan Barat', x: -54, z: 57 },
   { label: 'Pasar Ikan Danau', x: 58, z: 45 },
 ];
@@ -477,6 +486,8 @@ export class GameEngine {
       webglError: null,
       worldMode: 'adventure_city',
       activePersonalCity: null,
+      personalCityObjects: Array.isArray(this.saveData.personalCityObjects) ? [...this.saveData.personalCityObjects] : [],
+      vaultProtected: false,
       bankBalance: this.saveData.bankBalance ?? 0,
       level: this.saveData.level ?? 1,
       xp: this.saveData.xp ?? 0,
@@ -491,8 +502,85 @@ export class GameEngine {
     }
   }
 
+  private vaultProtected = false;
+  private onVaultCityMetaSynced: ((meta: Partial<PersonalCityMeta>) => void) | null = null;
+
+  public setVaultCityMetaCallback(cb: ((meta: Partial<PersonalCityMeta>) => void) | null) {
+    this.onVaultCityMetaSynced = cb;
+  }
+
+  public setVaultProtected(active: boolean) {
+    this.vaultProtected = active;
+    this.hudState.vaultProtected = active;
+    this.emitHUD();
+  }
+
+  private applyAuthoritativeVault(vault: SecureVaultSnapshot) {
+    this.saveData.money = vault.cash;
+    this.saveData.bankBalance = vault.bankBalance;
+    this.saveData.level = vault.level;
+    this.saveData.xp = vault.xp;
+    this.saveData.ownedVehicles = Array.from(
+      new Set([...vault.ownedVehicles, 'bicycle', 'boat'])
+    ) as VehicleType[];
+    this.saveData.completedMissions = [...vault.completedMissions];
+    if (Array.isArray(vault.tutorialStepsClaimed) && vault.tutorialStepsClaimed.length > 0) {
+      this.saveData.tutorialStepsDone = [...vault.tutorialStepsClaimed];
+    }
+    if (vault.tutorialBonusClaimed) {
+      this.saveData.tutorialCompleted = true;
+    }
+    if (vault.personalCity && Array.isArray(vault.personalCity.objects)) {
+      this.saveData.personalCityObjects = [...vault.personalCity.objects];
+      if (
+        this.worldMode === 'personal_city' &&
+        this.activePersonalCity &&
+        this.activePersonalCity.cityId === vault.personalCity.cityId
+      ) {
+        this.activePersonalCity = {
+          ...this.activePersonalCity,
+          buildingCount: vault.personalCity.buildingCount,
+          roadCount: vault.personalCity.roadCount,
+          npcCount: vault.personalCity.npcCount,
+          cityLevel: vault.personalCity.cityLevel,
+        };
+        this.hudState.activePersonalCity = { ...this.activePersonalCity };
+        this.personalCity?.syncPlacedObjects(this.saveData.personalCityObjects);
+      }
+      this.hudState.personalCityObjects = [...this.saveData.personalCityObjects];
+      this.onVaultCityMetaSynced?.({
+        buildingCount: vault.personalCity.buildingCount,
+        roadCount: vault.personalCity.roadCount,
+        npcCount: vault.personalCity.npcCount,
+        cityLevel: vault.personalCity.cityLevel,
+      });
+    }
+
+    this.hudState.money = this.saveData.money;
+    this.hudState.bankBalance = this.saveData.bankBalance;
+    this.hudState.level = this.saveData.level;
+    this.hudState.xp = this.saveData.xp;
+    this.hudState.xpToNextLevel = this.getXpToNextLevel(this.saveData.level);
+    this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
+    this.hudState.tutorialCompleted = Boolean(this.saveData.tutorialCompleted);
+    this.hudState.tutorialSteps = this.buildTutorialStepItems();
+    saveGameData(this.saveData);
+    this.emitHUD();
+  }
+
+  private syncVaultInBackground(payload: VaultActionPayload) {
+    if (!this.vaultProtected || !isVaultBackendConfigured()) return;
+    void dispatchVaultAction(payload).then((res) => {
+      if (res?.ok && res.vault) {
+        this.applyAuthoritativeVault(res.vault);
+      } else if (res && !res.ok && res.error) {
+        this.showNotification(res.error);
+      }
+    });
+  }
+
   private getXpToNextLevel(level: number): number {
-    return 100 + Math.max(0, level - 1) * 60;
+    return 100 + Math.max(0, level - 1) * 50;
   }
 
   private buildTutorialStepItems(): TutorialStepItem[] {
@@ -674,19 +762,26 @@ export class GameEngine {
     this.hudState.stamina = Math.round(this.stamina);
     this.hudState.inventory = [...this.saveData.inventory];
     this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
+    this.hudState.personalCityObjects = Array.isArray(this.saveData.personalCityObjects)
+      ? [...this.saveData.personalCityObjects]
+      : [];
     this.hudState.missions = this.missions;
     this.hudState.activeMission = this.saveData.missionsActive ? this.getFirstIncompleteMission() : null;
     this.hudState.character = { ...this.saveData.character };
     this.hudState.characterConfig = cloneStudioCharacterConfig(this.saveData.characterConfig);
     this.hudState.tutorialCompleted = Boolean(this.saveData.tutorialCompleted);
     this.hudState.tutorialSteps = this.buildTutorialStepItems();
+    if (this.personalCity && Array.isArray(this.saveData.personalCityObjects)) {
+      this.personalCity.syncPlacedObjects(this.saveData.personalCityObjects);
+    }
     this.emitHUD();
   }
 
   public gainXp(amount: number) {
     if (!Number.isFinite(amount) || amount <= 0) return;
+    const cleanXp = Math.round(amount);
     let level = this.saveData.level ?? 1;
-    let xp = (this.saveData.xp ?? 0) + Math.round(amount);
+    let xp = (this.saveData.xp ?? 0) + cleanXp;
     let leveledUp = false;
     while (xp >= this.getXpToNextLevel(level)) {
       xp -= this.getXpToNextLevel(level);
@@ -704,6 +799,7 @@ export class GameEngine {
       soundSystem.playMissionComplete();
       this.showNotification(`Naik ke Level ${level}! Bonus +$75 telah ditambahkan.`);
     }
+    this.syncVaultInBackground({ action: 'add_xp', amount: cleanXp });
     this.persistProgress(false);
     this.emitHUD();
   }
@@ -722,12 +818,7 @@ export class GameEngine {
     this.hudState.bankBalance = this.saveData.bankBalance;
     soundSystem.playCashRegister();
     this.showNotification(`Setor $${clean} ke Rekening Bank berhasil!`);
-    void validateEconomyTransaction({
-      kind: 'bank_deposit',
-      amount: clean,
-      currentMoney: prevMoney,
-      currentBank: prevBank,
-    });
+    this.syncVaultInBackground({ action: 'bank_deposit', amount: clean });
     this.persistProgress(true);
     this.emitHUD();
     return true;
@@ -747,12 +838,7 @@ export class GameEngine {
     this.hudState.bankBalance = this.saveData.bankBalance;
     soundSystem.playCashRegister();
     this.showNotification(`Tarik tunai $${clean} dari Bank berhasil!`);
-    void validateEconomyTransaction({
-      kind: 'bank_withdraw',
-      amount: clean,
-      currentMoney: prevMoney,
-      currentBank,
-    });
+    this.syncVaultInBackground({ action: 'bank_withdraw', amount: clean });
     this.persistProgress(true);
     this.emitHUD();
     return true;
@@ -766,6 +852,7 @@ export class GameEngine {
     this.saveData.tutorialStepsDone = list;
     this.saveData.money += 40;
     this.hudState.money = this.saveData.money;
+    this.syncVaultInBackground({ action: 'claim_tutorial_step', stepId });
     this.gainXp(25);
 
     const allIds: TutorialStepItem['id'][] = ['move', 'drive', 'work', 'earn', 'valley_tunnel', 'personal_city'];
@@ -883,6 +970,14 @@ export class GameEngine {
     this.hudState.currentCityName = cityMeta.name;
     this.hudState.activeModal = 'none';
 
+    const ownObjects =
+      cityMeta.cityId === (this.saveData.personalCityId || 'city_local_preview') &&
+      Array.isArray(this.saveData.personalCityObjects)
+        ? this.saveData.personalCityObjects
+        : [];
+    this.personalCity?.syncPlacedObjects(ownObjects);
+    this.hudState.personalCityObjects = [...ownObjects];
+
     soundSystem.playMissionComplete();
     this.completeTutorialStep('valley_tunnel');
     this.completeTutorialStep('personal_city');
@@ -891,6 +986,203 @@ export class GameEngine {
     this.showNotification(`Selamat datang di ${cityMeta.name} (${landW}×${landD}m)!`);
     this.persistProgress(true);
     this.emitHUD();
+  }
+
+  public applyPersonalCityObjects(objects: CityBuildObject[]) {
+    if (this.personalCity) {
+      this.personalCity.syncPlacedObjects(objects);
+    }
+    this.hudState.personalCityObjects = [...objects];
+    this.emitHUD();
+  }
+
+  public async placePersonalCityObject(kind: string): Promise<boolean> {
+    if (this.worldMode !== 'personal_city' || !this.activePersonalCity) {
+      this.showNotification('Masuk ke Kota Pribadimu terlebih dahulu untuk membangun!');
+      return false;
+    }
+    const def = CITY_BUILD_CATALOG.find((item) => item.kind === kind);
+    if (!def) return false;
+
+    const px = this.activeVehicle ? this.activeVehicle.group.position.x : this.playerPos.x;
+    const pz = this.activeVehicle ? this.activeVehicle.group.position.z : this.playerPos.z;
+    const yaw = this.activeVehicle ? this.activeVehicle.group.rotation.y : this.playerYaw;
+    const distAhead = def.category === 'infrastructure' ? 8 : 11;
+    let targetX = Math.round((px + Math.sin(yaw) * distAhead) / 2) * 2;
+    let targetZ = Math.round((pz + Math.cos(yaw) * distAhead) / 2) * 2;
+    targetX = THREE.MathUtils.clamp(targetX, -110, 110);
+    targetZ = THREE.MathUtils.clamp(targetZ, -98, 110);
+
+    // Keep starter central road clear for buildings
+    if (def.roadBonus === 0 && Math.abs(targetX) < 12 && targetZ <= 36) {
+      targetX = targetX >= 0 ? 16 : -16;
+    }
+    const rotY = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);
+
+    if (this.saveData.money < def.price) {
+      this.showNotification(`Saldo tidak cukup untuk membangun ${def.nameId} ($${def.price})!`);
+      return false;
+    }
+
+    if (this.vaultProtected && isVaultBackendConfigured()) {
+      const res = await dispatchVaultAction({
+        action: 'city_place_object',
+        kind: def.kind,
+        x: targetX,
+        z: targetZ,
+        rotY,
+      });
+      if (!res) {
+        this.showNotification('Gagal terhubung ke server brankas terenkripsi. Coba lagi.');
+        return false;
+      }
+      if (!res.ok || !res.vault) {
+        this.showNotification(res.error || 'Pembangunan ditolak oleh server anti-cheat.');
+        return false;
+      }
+      this.applyAuthoritativeVault(res.vault);
+      soundSystem.playCashRegister();
+      this.showNotification(`${def.emoji} ${def.nameId} dibangun & disimpan terenkripsi bersama saldomu!`);
+      return true;
+    }
+
+    // Local / Guest fallback mode
+    this.saveData.money -= def.price;
+    const list = Array.isArray(this.saveData.personalCityObjects)
+      ? [...this.saveData.personalCityObjects]
+      : [];
+    const newObj: CityBuildObject = {
+      objectId: `${def.kind}_${Date.now().toString(36)}`,
+      category: def.category,
+      kind: def.kind,
+      x: targetX,
+      z: targetZ,
+      rotY,
+      level: 1,
+    };
+    list.push(newObj);
+    this.saveData.personalCityObjects = list;
+    this.personalCity?.syncPlacedObjects(list);
+    this.hudState.money = this.saveData.money;
+    this.hudState.personalCityObjects = [...list];
+    soundSystem.playCashRegister();
+    this.showNotification(`${def.emoji} ${def.nameId} dibangun di Kota Pribadi (-$${def.price})!`);
+    this.persistProgress(true);
+    this.emitHUD();
+    return true;
+  }
+
+  public async upgradePersonalCityObject(objectId: string): Promise<boolean> {
+    if (this.worldMode !== 'personal_city') return false;
+    const list = Array.isArray(this.saveData.personalCityObjects)
+      ? [...this.saveData.personalCityObjects]
+      : [];
+    const target = list.find((o) => o.objectId === objectId);
+    if (!target) return false;
+    const def = CITY_BUILD_CATALOG.find((item) => item.kind === target.kind);
+    if (!def) return false;
+    if (target.level >= def.maxLevel) {
+      this.showNotification(`${def.nameId} sudah mencapai level maksimal (Lv.${def.maxLevel}).`);
+      return false;
+    }
+    const upgradeCost = Math.round(def.price * target.level * 0.85);
+    if (this.saveData.money < upgradeCost) {
+      this.showNotification(`Saldo tidak cukup untuk upgrade ($${upgradeCost}).`);
+      return false;
+    }
+
+    if (this.vaultProtected && isVaultBackendConfigured()) {
+      const res = await dispatchVaultAction({ action: 'city_upgrade_object', objectId });
+      if (!res?.ok || !res.vault) {
+        this.showNotification(res?.error || 'Upgrade gagal diproses server.');
+        return false;
+      }
+      this.applyAuthoritativeVault(res.vault);
+      soundSystem.playMissionComplete();
+      this.showNotification(`${def.emoji} ${def.nameId} di-upgrade ke Lv.${target.level + 1}!`);
+      return true;
+    }
+
+    this.saveData.money -= upgradeCost;
+    target.level += 1;
+    this.saveData.personalCityObjects = list;
+    this.personalCity?.syncPlacedObjects(list);
+    this.hudState.money = this.saveData.money;
+    this.hudState.personalCityObjects = [...list];
+    soundSystem.playMissionComplete();
+    this.showNotification(`${def.emoji} ${def.nameId} naik ke Lv.${target.level}!`);
+    this.persistProgress(true);
+    this.emitHUD();
+    return true;
+  }
+
+  public async deletePersonalCityObject(objectId: string): Promise<boolean> {
+    if (this.worldMode !== 'personal_city') return false;
+    if (this.vaultProtected && isVaultBackendConfigured()) {
+      const res = await dispatchVaultAction({ action: 'city_delete_object', objectId });
+      if (!res?.ok || !res.vault) {
+        this.showNotification(res?.error || 'Penghapusan bangunan gagal diproses server.');
+        return false;
+      }
+      const refund = typeof res.actionResult?.refund === 'number' ? res.actionResult.refund : 0;
+      this.applyAuthoritativeVault(res.vault);
+      soundSystem.playCashRegister();
+      this.showNotification(`Bangunan dibongkar · Refund +$${refund}.`);
+      return true;
+    }
+
+    const list = Array.isArray(this.saveData.personalCityObjects)
+      ? [...this.saveData.personalCityObjects]
+      : [];
+    const idx = list.findIndex((o) => o.objectId === objectId);
+    if (idx === -1) return false;
+    const [removed] = list.splice(idx, 1);
+    const def = CITY_BUILD_CATALOG.find((item) => item.kind === removed.kind);
+    const refund = def ? Math.round(def.price * 0.5) : 0;
+    this.saveData.money += refund;
+    this.saveData.personalCityObjects = list;
+    this.personalCity?.syncPlacedObjects(list);
+    this.hudState.money = this.saveData.money;
+    this.hudState.personalCityObjects = [...list];
+    soundSystem.playCashRegister();
+    this.showNotification(`Bangunan dibongkar · Refund +$${refund}.`);
+    this.persistProgress(true);
+    this.emitHUD();
+    return true;
+  }
+
+  public async collectPersonalCityRent(): Promise<boolean> {
+    if (this.worldMode !== 'personal_city') return false;
+    if (this.vaultProtected && isVaultBackendConfigured()) {
+      const res = await dispatchVaultAction({ action: 'city_collect_rent' });
+      if (!res?.ok || !res.vault) {
+        this.showNotification(res?.error || 'Belum bisa mengambil pajak/sewa kota.');
+        return false;
+      }
+      const earned = typeof res.actionResult?.rentCollected === 'number' ? res.actionResult.rentCollected : 0;
+      this.applyAuthoritativeVault(res.vault);
+      soundSystem.playCashRegister();
+      this.showNotification(`Pendapatan sewa Kota Pribadi +$${earned} berhasil masuk brankas!`);
+      return true;
+    }
+
+    const list = this.saveData.personalCityObjects || [];
+    let rent = 0;
+    for (const o of list) {
+      const def = CITY_BUILD_CATALOG.find((item) => item.kind === o.kind);
+      if (def) rent += def.rentPerCycle * Math.max(1, o.level);
+    }
+    if (rent <= 0) {
+      this.showNotification('Bangun rumah atau toko terlebih dahulu untuk menerima pendapatan sewa!');
+      return false;
+    }
+    this.saveData.money += rent;
+    this.hudState.money = this.saveData.money;
+    soundSystem.playCashRegister();
+    this.showNotification(`Pendapatan sewa Kota Pribadi +$${rent}!`);
+    this.persistProgress(true);
+    this.emitHUD();
+    return true;
   }
 
   public returnToAdventureCity() {
@@ -2291,6 +2583,7 @@ export class GameEngine {
     }
     this.saveData.money -= item.price;
     this.hudState.money = this.saveData.money;
+    this.syncVaultInBackground({ action: 'buy_retail_item', shopId, itemId });
 
     // Eating any food or drink from shops refills stamina to 100% (lasts 5 full in-game days)
     const isFoodOrDrink = item.id !== 'sv_plush';
@@ -2815,6 +3108,7 @@ export class GameEngine {
       }
       this.saveData.money -= spec.price;
       this.saveData = unlockVehicleInSave(this.saveData, type);
+      this.syncVaultInBackground({ action: 'buy_vehicle', vehicleType: type });
       soundSystem.playCashRegister();
     }
 
@@ -2995,6 +3289,7 @@ export class GameEngine {
               const reward = this.activeCourierJob.reward;
               this.saveData.money += reward;
               this.hudState.money = this.saveData.money;
+              this.syncVaultInBackground({ action: 'claim_courier_reward', amount: reward });
               saveGameData(this.saveData);
               soundSystem.playMissionComplete();
               this.showNotification(`Pengantaran Selesai! Bayaran Kurir +$${reward}`);
@@ -3273,6 +3568,15 @@ export class GameEngine {
     }
     this.saveData.money -= fare;
     this.hudState.money = this.saveData.money;
+    const fareKind =
+      fare === TRANSIT_FARES.park_ride
+        ? 'park_ride'
+        : fare === TRANSIT_FARES.train
+          ? 'train'
+          : fare === TRANSIT_FARES.cable_car
+            ? 'cable_car'
+            : 'bus';
+    this.syncVaultInBackground({ action: 'pay_transit', fareKind });
     saveGameData(this.saveData);
     soundSystem.playCashRegister();
     return true;
@@ -3729,6 +4033,7 @@ export class GameEngine {
       targetCar.fuel = 100;
       this.hudState.money = this.saveData.money;
       this.hudState.fuel = 100;
+      this.syncVaultInBackground({ action: 'pay_transit', fareKind: 'gas_refill' });
       soundSystem.playCashRegister();
       this.showNotification('Tangki bahan bakar penuh (100%)!');
       this.advanceMission('m_gas', 1);
@@ -3740,6 +4045,7 @@ export class GameEngine {
         this.hudState.hasDeliveryPackage = false;
         this.saveData.money += 120;
         this.hudState.money = this.saveData.money;
+        this.syncVaultInBackground({ action: 'claim_delivery_reward' });
         soundSystem.playCashRegister();
         this.showNotification('Paket suku cadang diterima Bengkel! Bonus +$120');
         this.advanceMission('m_delivery', 2);
@@ -4070,6 +4376,7 @@ export class GameEngine {
       this.saveData = unlockVehicleInSave(this.saveData, 'helicopter');
       this.hudState.money = this.saveData.money;
       this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
+      this.syncVaultInBackground({ action: 'buy_vehicle', vehicleType: 'helicopter' });
       soundSystem.playCashRegister();
       this.persistProgress(true);
     }
@@ -4502,6 +4809,10 @@ export class GameEngine {
     this.saveData.money += fish.price;
     this.hudState.money = this.saveData.money;
     this.hudState.inventory = [...this.saveData.inventory];
+    this.syncVaultInBackground({
+      action: 'claim_fish_sale',
+      items: [{ rarity: fish.rarity, size: fish.size || 'Sedang' }],
+    });
     soundSystem.playCashRegister();
     this.showNotification(`Menjual ${fish.name} [${fish.size || 'Sedang'}] seharga +$${fish.price}!`);
     this.advanceMission('m_sell_fish', 1);
@@ -4517,12 +4828,17 @@ export class GameEngine {
       this.showNotification('Belum ada ikan di tas untuk dijual!');
       return;
     }
+    const itemsForVault = this.saveData.inventory.map((f) => ({
+      rarity: f.rarity,
+      size: f.size || 'Sedang',
+    }));
     const totalEarned = this.saveData.inventory.reduce((acc, f) => acc + f.price, 0);
     const count = this.saveData.inventory.length;
     this.saveData.money += totalEarned;
     this.saveData.inventory = [];
     this.hudState.money = this.saveData.money;
     this.hudState.inventory = [];
+    this.syncVaultInBackground({ action: 'claim_fish_sale', items: itemsForVault });
     soundSystem.playCashRegister();
     this.showNotification(`Terjual semua ${count} ekor ikan seharga +$${totalEarned}!`);
     this.advanceMission('m_sell_fish', 1);
@@ -4560,6 +4876,7 @@ export class GameEngine {
       this.saveData.money += m.reward;
       this.hudState.money = this.saveData.money;
       this.hudState.activeMission = this.getFirstIncompleteMission();
+      this.syncVaultInBackground({ action: 'claim_mission', missionId: m.id });
       this.gainXp(45);
       this.completeTutorialStep('work');
       this.completeTutorialStep('earn');
@@ -5921,7 +6238,7 @@ export class GameEngine {
 
   private updateRailway(dt: number) {
     const rw = this.world.railway;
-    let trainSpeed = this.inTrain && (this.trainSpeedBoost || this.effectiveForward > 0.3) ? 32 : 18.5;
+    let trainSpeed = this.inTrain && (this.trainSpeedBoost || this.effectiveForward > 0.3) ? 35 : 21.5;
 
     if (rw.dwellTimer > 0) {
       // Allow player aboard to depart immediately by holding Forward/W
@@ -5936,11 +6253,11 @@ export class GameEngine {
     if (trainSpeed > 0) {
       rw.trainDist = (rw.trainDist + trainSpeed * dt) % RAIL_LOOP_LENGTH;
 
-      // Check arrival at any of the 4 multi-city stations
+      // Check arrival at any of the 8 multi-city stations
       for (const st of TRAIN_STATIONS) {
         const diff = Math.abs(rw.trainDist - st.loopDist);
         const wrapDiff = Math.min(diff, RAIL_LOOP_LENGTH - diff);
-        if (wrapDiff < 1.2 && rw.stoppedAtStationId !== st.id) {
+        if (wrapDiff < 1.8 && rw.stoppedAtStationId !== st.id) {
           rw.stoppedAtStationId = st.id;
           rw.dwellTimer = 4.5;
           if (this.inTrain) {

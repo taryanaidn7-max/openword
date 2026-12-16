@@ -392,6 +392,40 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SecureVault": {
+      "title": "SecureVault",
+      "description": "Server-only AES-256-GCM encrypted vault storing authoritative player cash, bank balance, vehicles, missions, and Personal City building objects together.",
+      "type": "object",
+      "properties": {
+        "alg": {
+          "type": "string",
+          "enum": ["AES-256-GCM"]
+        },
+        "kid": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "iv": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "tag": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "data": {
+          "type": "string"
+        },
+        "version": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["alg", "kid", "iv", "tag", "data", "version", "updatedAt"]
     }
   },
   "firestore": {
@@ -412,6 +446,12 @@
         "$ref": "#/entities/CharacterTemplate"
       },
       "description": "Saved 3D character templates belonging exclusively to each user profile."
+    },
+    "/users/{userId}/vault/{vaultId}": {
+      "schema": {
+        "$ref": "#/entities/SecureVault"
+      },
+      "description": "Server-only AES-256-GCM encrypted wallet + Personal City building vault (zero client read/write access)."
     },
     "/publicProfiles/{userId}": {
       "schema": {

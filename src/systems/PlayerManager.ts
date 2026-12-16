@@ -8,21 +8,29 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { DEFAULT_SAVE_DATA, saveGameData } from '../game/SaveManager';
-import { SaveData, VehicleType } from '../game/types';
+import { CityBuildObject, SaveData, VehicleType } from '../game/types';
 import {
   cloneStudioCharacterConfig,
   DEFAULT_CHARACTER_CONFIG,
   normalizeStudioCharacterConfig,
   stripUndefinedForFirestore,
 } from '../character/caract2WorldAdapter';
+import {
+  fetchEncryptedVaultState,
+  isVaultBackendConfigured,
+  type SecureVaultSnapshot,
+} from '../services/backendApi';
 
 export interface CloudProfileResult {
   isReturningPlayer: boolean;
   saveData: SaveData;
   personalCityId: string;
+  vaultProtected: boolean;
+  vaultSnapshot: SecureVaultSnapshot | null;
 }
 
 const VALID_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+const STARTER_ALLOWED_VEHICLES: VehicleType[] = ['sedan', 'pickup', 'bicycle', 'boat'];
 
 function sanitizeId(raw: string, fallback: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
@@ -47,6 +55,11 @@ class PlayerManagerImpl {
   private lastSavedHash = '';
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private profileInitializedForUid: string | null = null;
+  private vaultProtectedUid: string | null = null;
+
+  public isVaultActiveForUser(uid: string | null | undefined): boolean {
+    return Boolean(uid && this.vaultProtectedUid === sanitizeId(uid, 'player'));
+  }
 
   public async loadOrCreateCloudProfile(
     user: User,
@@ -64,13 +77,17 @@ class PlayerManagerImpl {
       handleFirestoreError(err, OperationType.GET, userPath);
     }
 
+    let isReturningPlayer = false;
+    let hydrated: SaveData;
+
     if (snap.exists()) {
+      isReturningPlayer = true;
       const data = snap.data();
       const rawCfg = data.characterConfig;
       const parsedCfg = rawCfg ? normalizeStudioCharacterConfig(rawCfg) : null;
       const ownedVehicles: VehicleType[] = Array.isArray(data.ownedVehicles)
         ? (Array.from(new Set([...data.ownedVehicles, 'bicycle', 'boat'])) as VehicleType[])
-        : [...localFallback.ownedVehicles];
+        : [...STARTER_ALLOWED_VEHICLES];
 
       const safePosRaw = data.lastSafePos;
       const safePos =
@@ -87,11 +104,11 @@ class PlayerManagerImpl {
             }
           : { ...DEFAULT_SAVE_DATA.lastSafePos };
 
-      const hydrated: SaveData = {
+      hydrated = {
         ...structuredClone(DEFAULT_SAVE_DATA),
         ...localFallback,
-        money: clampNum(data.cash, 0, 1_000_000_000, localFallback.money),
-        bankBalance: clampNum(data.bankBalance, 0, 1_000_000_000, localFallback.bankBalance),
+        money: clampNum(data.cash, 0, 1_000_000_000, DEFAULT_SAVE_DATA.money),
+        bankBalance: clampNum(data.bankBalance, 0, 1_000_000_000, DEFAULT_SAVE_DATA.bankBalance),
         level: Math.floor(clampNum(data.level, 1, 999, 1)),
         xp: Math.floor(clampNum(data.xp, 0, 1_000_000_000, 0)),
         stamina: clampNum(data.stamina, 0, 100, 100),
@@ -125,69 +142,114 @@ class PlayerManagerImpl {
           ...(typeof data.settings === 'object' && data.settings ? data.settings : {}),
         },
       };
-
-      saveGameData(hydrated);
-      this.profileInitializedForUid = uid;
-      return {
-        isReturningPlayer: true,
-        saveData: hydrated,
-        personalCityId: hydrated.personalCityId || defaultCityId,
+    } else {
+      // First-time online player: strictly comply with anti-cheat starter bounds in firestore.rules
+      const starterCash = 200;
+      const starterBank = 500;
+      const mergedNew: SaveData = {
+        ...structuredClone(DEFAULT_SAVE_DATA),
+        ...localFallback,
+        money: starterCash,
+        bankBalance: starterBank,
+        level: 1,
+        xp: 0,
+        ownedVehicles: [...STARTER_ALLOWED_VEHICLES],
+        completedMissions: [],
+        personalCityId: defaultCityId,
+        personalCityObjects: [],
+        lastWorld: 'adventure_city',
+        lastSafePos: { x: 0, y: 0, z: 14, yaw: 0 },
       };
+      const displayName = sanitizeDisplayName(user);
+      const email = (user.email || `${uid}@player.local`).slice(0, 160);
+
+      const createPayload: Record<string, unknown> = {
+        uid,
+        displayName,
+        email,
+        cash: starterCash,
+        bankBalance: starterBank,
+        level: 1,
+        xp: 0,
+        stamina: clampNum(mergedNew.stamina, 0, 100, 100),
+        tutorialCompleted: Boolean(mergedNew.tutorialCompleted),
+        ownedVehicles: [...STARTER_ALLOWED_VEHICLES],
+        completedMissions: [],
+        totalFishCaught: 0,
+        hasDeliveryPackage: false,
+        courierJobActive: Boolean(mergedNew.courierJobActive),
+        missionsActive: Boolean(mergedNew.missionsActive),
+        lastWorld: 'adventure_city',
+        lastSafePos: mergedNew.lastSafePos,
+        personalCityId: defaultCityId,
+        inventory: [],
+        characterConfig: stripUndefinedForFirestore(mergedNew.characterConfig),
+        settings: mergedNew.settings,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (user.photoURL) {
+        createPayload.photoURL = user.photoURL.slice(0, 512);
+      }
+
+      try {
+        await setDoc(userRef, createPayload);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, userPath);
+      }
+
+      await this.upsertPublicProfile(user, 1, defaultCityId);
+      hydrated = mergedNew;
     }
 
-    // First-time online player: create cloud profile strictly matching blueprint
-    const mergedNew: SaveData = {
-      ...localFallback,
-      personalCityId: defaultCityId,
-      lastWorld: 'adventure_city',
-      lastSafePos: { x: 0, y: 0, z: 14, yaw: 0 },
-    };
-    const displayName = sanitizeDisplayName(user);
-    const email = (user.email || `${uid}@player.local`).slice(0, 160);
+    // Hydrate authoritative AES-256-GCM encrypted vault (Wallet + Vehicles + Personal City Buildings)
+    let vaultProtected = false;
+    let vaultSnapshot: SecureVaultSnapshot | null = null;
+    this.vaultProtectedUid = null;
 
-    const createPayload: Record<string, unknown> = {
-      uid,
-      displayName,
-      email,
-      cash: clampNum(mergedNew.money, 0, 1_000_000_000, 200),
-      bankBalance: clampNum(mergedNew.bankBalance, 0, 1_000_000_000, 500),
-      level: Math.floor(clampNum(mergedNew.level, 1, 999, 1)),
-      xp: Math.floor(clampNum(mergedNew.xp, 0, 1_000_000_000, 0)),
-      stamina: clampNum(mergedNew.stamina, 0, 100, 100),
-      tutorialCompleted: Boolean(mergedNew.tutorialCompleted),
-      ownedVehicles: mergedNew.ownedVehicles.slice(0, 40),
-      completedMissions: mergedNew.completedMissions.slice(0, 100),
-      totalFishCaught: Math.floor(clampNum(mergedNew.totalFishCaught, 0, 1_000_000, 0)),
-      hasDeliveryPackage: Boolean(mergedNew.hasDeliveryPackage),
-      courierJobActive: Boolean(mergedNew.courierJobActive),
-      missionsActive: Boolean(mergedNew.missionsActive),
-      lastWorld: 'adventure_city',
-      lastSafePos: mergedNew.lastSafePos,
-      personalCityId: defaultCityId,
-      inventory: mergedNew.inventory.slice(0, 120),
-      characterConfig: stripUndefinedForFirestore(mergedNew.characterConfig),
-      settings: mergedNew.settings,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (user.photoURL) {
-      createPayload.photoURL = user.photoURL.slice(0, 512);
+    if (isVaultBackendConfigured() && user.emailVerified) {
+      const vaultRes = await fetchEncryptedVaultState();
+      if (vaultRes?.ok && vaultRes.vault) {
+        vaultProtected = true;
+        vaultSnapshot = vaultRes.vault;
+        this.vaultProtectedUid = uid;
+
+        const v = vaultRes.vault;
+        const vaultVehicles = Array.isArray(v.ownedVehicles)
+          ? (Array.from(new Set([...v.ownedVehicles, 'bicycle', 'boat'])) as VehicleType[])
+          : hydrated.ownedVehicles;
+        const vaultCityObjects: CityBuildObject[] = Array.isArray(v.personalCity?.objects)
+          ? v.personalCity.objects
+          : [];
+
+        hydrated = {
+          ...hydrated,
+          money: clampNum(v.cash, 0, 1_000_000_000, hydrated.money),
+          bankBalance: clampNum(v.bankBalance, 0, 1_000_000_000, hydrated.bankBalance),
+          level: Math.floor(clampNum(v.level, 1, 999, hydrated.level)),
+          xp: Math.floor(clampNum(v.xp, 0, 1_000_000_000, hydrated.xp)),
+          ownedVehicles: vaultVehicles,
+          completedMissions: Array.isArray(v.completedMissions)
+            ? v.completedMissions
+            : hydrated.completedMissions,
+          tutorialCompleted: Boolean(v.tutorialBonusClaimed || hydrated.tutorialCompleted),
+          tutorialStepsDone: Array.isArray(v.tutorialStepsClaimed) && v.tutorialStepsClaimed.length > 0
+            ? v.tutorialStepsClaimed
+            : hydrated.tutorialStepsDone,
+          personalCityId: v.personalCity?.cityId || hydrated.personalCityId || defaultCityId,
+          personalCityObjects: vaultCityObjects,
+        };
+      }
     }
 
-    try {
-      await setDoc(userRef, createPayload);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, userPath);
-    }
-
-    await this.upsertPublicProfile(user, mergedNew.level, defaultCityId);
-    saveGameData(mergedNew);
+    saveGameData(hydrated);
     this.profileInitializedForUid = uid;
-
     return {
-      isReturningPlayer: false,
-      saveData: mergedNew,
-      personalCityId: defaultCityId,
+      isReturningPlayer,
+      saveData: hydrated,
+      personalCityId: hydrated.personalCityId || defaultCityId,
+      vaultProtected,
+      vaultSnapshot,
     };
   }
 
@@ -217,20 +279,19 @@ class PlayerManagerImpl {
     }
   }
 
+  /**
+   * Saves ONLY non-sensitive profile & session state directly to Firestore `users/{uid}`.
+   * Financial balances (`cash`, `bankBalance`, `ownedVehicles`, `completedMissions`, `level`, `xp`)
+   * and Personal City buildings are strictly server-owned inside the AES-256-GCM vault!
+   */
   public scheduleCloudSave(user: User | null, data: SaveData, immediate = false) {
     if (!user || !user.emailVerified) return;
     const uid = sanitizeId(user.uid, 'player');
     if (this.profileInitializedForUid !== uid) return;
 
     const fingerprint = JSON.stringify({
-      m: data.money,
-      b: data.bankBalance,
-      l: data.level,
-      x: data.xp,
       s: Math.round(data.stamina),
       t: data.tutorialCompleted,
-      v: data.ownedVehicles.length,
-      cm: data.completedMissions.length,
       f: data.totalFishCaught,
       inv: data.inventory.length,
       w: data.lastWorld,
@@ -238,6 +299,7 @@ class PlayerManagerImpl {
       px: Math.round(data.lastSafePos.x),
       pz: Math.round(data.lastSafePos.z),
       ch: data.characterConfig?.updatedAt || data.characterConfig?.characterId || '',
+      lang: data.settings?.language,
     });
 
     if (!immediate && fingerprint === this.lastSavedHash) return;
@@ -248,16 +310,11 @@ class PlayerManagerImpl {
       const userRef = doc(db, 'users', uid);
       const personalCityId = sanitizeId(data.personalCityId || buildPersonalCityId(uid), buildPersonalCityId(uid));
 
+      // Non-financial fields only — financial & vehicle fields are locked in firestore.rules!
       const patch: Record<string, unknown> = {
         displayName: sanitizeDisplayName(user),
-        cash: clampNum(data.money, 0, 1_000_000_000, 0),
-        bankBalance: clampNum(data.bankBalance, 0, 1_000_000_000, 0),
-        level: Math.floor(clampNum(data.level, 1, 999, 1)),
-        xp: Math.floor(clampNum(data.xp, 0, 1_000_000_000, 0)),
         stamina: clampNum(data.stamina, 0, 100, 100),
         tutorialCompleted: Boolean(data.tutorialCompleted),
-        ownedVehicles: data.ownedVehicles.slice(0, 40),
-        completedMissions: data.completedMissions.slice(0, 100),
         totalFishCaught: Math.floor(clampNum(data.totalFishCaught, 0, 1_000_000, 0)),
         hasDeliveryPackage: Boolean(data.hasDeliveryPackage),
         courierJobActive: Boolean(data.courierJobActive),

@@ -12,7 +12,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { CityAccessMode, PersonalCityMeta } from '../game/types';
+import { CityAccessMode, CityBuildObject, CityObjectCategory, PersonalCityMeta } from '../game/types';
 import { buildPersonalCityId } from './PlayerManager';
 
 const DEFAULT_CITY_BOUNDS = {
@@ -52,6 +52,33 @@ function parseCityDoc(id: string, data: Record<string, unknown>): PersonalCityMe
     roadCount: typeof data.roadCount === 'number' ? data.roadCount : 1,
     npcCount: typeof data.npcCount === 'number' ? data.npcCount : 0,
     cityLevel: typeof data.cityLevel === 'number' ? data.cityLevel : 1,
+  };
+}
+
+function parseCityObjectDoc(id: string, data: Record<string, unknown>): CityBuildObject | null {
+  const kind = typeof data.kind === 'string' ? data.kind : '';
+  if (!kind) return null;
+  const catRaw = data.category;
+  const category: CityObjectCategory =
+    catRaw === 'residential' ||
+    catRaw === 'commercial' ||
+    catRaw === 'public' ||
+    catRaw === 'infrastructure'
+      ? catRaw
+      : 'residential';
+  const x = typeof data.x === 'number' && Number.isFinite(data.x) ? data.x : 0;
+  const z = typeof data.z === 'number' && Number.isFinite(data.z) ? data.z : 0;
+  const rotY = typeof data.rotY === 'number' && Number.isFinite(data.rotY) ? data.rotY : 0;
+  const level = typeof data.level === 'number' && Number.isFinite(data.level) ? Math.max(1, Math.min(20, Math.round(data.level))) : 1;
+
+  return {
+    objectId: typeof data.objectId === 'string' ? data.objectId : id,
+    category,
+    kind,
+    x,
+    z,
+    rotY,
+    level,
   };
 }
 
@@ -126,6 +153,24 @@ class CityPortalManagerImpl {
       npcCount: 0,
       cityLevel: 1,
     };
+  }
+
+  public async loadCityObjectsForVisitor(cityId: string): Promise<CityBuildObject[]> {
+    if (!cityId || cityId === 'city_local_preview') return [];
+    const path = `cities/${cityId}/objects`;
+    try {
+      const q = query(collection(db, 'cities', cityId, 'objects'), limit(250));
+      const snaps = await getDocs(q);
+      const out: CityBuildObject[] = [];
+      snaps.forEach((d) => {
+        const parsed = parseCityObjectDoc(d.id, d.data());
+        if (parsed) out.push(parsed);
+      });
+      return out;
+    } catch (err) {
+      console.warn(`[CityPortal] Could not load objects for ${path}:`, err);
+      return [];
+    }
   }
 
   public async listPermittedDestinations(user: User | null): Promise<{
