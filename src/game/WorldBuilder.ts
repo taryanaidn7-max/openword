@@ -36,6 +36,7 @@ import {
   CORE_BUS_DESTINATIONS,
   ChunkManager,
   GRAND_LAKE_BOUNDS,
+  GraphicsQuality,
   InteriorBounds,
   SAKURA_PARK_BOUNDS,
   TRAIN_STATIONS,
@@ -124,7 +125,12 @@ export interface WorldContext {
  * railway, and initializes the ChunkManager that streams terrain, outer highways,
  * countryside districts, and varied foliage as the player explores.
  */
-export function buildOpenWorld(scene: THREE.Object3D): WorldContext {
+export function buildOpenWorld(
+  targetScene: THREE.Object3D,
+  initialX = 0,
+  initialZ = 14,
+  initialQuality: GraphicsQuality = 'medium'
+): WorldContext {
   const colliders: ColliderBox[] = [];
   const interiors: InteriorBounds[] = [];
   const walkables: WalkableSurface[] = [];
@@ -134,9 +140,14 @@ export function buildOpenWorld(scene: THREE.Object3D): WorldContext {
   const trafficLights: TrafficLightGroup[] = [];
   const streetLightBulbs: THREE.MeshStandardMaterial[] = [];
 
-  // 1. Initialize Chunk Streaming Manager
-  const chunkManager = new ChunkManager(scene);
-  chunkManager.update(0, 14);
+  // 1. Initialize Chunk Streaming Manager and build initial active window around spawn
+  const chunkManager = new ChunkManager(targetScene);
+  chunkManager.setGraphicsQuality(initialQuality);
+  chunkManager.update(initialX, initialZ);
+
+  // Stage Core City static landmarks, trees, bridges, lamps, and water so ChunkManager
+  // merges them by material per 64x64m chunk and streams them in/out with player movement.
+  const scene = new THREE.Group();
 
   const matchesWalkable = (w: WalkableSurface, x: number, z: number): boolean => {
     if (w.shape === 'circle' && w.centerX !== undefined && w.centerZ !== undefined && w.radius !== undefined) {
@@ -1279,7 +1290,7 @@ export function buildOpenWorld(scene: THREE.Object3D): WorldContext {
 
   const train = createTrainSet();
   train.group.position.set(0, 0.2, 0);
-  scene.add(train.group);
+  targetScene.add(train.group);
 
   // 8. Core City Buildings (Architectural Towers, Balconies, Framed Windows, Enterable Landmarks & Houses)
   const archFrameMat = getPBRMat('archFrame', 0xf8fafc, 0.45, 0.12);
@@ -3787,25 +3798,16 @@ export function buildOpenWorld(scene: THREE.Object3D): WorldContext {
       car.position.set(sp.x, sp.y, sp.z);
       car.rotation.y = sp.yaw;
     });
-    scene.add(trainSet.group);
+    targetScene.add(trainSet.group);
     monorailTrains.push(trainSet);
     monorailDists.push(d0);
   });
   const initCableSample = sampleCableCarAtDist(0);
 
-  // Freeze static Core City matrices (huge per-frame CPU savings; skip train, monorail KRL, rides, gates, flames, and animated water)
-  const dynamicCoreRoots = new Set<THREE.Object3D>([train.group, waterMesh, amusementParkRes.group]);
+  // Dynamic Core roots remain unmerged inside their respective chunk (animated gates, rides, campfires, water)
+  const dynamicCoreRoots = new Set<THREE.Object3D>([waterMesh, amusementParkRes.group]);
   gateArms.forEach((g) => dynamicCoreRoots.add(g));
-  monorailTrains.forEach((m) => dynamicCoreRoots.add(m.group));
   campfireFlames.forEach((f) => dynamicCoreRoots.add(f));
-  scene.updateMatrixWorld(true);
-  for (const child of scene.children) {
-    if (dynamicCoreRoots.has(child) || child instanceof THREE.Light) continue;
-    child.traverse((obj) => {
-      if (dynamicCoreRoots.has(obj)) return;
-      obj.matrixAutoUpdate = false;
-    });
-  }
 
   // 10. Volumetric Clouds spread over expanded sky (shared geometries for minimal memory & GPU state)
   const clouds = new THREE.Group();
@@ -3829,7 +3831,7 @@ export function buildOpenWorld(scene: THREE.Object3D): WorldContext {
     cCluster.add(p1, p2);
     clouds.add(cCluster);
   }
-  scene.add(clouds);
+  targetScene.add(clouds);
 
   let cachedChunkCollidersRef: ColliderBox[] | null = null;
   let cachedMergedColliders: ColliderBox[] = colliders;
@@ -3993,14 +3995,19 @@ export function buildOpenWorld(scene: THREE.Object3D): WorldContext {
     });
   }
 
+  // Partition all Adventure City static structures, trees, lamps, bridges, water, and rides into chunks
+  chunkManager.ingestCoreWorld(scene, dynamicCoreRoots);
+
   let cachedChunkParksRef: AmusementParkAnimRefs[] | null = null;
+  let cachedCoreParkActive = true;
   let cachedMergedParks: AmusementParkAnimRefs[] = [amusementParkRes.anim];
   const getAllActiveAmusementParks = (): AmusementParkAnimRefs[] => {
     const active = chunkManager.getActiveAmusementParks();
-    if (active.length === 0) return [amusementParkRes.anim];
-    if (active !== cachedChunkParksRef) {
+    const coreActive = chunkManager.isCoordInActiveChunk(parkOriginX, parkOriginZ);
+    if (active !== cachedChunkParksRef || coreActive !== cachedCoreParkActive) {
       cachedChunkParksRef = active;
-      cachedMergedParks = [amusementParkRes.anim, ...active];
+      cachedCoreParkActive = coreActive;
+      cachedMergedParks = coreActive ? [amusementParkRes.anim, ...active] : active;
     }
     return cachedMergedParks;
   };

@@ -341,6 +341,7 @@ export interface SaveData {
     musicVolume: number;
     vehicleVolume: number;
     graphicsQuality: 'low' | 'medium' | 'high';
+    populationDensity: number;
     timeSpeed: number;
     language: AppLanguage;
   };

@@ -33,7 +33,8 @@ export const DEFAULT_SAVE_DATA: SaveData = {
     soundEnabled: true,
     musicVolume: 0.5,
     vehicleVolume: 0.5,
-    graphicsQuality: 'high',
+    graphicsQuality: 'medium',
+    populationDensity: 60,
     timeSpeed: 1,
     language: 'id',
   },
@@ -94,6 +95,10 @@ export function loadGameData(): SaveData {
           typeof parsed.settings?.vehicleVolume === 'number' && Number.isFinite(parsed.settings.vehicleVolume)
             ? Math.max(0, Math.min(1, parsed.settings.vehicleVolume))
             : DEFAULT_SAVE_DATA.settings.vehicleVolume,
+        populationDensity:
+          typeof parsed.settings?.populationDensity === 'number' && Number.isFinite(parsed.settings.populationDensity)
+            ? Math.max(0, Math.min(100, Math.round(parsed.settings.populationDensity)))
+            : DEFAULT_SAVE_DATA.settings.populationDensity,
       },
     };
   } catch {

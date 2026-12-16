@@ -2189,6 +2189,12 @@ function prepPart(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   return nonIdx;
 }
 
+function prepPartKeepUv(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const nonIdx = geo.index ? geo.toNonIndexed() : geo;
+  if (!nonIdx.attributes.normal) nonIdx.computeVertexNormals();
+  return nonIdx;
+}
+
 /**
  * Builds a watertight sloped 3D ribbon along (ax, az) -> (bx, bz) whose top surface tracks
  * getTopY(x, z) smoothly across slices. Eliminates vertical steps between land roads and bridges.
@@ -2541,11 +2547,26 @@ interface LoadedChunk {
   amusementParks: AmusementParkAnimRefs[];
   busStops: BusStopDestination[];
   disposables: THREE.BufferGeometry[];
+  hasWater: boolean;
+}
+
+interface CoreMultiChunkEntry {
+  obj: THREE.Object3D;
+  minCx: number;
+  maxCx: number;
+  minCz: number;
+  maxCz: number;
+  isWater: boolean;
 }
 
 export class ChunkManager {
   private scene: THREE.Object3D;
   private loadedChunks = new Map<string, LoadedChunk>();
+  private coreStaticChunks = new Map<string, THREE.Group>();
+  private attachedCoreKeys = new Set<string>();
+  private coreMultiChunkEntries: CoreMultiChunkEntry[] = [];
+  private coreWaterChunks = new Set<string>();
+  private hasVisibleWaterFlag = true;
   private lastPlayerChunkX = Number.NaN;
   private lastPlayerChunkZ = Number.NaN;
   private activeCollidersCache: ColliderBox[] = [];
@@ -2679,10 +2700,11 @@ export class ChunkManager {
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
-    this.loadRadius = quality === 'low' ? 2 : this.isMobile && quality === 'medium' ? 2 : CHUNK_LOAD_RADIUS;
+    this.loadRadius = quality === 'low' ? 1 : quality === 'medium' ? 2 : this.isMobile ? 2 : CHUNK_LOAD_RADIUS;
     this.unloadRadius = this.loadRadius + 1;
-    for (const chunk of this.loadedChunks.values()) {
-      chunk.group.traverse((obj) => {
+
+    const applyFoliageVisibility = (root: THREE.Object3D) => {
+      root.traverse((obj) => {
         const role = obj.userData?.foliageRole as string | undefined;
         if (role === 'solid_canopy') {
           obj.visible = quality !== 'high';
@@ -2692,7 +2714,237 @@ export class ChunkManager {
           obj.visible = quality === 'high';
         }
       });
+    };
+
+    for (const chunk of this.loadedChunks.values()) {
+      applyFoliageVisibility(chunk.group);
     }
+    for (const grp of this.coreStaticChunks.values()) {
+      applyFoliageVisibility(grp);
+    }
+
+    if (!Number.isNaN(this.lastPlayerChunkX) && !Number.isNaN(this.lastPlayerChunkZ)) {
+      let unloaded = false;
+      for (const [key, chunk] of this.loadedChunks.entries()) {
+        const dist = Math.max(Math.abs(chunk.cx - this.lastPlayerChunkX), Math.abs(chunk.cz - this.lastPlayerChunkZ));
+        if (dist > this.unloadRadius) {
+          this.scene.remove(chunk.group);
+          for (const geo of chunk.disposables) {
+            geo.dispose();
+          }
+          this.loadedChunks.delete(key);
+          unloaded = true;
+        }
+      }
+      this.syncCoreChunkVisibility();
+      if (unloaded) {
+        this.rebuildActiveCaches();
+      }
+    }
+  }
+
+  public isChunkCoordActive(cx: number, cz: number, marginChunks = 0): boolean {
+    if (Number.isNaN(this.lastPlayerChunkX) || Number.isNaN(this.lastPlayerChunkZ)) return true;
+    const rad = this.loadRadius + marginChunks;
+    return (
+      Math.abs(cx - this.lastPlayerChunkX) <= rad &&
+      Math.abs(cz - this.lastPlayerChunkZ) <= rad
+    );
+  }
+
+  public isCoordInActiveChunk(x: number, z: number, marginChunks = 0): boolean {
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    return this.isChunkCoordActive(cx, cz, marginChunks);
+  }
+
+  public hasVisibleWater(): boolean {
+    return this.hasVisibleWaterFlag;
+  }
+
+  /**
+   * Partitions handcrafted Adventure City (WorldBuilder) static meshes, trees, bridges,
+   * roads, lamps, water, and dynamic landmark groups into 64x64m chunks and merges static
+   * geometry per material + foliage tier so Core City streams in/out just like outer chunks.
+   */
+  public ingestCoreWorld(coreGroup: THREE.Group, dynamicRoots: Set<THREE.Object3D>): void {
+    coreGroup.updateMatrixWorld(true);
+
+    const staging = new Map<string, THREE.Group>();
+    const dynamicPerChunk = new Map<string, Set<THREE.Object3D>>();
+    const box = new THREE.Box3();
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+
+    const getStage = (key: string): THREE.Group => {
+      let g = staging.get(key);
+      if (!g) {
+        g = new THREE.Group();
+        staging.set(key, g);
+      }
+      return g;
+    };
+
+    const objectHasWaterMat = (root: THREE.Object3D): boolean => {
+      let found = false;
+      root.traverse((o) => {
+        if (found) return;
+        if (o instanceof THREE.Mesh) {
+          const m = o.material;
+          if (!Array.isArray(m) && (m as THREE.MeshStandardMaterial).bumpMap) {
+            found = true;
+          }
+        }
+      });
+      return found;
+    };
+
+    const decomposeToWorld = (obj: THREE.Object3D) => {
+      obj.matrixWorld.decompose(obj.position, obj.quaternion, obj.scale);
+      obj.updateMatrix();
+    };
+
+    const visit = (obj: THREE.Object3D) => {
+      if (dynamicRoots.has(obj)) {
+        box.setFromObject(obj);
+        if (box.isEmpty()) return;
+        box.getCenter(center);
+        box.getSize(size);
+        const isWater = objectHasWaterMat(obj);
+        decomposeToWorld(obj);
+
+        if (size.x > 84 || size.z > 84 || isWater) {
+          const minCx = Math.floor(box.min.x / CHUNK_SIZE);
+          const maxCx = Math.floor(box.max.x / CHUNK_SIZE);
+          const minCz = Math.floor(box.min.z / CHUNK_SIZE);
+          const maxCz = Math.floor(box.max.z / CHUNK_SIZE);
+          this.scene.add(obj);
+          this.coreMultiChunkEntries.push({ obj, minCx, maxCx, minCz, maxCz, isWater });
+        } else {
+          const cx = Math.floor(center.x / CHUNK_SIZE);
+          const cz = Math.floor(center.z / CHUNK_SIZE);
+          const key = `${cx},${cz}`;
+          getStage(key).add(obj);
+          let set = dynamicPerChunk.get(key);
+          if (!set) {
+            set = new Set<THREE.Object3D>();
+            dynamicPerChunk.set(key, set);
+          }
+          set.add(obj);
+        }
+        return;
+      }
+
+      if (obj instanceof THREE.InstancedMesh || obj instanceof THREE.Mesh) {
+        box.setFromObject(obj);
+        if (box.isEmpty()) return;
+        box.getCenter(center);
+        box.getSize(size);
+        const mat = obj.material;
+        const isWater = !Array.isArray(mat) && Boolean((mat as THREE.MeshStandardMaterial).bumpMap);
+        decomposeToWorld(obj);
+
+        if (size.x > 84 || size.z > 84 || isWater) {
+          const minCx = Math.floor(box.min.x / CHUNK_SIZE);
+          const maxCx = Math.floor(box.max.x / CHUNK_SIZE);
+          const minCz = Math.floor(box.min.z / CHUNK_SIZE);
+          const maxCz = Math.floor(box.max.z / CHUNK_SIZE);
+          obj.matrixAutoUpdate = false;
+          this.scene.add(obj);
+          this.coreMultiChunkEntries.push({ obj, minCx, maxCx, minCz, maxCz, isWater });
+        } else {
+          const cx = Math.floor(center.x / CHUNK_SIZE);
+          const cz = Math.floor(center.z / CHUNK_SIZE);
+          const key = `${cx},${cz}`;
+          getStage(key).add(obj);
+          if (isWater) {
+            this.coreWaterChunks.add(key);
+          }
+        }
+        return;
+      }
+
+      // Snapshot children because visiting reparents leaves out of coreGroup
+      const children = obj.children.slice();
+      for (let i = 0; i < children.length; i++) {
+        visit(children[i]);
+      }
+    };
+
+    const topChildren = coreGroup.children.slice();
+    for (let i = 0; i < topChildren.length; i++) {
+      visit(topChildren[i]);
+    }
+
+    for (const [key, grp] of staging.entries()) {
+      const dummyDisposables: THREE.BufferGeometry[] = [];
+      this.mergeChunkStaticMeshes(grp, dummyDisposables, dynamicPerChunk.get(key));
+      this.coreStaticChunks.set(key, grp);
+    }
+
+    this.syncCoreChunkVisibility();
+  }
+
+  private syncCoreChunkVisibility(): void {
+    const pcx = this.lastPlayerChunkX;
+    const pcz = this.lastPlayerChunkZ;
+    if (Number.isNaN(pcx) || Number.isNaN(pcz)) return;
+
+    const loadR = this.loadRadius;
+    const unloadR = this.unloadRadius;
+
+    for (const key of this.attachedCoreKeys) {
+      const comma = key.indexOf(',');
+      const cx = Number(key.slice(0, comma));
+      const cz = Number(key.slice(comma + 1));
+      if (Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)) > unloadR) {
+        const grp = this.coreStaticChunks.get(key);
+        if (grp) this.scene.remove(grp);
+        this.attachedCoreKeys.delete(key);
+      }
+    }
+
+    for (let dz = -loadR; dz <= loadR; dz++) {
+      for (let dx = -loadR; dx <= loadR; dx++) {
+        const key = `${pcx + dx},${pcz + dz}`;
+        if (!this.attachedCoreKeys.has(key)) {
+          const grp = this.coreStaticChunks.get(key);
+          if (grp) {
+            this.scene.add(grp);
+            this.attachedCoreKeys.add(key);
+          }
+        }
+      }
+    }
+
+    let waterVisible = false;
+    for (const entry of this.coreMultiChunkEntries) {
+      const vis =
+        pcx + loadR >= entry.minCx &&
+        pcx - loadR <= entry.maxCx &&
+        pcz + loadR >= entry.minCz &&
+        pcz - loadR <= entry.maxCz;
+      entry.obj.visible = vis;
+      if (vis && entry.isWater) waterVisible = true;
+    }
+
+    if (!waterVisible) {
+      for (const key of this.attachedCoreKeys) {
+        if (this.coreWaterChunks.has(key)) {
+          waterVisible = true;
+          break;
+        }
+      }
+    }
+    if (!waterVisible) {
+      for (const chunk of this.loadedChunks.values()) {
+        if (chunk.hasWater) {
+          waterVisible = true;
+          break;
+        }
+      }
+    }
+    this.hasVisibleWaterFlag = waterVisible;
   }
 
   public update(playerX: number, playerZ: number, immediate = false): void {
@@ -2749,7 +3001,15 @@ export class ChunkManager {
       this.initialLoaded = true;
     }
 
+    if (movedChunk || changed) {
+      this.syncCoreChunkVisibility();
+    }
+
     if (!changed) return;
+    this.rebuildActiveCaches();
+  }
+
+  private rebuildActiveCaches(): void {
 
     // Rebuild cached colliders, enterable room bounds, walkable surfaces, interactZones, elevators, parks & busStops
     const nextColliders: ColliderBox[] = [];
@@ -2820,6 +3080,7 @@ export class ChunkManager {
     const busStops: BusStopDestination[] = [];
     const dynamicRoots = new Set<THREE.Object3D>();
     const disposables: THREE.BufferGeometry[] = [];
+    let hasWater = false;
 
     const startX = cx * CHUNK_SIZE;
     const startZ = cz * CHUNK_SIZE;
@@ -2942,6 +3203,7 @@ export class ChunkManager {
 
             const lakeMesh = new THREE.Mesh(lakeGeo, isSnowLake ? this.iceWaterLakeMat : this.waterLakeMat);
             lakeMesh.position.set(nc.lake.x, WATER_SURFACE_Y, nc.lake.z);
+            hasWater = true;
 
             const pierMesh = new THREE.Mesh(pierGeo, this.woodMat);
             pierMesh.position.set(nc.lake.pierX + 2, 0.35, nc.lake.pierZ);
@@ -3000,6 +3262,7 @@ export class ChunkManager {
       const riverMat = getSnowCoverage((a0x + b0x) * 0.5, (a0z + b0z) * 0.5) > 0.48
         ? this.iceWaterLakeMat
         : this.waterLakeMat;
+      hasWater = true;
       group.add(new THREE.Mesh(geo, riverMat));
     };
 
@@ -4382,12 +4645,12 @@ export class ChunkManager {
     // Batch all static chunk meshes by material into merged draw calls (keep dynamicRoots unmerged!)
     this.mergeChunkStaticMeshes(group, disposables, dynamicRoots);
 
-    return { key, cx, cz, group, colliders, interiors, walkables, interactZones, elevators, amusementParks, busStops, disposables };
+    return { key, cx, cz, group, colliders, interiors, walkables, interactZones, elevators, amusementParks, busStops, disposables, hasWater };
   }
 
   /**
    * Collapses hundreds of static meshes inside a chunk (buildings, windows, balconies, roads,
-   * rails, tunnels, fences, rocks) into one merged BufferGeometry per shared material.
+   * rails, tunnels, fences, rocks, and foliage tiers) into one merged BufferGeometry per shared material.
    */
   private mergeChunkStaticMeshes(
     group: THREE.Group,
@@ -4401,9 +4664,10 @@ export class ChunkManager {
       geos: THREE.BufferGeometry[];
       castShadow: boolean;
       receiveShadow: boolean;
+      foliageRole?: string;
     }
 
-    const buckets = new Map<THREE.Material, Bucket>();
+    const buckets = new Map<string, Bucket>();
     const keptChildren: THREE.Object3D[] = [];
     const keptGeos = new Set<THREE.BufferGeometry>();
 
@@ -4418,28 +4682,30 @@ export class ChunkManager {
       }
       if (obj instanceof THREE.Mesh) {
         const mat = obj.material;
-        const hasFoliageRole = Boolean(obj.userData?.foliageRole);
-        if (Array.isArray(mat) || hasFoliageRole) {
+        const foliageRole = obj.userData?.foliageRole as string | undefined;
+        if (Array.isArray(mat)) {
           keptChildren.push(obj);
           keptGeos.add(obj.geometry);
           return;
         }
         const std = mat as THREE.MeshStandardMaterial;
-        // Keep vertex-colored terrain, tunnel mounds, textured signs, and bump-mapped animated water intact
-        if (std.vertexColors || std.bumpMap || std.map) {
+        const keepTexturedFoliage = Boolean(foliageRole && std.map && obj.geometry.attributes?.uv);
+        // Keep vertex-colored terrain, bump-mapped animated water, and non-foliage textured signs intact
+        if (std.vertexColors || std.bumpMap || (std.map && !keepTexturedFoliage)) {
           keptChildren.push(obj);
           keptGeos.add(obj.geometry);
           return;
         }
         const cloned = obj.geometry.clone();
         cloned.applyMatrix4(obj.matrixWorld);
-        const prepped = prepPart(cloned);
+        const prepped = keepTexturedFoliage ? prepPartKeepUv(cloned) : prepPart(cloned);
         if (prepped !== cloned) cloned.dispose();
 
-        let bucket = buckets.get(mat);
+        const bKey = `${mat.uuid}::${foliageRole || ''}::${keepTexturedFoliage ? 'uv' : 'nouv'}`;
+        let bucket = buckets.get(bKey);
         if (!bucket) {
-          bucket = { mat, geos: [], castShadow: false, receiveShadow: false };
-          buckets.set(mat, bucket);
+          bucket = { mat, geos: [], castShadow: false, receiveShadow: false, foliageRole };
+          buckets.set(bKey, bucket);
         }
         bucket.geos.push(prepped);
         if (obj.castShadow && !this.isMobile) bucket.castShadow = true;
@@ -4484,7 +4750,36 @@ export class ChunkManager {
 
     for (const bucket of buckets.values()) {
       if (bucket.geos.length === 0) continue;
-      const merged = bucket.geos.length === 1 ? bucket.geos[0] : mergeGeometries(bucket.geos, false);
+      let merged: THREE.BufferGeometry | null = null;
+      if (bucket.geos.length === 1) {
+        merged = bucket.geos[0];
+      } else {
+        try {
+          merged = mergeGeometries(bucket.geos, false);
+        } catch {
+          merged = null;
+        }
+      }
+      if (!merged && bucket.geos.length > 1) {
+        // Safe fallback if any mixed attributes prevented merge
+        for (const g of bucket.geos) {
+          g.computeBoundingSphere();
+          nextDisposables.push(g);
+          const m = new THREE.Mesh(g, bucket.mat);
+          m.castShadow = bucket.castShadow;
+          m.receiveShadow = bucket.receiveShadow;
+          if (bucket.foliageRole) {
+            m.userData.foliageRole = bucket.foliageRole;
+            if (bucket.foliageRole === 'solid_canopy') m.visible = this.graphicsQuality !== 'high';
+            else if (bucket.foliageRole === 'outer_detail') m.visible = this.graphicsQuality !== 'low';
+            else if (bucket.foliageRole === 'full_detail') m.visible = this.graphicsQuality === 'high';
+          }
+          m.updateMatrix();
+          m.matrixAutoUpdate = false;
+          group.add(m);
+        }
+        continue;
+      }
       if (bucket.geos.length > 1) {
         for (const g of bucket.geos) g.dispose();
       }
@@ -4495,6 +4790,12 @@ export class ChunkManager {
       const mesh = new THREE.Mesh(merged, bucket.mat);
       mesh.castShadow = bucket.castShadow;
       mesh.receiveShadow = bucket.receiveShadow;
+      if (bucket.foliageRole) {
+        mesh.userData.foliageRole = bucket.foliageRole;
+        if (bucket.foliageRole === 'solid_canopy') mesh.visible = this.graphicsQuality !== 'high';
+        else if (bucket.foliageRole === 'outer_detail') mesh.visible = this.graphicsQuality !== 'low';
+        else if (bucket.foliageRole === 'full_detail') mesh.visible = this.graphicsQuality === 'high';
+      }
       mesh.updateMatrix();
       mesh.matrixAutoUpdate = false;
       group.add(mesh);

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Car,
   Compass,
@@ -44,12 +44,16 @@ import {
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { GameEngine } from './game/GameEngine';
-import CharacterCreatorStudio from './components/CharacterCreatorStudio';
-import {
-  OnboardingTutorialCard,
-  ProfileBankModal,
-  TunnelPortalModal,
-} from './components/ProfileAndPortalModals';
+const CharacterCreatorStudio = lazy(() => import('./components/CharacterCreatorStudio'));
+const OnboardingTutorialCard = lazy(() =>
+  import('./components/ProfileAndPortalModals').then((m) => ({ default: m.OnboardingTutorialCard }))
+);
+const ProfileBankModal = lazy(() =>
+  import('./components/ProfileAndPortalModals').then((m) => ({ default: m.ProfileBankModal }))
+);
+const TunnelPortalModal = lazy(() =>
+  import('./components/ProfileAndPortalModals').then((m) => ({ default: m.TunnelPortalModal }))
+);
 import { authManager } from './systems/AuthManager';
 import { playerManager } from './systems/PlayerManager';
 import { cityPortalManager, createOfflineDemoCity } from './systems/CityPortalManager';
@@ -2578,12 +2582,14 @@ export default function App() {
 
       {/* Full-Body 3D Character Creator & Modular Asset Studio (KobiCraft 3D / caract2) */}
       {hud && hud.activeModal === 'character' && (
-        <CharacterCreatorStudio
-          config={hud.characterConfig}
-          authUser={authUser}
-          onChangeConfig={(next) => engineRef.current?.loadCharacterConfiguration(next)}
-          onClose={() => engineRef.current?.toggleModal('none')}
-        />
+        <Suspense fallback={null}>
+          <CharacterCreatorStudio
+            config={hud.characterConfig}
+            authUser={authUser}
+            onChangeConfig={(next) => engineRef.current?.loadCharacterConfiguration(next)}
+            onClose={() => engineRef.current?.toggleModal('none')}
+          />
+        </Suspense>
       )}
 
       {/* Modal: Controls Guide */}
@@ -2807,6 +2813,56 @@ export default function App() {
                 </div>
               </div>
 
+              <div className="bg-[#090d16] p-3 rounded-xl border border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-white font-medium">
+                      {t('Populasi NPC, Hewan & Lalu Lintas', 'NPC, Wildlife & Traffic Population')}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {t(
+                        'Atur persentase NPC, kendaraan lalu lintas, burung & hewan aktif di chunk sekitar Anda.',
+                        'Adjust the percentage of active NPCs, traffic vehicles, birds & wildlife inside nearby chunks.'
+                      )}
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 shrink-0">
+                    {settingsState.populationDensity ?? 60}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={settingsState.populationDensity ?? 60}
+                  onChange={(e) => {
+                    const pop = Number(e.target.value);
+                    setSettingsState({ ...settingsState, populationDensity: pop });
+                    engineRef.current?.updateSettings({ populationDensity: pop });
+                  }}
+                  className="w-full accent-emerald-400 cursor-pointer"
+                />
+                <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                  {[0, 25, 50, 75, 100].map((pct) => (
+                    <button
+                      key={pct}
+                      onClick={() => {
+                        setSettingsState({ ...settingsState, populationDensity: pct });
+                        engineRef.current?.updateSettings({ populationDensity: pct });
+                      }}
+                      className={`flex-1 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                        (settingsState.populationDensity ?? 60) === pct
+                          ? 'bg-emerald-400 text-slate-950'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {pct === 0 ? t('0% (Kosong)', '0% (Off)') : `${pct}%`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="pt-2 border-t border-white/10">
                 {!confirmReset ? (
                   <button
@@ -2847,57 +2903,63 @@ export default function App() {
 
       {/* Interactive Onboarding Tutorial Card (Shown for New Players Only) */}
       {hud && hud.started && !hud.paused && !hud.tutorialCompleted && hud.activeModal === 'none' && (
-        <OnboardingTutorialCard
-          steps={hud.tutorialSteps}
-          isEn={isEn}
-          onGoToTunnel={() => engineRef.current?.navigateToDarkValleyTunnel()}
-          onSkip={() => engineRef.current?.skipOrFinishTutorial()}
-        />
+        <Suspense fallback={null}>
+          <OnboardingTutorialCard
+            steps={hud.tutorialSteps}
+            isEn={isEn}
+            onGoToTunnel={() => engineRef.current?.navigateToDarkValleyTunnel()}
+            onSkip={() => engineRef.current?.skipOrFinishTutorial()}
+          />
+        </Suspense>
       )}
 
       {/* Dark Valley Tunnel Destination Selector Modal */}
       {hud && hud.activeModal === 'tunnel_portal' && (
-        <TunnelPortalModal
-          hud={hud}
-          authUser={authUser}
-          ownCity={ownCity}
-          otherCities={otherCities}
-          loading={portalLoading}
-          isEn={isEn}
-          onRefresh={() => void refreshPortalDestinations()}
-          onEnterCity={(city) => engineRef.current?.enterPersonalCity(city)}
-          onReturnAdventure={() => engineRef.current?.returnToAdventureCity()}
-          onBackOut={() => engineRef.current?.backOutFromTunnel()}
-          onSignIn={() => void handleGoogleSignIn()}
-        />
+        <Suspense fallback={null}>
+          <TunnelPortalModal
+            hud={hud}
+            authUser={authUser}
+            ownCity={ownCity}
+            otherCities={otherCities}
+            loading={portalLoading}
+            isEn={isEn}
+            onRefresh={() => void refreshPortalDestinations()}
+            onEnterCity={(city) => engineRef.current?.enterPersonalCity(city)}
+            onReturnAdventure={() => engineRef.current?.returnToAdventureCity()}
+            onBackOut={() => engineRef.current?.backOutFromTunnel()}
+            onSignIn={() => void handleGoogleSignIn()}
+          />
+        </Suspense>
       )}
 
       {/* Player Profile, Bank & Personal City Access Settings Modal */}
       {hud && hud.activeModal === 'profile' && (
-        <ProfileBankModal
-          hud={hud}
-          authUser={authUser}
-          ownCity={ownCity}
-          cloudSyncStatus={cloudSyncStatus}
-          isEn={isEn}
-          onClose={() => engineRef.current?.toggleModal('none')}
-          onSignIn={() => void handleGoogleSignIn()}
-          onSignOut={() => void handleSignOut()}
-          onSyncNow={() => void handleManualCloudSync()}
-          onDeposit={(amt) => {
-            engineRef.current?.depositToBank(amt);
-          }}
-          onWithdraw={(amt) => {
-            engineRef.current?.withdrawFromBank(amt);
-          }}
-          onSaveCitySettings={handleSaveCitySettings}
-          onGoToTunnel={() => engineRef.current?.navigateToDarkValleyTunnel()}
-          onApplyCharacterTemplate={(cfg) => {
-            engineRef.current?.loadCharacterConfiguration(cfg);
-            engineRef.current?.toggleModal('none');
-          }}
-          onOpenCharacterStudio={() => engineRef.current?.toggleModal('character')}
-        />
+        <Suspense fallback={null}>
+          <ProfileBankModal
+            hud={hud}
+            authUser={authUser}
+            ownCity={ownCity}
+            cloudSyncStatus={cloudSyncStatus}
+            isEn={isEn}
+            onClose={() => engineRef.current?.toggleModal('none')}
+            onSignIn={() => void handleGoogleSignIn()}
+            onSignOut={() => void handleSignOut()}
+            onSyncNow={() => void handleManualCloudSync()}
+            onDeposit={(amt) => {
+              engineRef.current?.depositToBank(amt);
+            }}
+            onWithdraw={(amt) => {
+              engineRef.current?.withdrawFromBank(amt);
+            }}
+            onSaveCitySettings={handleSaveCitySettings}
+            onGoToTunnel={() => engineRef.current?.navigateToDarkValleyTunnel()}
+            onApplyCharacterTemplate={(cfg) => {
+              engineRef.current?.loadCharacterConfiguration(cfg);
+              engineRef.current?.toggleModal('none');
+            }}
+            onOpenCharacterStudio={() => engineRef.current?.toggleModal('character')}
+          />
+        </Suspense>
       )}
 
       {/* Start Screen / Login & Pause Overlay */}

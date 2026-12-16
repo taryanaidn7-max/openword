@@ -319,6 +319,7 @@ export class CharacterAnimationController {
 
   // Carry prop & expression popup meshes
   private carryCrate: THREE.Mesh;
+  private carryPropEnabled = true;
   private popupGroup: THREE.Group;
   private currentPopupSymbol: string | null = null;
 
@@ -361,6 +362,13 @@ export class CharacterAnimationController {
     this.playAnimation('idle', false);
   }
 
+  public setCarryPropEnabled(enabled: boolean) {
+    this.carryPropEnabled = enabled;
+    if (!enabled) {
+      this.carryCrate.visible = false;
+    }
+  }
+
   public updateConfig(config: CharacterConfig) {
     this.config = config;
     this.tempEmotion = null;
@@ -392,7 +400,7 @@ export class CharacterAnimationController {
 
     this.currentAction = nextAction;
     this.currentAnim = anim;
-    this.carryCrate.visible = anim === 'carry' || anim === 'pick_up';
+    this.carryCrate.visible = this.carryPropEnabled && (anim === 'carry' || anim === 'pick_up');
 
     if (useCoupledEmotion) {
       const meta = ANIMATION_LIST.find((a) => a.id === anim);
@@ -403,6 +411,15 @@ export class CharacterAnimationController {
         this.tempEmotion = null;
       }
     }
+  }
+
+  public setExternalMotionState(anim: AnimationId) {
+    if (this.currentAction) {
+      this.mixer.stopAllAction();
+      this.currentAction = null;
+    }
+    this.currentAnim = anim;
+    this.carryCrate.visible = this.carryPropEnabled && (anim === 'carry' || anim === 'pick_up');
   }
 
   private getEffectiveFace(): FaceConfig {
