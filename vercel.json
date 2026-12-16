@@ -1,9 +1,17 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
+  "framework": null,
+  "buildCommand": "mkdir -p .vercel-api-dist",
+  "outputDirectory": ".vercel-api-dist",
   "rewrites": [
     {
       "source": "/api/(.*)",
       "destination": "/api/$1"
+    },
+    {
+      "source": "/",
+      "destination": "/api/health"
     }
   ],
   "headers": [

@@ -474,6 +474,7 @@ export interface GameHUDState {
   isPillion: boolean;
   activeVehicleName: string;
   cameraMode: CameraMode;
+  hideCharacter: boolean;
   timeOfDay: number; // 0 to 24
   weather: 'clear' | 'rain' | 'snow';
   inSnowRegion: boolean;

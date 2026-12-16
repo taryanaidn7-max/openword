@@ -31,6 +31,7 @@ import {
   Sparkles,
   Building2,
   Eye,
+  EyeOff,
   Bus,
   MapPin,
   Navigation,
@@ -494,6 +495,30 @@ export default function App() {
               <span className="font-mono-num font-bold text-cyan-300 shrink-0">[{hud.currentCityCode}]</span>
               <span className="text-slate-100 font-medium truncate">{hud.currentCityName}</span>
             </button>
+
+            {/* Quick 1-Tap Hide Character / Direct First-Person POV Toggle */}
+            <button
+              onClick={() => engineRef.current?.toggleHideCharacter()}
+              title={t(
+                'Sembunyikan Karakter / Kamera POV Langsung (V) — Tampilkan stang sepeda/motor atau stir & dashboard mobil',
+                'Hide Character / Direct First-Person POV (V) — Show handlebars or car steering & dashboard'
+              )}
+              className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer shrink-0 ${
+                hud.hideCharacter
+                  ? 'bg-emerald-600/90 hover:bg-emerald-500 border-emerald-300/60 text-white'
+                  : 'bg-[#090d16]/90 hover:bg-[#111827] border-white/15 text-slate-200'
+              }`}
+            >
+              {hud.hideCharacter ? (
+                <EyeOff className="w-3.5 h-3.5 text-white shrink-0" />
+              ) : (
+                <Eye className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {hud.hideCharacter ? t('POV Aktif', 'POV On') : t('Hide Karakter', 'Hide Char')}
+              </span>
+              <span className="sm:hidden">{hud.hideCharacter ? 'POV' : 'Hide'}</span>
+            </button>
           </div>
 
           {/* Player Stamina Bar (1 meal lasts 5 in-game days) */}
@@ -567,6 +592,30 @@ export default function App() {
                 </span>
                 <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-semibold">
                   {cameraModeLabel}
+                </span>
+              </button>
+              <button
+                onClick={() => {
+                  engineRef.current?.toggleHideCharacter();
+                }}
+                className="w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  {hud.hideCharacter ? (
+                    <EyeOff className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <Eye className="w-4 h-4 text-slate-400 shrink-0" />
+                  )}
+                  <span>{t('Hide Karakter / POV (V)', 'Hide Character / POV (V)')}</span>
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                    hud.hideCharacter
+                      ? 'bg-emerald-500/25 text-emerald-300'
+                      : 'bg-slate-700/70 text-slate-400'
+                  }`}
+                >
+                  {hud.hideCharacter ? 'ON' : 'OFF'}
                 </span>
               </button>
               <button
@@ -2615,17 +2664,17 @@ export default function App() {
                 <p><strong className="text-white">E (Interact):</strong> Enter/Exit Vehicles, Sit on Sakura Park Benches, Open Shops, Ride Amusement Park Rides (${TRANSIT_FARES.park_ride}), Train (${TRANSIT_FARES.train}), Sky Monorail (${TRANSIT_FARES.cable_car}), or Bus (${TRANSIT_FARES.bus}).</p>
                 <p><strong className="text-white">F (Fish) & Fish Market:</strong> Catch random fish (Small to Giant) and sell them at Fish Market stalls in any city.</p>
                 <p><strong className="text-white">Camping & Sakura Park:</strong> Cross the East wooden bridge (Z: 82) for Riverside Camping, or cycle through the blooming Sakura Blossom Park.</p>
-                <p><strong className="text-white">C / M / Drag Screen:</strong> Switch Camera (C), World Map & Quests (M), Rotate Camera 360°.</p>
+                <p><strong className="text-white">C / V / M / Drag Screen:</strong> Switch Camera (C), Hide Character / First-Person POV Cockpit (V), World Map & Quests (M), Rotate Camera 360° (also look left/right inside Ferris Wheel cabin).</p>
               </div>
             ) : (
               <div className="space-y-2.5 text-xs text-slate-300">
-                <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan (termasuk naik tangga dalam rumah), Mengemudi (lampu depan otomatis malam, lampu rem merah, & sein kuning saat belok), atau Percepat Kereta Wisata</p>
+                <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan (termasuk naik tangga dalam rumah), Mengemudi (lampu depan otomatis malam, lampu rem merah, & sein kuning saat belok), atau menengok kanan-kiri saat naik Bianglala</p>
                 <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi)</p>
                 <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint)</p>
                 <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan, Duduk di Bangku Taman Sakura, Buka Toko Ikan, Naik Wahana Bermain (${TRANSIT_FARES.park_ride}), Kereta (${TRANSIT_FARES.train}), KRL Gantung (${TRANSIT_FARES.cable_car}), atau Bus (${TRANSIT_FARES.bus}). Mobil, motor, sepeda & perahu gratis dan otomatis kembali ke posisi awal bila ditinggal 30 detik!</p>
                 <p><strong className="text-white">F (Mancing) & Toko Ikan:</strong> Memancing ikan acak (Kecil hingga Sangat Besar) lalu jual di maksimal 2 Toko Ikan di setiap kota.</p>
                 <p><strong className="text-white">Kemah Sungai & Taman Bunga Sakura:</strong> Seberangi jembatan kayu Timur (Z: 82) menuju 5 Tenda Kemah & Api Unggun di tepi sungai, atau bersepeda santai di jalur Taman Bunga Sakura.</p>
-                <p><strong className="text-white">C / M / Drag Layar:</strong> Ganti Sudut Kamera (C), Peta Dunia & Misi (M), Putar Kamera 360 Derajat.</p>
+                <p><strong className="text-white">C / V / M / Drag Layar:</strong> Ganti Sudut Kamera (C), Hide Karakter / Mode POV Kokpit Stang & Stir (V), Peta Dunia & Misi (M), Putar Kamera 360 Derajat.</p>
               </div>
             )}
           </div>

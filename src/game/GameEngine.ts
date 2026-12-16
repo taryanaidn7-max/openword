@@ -59,6 +59,7 @@ import {
   WorldPlayerRig,
 } from '../character/caract2WorldAdapter';
 import { exportGroupToGLB } from '../engine/characterApi';
+import { validateEconomyTransaction } from '../services/backendApi';
 import type { AnimationId, CharacterConfig, EmotionId } from '../types/character';
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
 import {
@@ -101,6 +102,7 @@ import {
   unlockVehicleInSave,
 } from './SaveManager';
 import { soundSystem } from './SoundSystem';
+import { classifyVehicleCockpit, FirstPersonCockpitSystem } from './FirstPersonCockpitBuilder';
 
 // Pre-allocated vectors & colors for Zero-GC inside the animation loop
 const _forward = new THREE.Vector3();
@@ -110,6 +112,7 @@ const _camOffset = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 const _desiredCamPos = new THREE.Vector3();
 const _worldRidePos = new THREE.Vector3();
+const _ferrisCabinPos = new THREE.Vector3();
 const _nightColor = new THREE.Color(0x0f1a36);
 const _sunsetColor = new THREE.Color(0xf97316);
 const _noonColor = new THREE.Color(0x7dd3fc);
@@ -302,6 +305,10 @@ export class GameEngine {
   private camYaw = 0;
   private camPitch = 0.38;
   private cameraMode: CameraMode = 'third_person';
+  private hideCharacter = false;
+  private cockpitSystem!: FirstPersonCockpitSystem;
+  private hiddenExteriorVehicle: VehicleInstance | null = null;
+  private hiddenFerrisCabin: THREE.Object3D | null = null;
 
   // Dedicated Full-Body Character Studio
   private studioScene!: THREE.Scene;
@@ -429,6 +436,7 @@ export class GameEngine {
       activeVehicleName: '',
       isPillion: false,
       cameraMode: 'third_person',
+      hideCharacter: false,
       timeOfDay: 10.5,
       weather: 'clear',
       inSnowRegion: false,
@@ -698,16 +706,24 @@ export class GameEngine {
 
   public depositToBank(amount: number): boolean {
     const clean = Math.floor(amount);
-    if (!Number.isFinite(clean) || clean <= 0 || clean > this.saveData.money) {
+    const prevMoney = this.saveData.money;
+    const prevBank = this.saveData.bankBalance ?? 0;
+    if (!Number.isFinite(clean) || clean <= 0 || clean > prevMoney) {
       this.showNotification('Saldo tunai tidak cukup untuk setor ke Bank.');
       return false;
     }
-    this.saveData.money -= clean;
-    this.saveData.bankBalance = (this.saveData.bankBalance ?? 0) + clean;
+    this.saveData.money = prevMoney - clean;
+    this.saveData.bankBalance = prevBank + clean;
     this.hudState.money = this.saveData.money;
     this.hudState.bankBalance = this.saveData.bankBalance;
     soundSystem.playCashRegister();
     this.showNotification(`Setor $${clean} ke Rekening Bank berhasil!`);
+    void validateEconomyTransaction({
+      kind: 'bank_deposit',
+      amount: clean,
+      currentMoney: prevMoney,
+      currentBank: prevBank,
+    });
     this.persistProgress(true);
     this.emitHUD();
     return true;
@@ -715,17 +731,24 @@ export class GameEngine {
 
   public withdrawFromBank(amount: number): boolean {
     const clean = Math.floor(amount);
+    const prevMoney = this.saveData.money;
     const currentBank = this.saveData.bankBalance ?? 0;
     if (!Number.isFinite(clean) || clean <= 0 || clean > currentBank) {
       this.showNotification('Saldo Bank tidak cukup untuk ditarik.');
       return false;
     }
     this.saveData.bankBalance = currentBank - clean;
-    this.saveData.money += clean;
+    this.saveData.money = prevMoney + clean;
     this.hudState.money = this.saveData.money;
     this.hudState.bankBalance = this.saveData.bankBalance;
     soundSystem.playCashRegister();
     this.showNotification(`Tarik tunai $${clean} dari Bank berhasil!`);
+    void validateEconomyTransaction({
+      kind: 'bank_withdraw',
+      amount: clean,
+      currentMoney: prevMoney,
+      currentBank,
+    });
     this.persistProgress(true);
     this.emitHUD();
     return true;
@@ -1039,7 +1062,7 @@ export class GameEngine {
     this.camera = new THREE.PerspectiveCamera(
       62,
       (this.container.clientWidth || window.innerWidth) / (this.container.clientHeight || window.innerHeight),
-      0.2,
+      0.06,
       isMobile ? 210 : 275
     );
 
@@ -1107,6 +1130,9 @@ export class GameEngine {
     this.playerRig.root.position.copy(this.playerPos);
     this.scene.add(this.playerRig.root);
     this.scene.add(this.playerRig.bobber);
+
+    this.cockpitSystem = new FirstPersonCockpitSystem();
+    this.scene.add(this.cockpitSystem.root);
 
     // Hydrate user-uploaded custom GLB heads & hairs from IndexedDB and refresh world rig when ready
     this.unsubCustomHeads = subscribeCustomHeads(() => {
@@ -1991,6 +2017,8 @@ export class GameEngine {
       this.triggerFishingAction();
     } else if (e.code === 'KeyC') {
       this.cycleCameraMode();
+    } else if (e.code === 'KeyV') {
+      this.toggleHideCharacter();
     } else if (e.code === 'KeyM') {
       this.toggleModal('map');
     } else if (e.code === 'KeyH') {
@@ -2012,7 +2040,7 @@ export class GameEngine {
 
   public rotateCameraByDelta(dx: number, dy: number) {
     this.camYaw -= dx * 0.0055;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, -0.58, 1.25);
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, -0.72, 1.25);
   }
 
   public startGame() {
@@ -2447,6 +2475,68 @@ export class GameEngine {
     const nextIdx = (modes.indexOf(this.cameraMode) + 1) % modes.length;
     this.cameraMode = modes[nextIdx];
     this.hudState.cameraMode = this.cameraMode;
+    this.emitHUD();
+  }
+
+  private restoreHiddenExteriorVehicle() {
+    if (this.hiddenExteriorVehicle) {
+      this.hiddenExteriorVehicle.group.visible = true;
+      this.hiddenExteriorVehicle = null;
+    }
+  }
+
+  private restoreHiddenFerrisCabin() {
+    if (this.hiddenFerrisCabin) {
+      this.hiddenFerrisCabin.visible = true;
+      this.hiddenFerrisCabin = null;
+    }
+  }
+
+  private restoreHiddenCockpitTargets() {
+    this.restoreHiddenExteriorVehicle();
+    this.restoreHiddenFerrisCabin();
+  }
+
+  public toggleHideCharacter() {
+    this.hideCharacter = !this.hideCharacter;
+    this.hudState.hideCharacter = this.hideCharacter;
+
+    if (this.hideCharacter) {
+      this.camPitch = 0.05;
+      if (this.activeVehicle) {
+        this.camYaw = this.activeVehicle.group.rotation.y;
+      } else if (!this.inFerrisWheel && !this.inTrain && !this.inCableCar) {
+        this.camYaw = this.playerYaw;
+      }
+      if (this.playerRig && this.hudState.activeModal !== 'character') {
+        this.playerRig.root.visible = false;
+      }
+      this.showNotification(
+        this.saveData.settings.language === 'en'
+          ? 'Character Hidden (First-Person POV Active)'
+          : 'Karakter Disembunyikan — Kamera POV Langsung Aktif'
+      );
+    } else {
+      this.restoreHiddenExteriorVehicle();
+      if (!this.inFerrisWheel) {
+        this.restoreHiddenFerrisCabin();
+        this.cockpitSystem?.hide();
+      }
+      if (this.playerRig) {
+        const shouldHideRig =
+          this.inTrain ||
+          this.inCableCar ||
+          this.inFerrisWheel ||
+          (this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
+        this.playerRig.root.visible = !shouldHideRig;
+      }
+      this.camPitch = 0.34;
+      this.showNotification(
+        this.saveData.settings.language === 'en'
+          ? 'Character Shown (Third-Person Camera)'
+          : 'Karakter Ditampilkan Kembali'
+      );
+    }
     this.emitHUD();
   }
 
@@ -3187,7 +3277,11 @@ export class GameEngine {
     const rig = this.playerRig;
     if (rideType === 'ferris_wheel') {
       rig.root.visible = false;
-      this.showNotification(`Naik Bianglala Raksasa (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
+      this.camYaw = 0;
+      this.camPitch = 0.05;
+      this.showNotification(
+        `Naik Bianglala Raksasa (-$${TRANSIT_FARES.park_ride})! Geser layar / A-D untuk menengok kanan-kiri, E untuk turun.`
+      );
     } else if (rideType === 'carousel') {
       const horse = bestPark.carouselHorses[0];
       if (horse) {
@@ -3294,7 +3388,9 @@ export class GameEngine {
     const landY = this.world.getGroundHeight(landX, landZ, ridePark.worldOrigin.y + 0.25);
     this.playerPos.set(landX, landY, landZ);
     rig.root.position.copy(this.playerPos);
-    rig.root.visible = true;
+    this.restoreHiddenCockpitTargets();
+    this.cockpitSystem?.hide();
+    rig.root.visible = !this.hideCharacter;
 
     this.hudState.inFerrisWheel = false;
     this.hudState.activeParkRide = null;
@@ -3948,6 +4044,10 @@ export class GameEngine {
     this.activeVehicle = vehicle;
     this.playerBlockedTimer = 0;
     this.vehicleBlockedTimer = 0;
+    if (this.hideCharacter) {
+      this.camYaw = vehicle.group.rotation.y;
+      this.camPitch = 0.05;
+    }
 
     if (!vehicle.hasOpenCabin) {
       this.playerRig.root.visible = false;
@@ -4069,7 +4169,9 @@ export class GameEngine {
     this.playerYaw = angle;
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.y = this.playerYaw;
-    this.playerRig.root.visible = true;
+    this.restoreHiddenCockpitTargets();
+    this.cockpitSystem?.hide();
+    this.playerRig.root.visible = !this.hideCharacter;
 
     const targetRoot = this.worldMode === 'personal_city' ? this.personalCityRoot : this.adventureRoot;
     if (v.group.parent !== targetRoot) {
@@ -4852,7 +4954,11 @@ export class GameEngine {
         : 0;
     if (turnAuthority > 0) {
       const dirSign = Math.abs(v.speed) > 0.25 ? (v.speed >= 0 ? 1 : -1) : throttle >= 0 ? 1 : -1;
-      v.group.rotation.y += v.steering * v.handling * dirSign * dt * turnAuthority;
+      const deltaHeading = v.steering * v.handling * dirSign * dt * turnAuthority;
+      v.group.rotation.y += deltaHeading;
+      if (this.hideCharacter) {
+        this.camYaw += deltaHeading;
+      }
     }
 
     const heading = v.group.rotation.y;
@@ -5075,7 +5181,7 @@ export class GameEngine {
     this.playerPos.copy(v.group.position);
     this.playerYaw = v.group.rotation.y;
 
-    if (Math.abs(v.speed) > 2.0) {
+    if (!this.hideCharacter && Math.abs(v.speed) > 2.0) {
       let angleDiff = v.group.rotation.y - this.camYaw;
       while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
       while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
@@ -5088,7 +5194,11 @@ export class GameEngine {
   }
 
   private updateCamera(dt: number) {
+    const isNightNow = this.hudState.timeOfDay >= 18.0 || this.hudState.timeOfDay < 6.0;
+
     if (this.hudState.activeModal === 'character') {
+      this.restoreHiddenCockpitTargets();
+      this.cockpitSystem?.hide();
       const isNarrow = window.innerWidth < 768;
       const dist = isNarrow ? 3.25 : 2.95;
       // Offset look target slightly lower on mobile (drawer at bottom) or right on desktop (drawer on right)
@@ -5118,9 +5228,31 @@ export class GameEngine {
     }
 
     if (this.inTrain) {
+      this.restoreHiddenCockpitTargets();
+      this.cockpitSystem?.hide();
       const rw = this.world.railway;
       const w1 = rw.train.wagons[0];
       const trainTarget = w1.position;
+      if (this.hideCharacter) {
+        const yaw = w1.rotation.y;
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        const camLx = 0.45;
+        const camLz = 0.85;
+        const eyeX = trainTarget.x + camLx * cosY + camLz * sinY;
+        const eyeY = trainTarget.y + 2.52;
+        const eyeZ = trainTarget.z - camLx * sinY + camLz * cosY;
+        const fpPitch = THREE.MathUtils.clamp(this.camPitch, -0.58, 0.72);
+        const cp = Math.cos(fpPitch);
+        this.camera.position.set(eyeX, eyeY, eyeZ);
+        _camTarget.set(
+          eyeX + Math.sin(this.camYaw) * cp * 22,
+          eyeY - Math.sin(fpPitch) * 22,
+          eyeZ + Math.cos(this.camYaw) * cp * 22
+        );
+        this.camera.lookAt(_camTarget);
+        return;
+      }
       if (this.cameraMode === 'hood') {
         const yaw = w1.rotation.y;
         const cosY = Math.cos(yaw);
@@ -5163,9 +5295,29 @@ export class GameEngine {
     }
 
     if (this.inCableCar) {
+      this.restoreHiddenCockpitTargets();
+      this.cockpitSystem?.hide();
       const cc = this.world.cableCar;
       const leadCar = cc.trains[cc.activeTrainIdx].cars[0];
       const cPos = leadCar.position;
+      if (this.hideCharacter) {
+        const yaw = leadCar.rotation.y;
+        const fx = Math.sin(yaw);
+        const fz = Math.cos(yaw);
+        const eyeX = cPos.x + fx * 1.2;
+        const eyeY = cPos.y - 2.58;
+        const eyeZ = cPos.z + fz * 1.2;
+        const fpPitch = THREE.MathUtils.clamp(this.camPitch, -0.68, 0.85);
+        const cp = Math.cos(fpPitch);
+        this.camera.position.set(eyeX, eyeY, eyeZ);
+        _camTarget.set(
+          eyeX + Math.sin(this.camYaw) * cp * 24,
+          eyeY - Math.sin(fpPitch) * 24,
+          eyeZ + Math.cos(this.camYaw) * cp * 24
+        );
+        this.camera.lookAt(_camTarget);
+        return;
+      }
       if (this.cameraMode === 'hood') {
         const yaw = leadCar.rotation.y;
         const fx = Math.sin(yaw);
@@ -5195,7 +5347,70 @@ export class GameEngine {
     }
 
     if (this.inFerrisWheel || this.activeParkRide) {
+      this.restoreHiddenExteriorVehicle();
       const isFerris = this.activeParkRide === 'ferris_wheel' || this.inFerrisWheel;
+      const ridePark = this.activeFerrisPark ?? this.world.amusementPark;
+
+      // Inside-gondola panoramic 360° POV when riding the Ferris wheel (default + Hide Karakter; Far Chase still lets you view from outside)
+      if (isFerris && (this.hideCharacter || this.cameraMode !== 'far_chase')) {
+        const cabinObj = ridePark.ferrisCabins[0] ?? null;
+        if (this.hiddenFerrisCabin && this.hiddenFerrisCabin !== cabinObj) {
+          this.hiddenFerrisCabin.visible = true;
+        }
+        if (cabinObj) {
+          cabinObj.visible = false;
+          this.hiddenFerrisCabin = cabinObj;
+        }
+        this.playerRig.root.visible = false;
+
+        const hubAngle = ridePark.ferrisWheelHub.rotation.z;
+        _ferrisCabinPos.set(
+          ridePark.ferrisCenterWorld.x + Math.cos(hubAngle) * ridePark.ferrisRadius,
+          ridePark.ferrisCenterWorld.y + Math.sin(hubAngle) * ridePark.ferrisRadius,
+          ridePark.ferrisCenterWorld.z
+        );
+        const eyePos = this.cockpitSystem.syncFerrisCabin({
+          cabinWorldPos: _ferrisCabinPos,
+          isNight: isNightNow,
+          elapsed: this.elapsedTime,
+        });
+        const fpPitch = THREE.MathUtils.clamp(this.camPitch, -0.72, 0.85);
+        const cp = Math.cos(fpPitch);
+        this.camera.position.copy(eyePos);
+        _camTarget.set(
+          eyePos.x + Math.sin(this.camYaw) * cp * 24,
+          eyePos.y - Math.sin(fpPitch) * 24,
+          eyePos.z + Math.cos(this.camYaw) * cp * 24
+        );
+        this.camera.lookAt(_camTarget);
+        return;
+      }
+
+      this.restoreHiddenFerrisCabin();
+      this.cockpitSystem?.hide();
+
+      // First-person POV for carousel, swing, and pirate ship when Hide Karakter is ON
+      if (!isFerris && this.hideCharacter) {
+        this.playerRig.root.visible = false;
+        const eyeX = this.playerPos.x;
+        const eyeY = this.playerPos.y + 1.18;
+        const eyeZ = this.playerPos.z;
+        const fpPitch = THREE.MathUtils.clamp(this.camPitch, -0.68, 0.82);
+        const cp = Math.cos(fpPitch);
+        this.camera.position.set(eyeX, eyeY, eyeZ);
+        _camTarget.set(
+          eyeX + Math.sin(this.camYaw) * cp * 20,
+          eyeY - Math.sin(fpPitch) * 20,
+          eyeZ + Math.cos(this.camYaw) * cp * 20
+        );
+        this.camera.lookAt(_camTarget);
+        return;
+      }
+
+      if (!isFerris) {
+        this.playerRig.root.visible = true;
+      }
+
       const dist = isFerris
         ? this.cameraMode === 'far_chase'
           ? 24
@@ -5221,7 +5436,89 @@ export class GameEngine {
       return;
     }
 
+    this.restoreHiddenFerrisCabin();
+
     const targetObjPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+
+    // First-Person Cockpit POV when Hide Karakter is ON while driving any vehicle
+    if (this.activeVehicle && this.hideCharacter) {
+      const v = this.activeVehicle;
+      if (this.hiddenExteriorVehicle && this.hiddenExteriorVehicle !== v) {
+        this.hiddenExteriorVehicle.group.visible = true;
+      }
+      v.group.visible = false;
+      this.hiddenExteriorVehicle = v;
+      this.playerRig.root.visible = false;
+
+      const eyePos = this.cockpitSystem.syncVehicleCockpit({
+        vehicleType: v.type,
+        paintColor: v.paintColor,
+        worldPos: v.group.position,
+        heading: v.group.rotation.y,
+        pitch: v.bodyGroup.rotation.x,
+        roll: v.bodyGroup.rotation.z,
+        steering: v.steering,
+        speedKmh: Math.abs(v.speed) * 3.6,
+        fuel: v.fuel,
+        isNight: isNightNow,
+        elapsed: this.elapsedTime,
+      });
+
+      const cockpitKind = classifyVehicleCockpit(v.type);
+      const maxHeadYaw = cockpitKind === 'car' ? 1.48 : 2.08;
+      let relYaw = this.camYaw - v.group.rotation.y;
+      while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+      while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+      if (relYaw > maxHeadYaw) {
+        relYaw = maxHeadYaw;
+        this.camYaw = v.group.rotation.y + relYaw;
+      } else if (relYaw < -maxHeadYaw) {
+        relYaw = -maxHeadYaw;
+        this.camYaw = v.group.rotation.y + relYaw;
+      }
+
+      const lookYaw = v.group.rotation.y + relYaw;
+      const lookPitch = THREE.MathUtils.clamp(this.camPitch, -0.45, 0.52);
+      const cp = Math.cos(lookPitch);
+      this.camera.position.copy(eyePos);
+      _camTarget.set(
+        eyePos.x + Math.sin(lookYaw) * cp * 24,
+        eyePos.y - Math.sin(lookPitch) * 24,
+        eyePos.z + Math.cos(lookYaw) * cp * 24
+      );
+      this.camera.lookAt(_camTarget);
+      return;
+    }
+
+    this.restoreHiddenExteriorVehicle();
+    this.cockpitSystem?.hide();
+
+    // First-Person On-Foot / Bench / Fishing POV when Hide Karakter is ON
+    if (!this.activeVehicle && this.hideCharacter) {
+      this.playerRig.root.visible = false;
+      const walkBob =
+        this.playerIsMovingNow && this.isGrounded && !this.sittingBench
+          ? Math.sin(this.walkAnimTime * 2.0) * (this.effectiveSprint ? 0.042 : 0.024)
+          : 0;
+      const eyeY = this.sittingBench
+        ? this.sittingBench.y + 1.08
+        : this.playerPos.y + 1.82 + walkBob;
+      const fpPitch = THREE.MathUtils.clamp(this.camPitch, -0.72, 0.88);
+      const cp = Math.cos(fpPitch);
+      this.camera.position.set(this.playerPos.x, eyeY, this.playerPos.z);
+      _camTarget.set(
+        this.playerPos.x + Math.sin(this.camYaw) * cp * 22,
+        eyeY - Math.sin(fpPitch) * 22,
+        this.playerPos.z + Math.cos(this.camYaw) * cp * 22
+      );
+      this.camera.lookAt(_camTarget);
+      return;
+    }
+
+    if (this.playerRig) {
+      const shouldShowRig = !this.activeVehicle || this.activeVehicle.hasOpenCabin;
+      this.playerRig.root.visible = shouldShowRig;
+    }
 
     if (this.activeVehicle && this.cameraMode === 'hood') {
       const heading = this.activeVehicle.group.rotation.y;
@@ -7598,6 +7895,18 @@ export class GameEngine {
           }
         } else {
           this.playerIsMovingNow = false;
+          // Allow turning head left/right & tilting up/down with A/D/W/S or joystick while riding Ferris wheel / park rides / train / cable car
+          if (
+            (this.inFerrisWheel || this.activeParkRide || ((this.inTrain || this.inCableCar) && this.hideCharacter)) &&
+            this.hudState.activeModal === 'none'
+          ) {
+            if (Math.abs(this.effectiveRight) > 0.04) {
+              this.camYaw -= this.effectiveRight * dt * 1.65;
+            }
+            if (Math.abs(this.effectiveForward) > 0.04) {
+              this.camPitch = THREE.MathUtils.clamp(this.camPitch - this.effectiveForward * dt * 1.05, -0.72, 0.85);
+            }
+          }
         }
 
         // Drive modular character animations, face blinking/emotions, living accessories & 5-second auto idle poses
@@ -7773,6 +8082,7 @@ export class GameEngine {
     if (this.playerRig) {
       disposeWorldPlayerRig(this.playerRig);
     }
+    this.cockpitSystem?.dispose();
     if (this.renderer) {
       this.renderer.dispose();
     }

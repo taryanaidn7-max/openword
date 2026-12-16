@@ -2177,6 +2177,7 @@ export interface VehicleInstance {
   health: number;
   halfWidth: number;
   halfLength: number;
+  paintColor?: number;
   boardOrigin?: { x: number; y: number; z: number; rot: number };
   abandonedTimer?: number;
   awaitingAutoReturn?: boolean;
@@ -3877,6 +3878,7 @@ export function createVehicleMesh(
     health: 100,
     halfWidth,
     halfLength,
+    paintColor,
   };
 }
 

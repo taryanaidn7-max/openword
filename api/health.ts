@@ -13,12 +13,28 @@ interface ApiResponse {
   end: () => void;
 }
 
+const DEFAULT_FIREBASE_ORIGINS = new Set([
+  'https://direct-setting-dggh3.web.app',
+  'https://direct-setting-dggh3.firebaseapp.com',
+]);
+
 function getAllowedOrigin(reqOrigin: string | undefined): string | null {
-  const configured = (process.env.ALLOWED_ORIGIN || process.env.APP_URL || '').trim();
-  if (!reqOrigin) return configured || null;
-  if (configured && reqOrigin === configured) return reqOrigin;
+  const raw = `${process.env.ALLOWED_ORIGIN || ''},${process.env.APP_URL || ''}`;
+  const configured = raw
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  if (!reqOrigin) return configured[0] || 'https://direct-setting-dggh3.web.app';
+  const normalized = reqOrigin.trim().replace(/\/+$/, '');
+  if (configured.includes(normalized) || DEFAULT_FIREBASE_ORIGINS.has(normalized)) {
+    return reqOrigin;
+  }
+  if (/^https:\/\/direct-setting-dggh3--[a-z0-9-]+\.web\.app$/i.test(normalized)) {
+    return reqOrigin;
+  }
   // Allow localhost development origin explicitly when running local preview
-  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(reqOrigin)) {
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized)) {
     return reqOrigin;
   }
   return null;
@@ -35,6 +51,7 @@ export default function handler(req: ApiRequest, res: ApiResponse) {
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Max-Age', '86400');
 
   if (req.method === 'OPTIONS') {
     res.status(204).end();
