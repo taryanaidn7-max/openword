@@ -88,6 +88,7 @@ function createInfotainmentTexture(): THREE.CanvasTexture {
 }
 
 export function classifyVehicleCockpit(type: VehicleType): CockpitMode {
+  if (type === 'skateboard') return 'none';
   if (type === 'bicycle') return 'bicycle';
   if (
     type === 'cub' ||

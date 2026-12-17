@@ -1218,6 +1218,10 @@ export default function App() {
                     ? t('Ayunan Taman', 'Park Swing')
                     : hud.activeParkRide === 'pirate_ship'
                     ? t('Kapal Kora-Kora', 'Pirate Ship')
+                    : hud.activeParkRide === 'giant_slide'
+                    ? t('Perosotan Raksasa', 'Giant Spiral Slide')
+                    : hud.activeParkRide === 'halfpipe'
+                    ? t('Half-Pipe Leter U', 'Half-Pipe U-Ramp')
                     : t('Bianglala Raksasa', 'Giant Ferris Wheel')}
                 </span>
               </div>
@@ -1734,8 +1738,9 @@ export default function App() {
                     <circle key={`mag-${ag.id}`} cx={ag.x} cy={ag.z} r={5} fill="#84cc16" stroke="#ffffff" strokeWidth={1.4} />
                   ))}
 
-                  {/* Amusement Park (Taman Wahana Rekreasi) */}
+                  {/* Amusement Park (Taman Wahana Rekreasi) & Skatepark Half-Pipe */}
                   <circle cx={73} cy={81} r={9} fill="#a855f7" stroke="#fde047" strokeWidth={2} opacity={0.95} />
+                  <rect x={14.5} y={66.5} width={14} height={11} rx={3} fill="#f97316" stroke="#fef08a" strokeWidth={1.8} opacity={0.96} />
 
                   {/* Bus Terminals & Halte Bus */}
                   {(hud.busDestinations.length ? hud.busDestinations : CORE_BUS_DESTINATIONS).map((stop) => (
@@ -2156,6 +2161,10 @@ export default function App() {
                       ? 'Ayunan'
                       : hud.activeParkRide === 'pirate_ship'
                       ? 'Kora-Kora'
+                      : hud.activeParkRide === 'giant_slide'
+                      ? 'Perosotan'
+                      : hud.activeParkRide === 'halfpipe'
+                      ? 'Half-Pipe'
                       : 'Bianglala'}{' '}
                     (E)
                   </span>

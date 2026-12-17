@@ -31,6 +31,10 @@ import {
   getStreetLampGlowMaterials,
   createHelipadGroup,
   createAgriWarehouseGroup,
+  createSkateparkArenaGroup,
+  getGiantSlideWalkables,
+  getSkateparkWalkables,
+  HalfPipeDef,
 } from './AssetBuilder';
 import {
   CABLE_CAR_TOWERS,
@@ -109,6 +113,7 @@ export interface WorldContext {
   railway: RailwaySystem;
   cableCar: CableCarSystem;
   amusementPark: AmusementParkAnimRefs;
+  halfPipeDef: HalfPipeDef;
   campfireFlames: THREE.Group[];
   waterMesh: THREE.Mesh;
   streetLightBulbs: THREE.MeshStandardMaterial[];
@@ -122,6 +127,8 @@ export interface WorldContext {
   getAllActiveAmusementParks: () => AmusementParkAnimRefs[];
   getAllActiveBusStops: () => BusStopDestination[];
 }
+
+export const SKATEPARK_ORIGIN = { x: 21.5, z: 72.0 } as const;
 
 /**
  * Generates the core city landmarks, enterable buildings, lakes, bridges, beach cove,
@@ -3028,7 +3035,8 @@ export function buildOpenWorld(
       minZ: parkOriginZ - 11.0,
       maxZ: parkOriginZ + 1.0,
       topY: 0.81,
-    }
+    },
+    ...getGiantSlideWalkables(parkOriginX, parkOriginZ, 0)
   );
 
   // Colliders for major ride supports (Carousel shrunk to central gold pillar so players step cleanly onto deck!)
@@ -3074,6 +3082,74 @@ export function buildOpenWorld(
       y: 0.24,
       z: parkOriginZ + 10,
       radius: 6.5,
+    },
+    {
+      id: 'zone_giant_slide_core',
+      label: 'Perosotan Raksasa Berliku - Tekan (E) Meluncur ke Bawah!',
+      type: 'giant_slide',
+      x: amusementParkRes.anim.slideTopWorld.x,
+      y: amusementParkRes.anim.slideTopWorld.y,
+      z: amusementParkRes.anim.slideTopWorld.z,
+      radius: 3.8,
+    }
+  );
+
+  // =========================================================================
+  // 8c-2. ARENA SKATEBOARD & LINTASAN HALF-PIPE LETER U (GRATIS PINJAM PAPAN)
+  // =========================================================================
+  const skateparkRes = createSkateparkArenaGroup(SKATEPARK_ORIGIN.x, SKATEPARK_ORIGIN.z, 0);
+  scene.add(skateparkRes.group);
+  walkables.push(...getSkateparkWalkables(SKATEPARK_ORIGIN.x, SKATEPARK_ORIGIN.z, 0));
+
+  // Slim colliders only for the rental rack frame and entrance arch pillars (ramp & stairs stay 100% open)
+  colliders.push(
+    {
+      minX: skateparkRes.rackWorldPos.x + 0.15,
+      maxX: skateparkRes.rackWorldPos.x + 0.7,
+      minZ: skateparkRes.rackWorldPos.z - 1.65,
+      maxZ: skateparkRes.rackWorldPos.z + 1.65,
+      minY: 0,
+      maxY: 3.1,
+      tag: 'skate_rack_back',
+    },
+    {
+      minX: SKATEPARK_ORIGIN.x + 10.2,
+      maxX: SKATEPARK_ORIGIN.x + 10.9,
+      minZ: SKATEPARK_ORIGIN.z + 0.55,
+      maxZ: SKATEPARK_ORIGIN.z + 1.25,
+      minY: 0,
+      maxY: 4.8,
+      tag: 'skate_arch_post',
+    },
+    {
+      minX: SKATEPARK_ORIGIN.x + 10.2,
+      maxX: SKATEPARK_ORIGIN.x + 10.9,
+      minZ: SKATEPARK_ORIGIN.z + 5.35,
+      maxZ: SKATEPARK_ORIGIN.z + 6.05,
+      minY: 0,
+      maxY: 4.8,
+      tag: 'skate_arch_post',
+    }
+  );
+
+  interactZones.push(
+    {
+      id: 'zone_skateboard_rack',
+      label: 'Rak Pinjam Skateboard Gratis - Tekan (E) Pinjam Papan Seluncur',
+      type: 'skateboard_rack',
+      x: skateparkRes.rackWorldPos.x,
+      y: skateparkRes.rackWorldPos.y,
+      z: skateparkRes.rackWorldPos.z,
+      radius: 5.5,
+    },
+    {
+      id: 'zone_halfpipe_ramp',
+      label: 'Lintasan Half-Pipe Leter U - Tekan (E) Main Terjun & Naik Bolak-Balik!',
+      type: 'halfpipe_ramp',
+      x: skateparkRes.halfPipeDef.centerX,
+      y: skateparkRes.halfPipeDef.baseY,
+      z: skateparkRes.halfPipeDef.centerZ,
+      radius: 8.2,
     }
   );
 
@@ -4112,6 +4188,7 @@ export function buildOpenWorld(
       leadZ: initCableSample.z,
     },
     amusementPark: amusementParkRes.anim,
+    halfPipeDef: skateparkRes.halfPipeDef,
     campfireFlames,
     waterMesh,
     streetLightBulbs,

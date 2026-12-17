@@ -2196,7 +2196,14 @@ export interface VehicleInstance {
   isAirVehicle?: boolean;
 }
 
-export type VehicleSeatPose = 'moto_driver' | 'bike_driver' | 'boat_driver' | 'pillion' | 'bed_sit' | 'car_seat';
+export type VehicleSeatPose =
+  | 'moto_driver'
+  | 'bike_driver'
+  | 'boat_driver'
+  | 'pillion'
+  | 'bed_sit'
+  | 'car_seat'
+  | 'skateboarder';
 
 export interface VehicleSeatSlot {
   x: number;
@@ -2294,6 +2301,10 @@ export const VEHICLE_SEAT_CONFIG: Partial<Record<VehicleType, VehicleSeatConfigE
       { x: 0, y: 0.21, z: -0.92, pose: 'pillion' },
     ],
   },
+  skateboard: {
+    driver: { x: 0, y: 0.155, z: 0.0, yaw: Math.PI * 0.36, pose: 'skateboarder' },
+    passengers: [],
+  },
   boat: {
     driver: { x: 0, y: 0.17, z: 0.02, pose: 'boat_driver' },
     passengers: [],
@@ -2369,6 +2380,16 @@ export function poseVehicleCharacterRig(
     rig.rightLegPivot.rotation.set(-1.15, 0, 0.12);
     rig.leftKneePivot?.rotation.set(1.18, 0, 0);
     rig.rightKneePivot?.rotation.set(1.18, 0, 0);
+  } else if (pose === 'skateboarder') {
+    // Athletic standing sideways skate stance: slightly bent knees, arms extended for balance
+    rig.leftArmPivot.rotation.set(-0.18, 0, -0.56);
+    rig.rightArmPivot.rotation.set(-0.22, 0, 0.56);
+    rig.leftElbowPivot?.rotation.set(-0.28, 0, 0);
+    rig.rightElbowPivot?.rotation.set(-0.28, 0, 0);
+    rig.leftLegPivot.rotation.set(-0.24, 0, -0.18);
+    rig.rightLegPivot.rotation.set(0.14, 0, 0.18);
+    rig.leftKneePivot?.rotation.set(0.32, 0, 0);
+    rig.rightKneePivot?.rotation.set(0.28, 0, 0);
   } else {
     rig.leftArmPivot.rotation.set(-0.88, 0, -0.12);
     rig.rightArmPivot.rotation.set(-0.88, 0, 0.12);
@@ -2408,6 +2429,7 @@ export function createVehicleMesh(
     type === 'scooter' ||
     type === 'motor_roda3' ||
     type === 'bicycle' ||
+    type === 'skateboard' ||
     type === 'jetski' ||
     type === 'boat' ||
     type === 'colt_pickup' ||
@@ -3917,6 +3939,79 @@ export function createVehicleMesh(
     driverDummy = createSeatedRider(riderShirt, riderCap, false, !hasNpcRider, 0.36);
     driverDummy.position.set(0, 1.06, -0.16);
     driverDummy.visible = hasNpcRider;
+    bodyGroup.add(driverDummy);
+  } else if (type === 'skateboard') {
+    halfWidth = 0.26;
+    halfLength = 0.62;
+
+    const gripMat = getPBRMat('skateGrip', 0x18181b, 0.94, 0.04);
+    const mapleMat = getPBRMat('skateMaple', 0xd97706, 0.68, 0.06);
+    const wheelUrethaneMat = getPBRMat('skateWheelUrethane', 0x22d3ee, 0.42, 0.12);
+    const truckAluMat = getPBRMat('skateTruckAlu', 0xe2e8f0, 0.22, 0.88);
+    const graphicAccentMat = getPBRMat('skateGraphicAccent', 0xfacc15, 0.28, 0.35);
+
+    // 1. Primary Silhouette: Multi-ply concave maple deck + upturned nose & tail kicktails
+    const deckMid = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.032, 0.86), mapleMat);
+    deckMid.position.set(0, 0.14, 0);
+    deckMid.castShadow = true;
+
+    const gripTop = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.008, 0.84), gripMat);
+    gripTop.position.set(0, 0.158, 0);
+
+    const underGraphic = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.008, 0.82), paintMat);
+    underGraphic.position.set(0, 0.122, 0);
+
+    const graphicStripe = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.009, 0.72), graphicAccentMat);
+    graphicStripe.position.set(0, 0.121, 0);
+
+    // Upturned nose (+Z) and tail (-Z) kicktails with rounded tip caps
+    for (const dir of [-1, 1]) {
+      const tailGrp = new THREE.Group();
+      tailGrp.position.set(0, 0.14, dir * 0.42);
+      tailGrp.rotation.x = -dir * 0.34;
+      const tailWood = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.22), mapleMat);
+      tailWood.position.set(0, 0, dir * 0.09);
+      const tailGrip = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.008, 0.20), gripMat);
+      tailGrip.position.set(0, 0.017, dir * 0.09);
+      const tailTip = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.03, 12), paintMat);
+      tailTip.position.set(0, 0, dir * 0.18);
+      tailGrp.add(tailWood, tailGrip, tailTip);
+      bodyGroup.add(tailGrp);
+    }
+
+    bodyGroup.add(deckMid, gripTop, underGraphic, graphicStripe);
+
+    // 2. Secondary Read: Twin metallic aluminum skateboard trucks (baseplates, kingpins, hangers)
+    const wheelGeo = new THREE.CylinderGeometry(0.052, 0.052, 0.048, 12);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const bearingGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.052, 8);
+    bearingGeo.rotateZ(Math.PI / 2);
+
+    for (const tz of [-0.30, 0.30]) {
+      const basePlate = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.018, 0.13), truckAluMat);
+      basePlate.position.set(0, 0.112, tz);
+      const kingpin = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.058, 8), darkTrimMat);
+      kingpin.position.set(0, 0.082, tz);
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.36, 8), truckAluMat);
+      axle.rotation.z = Math.PI / 2;
+      axle.position.set(0, 0.056, tz);
+      bodyGroup.add(basePlate, kingpin, axle);
+
+      // 3. Accent Detail: 4 spinning urethane wheels with chrome bearing cores
+      for (const wx of [-0.185, 0.185]) {
+        const wWrap = new THREE.Group();
+        wWrap.position.set(wx, 0.054, tz);
+        const wTire = new THREE.Mesh(wheelGeo, wheelUrethaneMat);
+        wTire.castShadow = true;
+        const wBear = new THREE.Mesh(bearingGeo, chromeMat);
+        wWrap.add(wTire, wBear);
+        bodyGroup.add(wWrap);
+        wheels.push(wWrap);
+      }
+    }
+
+    driverDummy = new THREE.Group();
+    driverDummy.visible = false;
     bodyGroup.add(driverDummy);
   } else if (type === 'jetski') {
     halfWidth = 0.65;
@@ -6018,6 +6113,75 @@ export interface AmusementParkAnimRefs {
   carouselHorses: { group: THREE.Group; baseY: number; phase: number }[];
   swingPivots: THREE.Group[];
   pirateShipPivot: THREE.Group;
+  slideCurvePoints: THREE.Vector3[];
+  slideTopWorld: { x: number; y: number; z: number };
+  slideExitWorld: { x: number; y: number; z: number };
+}
+
+export interface GiantSlideWalkableSpec {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  topY: number;
+  rampAxis?: 'x' | 'z';
+  rampStartY?: number;
+  rampEndY?: number;
+}
+
+export function getGiantSlideWalkables(
+  originX: number,
+  originZ: number,
+  originY = 0
+): GiantSlideWalkableSpec[] {
+  return [
+    // Entry step pad at north-west base of stairs
+    {
+      minX: originX + 8.7,
+      maxX: originX + 10.9,
+      minZ: originZ + 5.5,
+      maxZ: originZ + 7.1,
+      topY: originY + 0.30,
+    },
+    // Flight 1: climbing South (+z) from y=0.24 up to Mid Landing y=4.35
+    {
+      minX: originX + 8.7,
+      maxX: originX + 10.9,
+      minZ: originZ + 7.0,
+      maxZ: originZ + 12.8,
+      topY: originY + 4.35,
+      rampAxis: 'z',
+      rampStartY: originY + 0.24,
+      rampEndY: originY + 4.35,
+    },
+    // Mid Landing Platform (spacious turn-around at y=4.35)
+    {
+      minX: originX + 8.7,
+      maxX: originX + 13.7,
+      minZ: originZ + 12.5,
+      maxZ: originZ + 14.7,
+      topY: originY + 4.35,
+    },
+    // Flight 2: climbing North (-z) from Mid Landing y=4.35 up to Top Launch Deck y=8.45
+    {
+      minX: originX + 11.5,
+      maxX: originX + 13.7,
+      minZ: originZ + 7.0,
+      maxZ: originZ + 12.8,
+      topY: originY + 8.45,
+      rampAxis: 'z',
+      rampStartY: originY + 8.45,
+      rampEndY: originY + 4.35,
+    },
+    // Top Launch Platform at y=8.45 (where player enters the Giant Spiral Slide!)
+    {
+      minX: originX + 10.4,
+      maxX: originX + 14.6,
+      minZ: originZ + 4.8,
+      maxZ: originZ + 7.2,
+      topY: originY + 8.45,
+    },
+  ];
 }
 
 export function createAmusementParkRides(
@@ -6388,6 +6552,258 @@ export function createAmusementParkRides(
     group.add(cp, globeA, globeB);
   }
 
+  // ---------------------------------------------------------------------
+  // 5. WAHANA PEROSOTAN RAKSASA BERLIKU-LIKU (8.5m TALL WINDING SPIRAL SLIDE TOWER!)
+  // Climbable 2-flight switchback stairs -> Top Launch Deck (y=8.45) -> Winding U-Trough Chute
+  // ---------------------------------------------------------------------
+  const slideGroup = new THREE.Group();
+  const slideSteelMat = getPBRMat('slideSteelTower', 0x334155, 0.36, 0.72);
+  const slideDeckMat = getPBRMat('slideWoodDeck', 0xb45309, 0.72, 0.08);
+  const slideStepMat = getPBRMat('slideStepTread', 0xf59e0b, 0.62, 0.12);
+  const slideRailMat = getPBRMat('slideSafetyRail', 0x0ea5e9, 0.34, 0.45);
+  const slideChuteMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf97316,
+    roughness: 0.16,
+    metalness: 0.12,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.1,
+    side: THREE.DoubleSide,
+  });
+  const slideEdgeMat = getPBRMat('slideChuteRim', 0xfef08a, 0.28, 0.25);
+  const slideMatPad = getPBRMat('slideLandingPad', 0x22c55e, 0.85, 0.04);
+
+  // 4 Structural Tower Steel Columns + Cross Braces supporting Mid Landing & Top Deck
+  const towerCols: [number, number][] = [
+    [8.9, 14.5],
+    [13.5, 14.5],
+    [10.6, 5.0],
+    [14.4, 5.0],
+  ];
+  const colGeo = new THREE.CylinderGeometry(0.16, 0.2, 8.6, 8);
+  for (const [cx, cz] of towerCols) {
+    const col = new THREE.Mesh(colGeo, slideSteelMat);
+    col.position.set(cx, 4.3, cz);
+    col.castShadow = true;
+    slideGroup.add(col);
+  }
+  // Additional mid support posts along stair spine
+  for (const [cx, cz, ch] of [
+    [8.9, 7.1, 4.35],
+    [11.2, 12.6, 4.35],
+    [13.5, 7.1, 8.45],
+    [11.6, 7.1, 8.45],
+  ] as [number, number, number][]) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, ch, 8), slideSteelMat);
+    p.position.set(cx, ch * 0.5, cz);
+    slideGroup.add(p);
+  }
+
+  // Mid Landing Deck (local x: 8.7..13.7, z: 12.5..14.7, topY: 4.35)
+  const midLanding = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.26, 2.2), slideDeckMat);
+  midLanding.position.set(11.2, 4.22, 13.6);
+  midLanding.castShadow = true;
+  midLanding.receiveShadow = true;
+  slideGroup.add(midLanding);
+
+  // Top Launch Deck (local x: 10.4..14.6, z: 4.8..7.2, topY: 8.45) + Carnival Canopy & Flag
+  const topDeck = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.28, 2.4), slideDeckMat);
+  topDeck.position.set(12.5, 8.31, 6.0);
+  topDeck.castShadow = true;
+  topDeck.receiveShadow = true;
+  slideGroup.add(topDeck);
+
+  // Canopy posts + festive pyramid roof + glowing carnival bulbs at top of slide tower
+  for (const [cx, cz] of [
+    [10.6, 5.0],
+    [14.4, 5.0],
+    [10.6, 7.0],
+    [14.4, 7.0],
+  ]) {
+    const cp = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.8, 6), whiteSteel);
+    cp.position.set(cx, 9.85, cz);
+    slideGroup.add(cp);
+  }
+  const topCanopy = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.55, 4), redPaint);
+  topCanopy.rotation.y = Math.PI / 4;
+  topCanopy.position.set(12.5, 11.95, 6.0);
+  topCanopy.castShadow = true;
+  const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.4, 6), goldPaint);
+  flagPole.position.set(12.5, 13.1, 6.0);
+  const flagBanner = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, 0.05), festLightMat);
+  flagBanner.position.set(13.05, 13.5, 6.0);
+  slideGroup.add(topCanopy, flagPole, flagBanner);
+
+  // Safety guardrails on Mid Landing (South/East/West edges) & Top Launch Deck (North/West edges, leaving South stairs & East chute open!)
+  const addRailSegment = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
+    const len = Math.hypot(bx - ax, by - ay, bz - az);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, len, 6), slideRailMat);
+    bar.position.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+    const dir = new THREE.Vector3(bx - ax, by - ay, bz - az).normalize();
+    bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    slideGroup.add(bar);
+  };
+  // Mid landing perimeter rails
+  addRailSegment(8.8, 5.25, 14.6, 13.6, 5.25, 14.6);
+  addRailSegment(8.8, 5.25, 12.6, 8.8, 5.25, 14.6);
+  addRailSegment(13.6, 5.25, 12.6, 13.6, 5.25, 14.6);
+  // Top deck rails (North + West; East has chute entrance arch)
+  addRailSegment(10.5, 9.45, 4.9, 14.5, 9.45, 4.9);
+  addRailSegment(10.5, 9.45, 4.9, 10.5, 9.45, 7.1);
+  // Flight 1 & Flight 2 visual stairs (14 steps each) + sloped stringers & handrails
+  const stepGeo = new THREE.BoxGeometry(2.05, 0.14, 0.42);
+  const stairSteps = 14;
+  for (let i = 0; i < stairSteps; i++) {
+    const t = (i + 0.5) / stairSteps;
+    // Flight 1: x=9.8, z: 7.0 -> 12.6, y: 0.24 -> 4.35
+    const s1 = new THREE.Mesh(stepGeo, slideStepMat);
+    s1.position.set(9.8, 0.24 + t * (4.35 - 0.24) - 0.05, 7.0 + t * 5.6);
+    s1.castShadow = true;
+    s1.receiveShadow = true;
+    slideGroup.add(s1);
+    // Flight 2: x=12.6, z: 12.6 -> 7.0, y: 4.35 -> 8.45
+    const s2 = new THREE.Mesh(stepGeo, slideStepMat);
+    s2.position.set(12.6, 4.35 + t * (8.45 - 4.35) - 0.05, 12.6 - t * 5.6);
+    s2.castShadow = true;
+    s2.receiveShadow = true;
+    slideGroup.add(s2);
+  }
+  // Flight 1 & Flight 2 handrails
+  addRailSegment(8.8, 1.15, 7.0, 8.8, 5.25, 12.6);
+  addRailSegment(10.8, 1.15, 7.0, 10.8, 5.25, 12.6);
+  addRailSegment(11.6, 5.25, 12.6, 11.6, 9.35, 7.0);
+  addRailSegment(13.6, 5.25, 12.6, 13.6, 9.35, 7.0);
+
+  // Bilingual entrance sign beside Flight 1 stairs ("NAIK TANGGA PEROSOTAN")
+  const slideSignPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.2, 6), slideSteelMat);
+  slideSignPost.position.set(8.2, 1.1, 6.2);
+  const slideSignMat = getBilingualSignMaterial(
+    `slide_sign_${Math.round(originX)}_${Math.round(originZ)}`,
+    'PEROSOTAN RAKSASA',
+    'GIANT SPIRAL SLIDE',
+    '#ea580c',
+    'NAIK TANGGA -> MELUNCUR!',
+    'CLIMB STAIRS -> SLIDE DOWN!'
+  );
+  const slideSignBoard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 0.12), slideSignMat);
+  slideSignBoard.position.set(8.2, 2.25, 6.2);
+  slideGroup.add(slideSignPost, slideSignBoard);
+
+  // Winding Serpentine/Spiral Slide Centerline (CatmullRomCurve3 in local park coords)
+  const localSlideControlPts = [
+    new THREE.Vector3(14.1, 8.35, 6.0),
+    new THREE.Vector3(16.4, 7.55, 7.0),
+    new THREE.Vector3(17.8, 6.45, 9.8),
+    new THREE.Vector3(16.8, 5.25, 13.0),
+    new THREE.Vector3(14.4, 4.10, 14.8),
+    new THREE.Vector3(14.8, 2.95, 11.4),
+    new THREE.Vector3(17.2, 1.85, 11.8),
+    new THREE.Vector3(16.2, 0.90, 14.6),
+    new THREE.Vector3(13.4, 0.44, 15.5),
+    new THREE.Vector3(11.0, 0.36, 15.6),
+  ];
+  const localSlideCurve = new THREE.CatmullRomCurve3(localSlideControlPts, false, 'catmullrom', 0.45);
+
+  // Build custom smooth U-shaped open trough BufferGeometry along the winding curve
+  const chuteSegs = 72;
+  const profilePts: [number, number][] = [
+    [-0.78, 0.62],
+    [-0.72, 0.24],
+    [-0.46, 0.04],
+    [0.0, 0.0],
+    [0.46, 0.04],
+    [0.72, 0.24],
+    [0.78, 0.62],
+  ];
+  const profCount = profilePts.length;
+  const chutePos = new Float32Array((chuteSegs + 1) * profCount * 3);
+  const chuteIdx: number[] = [];
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const tmpPt = new THREE.Vector3();
+  const tmpTan = new THREE.Vector3();
+  const tmpRight = new THREE.Vector3();
+  const tmpUp = new THREE.Vector3();
+
+  for (let i = 0; i <= chuteSegs; i++) {
+    const t = i / chuteSegs;
+    localSlideCurve.getPoint(t, tmpPt);
+    localSlideCurve.getTangent(t, tmpTan).normalize();
+    tmpRight.crossVectors(tmpTan, upVec);
+    if (tmpRight.lengthSq() < 1e-4) tmpRight.set(1, 0, 0);
+    tmpRight.normalize();
+    tmpUp.crossVectors(tmpRight, tmpTan).normalize();
+
+    for (let j = 0; j < profCount; j++) {
+      const [px, py] = profilePts[j];
+      const vIdx = (i * profCount + j) * 3;
+      chutePos[vIdx] = tmpPt.x + tmpRight.x * px + tmpUp.x * py;
+      chutePos[vIdx + 1] = tmpPt.y + tmpRight.y * px + tmpUp.y * py;
+      chutePos[vIdx + 2] = tmpPt.z + tmpRight.z * px + tmpUp.z * py;
+    }
+
+    if (i < chuteSegs) {
+      for (let j = 0; j < profCount - 1; j++) {
+        const a = i * profCount + j;
+        const b = (i + 1) * profCount + j;
+        const c = (i + 1) * profCount + j + 1;
+        const d = i * profCount + j + 1;
+        chuteIdx.push(a, b, d, b, c, d);
+      }
+    }
+
+    // Steel support stilts & colorful rim hoops at regular intervals along the spiral
+    if (i > 2 && i < chuteSegs - 2 && i % 10 === 0 && tmpPt.y > 0.7) {
+      const stilt = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.14, tmpPt.y, 6),
+        slideSteelMat
+      );
+      stilt.position.set(tmpPt.x, tmpPt.y * 0.5, tmpPt.z);
+      stilt.castShadow = true;
+      slideGroup.add(stilt);
+    }
+    if (i % 6 === 0) {
+      for (const side of [-0.78, 0.78]) {
+        const rimDot = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), i % 12 === 0 ? getAmusementColorMat(i) : slideEdgeMat);
+        rimDot.position.set(
+          tmpPt.x + tmpRight.x * side + tmpUp.x * 0.62,
+          tmpPt.y + tmpRight.y * side + tmpUp.y * 0.62,
+          tmpPt.z + tmpRight.z * side + tmpUp.z * 0.62
+        );
+        slideGroup.add(rimDot);
+      }
+    }
+  }
+  const chuteGeo = new THREE.BufferGeometry();
+  chuteGeo.setAttribute('position', new THREE.BufferAttribute(chutePos, 3));
+  chuteGeo.setIndex(chuteIdx);
+  chuteGeo.computeVertexNormals();
+  const chuteMesh = new THREE.Mesh(chuteGeo, slideChuteMat);
+  chuteMesh.castShadow = true;
+  chuteMesh.receiveShadow = true;
+  slideGroup.add(chuteMesh);
+
+  // Soft green cushioned landing mat at the slide exit
+  const landingMat = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 2.4), slideMatPad);
+  landingMat.position.set(10.2, 0.29, 15.6);
+  landingMat.receiveShadow = true;
+  slideGroup.add(landingMat);
+
+  group.add(slideGroup);
+
+  // Pre-compute world-space curve points for smooth sliding physics in GameEngine
+  const slideCurvePoints = localSlideControlPts.map(
+    (p) => new THREE.Vector3(originX + p.x, originY + p.y, originZ + p.z)
+  );
+  const slideTopWorld = {
+    x: originX + 13.7,
+    y: originY + 8.45,
+    z: originZ + 6.0,
+  };
+  const slideExitWorld = {
+    x: originX + 10.0,
+    y: originY + 0.32,
+    z: originZ + 15.6,
+  };
+
   return {
     group,
     anim: {
@@ -6400,6 +6816,9 @@ export function createAmusementParkRides(
       carouselHorses,
       swingPivots,
       pirateShipPivot,
+      slideCurvePoints,
+      slideTopWorld,
+      slideExitWorld,
     },
   };
 }
@@ -9066,6 +9485,472 @@ export function createTunnelEarthMoundGroup(
 
   return grp;
 }
+
+// =========================================================================
+// SKATEPARK ARENA & LETTER-U HALF-PIPE RAMP (FREE SKATEBOARD BORROWING)
+// =========================================================================
+
+export interface HalfPipeDef {
+  centerX: number;
+  centerZ: number;
+  baseY: number;
+  flatHalfLen: number;
+  curveRadius: number;
+  deckWidth: number;
+  halfWidthZ: number;
+}
+
+export interface HalfPipeProfileSample {
+  y: number;
+  /** Signed pitch angle in radians: negative on left wall (rising towards -X), positive on right wall (rising towards +X). */
+  slopeAngle: number;
+  zone: 'flat' | 'left_curve' | 'right_curve' | 'left_deck' | 'right_deck';
+}
+
+export function evaluateHalfPipeProfileLocal(localX: number, def: HalfPipeDef): HalfPipeProfileSample {
+  const absX = Math.abs(localX);
+  const R = def.curveRadius;
+  const flat = def.flatHalfLen;
+  if (absX <= flat) {
+    return { y: 0, slopeAngle: 0, zone: 'flat' };
+  }
+  const dx = absX - flat;
+  if (dx <= R) {
+    const ratio = Math.min(0.992, dx / R);
+    const y = R - Math.sqrt(Math.max(0, R * R - dx * dx));
+    const angle = Math.asin(ratio);
+    return {
+      y,
+      slopeAngle: localX >= 0 ? angle : -angle,
+      zone: localX >= 0 ? 'right_curve' : 'left_curve',
+    };
+  }
+  return {
+    y: R,
+    slopeAngle: 0,
+    zone: localX >= 0 ? 'right_deck' : 'left_deck',
+  };
+}
+
+export function evaluateHalfPipeWorldHeight(worldX: number, worldZ: number, def: HalfPipeDef): number | null {
+  const localX = worldX - def.centerX;
+  const localZ = worldZ - def.centerZ;
+  const maxX = def.flatHalfLen + def.curveRadius + def.deckWidth;
+  if (Math.abs(localX) > maxX || Math.abs(localZ) > def.halfWidthZ) {
+    return null;
+  }
+  const sample = evaluateHalfPipeProfileLocal(localX, def);
+  return def.baseY + sample.y;
+}
+
+export function getSkateparkWalkables(originX: number, originZ: number, originY = 0): GiantSlideWalkableSpec[] {
+  const baseY = originY + 0.14;
+  const cx = originX - 1.4;
+  const cz = originZ - 0.8;
+  const flat = 2.6;
+  const R = 3.2;
+  const deckW = 1.65;
+  const halfZ = 3.2;
+
+  const list: GiantSlideWalkableSpec[] = [
+    // Concrete skatepark plaza slab
+    {
+      minX: originX - 11.2,
+      maxX: originX + 11.2,
+      minZ: originZ - 7.5,
+      maxZ: originZ + 7.5,
+      topY: baseY,
+    },
+    // Half-pipe flat bottom trough
+    {
+      minX: cx - flat,
+      maxX: cx + flat,
+      minZ: cz - halfZ,
+      maxZ: cz + halfZ,
+      topY: baseY + 0.04,
+    },
+    // Left top launch deck
+    {
+      minX: cx - flat - R - deckW,
+      maxX: cx - flat - R,
+      minZ: cz - halfZ,
+      maxZ: cz + halfZ,
+      topY: baseY + R,
+    },
+    // Right top launch deck
+    {
+      minX: cx + flat + R,
+      maxX: cx + flat + R + deckW,
+      minZ: cz - halfZ,
+      maxZ: cz + halfZ,
+      topY: baseY + R,
+    },
+    // Access staircase on the north (-Z) side climbing up to the Left Deck
+    {
+      minX: cx - flat - R - deckW - 0.1,
+      maxX: cx - flat - R + 0.1,
+      minZ: cz - halfZ - 3.6,
+      maxZ: cz - halfZ,
+      topY: baseY + R,
+      rampAxis: 'z',
+      rampStartY: baseY,
+      rampEndY: baseY + R,
+    },
+  ];
+
+  // Piece-wise walkable curved ramps along both U-transition walls so players & skateboards can roll up freely
+  const segs = 6;
+  for (let i = 0; i < segs; i++) {
+    const t0 = i / segs;
+    const t1 = (i + 1) / segs;
+    const dx0 = t0 * R;
+    const dx1 = t1 * R;
+    const y0 = baseY + (R - Math.sqrt(Math.max(0, R * R - dx0 * dx0)));
+    const y1 = baseY + (R - Math.sqrt(Math.max(0, R * R - dx1 * dx1)));
+    // Right curve (+X rises)
+    list.push({
+      minX: cx + flat + dx0,
+      maxX: cx + flat + dx1,
+      minZ: cz - halfZ,
+      maxZ: cz + halfZ,
+      topY: y1,
+      rampAxis: 'x',
+      rampStartY: y0,
+      rampEndY: y1,
+    });
+    // Left curve (-X rises, so as X increases from minX to maxX height drops from y1 down to y0)
+    list.push({
+      minX: cx - flat - dx1,
+      maxX: cx - flat - dx0,
+      minZ: cz - halfZ,
+      maxZ: cz + halfZ,
+      topY: y1,
+      rampAxis: 'x',
+      rampStartY: y1,
+      rampEndY: y0,
+    });
+  }
+
+  return list;
+}
+
+export interface SkateparkArenaResult {
+  group: THREE.Group;
+  halfPipeDef: HalfPipeDef;
+  rackWorldPos: THREE.Vector3;
+}
+
+export function createSkateparkArenaGroup(
+  originX: number,
+  originZ: number,
+  originY = 0
+): SkateparkArenaResult {
+  const grp = new THREE.Group();
+  grp.position.set(originX, originY, originZ);
+
+  const baseY = 0.14;
+  const hpLocalX = -1.4;
+  const hpLocalZ = -0.8;
+  const flat = 2.6;
+  const R = 3.2;
+  const deckW = 1.65;
+  const halfZ = 3.2;
+
+  const halfPipeDef: HalfPipeDef = {
+    centerX: originX + hpLocalX,
+    centerZ: originZ + hpLocalZ,
+    baseY: originY + baseY,
+    flatHalfLen: flat,
+    curveRadius: R,
+    deckWidth: deckW,
+    halfWidthZ: halfZ,
+  };
+
+  // Materials
+  const concreteMat = getPBRMat('skateConcrete', 0xcbd5e1, 0.86, 0.05);
+  const borderMat = getPBRMat('skateBorder', 0x334155, 0.72, 0.12);
+  const woodDeckMat = getPBRMat('skatePlyDeck', 0xd9a066, 0.68, 0.06);
+  const rampBlueMat = getPBRMat('skateRampBlue', 0x0284c7, 0.48, 0.18);
+  const rampOrangeMat = getPBRMat('skateRampOrange', 0xf97316, 0.42, 0.2);
+  const rampDarkMat = getPBRMat('skateRampDark', 0x1e293b, 0.55, 0.35);
+  const chromeMat = getPBRMat('skateCopingChrome', 0xe2e8f0, 0.16, 0.92);
+  const safetyYellowMat = getPBRMat('skateSafetyYellow', 0xfacc15, 0.42, 0.22);
+
+  // 1. Concrete Plaza Base + Painted Perimeter Striping
+  const plaza = new THREE.Mesh(new THREE.BoxGeometry(22.4, baseY, 15.0), concreteMat);
+  plaza.position.set(0, baseY * 0.5, 0);
+  plaza.receiveShadow = true;
+  grp.add(plaza);
+
+  const curbN = new THREE.Mesh(new THREE.BoxGeometry(22.6, 0.22, 0.28), borderMat);
+  curbN.position.set(0, 0.11, -7.45);
+  const curbS = curbN.clone();
+  curbS.position.set(0, 0.11, 7.45);
+  const curbW = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 15.0), borderMat);
+  curbW.position.set(-11.15, 0.11, 0);
+  grp.add(curbN, curbS, curbW);
+
+  // Painted orange street stripe accent across front plaza floor
+  const accentStripe = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.02, 0.45), rampOrangeMat);
+  accentStripe.position.set(0, baseY + 0.01, 5.4);
+  grp.add(accentStripe);
+
+  // 2. Giant Letter-U Half-Pipe Ramp (Extruded Exact Quarter-Circle U Profile!)
+  const hpGroup = new THREE.Group();
+  hpGroup.position.set(hpLocalX, baseY, hpLocalZ);
+  grp.add(hpGroup);
+
+  const totalHalfX = flat + R + deckW;
+  const curveSteps = 16;
+
+  // Solid extruded side-profile body so the Letter-U has thick structural sides & solid underside
+  const uShape = new THREE.Shape();
+  uShape.moveTo(-totalHalfX, 0);
+  uShape.lineTo(totalHalfX, 0);
+  uShape.lineTo(totalHalfX, R);
+  uShape.lineTo(flat + R, R);
+  // Right quarter-circle transition descending from lip (flat+R, R) to trough (flat, 0)
+  for (let i = 1; i <= curveSteps; i++) {
+    const theta = (i / curveSteps) * (Math.PI * 0.5);
+    const px = flat + R * Math.cos(theta);
+    const py = R - R * Math.sin(theta);
+    uShape.lineTo(px, Math.max(0.04, py));
+  }
+  // Flat trough across bottom
+  uShape.lineTo(-flat, 0.04);
+  // Left quarter-circle transition climbing from trough (-flat, 0) to lip (-flat-R, R)
+  for (let i = 1; i <= curveSteps; i++) {
+    const theta = (i / curveSteps) * (Math.PI * 0.5);
+    const px = -flat - R * Math.sin(theta);
+    const py = R - R * Math.cos(theta);
+    uShape.lineTo(px, Math.max(0.04, py));
+  }
+  uShape.lineTo(-totalHalfX, R);
+  uShape.closePath();
+
+  const uExtrudeGeo = new THREE.ExtrudeGeometry(uShape, {
+    depth: halfZ * 2,
+    bevelEnabled: false,
+    curveSegments: 16,
+  });
+  uExtrudeGeo.translate(0, 0, -halfZ);
+  const uBodyMesh = new THREE.Mesh(uExtrudeGeo, rampBlueMat);
+  uBodyMesh.castShadow = true;
+  uBodyMesh.receiveShadow = true;
+  hpGroup.add(uBodyMesh);
+
+  // Smooth Birch Plywood Riding Surface laid flush across the inner Letter-U surface
+  const ridingPts: [number, number][] = [];
+  ridingPts.push([-totalHalfX + 0.04, R + 0.02]);
+  for (let i = 0; i <= curveSteps; i++) {
+    const theta = (i / curveSteps) * (Math.PI * 0.5);
+    const px = -flat - R * Math.cos(theta);
+    const py = R - R * Math.sin(theta);
+    ridingPts.push([px, Math.max(0.05, py) + 0.02]);
+  }
+  for (let i = 0; i <= curveSteps; i++) {
+    const theta = (i / curveSteps) * (Math.PI * 0.5);
+    const px = flat + R * Math.sin(theta);
+    const py = R - R * Math.cos(theta);
+    ridingPts.push([px, Math.max(0.05, py) + 0.02]);
+  }
+  ridingPts.push([totalHalfX - 0.04, R + 0.02]);
+
+  for (let i = 0; i < ridingPts.length - 1; i++) {
+    const [x0, y0] = ridingPts[i];
+    const [x1, y1] = ridingPts[i + 1];
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const segLen = Math.hypot(dx, dy);
+    if (segLen < 0.02) continue;
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(segLen + 0.03, 0.04, halfZ * 2 - 0.14), woodDeckMat);
+    slat.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, 0);
+    slat.rotation.z = Math.atan2(dy, dx);
+    slat.receiveShadow = true;
+    hpGroup.add(slat);
+  }
+
+  // Painted Vibrant Orange Racing Stripes on front/back faces of the Half-Pipe
+  for (const sideZ of [-halfZ - 0.03, halfZ + 0.03]) {
+    const stripeLeft = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.42, 0.04), rampOrangeMat);
+    stripeLeft.position.set(-flat - R * 0.65, R * 0.52, sideZ);
+    const stripeRight = stripeLeft.clone();
+    stripeRight.position.x = flat + R * 0.65;
+    hpGroup.add(stripeLeft, stripeRight);
+  }
+
+  // Gleaming Chrome Metal Coping Pipes at both top lips (x = ±(flat + R), y = R)
+  const copingGeo = new THREE.CylinderGeometry(0.075, 0.075, halfZ * 2 + 0.06, 12);
+  copingGeo.rotateX(Math.PI * 0.5);
+  for (const sideX of [-1, 1]) {
+    const coping = new THREE.Mesh(copingGeo, chromeMat);
+    coping.position.set(sideX * (flat + R), R + 0.04, 0);
+    coping.castShadow = true;
+    hpGroup.add(coping);
+
+    // Top Deck Safety Guardrails on outer edges
+    const outerX = sideX * totalHalfX;
+    for (const pz of [-halfZ + 0.15, -halfZ * 0.35, halfZ * 0.35, halfZ - 0.15]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.05, 8), rampDarkMat);
+      post.position.set(outerX - sideX * 0.08, R + 0.52, pz);
+      hpGroup.add(post);
+    }
+    for (const ry of [0.55, 1.02]) {
+      const topRail = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, halfZ * 2 - 0.1, 8), safetyYellowMat);
+      topRail.rotation.x = Math.PI * 0.5;
+      topRail.position.set(outerX - sideX * 0.08, R + ry, 0);
+      hpGroup.add(topRail);
+    }
+  }
+
+  // Side Access Staircase on the north (-Z) edge climbing to the Left Top Deck
+  const stairSteps = 12;
+  const stairRunZ = 3.6;
+  const stairCenterX = -flat - R - deckW * 0.5;
+  for (let i = 0; i < stairSteps; i++) {
+    const frac = (i + 0.5) / stairSteps;
+    const stepY = frac * R;
+    const stepZ = -halfZ - stairRunZ + frac * stairRunZ;
+    const tread = new THREE.Mesh(new THREE.BoxGeometry(deckW - 0.15, 0.1, stairRunZ / stairSteps + 0.06), rampDarkMat);
+    tread.position.set(stairCenterX, stepY, stepZ);
+    tread.castShadow = true;
+    tread.receiveShadow = true;
+    hpGroup.add(tread);
+  }
+  const stringerLen = Math.hypot(stairRunZ, R);
+  const stringerAngle = Math.atan2(R, stairRunZ);
+  for (const sx of [-deckW * 0.45, deckW * 0.45]) {
+    const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.22, stringerLen), rampDarkMat);
+    stringer.position.set(stairCenterX + sx, R * 0.5 - 0.08, -halfZ - stairRunZ * 0.5);
+    stringer.rotation.x = -stringerAngle;
+    hpGroup.add(stringer);
+
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, stringerLen, 8), safetyYellowMat);
+    rail.position.set(stairCenterX + sx, R * 0.5 + 0.92, -halfZ - stairRunZ * 0.5);
+    rail.rotation.x = Math.PI * 0.5 - stringerAngle;
+    hpGroup.add(rail);
+  }
+
+  // 3. Free Skateboard Rental Rack ("PINJAM SKATEBOARD GRATIS") on East Side of Plaza
+  const rackLocalX = 8.4;
+  const rackLocalZ = -2.2;
+  const rackGrp = new THREE.Group();
+  rackGrp.position.set(rackLocalX, baseY, rackLocalZ);
+  rackGrp.rotation.y = -Math.PI * 0.5;
+  grp.add(rackGrp);
+
+  const rackBase = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.16, 1.05), rampDarkMat);
+  rackBase.position.set(0, 0.08, 0);
+  rackGrp.add(rackBase);
+
+  for (const sx of [-1.45, 1.45]) {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.35, 8), rampDarkMat);
+    pillar.position.set(sx, 1.2, -0.35);
+    rackGrp.add(pillar);
+  }
+  const rackTopBar = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.09, 0.12), rampOrangeMat);
+  rackTopBar.position.set(0, 2.35, -0.35);
+  rackGrp.add(rackTopBar);
+
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.12, 1.35), rampBlueMat);
+  canopy.position.set(0, 2.46, 0.02);
+  canopy.castShadow = true;
+  rackGrp.add(canopy);
+
+  const rackSignMat = getBilingualSignMaterial(
+    `skate_rack_${Math.round(originX)}_${Math.round(originZ)}`,
+    'PINJAM SKATEBOARD GRATIS',
+    'FREE SKATEBOARD RENTAL',
+    '#f97316',
+    'TEKAN (E) · BISA DI JALAN RAYA',
+    'PRESS (E) · STREET RIDEABLE'
+  );
+  const rackSign = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.68, 0.08), rackSignMat);
+  rackSign.position.set(0, 2.86, 0.05);
+  rackGrp.add(rackSign);
+
+  const deckColors = [0xf97316, 0x06b6d4, 0xec4899, 0x84cc16];
+  const gripMat = getPBRMat('rackGrip', 0x18181b, 0.94, 0.04);
+  const wheelMat = getPBRMat('rackWheel', 0xfef08a, 0.35, 0.08);
+  deckColors.forEach((hex, idx) => {
+    const bx = -1.05 + idx * 0.7;
+    const displayBoard = new THREE.Group();
+    displayBoard.position.set(bx, 0.68, -0.05);
+    displayBoard.rotation.x = -0.22;
+
+    const deckM = getPBRMat(`dispSkate_${hex}`, hex, 0.35, 0.18);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.02, 0.032), deckM);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.96, 0.014), gripMat);
+    grip.position.z = 0.018;
+    displayBoard.add(board, grip);
+
+    for (const wy of [-0.28, 0.28]) {
+      const truck = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.06), chromeMat);
+      truck.position.set(0, wy, -0.04);
+      displayBoard.add(truck);
+      for (const wx of [-0.12, 0.12]) {
+        const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.045, 8), wheelMat);
+        wh.rotation.z = Math.PI * 0.5;
+        wh.position.set(wx, wy, -0.065);
+        displayBoard.add(wh);
+      }
+    }
+    rackGrp.add(displayBoard);
+  });
+
+  // 4. Skatepark Entrance Arch on the East side facing the road & Taman Wahana
+  const archGrp = new THREE.Group();
+  archGrp.position.set(10.55, 0, 3.3);
+  archGrp.rotation.y = Math.PI * 0.5;
+  grp.add(archGrp);
+
+  for (const sx of [-2.4, 2.4]) {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 4.6, 10), rampOrangeMat);
+    pillar.position.set(sx, 2.3, 0);
+    pillar.castShadow = true;
+    archGrp.add(pillar);
+  }
+  const archBeam = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.38, 0.42), rampDarkMat);
+  archBeam.position.set(0, 4.65, 0);
+  archGrp.add(archBeam);
+
+  const archSignMat = getBilingualSignMaterial(
+    `skate_arch_${Math.round(originX)}_${Math.round(originZ)}`,
+    'ARENA SKATEBOARD & HALF-PIPE',
+    'SKATEPARK U-RAMP ARENA',
+    '#0284c7',
+    'LINTASAN LETER U · PAPAN GRATIS',
+    'U-SHAPED HALF-PIPE · FREE BOARDS'
+  );
+  const archSign = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.05, 0.24), archSignMat);
+  archSign.position.set(0, 5.28, 0);
+  archGrp.add(archSign);
+
+  // Decorative Skatepark Street Lamps at corners
+  const lampPostMat = getPBRMat('skateLampPost', 0x334155, 0.45, 0.65);
+  const lampGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfde047,
+    emissiveIntensity: 1.5,
+  });
+  for (const [lx, lz] of [
+    [-10.2, 6.4],
+    [10.2, -6.4],
+  ]) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 4.8, 8), lampPostMat);
+    pole.position.set(lx, 2.4, lz);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), lampGlowMat);
+    bulb.position.set(lx, 4.88, lz);
+    grp.add(pole, bulb);
+  }
+
+  return {
+    group: grp,
+    halfPipeDef,
+    rackWorldPos: new THREE.Vector3(originX + rackLocalX, originY + baseY, originZ + rackLocalZ),
+  };
+}
+
 
 
 

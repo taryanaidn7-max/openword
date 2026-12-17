@@ -18,6 +18,7 @@ export type VehicleType =
   | 'motorbike'
   | 'motorsport'
   | 'bicycle'
+  | 'skateboard'
   | 'jetski'
   | 'boat'
   | 'ambulance'
@@ -677,7 +678,10 @@ export interface InteractZone {
     | 'park_bench'
     | 'valley_tunnel'
     | 'warehouse'
-    | 'farm_plantation';
+    | 'farm_plantation'
+    | 'giant_slide'
+    | 'skateboard_rack'
+    | 'halfpipe_ramp';
   shopId?: string;
   elevatorId?: string;
   seatYaw?: number;
@@ -792,7 +796,7 @@ export interface GameHUDState {
   cableCarStationName: string;
   cableCarSpeedBoost: boolean;
   inFerrisWheel: boolean;
-  activeParkRide: 'ferris_wheel' | 'carousel' | 'swing' | 'pirate_ship' | null;
+  activeParkRide: 'ferris_wheel' | 'carousel' | 'swing' | 'pirate_ship' | 'giant_slide' | 'halfpipe' | null;
   inBus: boolean;
   currentCityCode: string;
   currentCityName: string;
@@ -1097,6 +1101,18 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     color: 0x22c55e,
     price: 0,
     maxPassengers: 2,
+  },
+  skateboard: {
+    id: 'skateboard',
+    name: 'StreetPro Skateboard',
+    type: 'skateboard',
+    maxSpeed: 56,
+    acceleration: 50,
+    handling: 5.4,
+    color: 0xf97316,
+    price: 0,
+    maxPassengers: 0,
+    tierLabel: 'Gratis / Arena Skate',
   },
   jetski: {
     id: 'jetski',

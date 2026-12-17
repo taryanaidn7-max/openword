@@ -50,6 +50,7 @@ import {
   createPetAnimalMesh,
   createVehicleMesh,
   disposeCharacterRig,
+  evaluateHalfPipeProfileLocal,
   getVehicleMaxPassengers,
   PetAnimalInstance,
   poseVehicleCharacterRig,
@@ -141,6 +142,8 @@ const _camTarget = new THREE.Vector3();
 const _desiredCamPos = new THREE.Vector3();
 const _worldRidePos = new THREE.Vector3();
 const _ferrisCabinPos = new THREE.Vector3();
+const _slidePos = new THREE.Vector3();
+const _slideTan = new THREE.Vector3();
 const _sitBox = new THREE.Box3();
 const _partBox = new THREE.Box3();
 const _partMat = new THREE.Matrix4();
@@ -369,8 +372,21 @@ export class GameEngine {
   private inCableCar = false;
   private cableCarSpeedBoost = false;
   private inFerrisWheel = false;
-  private activeParkRide: 'ferris_wheel' | 'carousel' | 'swing' | 'pirate_ship' | null = null;
+  private activeParkRide: 'ferris_wheel' | 'carousel' | 'swing' | 'pirate_ship' | 'giant_slide' | 'halfpipe' | null = null;
   private activeFerrisPark: AmusementParkAnimRefs | null = null;
+  private slideCurve: THREE.CatmullRomCurve3 | null = null;
+  private slideProgress = 0;
+  private slideSpeed = 0;
+  private slideCooldown = 0;
+  private halfPipeS = 0;
+  private halfPipeVel = 0;
+  private halfPipeAirY = 0;
+  private halfPipeAirVel = 0;
+  private halfPipeSpin = 0;
+  private halfPipeZOffset = 0;
+  private halfPipeBoard: VehicleInstance | null = null;
+  private skateOllieOffset = 0;
+  private skateOllieVel = 0;
   private sittingBench: {
     x: number;
     y: number;
@@ -2436,6 +2452,10 @@ export class GameEngine {
 
       // VIP Crimson Helicopter parked dead-center on Compact Helipad Kota Utama (-86, 62)
       { type: 'helicopter', x: -86, z: 62, rot: Math.PI / 2, color: 0xb91c1c },
+
+      // Free Skateboards parked at Arena Skateboard & Half-Pipe Plaza (21.5, 72.0) — ready to ride on streets or ramp!
+      { type: 'skateboard', x: 26.8, z: 74.6, rot: -Math.PI * 0.5, color: 0xf97316 },
+      { type: 'skateboard', x: 24.4, z: 76.0, rot: -Math.PI * 0.42, color: 0x06b6d4 },
     ];
 
     initialSpawns.forEach((sp, i) => {
@@ -2445,8 +2465,9 @@ export class GameEngine {
       const isWaterCraft = sp.type === 'jetski' || sp.type === 'boat';
       const isBusBayStop = sp.type === 'bus' || sp.type === 'citybus';
       const isHelipadCraft = sp.type === 'helicopter';
+      const isSkateSpawn = sp.type === 'skateboard';
       const checkRad = Math.max(v.halfWidth, v.halfLength * 0.72) + 0.45;
-      if (!isWaterCraft && !isBusBayStop && !isHelipadCraft) {
+      if (!isWaterCraft && !isBusBayStop && !isHelipadCraft && !isSkateSpawn) {
         const clearSpot = this.findClearParkedSpot(px, pz, sp.rot, checkRad, v, true);
         if (clearSpot) {
           px = clearSpot.x;
@@ -2459,7 +2480,7 @@ export class GameEngine {
       this.adventureRoot.add(v.group);
       this.vehicles.push(v);
       this.parkedAmbientMeta.set(v, {
-        popRank: isHelipadCraft ? 0 : (i * 0.61803398875) % 1,
+        popRank: isHelipadCraft || isSkateSpawn ? 0 : (i * 0.61803398875) % 1,
         isOuter: Boolean(sp.isOuter),
       });
       if (sp.isOuter) {
@@ -4977,6 +4998,12 @@ export class GameEngine {
         return isEn ? `Ride Park Swing ($${TRANSIT_FARES.park_ride})` : `Naik Ayunan Taman ($${TRANSIT_FARES.park_ride})`;
       case 'pirate_ship':
         return isEn ? `Ride Pirate Ship ($${TRANSIT_FARES.park_ride})` : `Naik Kapal Kora-Kora ($${TRANSIT_FARES.park_ride})`;
+      case 'giant_slide':
+        return isEn ? 'Slide Down Giant Spiral Slide (Free)' : 'Meluncur di Perosotan Raksasa (Gratis)';
+      case 'skateboard_rack':
+        return isEn ? 'Borrow Free Skateboard' : 'Pinjam Skateboard Gratis';
+      case 'halfpipe_ramp':
+        return isEn ? 'Drop Into U-Ramp Half-Pipe (Free)' : 'Main Half-Pipe Leter U (Gratis)';
       case 'delivery_pickup':
         return isEn ? 'Pick Up Delivery Package' : 'Ambil Paket Pengantaran';
       case 'delivery_dropoff':
@@ -5177,7 +5204,10 @@ export class GameEngine {
           zItem.type === 'ferris_wheel' ||
           zItem.type === 'carousel' ||
           zItem.type === 'swing' ||
-          zItem.type === 'pirate_ship')
+          zItem.type === 'pirate_ship' ||
+          zItem.type === 'giant_slide' ||
+          zItem.type === 'skateboard_rack' ||
+          (zItem.type === 'halfpipe_ramp' && this.activeVehicle.type !== 'skateboard'))
       ) {
         continue;
       }
@@ -5558,13 +5588,198 @@ export class GameEngine {
     this.emitHUD();
   }
 
-  private exitParkRide() {
+  private startGiantSlide(refX = this.playerPos.x, refZ = this.playerPos.z) {
+    this.cancelFishing();
+    if (this.sittingBench) {
+      this.standUpFromBench();
+    }
+    if (this.activeVehicle) {
+      this.exitVehicle();
+    }
+    const parks = this.world.getAllActiveAmusementParks();
+    let bestPark: AmusementParkAnimRefs = this.world.amusementPark;
+    let bestDist = Infinity;
+    for (let i = 0; i < parks.length; i++) {
+      const p = parks[i];
+      const d = Math.hypot(p.slideTopWorld.x - refX, p.slideTopWorld.z - refZ);
+      if (d < bestDist) {
+        bestDist = d;
+        bestPark = p;
+      }
+    }
+    if (!bestPark.slideCurvePoints || bestPark.slideCurvePoints.length < 2) return;
+
+    this.activeFerrisPark = bestPark;
+    this.activeParkRide = 'giant_slide';
+    this.inFerrisWheel = false;
+    this.slideCurve = new THREE.CatmullRomCurve3(bestPark.slideCurvePoints);
+    this.slideProgress = 0;
+    this.slideSpeed = 0.095;
+    this.hudState.inFerrisWheel = true;
+    this.hudState.activeParkRide = 'giant_slide';
+
+    const rig = this.playerRig;
+    rig.root.parent?.remove(rig.root);
+    this.scene.add(rig.root);
+    rig.root.scale.setScalar((rig.root.userData.baseScale as number) || CHARACTER_WORLD_SCALE);
+    rig.root.visible = !this.hideCharacter;
+    rig.contactShadow.visible = false;
+    // Excited seated sliding pose: legs stretched forward, arms raised in joy!
+    rig.leftLegPivot.rotation.set(-1.35, 0, -0.06);
+    rig.rightLegPivot.rotation.set(-1.35, 0, 0.06);
+    rig.leftKneePivot.rotation.set(0.24, 0, 0);
+    rig.rightKneePivot.rotation.set(0.24, 0, 0);
+    rig.leftArmPivot.rotation.set(-2.25, 0, -0.34);
+    rig.rightArmPivot.rotation.set(-2.25, 0, 0.34);
+    rig.leftElbowPivot.rotation.set(-0.25, 0, 0);
+    rig.rightElbowPivot.rotation.set(-0.25, 0, 0);
+
+    soundSystem.playJump();
+    this.showNotification('Meluncur di Perosotan Raksasa Berliku! Nikmati putarannya sampai bawah!');
+    this.emitHUD();
+  }
+
+  private borrowFreeSkateboard(refX = this.playerPos.x, refZ = this.playerPos.z) {
+    if (this.activeVehicle?.type === 'skateboard') {
+      this.showNotification('Kamu sudah memakai Skateboard Gratis! Meluncur bebas di jalan raya atau Arena Half-Pipe.');
+      return;
+    }
+    if (this.activeVehicle) {
+      this.exitVehicle();
+    }
+    this.cancelFishing();
+    if (this.sittingBench) {
+      this.standUpFromBench();
+    }
+
+    // Reuse an existing unmounted skateboard nearby if available, else spawn a vibrant new free board
+    let board: VehicleInstance | null = null;
+    let bestDist = 14;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.type !== 'skateboard' || v === this.halfPipeBoard) continue;
+      const d = Math.hypot(v.group.position.x - refX, v.group.position.z - refZ);
+      if (d < bestDist) {
+        bestDist = d;
+        board = v;
+      }
+    }
+
+    if (!board) {
+      const palette = [0xf97316, 0x06b6d4, 0xec4899, 0x84cc16, 0xa855f7, 0xfacc15];
+      const color = palette[Math.floor(Math.random() * palette.length)];
+      const existingBoards = this.vehicles.filter((v) => v.type === 'skateboard');
+      if (existingBoards.length >= 6) {
+        board = existingBoards[0];
+      } else {
+        board = createVehicleMesh('skateboard', color, `free_skate_${Date.now()}`, { hasNpcRider: false });
+        this.adventureRoot.add(board.group);
+        this.vehicles.push(board);
+        this.parkedAmbientMeta.set(board, { popRank: 0, isOuter: false });
+      }
+      const spawnX = refX - 1.35;
+      const spawnZ = refZ;
+      const spawnY = this.world.getGroundHeight(spawnX, spawnZ);
+      board.group.position.set(spawnX, spawnY, spawnZ);
+      board.group.rotation.set(0, -Math.PI * 0.5, 0);
+      board.bodyGroup.rotation.set(0, 0, 0);
+    }
+
+    this.enterVehicle(board);
+  }
+
+  private startHalfPipeRide() {
+    this.cancelFishing();
+    if (this.sittingBench) {
+      this.standUpFromBench();
+    }
+
+    let board: VehicleInstance | null = null;
+    if (this.activeVehicle?.type === 'skateboard') {
+      board = this.activeVehicle;
+      this.exitVehicle();
+    } else if (this.activeVehicle) {
+      this.exitVehicle();
+    }
+
+    if (!board) {
+      // Find a nearby skateboard or spawn a fresh free board for the Half-Pipe
+      const hp = this.world.halfPipeDef;
+      let bestDist = 24;
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        if (v.type !== 'skateboard') continue;
+        const d = Math.hypot(v.group.position.x - hp.centerX, v.group.position.z - hp.centerZ);
+        if (d < bestDist) {
+          bestDist = d;
+          board = v;
+        }
+      }
+      if (!board) {
+        board = createVehicleMesh('skateboard', 0xf97316, `hp_skate_${Date.now()}`, { hasNpcRider: false });
+        this.adventureRoot.add(board.group);
+        this.vehicles.push(board);
+        this.parkedAmbientMeta.set(board, { popRank: 0, isOuter: false });
+      }
+    }
+
+    const hp = this.world.halfPipeDef;
+    const maxS = hp.flatHalfLen + hp.curveRadius;
+    this.halfPipeBoard = board;
+    this.halfPipeS = -maxS + 0.14;
+    this.halfPipeVel = 8.4;
+    this.halfPipeAirY = 0;
+    this.halfPipeAirVel = 0;
+    this.halfPipeSpin = 0;
+    this.halfPipeZOffset = 0;
+
+    if (board.group.parent !== this.scene) {
+      this.scene.add(board.group);
+    }
+    board.group.visible = true;
+    board.bodyGroup.rotation.set(0, 0, 0);
+
+    // Mount player rig onto skateboard deck in athletic sideways skater stance
+    const rig = this.playerRig;
+    rig.root.parent?.remove(rig.root);
+    board.bodyGroup.add(rig.root);
+    const seatCfg = VEHICLE_SEAT_CONFIG.skateboard?.driver ?? {
+      x: 0,
+      y: 0.155,
+      z: 0,
+      yaw: Math.PI * 0.36,
+      pose: 'skateboarder' as const,
+    };
+    rig.root.scale.setScalar((rig.root.userData.baseScale as number) || CHARACTER_WORLD_SCALE);
+    rig.root.position.set(seatCfg.x, seatCfg.y, seatCfg.z);
+    rig.root.rotation.set(0, seatCfg.yaw ?? Math.PI * 0.36, 0);
+    rig.root.visible = !this.hideCharacter;
+    rig.contactShadow.visible = false;
+    poseVehicleCharacterRig(rig, seatCfg.pose);
+
+    this.activeParkRide = 'halfpipe';
+    this.inFerrisWheel = false;
+    this.hudState.inFerrisWheel = true;
+    this.hudState.activeParkRide = 'halfpipe';
+    // Side-on spectator camera angle looking across the Letter-U Half-Pipe
+    this.camYaw = 0;
+    this.camPitch = 0.24;
+
+    soundSystem.playJump();
+    this.showNotification(
+      'Lintasan Half-Pipe Leter U! Tahan (W) pompa kecepatan · (A/D) geser sisi · (Space) trik putar 360° di udara · (E) turun.'
+    );
+    this.emitHUD();
+  }
+
+  private exitParkRide(slideFinished = false) {
     if (!this.inFerrisWheel && !this.activeParkRide) return;
     const ridePark = this.activeFerrisPark ?? this.world.amusementPark;
     const rideType = this.activeParkRide ?? 'ferris_wheel';
     this.inFerrisWheel = false;
     this.activeParkRide = null;
     this.activeFerrisPark = null;
+    this.slideCurve = null;
 
     // Detach player back to main scene & reset limb poses
     const rig = this.playerRig;
@@ -5584,6 +5799,7 @@ export class GameEngine {
 
     let landX = ridePark.worldOrigin.x - 16;
     let landZ = ridePark.worldOrigin.z + 12;
+    let landRefY = ridePark.worldOrigin.y + 0.25;
     if (rideType === 'ferris_wheel') {
       landX = ridePark.ferrisCenterWorld.x;
       landZ = ridePark.ferrisCenterWorld.z + 7.5;
@@ -5596,9 +5812,30 @@ export class GameEngine {
     } else if (rideType === 'pirate_ship') {
       landX = ridePark.worldOrigin.x + 1;
       landZ = ridePark.worldOrigin.z + 13.6;
+    } else if (rideType === 'giant_slide') {
+      landX = ridePark.slideExitWorld.x;
+      landZ = ridePark.slideExitWorld.z;
+      landRefY = ridePark.slideExitWorld.y;
+      this.slideCooldown = 3.0;
+    } else if (rideType === 'halfpipe') {
+      const hp = this.world.halfPipeDef;
+      landX = hp.centerX + hp.flatHalfLen + hp.curveRadius + 2.6;
+      landZ = hp.centerZ + hp.halfWidthZ + 2.1;
+      landRefY = hp.baseY;
+      if (this.halfPipeBoard) {
+        const b = this.halfPipeBoard;
+        const bx = landX - 1.3;
+        const bz = landZ + 0.4;
+        const by = this.world.getGroundHeight(bx, bz, hp.baseY);
+        b.group.position.set(bx, by, bz);
+        b.group.rotation.set(0, Math.PI * 0.5, 0);
+        b.bodyGroup.rotation.set(0, 0, 0);
+        this.adventureRoot.add(b.group);
+        this.halfPipeBoard = null;
+      }
     }
 
-    const landY = this.world.getGroundHeight(landX, landZ, ridePark.worldOrigin.y + 0.25);
+    const landY = this.world.getGroundHeight(landX, landZ, landRefY);
     this.playerPos.set(landX, landY, landZ);
     rig.root.position.copy(this.playerPos);
     this.restoreHiddenCockpitTargets();
@@ -5607,13 +5844,24 @@ export class GameEngine {
 
     this.hudState.inFerrisWheel = false;
     this.hudState.activeParkRide = null;
-    const labelMap: Record<string, string> = {
-      ferris_wheel: 'Bianglala Raksasa',
-      carousel: 'Komidi Putar',
-      swing: 'Ayunan Taman',
-      pirate_ship: 'Kapal Kora-Kora',
-    };
-    this.showNotification(`Turun dari ${labelMap[rideType] || 'Wahana Bermain'}.`);
+    if (rideType === 'giant_slide' && slideFinished) {
+      soundSystem.playMissionComplete();
+      this.showNotification('Wuuush! Berhasil meluncur dari Perosotan Raksasa Berliku!');
+    } else if (rideType === 'halfpipe') {
+      this.showNotification(
+        'Keluar dari Half-Pipe! Skateboard gratis terparkir di sebelahmu — tekan (E) untuk mengendarainya di jalan raya!'
+      );
+    } else {
+      const labelMap: Record<string, string> = {
+        ferris_wheel: 'Bianglala Raksasa',
+        carousel: 'Komidi Putar',
+        swing: 'Ayunan Taman',
+        pirate_ship: 'Kapal Kora-Kora',
+        giant_slide: 'Perosotan Raksasa Berliku',
+        halfpipe: 'Lintasan Half-Pipe Leter U',
+      };
+      this.showNotification(`Turun dari ${labelMap[rideType] || 'Wahana Bermain'}.`);
+    }
     this.emitHUD();
   }
 
@@ -6007,6 +6255,12 @@ export class GameEngine {
       zone.type === 'pirate_ship'
     ) {
       this.boardParkRide(zone.type, zone.x, zone.z);
+    } else if (zone.type === 'giant_slide') {
+      this.startGiantSlide(zone.x, zone.z);
+    } else if (zone.type === 'skateboard_rack') {
+      this.borrowFreeSkateboard(zone.x, zone.z);
+    } else if (zone.type === 'halfpipe_ramp') {
+      this.startHalfPipeRide();
     } else if (zone.type === 'bus_stop' || zone.type === 'bus_terminal') {
       this.openBusTransportModal();
     } else if (zone.type === 'park_bench') {
@@ -6459,10 +6713,12 @@ export class GameEngine {
       ? this.getPassengerSeatsOnDriver(this.localPlayerUid, maxP).count
       : 0;
     this.hudState.activeVehicleName = vehicle.name;
-    this.hudState.fuel = vehicle.type === 'bicycle' ? 100 : Math.round(vehicle.fuel);
+    this.hudState.fuel = vehicle.type === 'bicycle' || vehicle.type === 'skateboard' ? 100 : Math.round(vehicle.fuel);
     this.hudState.vehicleHealth = Math.round(vehicle.health);
+    this.skateOllieOffset = 0;
+    this.skateOllieVel = 0;
     this.camYaw = vehicle.group.rotation.y;
-    if (vehicle.type === 'bicycle') {
+    if (vehicle.type === 'bicycle' || vehicle.type === 'skateboard') {
       soundSystem.stopEngine();
       soundSystem.stopHelicopterRotor();
       soundSystem.playBikeBell();
@@ -6475,6 +6731,10 @@ export class GameEngine {
     }
     if (isHeli) {
       this.showNotification('Terbang Helikopter! Space/R Naik · Shift/Q Turun · WASD Terbang & Belok · E Turun saat rendah.');
+    } else if (vehicle.type === 'skateboard') {
+      this.showNotification(
+        'Memakai Skateboard Gratis! WASD meluncur bebas di jalan raya atau arena · Space lompat Ollie · E turun.'
+      );
     } else if (vehicle.type === 'boat') {
       this.showNotification('Naik Perahu Mancing (Gratis)! Tekan F kapan saja di atas air.');
     } else if (vehicle.type === 'bus' && !options?.skipFare) {
@@ -6496,6 +6756,8 @@ export class GameEngine {
   public exitVehicle() {
     if (!this.activeVehicle) return;
     const v = this.activeVehicle;
+    this.skateOllieOffset = 0;
+    this.skateOllieVel = 0;
     if (v.type === 'helicopter') {
       const gY = this.getActiveGroundHeight(v.group.position.x, v.group.position.z, v.group.position.y);
       if (v.group.position.y - gY > 4.5) {
@@ -7487,6 +7749,7 @@ export class GameEngine {
     const throttle = this.effectiveForward;
     const steerInput = -this.effectiveRight;
     const isBicycle = v.type === 'bicycle';
+    const isSkateboard = v.type === 'skateboard';
 
     // -----------------------------------------------------------------------
     // DEDICATED 3D HELICOPTER FLIGHT PHYSICS (Free-Roam Anywhere Over Infinite Map)
@@ -7618,7 +7881,7 @@ export class GameEngine {
       return;
     }
 
-    if (isBicycle) {
+    if (isBicycle || isSkateboard) {
       v.fuel = 100;
     } else if (Math.abs(throttle) > 0.1 && v.fuel > 0) {
       v.fuel = Math.max(0, v.fuel - dt * 0.45);
@@ -7652,7 +7915,7 @@ export class GameEngine {
     }
     this.vehicleWasInWater = isSubmerged;
 
-    const canAccelerate = isBicycle || v.fuel > 0;
+    const canAccelerate = isBicycle || isSkateboard || v.fuel > 0;
     const vehicleStaminaMult = this.getStaminaSpeedMultiplier(true);
     const effectiveMaxSpeed = (isSubmerged ? v.maxSpeed * 0.62 : v.maxSpeed) * vehicleStaminaMult;
     const turboAccelMult = this.turboBoostTimer > 0 ? 1.35 : 1.0;
@@ -7874,11 +8137,28 @@ export class GameEngine {
     } else if (isSubmerged && this.worldMode === 'adventure_city') {
       groundY += Math.sin(this.elapsedTime * 3.8) * 0.02;
     }
-    v.group.position.y = THREE.MathUtils.damp(v.group.position.y, groundY, 14, dt);
+    let olliePitch = 0;
+    if (isSkateboard) {
+      if (this.effectiveJump && this.skateOllieOffset <= 0.005) {
+        this.skateOllieVel = 5.4;
+        soundSystem.playJump();
+      }
+      if (this.skateOllieOffset > 0 || this.skateOllieVel > 0) {
+        this.skateOllieOffset += this.skateOllieVel * dt;
+        this.skateOllieVel -= 18.0 * dt;
+        if (this.skateOllieOffset <= 0) {
+          this.skateOllieOffset = 0;
+          this.skateOllieVel = 0;
+        }
+      }
+      olliePitch = this.skateOllieOffset > 0.01 ? THREE.MathUtils.clamp(-this.skateOllieVel * 0.055, -0.32, 0.22) : 0;
+    }
+
+    v.group.position.y = THREE.MathUtils.damp(v.group.position.y, groundY, 14, dt) + (isSkateboard ? this.skateOllieOffset : 0);
 
     let slopePitch = 0;
     if (!isWaterVehicle) {
-      const sampleDist = 1.4;
+      const sampleDist = isSkateboard ? 0.65 : 1.4;
       const aheadY = this.getActiveGroundHeight(
         v.group.position.x + Math.sin(heading) * sampleDist,
         v.group.position.z + Math.cos(heading) * sampleDist,
@@ -7889,7 +8169,7 @@ export class GameEngine {
         v.group.position.z - Math.cos(heading) * sampleDist,
         v.group.position.y
       );
-      slopePitch = THREE.MathUtils.clamp(-Math.atan2(aheadY - behindY, sampleDist * 2), -0.45, 0.45);
+      slopePitch = THREE.MathUtils.clamp(-Math.atan2(aheadY - behindY, sampleDist * 2), -0.58, 0.58);
     }
 
     const leanMult =
@@ -7898,15 +8178,16 @@ export class GameEngine {
       v.type === 'street_naked' ||
       v.type === 'motorsport' ||
       v.type === 'scooter' ||
-      isBicycle
-        ? 0.25
+      isBicycle ||
+      isSkateboard
+        ? 0.28
         : 0.065;
-    const targetPitch = slopePitch - throttle * 0.035;
+    const targetPitch = slopePitch - throttle * 0.035 + olliePitch;
     const targetRoll = -steerInput * (v.speed / v.maxSpeed) * leanMult;
     v.bodyGroup.rotation.x = THREE.MathUtils.damp(v.bodyGroup.rotation.x, targetPitch, 8, dt);
     v.bodyGroup.rotation.z = THREE.MathUtils.damp(v.bodyGroup.rotation.z, targetRoll, 8, dt);
 
-    const wheelSpin = v.speed * dt * 2.2;
+    const wheelSpin = v.speed * dt * (isSkateboard ? 7.5 : 2.2);
     v.wheels.forEach((w) => {
       w.rotation.x += wheelSpin;
     });
@@ -7918,6 +8199,25 @@ export class GameEngine {
       this.playerRig.rightLegPivot.rotation.x = -0.72 - pedalSwing;
       this.playerRig.leftKneePivot.rotation.x = 0.82 - pedalSwing * 0.85;
       this.playerRig.rightKneePivot.rotation.x = 0.82 + pedalSwing * 0.85;
+    } else if (isSkateboard) {
+      if (this.skateOllieOffset <= 0.02 && throttle > 0.12 && v.speed < effectiveMaxSpeed * 0.82) {
+        // Rhythmic street kick-push animation on rear leg while accelerating
+        this.walkAnimTime += dt * 7.2;
+        const kick = Math.sin(this.walkAnimTime);
+        this.playerRig.rightLegPivot.rotation.set(kick * 0.52, 0, 0.14);
+        this.playerRig.rightKneePivot.rotation.set(Math.max(0.1, -kick * 0.65), 0, 0);
+        this.playerRig.leftLegPivot.rotation.set(-0.22, 0, -0.14);
+        this.playerRig.leftKneePivot.rotation.set(0.38, 0, 0);
+      } else {
+        // Athletic balanced cruising / ollie stance
+        const airTuck = this.skateOllieOffset > 0.05 ? 0.45 : 0;
+        this.playerRig.leftLegPivot.rotation.set(-0.22 - airTuck, 0, -0.18);
+        this.playerRig.rightLegPivot.rotation.set(-0.22 - airTuck, 0, 0.18);
+        this.playerRig.leftKneePivot.rotation.set(0.38 + airTuck * 1.1, 0, 0);
+        this.playerRig.rightKneePivot.rotation.set(0.38 + airTuck * 1.1, 0, 0);
+      }
+      this.playerRig.leftArmPivot.rotation.set(-0.14, 0, -0.58 - steerInput * 0.18);
+      this.playerRig.rightArmPivot.rotation.set(-0.14, 0, 0.58 - steerInput * 0.18);
     }
 
     this.playerPos.copy(v.group.position);
@@ -7930,7 +8230,7 @@ export class GameEngine {
       this.camYaw += angleDiff * dt * 2.4;
     }
 
-    if (!isBicycle) {
+    if (!isBicycle && !isSkateboard) {
       soundSystem.updateEngine(v.speed / v.maxSpeed, brakingNow);
     }
   }
@@ -8162,18 +8462,32 @@ export class GameEngine {
         this.playerRig.root.visible = true;
       }
 
+      const isHalfPipe = this.activeParkRide === 'halfpipe';
+      const isSlide = this.activeParkRide === 'giant_slide';
       const dist = isFerris
         ? this.cameraMode === 'far_chase'
           ? 24
           : 15
+        : isHalfPipe
+        ? this.cameraMode === 'far_chase'
+          ? 15.5
+          : 11.2
+        : isSlide
+        ? this.cameraMode === 'far_chase'
+          ? 9.5
+          : 6.2
         : this.cameraMode === 'far_chase'
         ? 13.5
         : 8.8;
-      _camTarget.set(this.playerPos.x, this.playerPos.y + (isFerris ? 0.4 : 1.05), this.playerPos.z);
+      _camTarget.set(
+        isHalfPipe ? this.world.halfPipeDef.centerX + this.halfPipeS * 0.45 : this.playerPos.x,
+        this.playerPos.y + (isFerris ? 0.4 : isHalfPipe ? 0.85 : 1.05),
+        this.playerPos.z
+      );
       const horizDist = dist * Math.cos(this.camPitch);
       const vertDist = dist * Math.sin(this.camPitch);
       _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
-      const parkFloorY = (this.activeFerrisPark?.worldOrigin.y ?? 0) + 0.85;
+      const parkFloorY = (isHalfPipe ? this.world.halfPipeDef.baseY : this.activeFerrisPark?.worldOrigin.y ?? 0) + 0.85;
       const rawRideCamY = _camTarget.y + _camOffset.y;
       if (rawRideCamY < parkFloorY) {
         _camTarget.y += (parkFloorY - rawRideCamY) * 1.25;
@@ -9446,6 +9760,31 @@ export class GameEngine {
       ap.pirateShipPivot.rotation.z = Math.sin(elapsed * 1.55) * 0.62;
     }
 
+    if (this.slideCooldown > 0) {
+      this.slideCooldown = Math.max(0, this.slideCooldown - dt);
+    }
+
+    // Auto-start Giant Spiral Slide if player walks directly into the chute mouth atop the slide tower
+    if (
+      !this.activeParkRide &&
+      !this.inFerrisWheel &&
+      !this.activeVehicle &&
+      !this.inTrain &&
+      !this.inCableCar &&
+      this.slideCooldown <= 0
+    ) {
+      for (let p = 0; p < parks.length; p++) {
+        const top = parks[p].slideTopWorld;
+        if (
+          Math.abs(this.playerPos.y - top.y) < 1.15 &&
+          Math.hypot(this.playerPos.x - top.x, this.playerPos.z - top.z) < 1.55
+        ) {
+          this.startGiantSlide(top.x, top.z);
+          break;
+        }
+      }
+    }
+
     if (this.inFerrisWheel || this.activeParkRide) {
       const ridePark = this.activeFerrisPark ?? this.world.amusementPark;
       if (this.activeParkRide === 'ferris_wheel' || this.inFerrisWheel) {
@@ -9454,6 +9793,120 @@ export class GameEngine {
         const wy = ridePark.ferrisCenterWorld.y + Math.sin(hubAngle) * ridePark.ferrisRadius - 1.95;
         const wz = ridePark.ferrisCenterWorld.z;
         this.playerPos.set(wx, wy, wz);
+      } else if (this.activeParkRide === 'giant_slide' && this.slideCurve) {
+        this.slideSpeed = Math.min(0.24, this.slideSpeed + dt * 0.115);
+        this.slideProgress = Math.min(1.0, this.slideProgress + this.slideSpeed * dt);
+        this.slideCurve.getPoint(this.slideProgress, _slidePos);
+        this.slideCurve.getTangent(this.slideProgress, _slideTan);
+
+        const yaw = Math.atan2(_slideTan.x, _slideTan.z);
+        this.playerYaw = yaw;
+        this.playerPos.set(_slidePos.x, _slidePos.y + 0.18, _slidePos.z);
+        this.playerRig.root.position.copy(this.playerPos);
+        // Playful banking lean into the winding spiral turns
+        this.playerRig.root.rotation.set(0.24, yaw, Math.sin(this.slideProgress * Math.PI * 5.0) * 0.22);
+
+        if (!this.hideCharacter) {
+          let diff = yaw - this.camYaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.camYaw += diff * Math.min(1, dt * 3.8);
+          this.camPitch = THREE.MathUtils.damp(this.camPitch, 0.28, 4.0, dt);
+        }
+
+        if (this.slideProgress >= 1.0) {
+          this.exitParkRide(true);
+        }
+      } else if (this.activeParkRide === 'halfpipe' && this.halfPipeBoard) {
+        const hp = this.world.halfPipeDef;
+        const maxS = hp.flatHalfLen + hp.curveRadius;
+        const board = this.halfPipeBoard;
+
+        // Lateral carving along Z width of the Half-Pipe with A/D
+        if (Math.abs(this.effectiveRight) > 0.05) {
+          this.halfPipeZOffset = THREE.MathUtils.clamp(
+            this.halfPipeZOffset + this.effectiveRight * dt * 2.8,
+            -hp.halfWidthZ + 0.9,
+            hp.halfWidthZ - 0.9
+          );
+        }
+
+        if (this.halfPipeAirY > 0 || this.halfPipeAirVel > 0) {
+          // Airborne above the coping lip!
+          this.halfPipeAirVel -= 14.5 * dt;
+          this.halfPipeAirY += this.halfPipeAirVel * dt;
+          if (this.effectiveJump || Math.abs(this.effectiveRight) > 0.15) {
+            this.halfPipeSpin += dt * 7.5;
+          } else {
+            this.halfPipeSpin = THREE.MathUtils.damp(this.halfPipeSpin, 0, 5.5, dt);
+          }
+          if (this.halfPipeAirY <= 0) {
+            // Land smoothly back into the transition wall and plunge down!
+            this.halfPipeAirY = 0;
+            this.halfPipeAirVel = 0;
+            this.halfPipeSpin = 0;
+            const reboundSpeed = Math.max(8.8, Math.min(13.8, Math.abs(this.halfPipeVel) * 0.96 + 1.2));
+            this.halfPipeVel = this.halfPipeS >= 0 ? -reboundSpeed : reboundSpeed;
+          }
+        } else {
+          // Rolling back-and-forth along the curved Letter-U Half-Pipe
+          const sample = evaluateHalfPipeProfileLocal(this.halfPipeS, hp);
+          const gravityAccel = -16.8 * Math.sin(sample.slopeAngle);
+          const dirSign = this.halfPipeVel >= 0 ? 1 : -1;
+          const pumpBoost = this.effectiveForward > 0.1 ? 5.2 : 1.55;
+          const pumpAccel = dirSign * pumpBoost;
+          this.halfPipeVel = THREE.MathUtils.clamp(this.halfPipeVel + (gravityAccel + pumpAccel) * dt, -14.8, 14.8);
+          const cosA = Math.max(0.24, Math.cos(sample.slopeAngle));
+          this.halfPipeS += this.halfPipeVel * cosA * dt;
+
+          // Launch vertically above the chrome coping lip when cresting with speed!
+          if (this.halfPipeS >= maxS) {
+            this.halfPipeS = maxS;
+            if (this.halfPipeVel > 2.2) {
+              this.halfPipeAirVel = Math.min(8.4, Math.max(3.8, this.halfPipeVel * 0.68));
+              this.halfPipeAirY = 0.04;
+              soundSystem.playJump();
+            } else {
+              this.halfPipeVel = -Math.max(7.2, Math.abs(this.halfPipeVel) + 2.0);
+            }
+          } else if (this.halfPipeS <= -maxS) {
+            this.halfPipeS = -maxS;
+            if (this.halfPipeVel < -2.2) {
+              this.halfPipeAirVel = Math.min(8.4, Math.max(3.8, -this.halfPipeVel * 0.68));
+              this.halfPipeAirY = 0.04;
+              soundSystem.playJump();
+            } else {
+              this.halfPipeVel = Math.max(7.2, Math.abs(this.halfPipeVel) + 2.0);
+            }
+          }
+        }
+
+        const sampleNow = evaluateHalfPipeProfileLocal(this.halfPipeS, hp);
+        const movingPosX = this.halfPipeAirY > 0 ? this.halfPipeS < 0 : this.halfPipeVel >= 0;
+        const baseYaw = movingPosX ? Math.PI * 0.5 : -Math.PI * 0.5;
+        const pitchOnWall = this.halfPipeAirY > 0 ? 0 : movingPosX ? -sampleNow.slopeAngle : sampleNow.slopeAngle;
+
+        const wx = hp.centerX + this.halfPipeS;
+        const wy = hp.baseY + sampleNow.y + 0.03 + this.halfPipeAirY;
+        const wz = hp.centerZ + this.halfPipeZOffset;
+
+        board.group.position.set(wx, wy, wz);
+        board.group.rotation.set(0, baseYaw + this.halfPipeSpin, 0);
+        board.bodyGroup.rotation.set(pitchOnWall, 0, this.halfPipeAirY > 0 ? Math.sin(this.halfPipeSpin) * 0.25 : 0);
+        board.wheels.forEach((w) => {
+          w.rotation.x += Math.abs(this.halfPipeVel) * dt * 8.2;
+        });
+
+        // Subtle skater crouch when pumping through bottom trough vs airy tuck at peak
+        const crouch = this.halfPipeAirY > 0.2 ? 0.42 : Math.abs(sampleNow.slopeAngle) < 0.25 ? 0.28 : 0.12;
+        this.playerRig.leftLegPivot.rotation.set(-0.22 - crouch, 0, -0.18);
+        this.playerRig.rightLegPivot.rotation.set(-0.22 - crouch, 0, 0.18);
+        this.playerRig.leftKneePivot.rotation.set(0.38 + crouch * 1.15, 0, 0);
+        this.playerRig.rightKneePivot.rotation.set(0.38 + crouch * 1.15, 0, 0);
+
+        this.playerPos.set(wx, wy, wz);
+        this.playerYaw = baseYaw;
+        this.hudState.speedKmh = Math.round(Math.abs(this.halfPipeVel) * 3.6);
       } else {
         this.playerRig.root.getWorldPosition(_worldRidePos);
         this.playerPos.copy(_worldRidePos);
@@ -10062,7 +10515,7 @@ export class GameEngine {
     for (let i = 0; i < v.headlightMats.length; i++) {
       v.headlightMats[i].emissiveIntensity = headIntensity;
     }
-    const showBeams = isNight && !isParked && v.type !== 'bicycle';
+    const showBeams = isNight && !isParked && v.type !== 'bicycle' && v.type !== 'skateboard';
     for (let i = 0; i < v.headlightBeams.length; i++) {
       if (v.headlightBeams[i].visible !== showBeams) {
         v.headlightBeams[i].visible = showBeams;
@@ -10778,9 +11231,14 @@ export class GameEngine {
         carousel: 'Komidi Putar',
         swing: 'Ayunan Taman',
         pirate_ship: 'Kapal Kora-Kora',
+        giant_slide: 'Perosotan Raksasa Berliku',
+        halfpipe: 'Lintasan Half-Pipe Leter U',
       };
       const rName = rideLabelMap[this.activeParkRide || 'ferris_wheel'] || 'Wahana Bermain';
-      prompt = `Sedang Naik ${rName} · Tekan E untuk Turun`;
+      prompt =
+        this.activeParkRide === 'halfpipe'
+          ? 'Main Half-Pipe Leter U · (W) Pompa · (Space) Trik Udara · (E) Turun'
+          : `Sedang Naik ${rName} · Tekan E untuk Turun`;
       actionType = this.activeParkRide || 'ferris_wheel';
       this.hudState.nearbyPrompt = prompt;
       this.hudState.nearbyActionType = actionType;
@@ -11177,7 +11635,9 @@ export class GameEngine {
           this.playerIsMovingNow = false;
           // Allow turning head left/right & tilting up/down with A/D/W/S or joystick while riding Ferris wheel / park rides / train / cable car
           if (
-            (this.inFerrisWheel || this.activeParkRide || ((this.inTrain || this.inCableCar) && this.hideCharacter)) &&
+            (this.inFerrisWheel ||
+              (this.activeParkRide && this.activeParkRide !== 'halfpipe') ||
+              ((this.inTrain || this.inCableCar) && this.hideCharacter)) &&
             this.hudState.activeModal === 'none'
           ) {
             if (Math.abs(this.effectiveRight) > 0.04) {

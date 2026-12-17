@@ -17,6 +17,7 @@ import {
   createTunnelEarthMoundGroup,
   getArchGlassMat,
   getBilingualSignMaterial,
+  getGiantSlideWalkables,
   getPBRMat,
   getStreetLampConeGeometry,
   getStreetLampGlowMaterials,
@@ -5968,7 +5969,8 @@ export class ChunkManager {
             minZ: parkSlot.z - 11.0,
             maxZ: parkSlot.z + 1.0,
             topY: py + 0.81,
-          }
+          },
+          ...getGiantSlideWalkables(parkSlot.x, parkSlot.z, py)
         );
 
         // Solid ride center/support colliders (Carousel collider shrunk to central core so deck is walkable!)
@@ -6013,6 +6015,15 @@ export class ChunkManager {
             y: py + 0.24,
             z: parkSlot.z + 10,
             radius: 6.5,
+          },
+          {
+            id: `zone_giant_slide_${mx}_${mz}`,
+            label: `Perosotan Raksasa ${cityLabel} - Tekan (E) Meluncur ke Bawah!`,
+            type: 'giant_slide',
+            x: parkRes.anim.slideTopWorld.x,
+            y: parkRes.anim.slideTopWorld.y,
+            z: parkRes.anim.slideTopWorld.z,
+            radius: 3.8,
           }
         );
       }

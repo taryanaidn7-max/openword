@@ -307,7 +307,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     }> = [
       { id: 'lm_danau_biru', name: t('Danau Biru', 'Blue Lake'), subtitle: '[K0] ' + t('Wisata & Mancing', 'Lake & Fishing'), keywords: 'danau lake air mancing perahu', category: 'landmark', x: 108, z: 20, color: '#0284c7' },
       { id: 'lm_danau_raya', name: t('Danau Raya (Grand Lake)', 'Grand Lake'), subtitle: '[K0] ' + t('Danau Besar & Dermaga', 'Big Lake & Pier'), keywords: 'danau raya grand lake perahu mancing', category: 'landmark', x: Math.round((GRAND_LAKE_BOUNDS.minX + GRAND_LAKE_BOUNDS.maxX) * 0.5), z: Math.round((GRAND_LAKE_BOUNDS.minZ + GRAND_LAKE_BOUNDS.maxZ) * 0.5), color: '#0ea5e9' },
-      { id: 'lm_wahana', name: t('Taman Wahana Rekreasi', 'Amusement Park'), subtitle: '[K0] ' + t('Bianglala, Komidi Putar, Kora-Kora', 'Ferris Wheel, Carousel, Rides'), keywords: 'wahana rekreasi taman bermain bianglala komidi putar ayunan', category: 'landmark', x: 73, z: 81, color: '#a855f7' },
+      { id: 'lm_wahana', name: t('Taman Wahana Rekreasi', 'Amusement Park'), subtitle: '[K0] ' + t('Bianglala, Perosotan Raksasa, Kora-Kora', 'Ferris Wheel, Spiral Slide, Rides'), keywords: 'wahana rekreasi taman bermain bianglala komidi putar ayunan perosotan', category: 'landmark', x: 73, z: 81, color: '#a855f7' },
+      { id: 'lm_giant_slide', name: t('Perosotan Raksasa Berliku', 'Giant Spiral Slide'), subtitle: '[K0] ' + t('Naiki Tangga & Meluncur di Taman Wahana', 'Climb Stairs & Slide at Amusement Park'), keywords: 'perosotan seluncuran tangga wahana taman bermain berliku tinggi', category: 'landmark', x: 85.5, z: 88.2, color: '#ec4899' },
+      { id: 'lm_skatepark', name: t('Arena Skateboard & Half-Pipe', 'Skatepark & U-Ramp'), subtitle: '[K0] ' + t('Pinjam Skateboard Gratis · Lintasan Leter U', 'Free Skateboards · U-Shaped Half-Pipe'), keywords: 'skateboard sketboard papan seluncur half pipe leter u skatepark arena bermain gratis', category: 'landmark', x: 21.5, z: 72, color: '#f97316' },
       { id: 'lm_camping', name: t('Bumi Perkemahan Sungai', 'River Camping Ground'), subtitle: '[K0] ' + t('Tenda & Api Unggun', 'Tents & Campfire'), keywords: 'kemah camping tenda api unggun sungai', category: 'landmark', x: Math.round((CAMPING_AREA_BOUNDS.minX + CAMPING_AREA_BOUNDS.maxX) * 0.5), z: Math.round((CAMPING_AREA_BOUNDS.minZ + CAMPING_AREA_BOUNDS.maxZ) * 0.5), color: '#10b981' },
       { id: 'lm_sakura', name: t('Taman Bunga Sakura', 'Sakura Blossom Park'), subtitle: '[K0] ' + t('Taman Sakura & Foto', 'Sakura Garden'), keywords: 'sakura taman bunga park pink', category: 'landmark', x: Math.round((SAKURA_PARK_BOUNDS.minX + SAKURA_PARK_BOUNDS.maxX) * 0.5), z: Math.round((SAKURA_PARK_BOUNDS.minZ + SAKURA_PARK_BOUNDS.maxZ) * 0.5), color: '#f472b6' },
       { id: 'lm_icecream', name: t('Kedai Ice Cream', 'Ice Cream Parlor'), subtitle: '[K0] ' + t('Kedai Jajanan', 'Sweet Shop'), keywords: 'es krim ice cream kedai toko', category: 'shop', x: 17, z: 86, color: '#ec4899' },
@@ -1153,6 +1155,21 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             <circle r={12.5 * dotScale} fill="#a855f7" stroke="#fde047" strokeWidth={2.6 * dotScale} />
             <text y={25 * textScale} textAnchor="middle" fill="#e9d5ff" fontSize={15 * textScale} fontWeight="bold">
               WAHANA
+            </text>
+          </g>
+          <g transform="translate(21.5, 72)">
+            <rect
+              x={-11 * dotScale}
+              y={-7.5 * dotScale}
+              width={22 * dotScale}
+              height={15 * dotScale}
+              rx={4 * dotScale}
+              fill="#f97316"
+              stroke="#fef08a"
+              strokeWidth={2.4 * dotScale}
+            />
+            <text y={23 * textScale} textAnchor="middle" fill="#fed7aa" fontSize={13.5 * textScale} fontWeight="bold">
+              SKATEPARK
             </text>
           </g>
 
