@@ -116,7 +116,9 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseU
     if (typeof payload.sub !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(payload.sub)) return null;
 
     const nowSec = Math.floor(Date.now() / 1000);
-    if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) return null;
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 120) {
+      return null;
+    }
 
     let certs = await fetchGooglePublicCerts();
     let pem = certs[header.kid];
@@ -291,10 +293,22 @@ async function startServer() {
     });
   });
 
+  const extractRequestToken = (req: Request): string => {
+    const body = (req.body || {}) as { token?: unknown };
+    if (typeof body.token === 'string' && body.token.trim().length >= 24) {
+      return body.token.trim();
+    }
+    const headerToken = req.headers['x-firebase-token'];
+    if (typeof headerToken === 'string' && headerToken.trim().length >= 24) {
+      return headerToken.trim();
+    }
+    const authHeader = req.headers.authorization || '';
+    return authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  };
+
   // HTTP fallback & snapshot sync endpoint (shares exact same state with WebSocket clients)
   app.post('/api/multiplayer/sync', async (req: Request, res: Response) => {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const token = extractRequestToken(req);
     const user = await verifyFirebaseIdToken(token);
     if (!user) {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
@@ -315,8 +329,7 @@ async function startServer() {
   });
 
   app.post('/api/multiplayer/offline', async (req: Request, res: Response) => {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const token = extractRequestToken(req);
     const user = await verifyFirebaseIdToken(token);
     if (!user) {
       res.status(401).json({ ok: false, error: 'Unauthorized' });

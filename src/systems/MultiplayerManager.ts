@@ -30,6 +30,8 @@ const WS_WRITE_INTERVAL_MS = 180;
 const WS_WALK_WRITE_INTERVAL_MS = 320;
 const FIRESTORE_WRITE_INTERVAL_MS = 1_200;
 const FIRESTORE_VEHICLE_WRITE_INTERVAL_MS = 450;
+const FIRESTORE_MIRROR_WALK_MS = 2_800;
+const FIRESTORE_MIRROR_VEHICLE_MS = 1_600;
 const HEARTBEAT_INTERVAL_MS = 12_000;
 
 function sanitizeShortText(raw: string, fallback: string, maxLen: number): string {
@@ -190,18 +192,33 @@ interface OutgoingPresencePayload {
   updatedAtMs: number;
 }
 
+const RAW_BACKEND_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
 class MultiplayerManagerImpl {
   // Primary Shared Server transport (WebSocket + automatic HTTP /api/multiplayer/sync fallback)
   private ws: WebSocket | null = null;
   private wsAuthed = false;
+  private serverProbeSettled = false;
   private serverTransportActive = false;
   private serverTransportUnavailable = false;
+  private useExternalBackendSync = false;
   private serverPlayers = new Map<string, { state: RemotePlayerState; localSeenMs: number }>();
   private firestorePlayers = new Map<string, RemotePlayerState>();
+  private recentWsLeaves = new Map<string, number>();
 
   private lastWsWriteMs = 0;
   private lastFsWriteMs = 0;
   private lastWrittenSnap: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    worldMode: WorldMode;
+    cityId: string;
+    encodedVehicle: string;
+    isMoving: boolean;
+  } | null = null;
+  private lastFsWrittenSnap: {
     x: number;
     y: number;
     z: number;
@@ -245,9 +262,11 @@ class MultiplayerManagerImpl {
     const now = Date.now();
     const merged = new Map<string, RemotePlayerState>();
 
-    // Add Firestore players first
+    // Add cross-origin Firestore players first (skipping players who just explicitly left via WS)
     for (const [uid, p] of this.firestorePlayers.entries()) {
       if (uid === this.currentUid) continue;
+      const leftAt = this.recentWsLeaves.get(uid);
+      if (leftAt && now - leftAt < 6_000) continue;
       merged.set(uid, { ...p });
     }
 
@@ -281,6 +300,7 @@ class MultiplayerManagerImpl {
     this.lastWsWriteMs = 0;
     this.lastFsWriteMs = 0;
     this.lastWrittenSnap = null;
+    this.lastFsWrittenSnap = null;
     this.latestOutgoingPayload = null;
     this.activeChatText = '';
     this.activeChatAtMs = 0;
@@ -290,7 +310,12 @@ class MultiplayerManagerImpl {
     this.remoteSeenLocal.clear();
     this.serverPlayers.clear();
     this.firestorePlayers.clear();
+    this.recentWsLeaves.clear();
     this.firestoreSyncError = null;
+    this.serverProbeSettled = false;
+    this.serverTransportActive = false;
+    this.serverTransportUnavailable = false;
+    this.useExternalBackendSync = false;
   }
 
   private buildPayload(
@@ -384,7 +409,7 @@ class MultiplayerManagerImpl {
     const verticalMove = prev ? Math.abs(payload.y - prev.y) : 999;
     const yawDiff = prev ? Math.abs(payload.yaw - prev.yaw) : 999;
 
-    // 1. Real-time Shared Server WebSocket publish (low latency, zero Firestore quota!)
+    // 1. Real-time Shared Server WebSocket publish (sub-200ms same-origin updates)
     if (this.ws && this.ws.readyState === WebSocket.OPEN && this.wsAuthed) {
       const wsInterval = snap.vehicleType || snap.passengerOfUid ? WS_WRITE_INTERVAL_MS : WS_WALK_WRITE_INTERVAL_MS;
       const wsElapsed = nowMs - this.lastWsWriteMs;
@@ -410,38 +435,66 @@ class MultiplayerManagerImpl {
           // Handled by WS reconnect / HTTP fallback
         }
       }
-      // When Shared Server WS is healthy, skip redundant Firestore writes to save quota and avoid permission noise
-      return;
-    }
-
-    // 2. If Shared Server HTTP fallback is active (WS blocked by proxy), push immediately via HTTP on force
-    if (this.serverTransportActive && !this.serverTransportUnavailable) {
-      if (force) {
+    } else if (!this.serverTransportUnavailable) {
+      // 2. Shared Server HTTP fallback while WS is disconnected
+      if (this.serverTransportActive && force) {
         void this.syncViaHttpOnce(user, payload);
       }
-      this.lastWrittenSnap = {
-        x: payload.x,
-        y: payload.y,
-        z: payload.z,
-        yaw: payload.yaw,
-        worldMode: snap.worldMode,
-        cityId: safeCityId,
-        encodedVehicle,
-        isMoving: snap.isMoving,
-      };
+      if (this.serverTransportActive) {
+        this.lastWrittenSnap = {
+          x: payload.x,
+          y: payload.y,
+          z: payload.z,
+          yaw: payload.yaw,
+          worldMode: snap.worldMode,
+          cityId: safeCityId,
+          encodedVehicle,
+          isMoving: snap.isMoving,
+        };
+      }
+    }
+
+    // 3. Cross-origin Firestore bridge (syncs ais-dev <-> ais-pre <-> city7-adv.web.app cleanly within quota)
+    if (!this.serverProbeSettled && !this.serverTransportUnavailable) {
       return;
     }
 
-    // 3. Static-hosting Firestore fallback (e.g. Firebase Hosting without Express server)
-    const fsInterval = snap.vehicleType || snap.passengerOfUid ? FIRESTORE_VEHICLE_WRITE_INTERVAL_MS : FIRESTORE_WRITE_INTERVAL_MS;
+    const fsPrev = this.lastFsWrittenSnap;
+    const fsStateChanged =
+      !fsPrev ||
+      fsPrev.worldMode !== snap.worldMode ||
+      fsPrev.cityId !== safeCityId ||
+      fsPrev.encodedVehicle !== encodedVehicle ||
+      fsPrev.isMoving !== snap.isMoving;
+    const fsMovedDist = fsPrev ? Math.hypot(payload.x - fsPrev.x, payload.z - fsPrev.z) : 999;
+    const fsVerticalMove = fsPrev ? Math.abs(payload.y - fsPrev.y) : 999;
+    const fsYawDiff = fsPrev ? Math.abs(payload.yaw - fsPrev.yaw) : 999;
+
+    const hasVehicle = Boolean(snap.vehicleType || snap.passengerOfUid);
+    const fsInterval = this.serverTransportActive
+      ? hasVehicle
+        ? FIRESTORE_MIRROR_VEHICLE_MS
+        : FIRESTORE_MIRROR_WALK_MS
+      : hasVehicle
+        ? FIRESTORE_VEHICLE_WRITE_INTERVAL_MS
+        : FIRESTORE_WRITE_INTERVAL_MS;
+    const fsForce = Boolean(options?.force || options?.chatText !== undefined || fsStateChanged);
     const fsElapsed = nowMs - this.lastFsWriteMs;
-    if (!force && fsElapsed < fsInterval) return;
-    if (!force && !stateChanged && movedDist < 0.7 && verticalMove < 0.6 && yawDiff < 0.22 && fsElapsed < HEARTBEAT_INTERVAL_MS) {
+
+    if (!fsForce && fsElapsed < fsInterval) return;
+    if (
+      !fsForce &&
+      !fsStateChanged &&
+      fsMovedDist < 0.8 &&
+      fsVerticalMove < 0.6 &&
+      fsYawDiff < 0.25 &&
+      fsElapsed < HEARTBEAT_INTERVAL_MS
+    ) {
       return;
     }
 
     if (this.writingFirestore) {
-      if (force) {
+      if (fsForce) {
         this.queuedForceFirestore = { user, payload };
       }
       return;
@@ -462,7 +515,7 @@ class MultiplayerManagerImpl {
         updatedAt: serverTimestamp(),
       });
       this.lastFsWriteMs = payload.updatedAtMs;
-      this.lastWrittenSnap = {
+      this.lastFsWrittenSnap = {
         x: payload.x,
         y: payload.y,
         z: payload.z,
@@ -472,6 +525,9 @@ class MultiplayerManagerImpl {
         encodedVehicle,
         isMoving: payload.isMoving,
       };
+      if (!this.serverTransportActive) {
+        this.lastWrittenSnap = { ...this.lastFsWrittenSnap };
+      }
       this.firestoreSyncError = null;
       this.emitSyncError();
     } catch (err) {
@@ -490,32 +546,68 @@ class MultiplayerManagerImpl {
     }
   }
 
+  private async postSyncEndpoint(
+    url: string,
+    token: string,
+    statePayload: OutgoingPresencePayload | null,
+    isCrossOrigin: boolean
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+    if (!isCrossOrigin) {
+      headers['X-Firebase-Token'] = token;
+    }
+    return fetch(url, {
+      method: 'POST',
+      mode: isCrossOrigin ? 'cors' : 'same-origin',
+      headers,
+      body: JSON.stringify({ token, state: statePayload }),
+    });
+  }
+
   private async syncViaHttpOnce(user: User, statePayload: OutgoingPresencePayload | null): Promise<boolean> {
     if (this.serverTransportUnavailable) return false;
     try {
-      const token = await user.getIdToken();
-      const resp = await fetch('/api/multiplayer/sync', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ state: statePayload }),
-      });
+      let token = await user.getIdToken();
+      let isCrossOrigin = this.useExternalBackendSync && Boolean(RAW_BACKEND_BASE);
+      let endpoint = isCrossOrigin ? `${RAW_BACKEND_BASE}/api/multiplayer/sync` : '/api/multiplayer/sync';
 
-      if (resp.status === 404 || resp.status === 405) {
-        // Static hosting without Express backend -> switch cleanly to Firestore-only mode
+      let resp = await this.postSyncEndpoint(endpoint, token, statePayload, isCrossOrigin);
+
+      if (resp.status === 401) {
+        token = await user.getIdToken(true);
+        resp = await this.postSyncEndpoint(endpoint, token, statePayload, isCrossOrigin);
+      }
+
+      // If same-origin returns 404/405 (static Firebase Hosting), try external Vercel API if configured
+      if ((resp.status === 404 || resp.status === 405) && !isCrossOrigin && RAW_BACKEND_BASE) {
+        this.useExternalBackendSync = true;
+        isCrossOrigin = true;
+        endpoint = `${RAW_BACKEND_BASE}/api/multiplayer/sync`;
+        resp = await this.postSyncEndpoint(endpoint, token, statePayload, true);
+      }
+
+      if (resp.status === 404 || resp.status === 405 || resp.status === 503) {
+        this.serverProbeSettled = true;
         this.serverTransportUnavailable = true;
         this.serverTransportActive = false;
         this.emitSyncError();
         return false;
       }
-      if (!resp.ok) return false;
+
+      if (!resp.ok) {
+        return false;
+      }
 
       const data = (await resp.json()) as { ok?: boolean; players?: Record<string, unknown>[] };
       if (!data.ok || !Array.isArray(data.players)) return false;
 
+      this.serverProbeSettled = true;
       this.serverTransportActive = true;
+      this.serverTransportUnavailable = false;
+      this.firestoreSyncError = null;
       this.emitSyncError();
 
       const now = Date.now();
@@ -544,9 +636,18 @@ class MultiplayerManagerImpl {
         this.ws.send(JSON.stringify({ type: 'offline' }));
       } else if (!this.serverTransportUnavailable) {
         const token = await user.getIdToken();
-        void fetch('/api/multiplayer/offline', {
+        const isCrossOrigin = this.useExternalBackendSync && Boolean(RAW_BACKEND_BASE);
+        const endpoint = isCrossOrigin ? `${RAW_BACKEND_BASE}/api/multiplayer/offline` : '/api/multiplayer/offline';
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        };
+        if (!isCrossOrigin) headers['X-Firebase-Token'] = token;
+        void fetch(endpoint, {
           method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
+          mode: isCrossOrigin ? 'cors' : 'same-origin',
+          headers,
+          body: JSON.stringify({ token }),
           keepalive: true,
         });
       }
@@ -554,7 +655,7 @@ class MultiplayerManagerImpl {
       // Best effort
     }
 
-    if (!this.serverTransportActive) {
+    if (!this.serverTransportActive || this.lastFsWriteMs > 0) {
       try {
         const ref = doc(db, 'onlinePlayers', user.uid);
         const snap = await getDoc(ref);
@@ -583,10 +684,16 @@ class MultiplayerManagerImpl {
     this.playersCallback = onPlayersChanged;
     this.serverPlayers.clear();
     this.firestorePlayers.clear();
+    this.firestoreSyncError = null;
+    this.serverProbeSettled = false;
+    this.serverTransportActive = false;
+    this.serverTransportUnavailable = false;
+    this.useExternalBackendSync = false;
 
     let disposed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let httpPollTimer: ReturnType<typeof setInterval> | null = null;
+    let wsWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
     let pingTimer: ReturnType<typeof setInterval> | null = null;
     let unsubFirestore: Unsubscribe | null = null;
 
@@ -692,11 +799,11 @@ class MultiplayerManagerImpl {
           return;
         }
         void this.syncViaHttpOnce(user, this.latestOutgoingPayload);
-      }, 750);
+      }, 900);
     };
 
     const connectWebSocket = async () => {
-      if (disposed || this.serverTransportUnavailable) return;
+      if (disposed || this.serverTransportUnavailable || this.useExternalBackendSync) return;
       try {
         const token = await user.getIdToken();
         if (disposed) return;
@@ -732,27 +839,36 @@ class MultiplayerManagerImpl {
           const now = Date.now();
           if (msg.type === 'snapshot' && Array.isArray(msg.players)) {
             this.wsAuthed = true;
+            this.serverProbeSettled = true;
             this.serverTransportActive = true;
+            this.serverTransportUnavailable = false;
+            this.firestoreSyncError = null;
             this.emitSyncError();
             this.serverPlayers.clear();
             for (const raw of msg.players as Record<string, unknown>[]) {
               const parsed = parseRemotePlayerDoc(String(raw.uid || ''), raw);
               if (!parsed || parsed.state.uid === currentUid) continue;
+              this.recentWsLeaves.delete(parsed.state.uid);
               this.serverPlayers.set(parsed.state.uid, { state: parsed.state, localSeenMs: now });
             }
             this.emitMergedPlayers();
-            // Send latest position immediately upon auth if we already have one
             if (this.latestOutgoingPayload) {
               ws.send(JSON.stringify({ type: 'presence', state: this.latestOutgoingPayload }));
+              if (this.lastFsWriteMs === 0) {
+                void this.writeFirestorePresence(user, this.latestOutgoingPayload, this.latestOutgoingPayload.vehicleType);
+              }
             }
           } else if (msg.type === 'player_update' && msg.player && typeof msg.player === 'object') {
             const raw = msg.player as Record<string, unknown>;
             const parsed = parseRemotePlayerDoc(String(raw.uid || ''), raw);
             if (parsed && parsed.state.uid !== currentUid) {
+              this.recentWsLeaves.delete(parsed.state.uid);
               this.serverPlayers.set(parsed.state.uid, { state: parsed.state, localSeenMs: now });
               this.emitMergedPlayers();
             }
           } else if (msg.type === 'player_leave' && typeof msg.uid === 'string') {
+            this.recentWsLeaves.set(msg.uid, now);
+            this.firestorePlayers.delete(msg.uid);
             if (this.serverPlayers.delete(msg.uid)) {
               this.emitMergedPlayers();
             }
@@ -766,9 +882,11 @@ class MultiplayerManagerImpl {
           }
           if (!disposed && !this.serverTransportUnavailable) {
             startHttpFallbackLoop();
-            reconnectTimer = setTimeout(() => {
-              void connectWebSocket();
-            }, 3500);
+            if (!this.useExternalBackendSync) {
+              reconnectTimer = setTimeout(() => {
+                void connectWebSocket();
+              }, 3500);
+            }
           }
         });
 
@@ -784,14 +902,27 @@ class MultiplayerManagerImpl {
       }
     };
 
-    // Start immediate HTTP sync + WebSocket connection in parallel for sub-second first join!
+    // Always mirror Firestore onlinePlayers so players across ais-dev, ais-pre, and city7-adv.web.app all meet seamlessly
+    startFirestoreMirror();
+
+    // Start immediate HTTP sync + WebSocket connection in parallel for low-latency same-origin play
     void this.syncViaHttpOnce(user, this.latestOutgoingPayload).then((ok) => {
       if (disposed) return;
-      if (!ok && this.serverTransportUnavailable) {
-        startFirestoreMirror();
+      if (ok && this.latestOutgoingPayload && this.lastFsWriteMs === 0) {
+        void this.writeFirestorePresence(user, this.latestOutgoingPayload, this.latestOutgoingPayload.vehicleType);
+      }
+      if (ok && (!this.ws || !this.wsAuthed)) {
+        startHttpFallbackLoop();
       }
     });
     void connectWebSocket();
+
+    // Ensure HTTP polling runs if WebSocket handshake takes >1.4s behind a strict proxy
+    wsWatchdogTimer = setTimeout(() => {
+      if (!disposed && !this.serverTransportUnavailable && !this.wsAuthed) {
+        startHttpFallbackLoop();
+      }
+    }, 1400);
 
     pingTimer = setInterval(() => {
       if (this.ws && this.ws.readyState === WebSocket.OPEN && this.wsAuthed) {
@@ -804,6 +935,7 @@ class MultiplayerManagerImpl {
       this.playersCallback = null;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (httpPollTimer) clearInterval(httpPollTimer);
+      if (wsWatchdogTimer) clearTimeout(wsWatchdogTimer);
       if (pingTimer) clearInterval(pingTimer);
       if (unsubFirestore) unsubFirestore();
       if (this.ws) {
