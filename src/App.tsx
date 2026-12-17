@@ -497,9 +497,11 @@ export default function App() {
       setMpSyncError(errMsg);
     });
 
-    engineRef.current.setLocalPlayerUid(authUser.uid);
+    const localDisplayName =
+      authUser.displayName || authUser.email?.split('@')[0] || 'Pemain';
+    engineRef.current.setLocalPlayerIdentity(authUser.uid, localDisplayName);
 
-    const unsubOnline = multiplayerManager.subscribeOnlinePlayers(authUser.uid, (players) => {
+    const unsubOnline = multiplayerManager.subscribeOnlinePlayers(authUser, (players) => {
       setOnlinePlayers(players);
       engineRef.current?.setRemotePlayers(players);
     });
@@ -772,6 +774,7 @@ export default function App() {
 
   const handleSendMultiplayerChat = (text: string) => {
     if (!authUser || !engineRef.current) return;
+    engineRef.current.setLocalChatBubble(text);
     const snap = engineRef.current.getLocalPresenceSnapshot();
     void multiplayerManager.publishPresence(authUser, snap, { chatText: text, force: true });
     engineRef.current.showNotification(`💬 ${text}`);

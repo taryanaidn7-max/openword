@@ -462,8 +462,7 @@ service cloud.firestore {
         && isValidId(userId)
         && isOwner(userId)
         && isValidOnlinePlayer(incoming(), userId)
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/users/$(userId));
+        && incoming().updatedAt == request.time;
       allow update: if isVerified()
         && isValidId(userId)
         && isOwner(userId)

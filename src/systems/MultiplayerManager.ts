@@ -26,8 +26,10 @@ import { buildPersonalCityId } from './PlayerManager';
 
 const PRESENCE_STALE_MS = 95_000;
 const CHAT_TTL_MS = 9_000;
-const MIN_WRITE_INTERVAL_MS = 850;
-const VEHICLE_WRITE_INTERVAL_MS = 350;
+const WS_WRITE_INTERVAL_MS = 180;
+const WS_WALK_WRITE_INTERVAL_MS = 320;
+const FIRESTORE_WRITE_INTERVAL_MS = 1_200;
+const FIRESTORE_VEHICLE_WRITE_INTERVAL_MS = 450;
 const HEARTBEAT_INTERVAL_MS = 12_000;
 
 function sanitizeShortText(raw: string, fallback: string, maxLen: number): string {
@@ -165,8 +167,40 @@ function formatSyncError(err: unknown): string {
   return 'Koneksi sinkronisasi multiplayer terganggu. Mencoba menyambung ulang...';
 }
 
+interface OutgoingPresencePayload {
+  uid: string;
+  displayName: string;
+  level: number;
+  personalCityId: string;
+  worldMode: WorldMode;
+  cityId: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  speedKmh: number;
+  vehicleType: string;
+  isMoving: boolean;
+  shirtColor: number;
+  pantsColor: number;
+  skinColor: number;
+  chatText: string;
+  chatAtMs: number;
+  online: true;
+  updatedAtMs: number;
+}
+
 class MultiplayerManagerImpl {
-  private lastWriteMs = 0;
+  // Primary Shared Server transport (WebSocket + automatic HTTP /api/multiplayer/sync fallback)
+  private ws: WebSocket | null = null;
+  private wsAuthed = false;
+  private serverTransportActive = false;
+  private serverTransportUnavailable = false;
+  private serverPlayers = new Map<string, { state: RemotePlayerState; localSeenMs: number }>();
+  private firestorePlayers = new Map<string, RemotePlayerState>();
+
+  private lastWsWriteMs = 0;
+  private lastFsWriteMs = 0;
   private lastWrittenSnap: {
     x: number;
     y: number;
@@ -177,59 +211,93 @@ class MultiplayerManagerImpl {
     encodedVehicle: string;
     isMoving: boolean;
   } | null = null;
+  private latestOutgoingPayload: OutgoingPresencePayload | null = null;
   private activeChatText = '';
   private activeChatAtMs = 0;
-  private writingPresence = false;
-  private queuedForcePublish: {
+  private writingFirestore = false;
+  private queuedForceFirestore: {
     user: User;
-    snap: LocalPresenceSnapshot;
-    options?: { chatText?: string; force?: boolean };
+    payload: OutgoingPresencePayload;
   } | null = null;
 
-  // Clock-skew-immune freshness tracker (all timestamps stored in THIS device's local clock)
+  private currentUid = '';
+  private playersCallback: ((players: RemotePlayerState[]) => void) | null = null;
   private serverClockOffsetMs: number | null = null;
   private remoteSeenLocal = new Map<string, { sig: string; localMs: number }>();
   private syncErrorListener: ((err: string | null) => void) | null = null;
+  private firestoreSyncError: string | null = null;
 
   public setSyncErrorListener(cb: ((err: string | null) => void) | null) {
     this.syncErrorListener = cb;
+    this.emitSyncError();
+  }
+
+  private emitSyncError() {
+    if (this.serverTransportActive) {
+      this.syncErrorListener?.(null);
+    } else {
+      this.syncErrorListener?.(this.firestoreSyncError);
+    }
+  }
+
+  private emitMergedPlayers() {
+    if (!this.playersCallback) return;
+    const now = Date.now();
+    const merged = new Map<string, RemotePlayerState>();
+
+    // Add Firestore players first
+    for (const [uid, p] of this.firestorePlayers.entries()) {
+      if (uid === this.currentUid) continue;
+      merged.set(uid, { ...p });
+    }
+
+    // Shared server players override with lower-latency live state
+    for (const [uid, rec] of this.serverPlayers.entries()) {
+      if (uid === this.currentUid) continue;
+      if (now - rec.localSeenMs > PRESENCE_STALE_MS) {
+        this.serverPlayers.delete(uid);
+        continue;
+      }
+      merged.set(uid, { ...rec.state });
+    }
+
+    const out = Array.from(merged.values());
+    for (const p of out) {
+      if (p.passengerOfUid) {
+        if (this.currentUid && this.currentUid.startsWith(p.passengerOfUid)) {
+          p.passengerOfUid = this.currentUid;
+        } else {
+          const target = out.find((d) => d.uid === p.passengerOfUid || d.uid.startsWith(p.passengerOfUid!));
+          if (target) p.passengerOfUid = target.uid;
+        }
+      }
+    }
+
+    out.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    this.playersCallback(out);
   }
 
   public resetSession() {
-    this.lastWriteMs = 0;
+    this.lastWsWriteMs = 0;
+    this.lastFsWriteMs = 0;
     this.lastWrittenSnap = null;
+    this.latestOutgoingPayload = null;
     this.activeChatText = '';
     this.activeChatAtMs = 0;
-    this.writingPresence = false;
-    this.queuedForcePublish = null;
+    this.writingFirestore = false;
+    this.queuedForceFirestore = null;
     this.serverClockOffsetMs = null;
     this.remoteSeenLocal.clear();
+    this.serverPlayers.clear();
+    this.firestorePlayers.clear();
+    this.firestoreSyncError = null;
   }
 
-  public async publishPresence(
+  private buildPayload(
     user: User,
     snap: LocalPresenceSnapshot,
-    options?: { chatText?: string; force?: boolean }
-  ): Promise<void> {
-    if (!user.emailVerified) return;
-
-    const nowMs = Date.now();
-    if (options?.chatText !== undefined) {
-      const cleanChat = options.chatText.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
-      this.activeChatText = cleanChat;
-      this.activeChatAtMs = cleanChat ? nowMs : 0;
-    } else if (this.activeChatText && nowMs - this.activeChatAtMs > CHAT_TTL_MS) {
-      this.activeChatText = '';
-      this.activeChatAtMs = 0;
-    }
-
-    if (this.writingPresence) {
-      if (options?.force || options?.chatText !== undefined) {
-        this.queuedForcePublish = { user, snap, options: { ...options, force: true } };
-      }
-      return;
-    }
-
+    nowMs: number
+  ): { payload: OutgoingPresencePayload; encodedVehicle: string; safeCityId: string } {
     const encodedVehicle = snap.passengerOfUid
       ? `r${Math.max(0, Math.min(5, Math.floor(snap.passengerSeatIndex ?? 0)))}:${snap.passengerOfUid.slice(0, 28)}`
       : snap.vehicleType ?? 'none';
@@ -239,31 +307,10 @@ class MultiplayerManagerImpl {
         ? sanitizeSafeId(snap.cityId, buildPersonalCityId(user.uid))
         : 'adventure_city';
 
-    const prev = this.lastWrittenSnap;
-    const stateChanged =
-      !prev ||
-      prev.worldMode !== snap.worldMode ||
-      prev.cityId !== safeCityId ||
-      prev.encodedVehicle !== encodedVehicle ||
-      prev.isMoving !== snap.isMoving;
-
-    const force = Boolean(options?.force || options?.chatText !== undefined || stateChanged);
-    const minInterval = snap.vehicleType || snap.passengerOfUid ? VEHICLE_WRITE_INTERVAL_MS : MIN_WRITE_INTERVAL_MS;
-    const elapsed = nowMs - this.lastWriteMs;
-    if (!force && elapsed < minInterval) return;
-
     const safeX = Number.isFinite(snap.x) ? Math.max(-99999, Math.min(99999, Number(snap.x.toFixed(2)))) : 0;
     const safeY = Number.isFinite(snap.y) ? Math.max(-50, Math.min(500, Number(snap.y.toFixed(2)))) : 0;
     const safeZ = Number.isFinite(snap.z) ? Math.max(-99999, Math.min(99999, Number(snap.z.toFixed(2)))) : 14;
     const safeYaw = normalizeYaw(snap.yaw);
-
-    const movedDist = prev ? Math.hypot(safeX - prev.x, safeZ - prev.z) : 999;
-    const verticalMove = prev ? Math.abs(safeY - prev.y) : 999;
-    const yawDiff = prev ? Math.abs(safeYaw - prev.yaw) : 999;
-
-    if (!force && !stateChanged && movedDist < 0.7 && verticalMove < 0.6 && yawDiff < 0.22 && elapsed < HEARTBEAT_INTERVAL_MS) {
-      return;
-    }
 
     const displayName = sanitizeShortText(
       user.displayName || user.email?.split('@')[0] || 'Pemain',
@@ -278,7 +325,7 @@ class MultiplayerManagerImpl {
       fallbackPersonalCity
     );
 
-    const payload = {
+    const payload: OutgoingPresencePayload = {
       uid: user.uid,
       displayName,
       level: Math.max(1, Math.min(999, Math.round(snap.level || 1))),
@@ -299,162 +346,486 @@ class MultiplayerManagerImpl {
       chatAtMs: this.activeChatAtMs,
       online: true,
       updatedAtMs: nowMs,
-      updatedAt: serverTimestamp(),
     };
 
-    this.writingPresence = true;
-    try {
-      await setDoc(doc(db, 'onlinePlayers', user.uid), payload);
-      this.lastWriteMs = nowMs;
+    return { payload, encodedVehicle, safeCityId };
+  }
+
+  public async publishPresence(
+    user: User,
+    snap: LocalPresenceSnapshot,
+    options?: { chatText?: string; force?: boolean }
+  ): Promise<void> {
+    if (!user.emailVerified) return;
+
+    const nowMs = Date.now();
+    if (options?.chatText !== undefined) {
+      const cleanChat = options.chatText.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
+      this.activeChatText = cleanChat;
+      this.activeChatAtMs = cleanChat ? nowMs : 0;
+    } else if (this.activeChatText && nowMs - this.activeChatAtMs > CHAT_TTL_MS) {
+      this.activeChatText = '';
+      this.activeChatAtMs = 0;
+    }
+
+    const { payload, encodedVehicle, safeCityId } = this.buildPayload(user, snap, nowMs);
+    this.latestOutgoingPayload = payload;
+
+    const prev = this.lastWrittenSnap;
+    const stateChanged =
+      !prev ||
+      prev.worldMode !== snap.worldMode ||
+      prev.cityId !== safeCityId ||
+      prev.encodedVehicle !== encodedVehicle ||
+      prev.isMoving !== snap.isMoving;
+
+    const force = Boolean(options?.force || options?.chatText !== undefined || stateChanged);
+    const movedDist = prev ? Math.hypot(payload.x - prev.x, payload.z - prev.z) : 999;
+    const verticalMove = prev ? Math.abs(payload.y - prev.y) : 999;
+    const yawDiff = prev ? Math.abs(payload.yaw - prev.yaw) : 999;
+
+    // 1. Real-time Shared Server WebSocket publish (low latency, zero Firestore quota!)
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.wsAuthed) {
+      const wsInterval = snap.vehicleType || snap.passengerOfUid ? WS_WRITE_INTERVAL_MS : WS_WALK_WRITE_INTERVAL_MS;
+      const wsElapsed = nowMs - this.lastWsWriteMs;
+      const shouldSendWs =
+        force ||
+        (wsElapsed >= wsInterval && (movedDist >= 0.25 || verticalMove >= 0.25 || yawDiff >= 0.1 || wsElapsed >= HEARTBEAT_INTERVAL_MS));
+
+      if (shouldSendWs) {
+        try {
+          this.ws.send(JSON.stringify({ type: 'presence', state: payload }));
+          this.lastWsWriteMs = nowMs;
+          this.lastWrittenSnap = {
+            x: payload.x,
+            y: payload.y,
+            z: payload.z,
+            yaw: payload.yaw,
+            worldMode: snap.worldMode,
+            cityId: safeCityId,
+            encodedVehicle,
+            isMoving: snap.isMoving,
+          };
+        } catch {
+          // Handled by WS reconnect / HTTP fallback
+        }
+      }
+      // When Shared Server WS is healthy, skip redundant Firestore writes to save quota and avoid permission noise
+      return;
+    }
+
+    // 2. If Shared Server HTTP fallback is active (WS blocked by proxy), push immediately via HTTP on force
+    if (this.serverTransportActive && !this.serverTransportUnavailable) {
+      if (force) {
+        void this.syncViaHttpOnce(user, payload);
+      }
       this.lastWrittenSnap = {
-        x: safeX,
-        y: safeY,
-        z: safeZ,
-        yaw: safeYaw,
+        x: payload.x,
+        y: payload.y,
+        z: payload.z,
+        yaw: payload.yaw,
         worldMode: snap.worldMode,
         cityId: safeCityId,
         encodedVehicle,
         isMoving: snap.isMoving,
       };
-      this.syncErrorListener?.(null);
-    } catch (err) {
-      console.warn('[Multiplayer] Presence update failed:', err);
-      this.syncErrorListener?.(formatSyncError(err));
-    } finally {
-      this.writingPresence = false;
-      const queued = this.queuedForcePublish;
-      if (queued) {
-        this.queuedForcePublish = null;
-        void this.publishPresence(queued.user, queued.snap, queued.options);
+      return;
+    }
+
+    // 3. Static-hosting Firestore fallback (e.g. Firebase Hosting without Express server)
+    const fsInterval = snap.vehicleType || snap.passengerOfUid ? FIRESTORE_VEHICLE_WRITE_INTERVAL_MS : FIRESTORE_WRITE_INTERVAL_MS;
+    const fsElapsed = nowMs - this.lastFsWriteMs;
+    if (!force && fsElapsed < fsInterval) return;
+    if (!force && !stateChanged && movedDist < 0.7 && verticalMove < 0.6 && yawDiff < 0.22 && fsElapsed < HEARTBEAT_INTERVAL_MS) {
+      return;
+    }
+
+    if (this.writingFirestore) {
+      if (force) {
+        this.queuedForceFirestore = { user, payload };
       }
+      return;
+    }
+
+    await this.writeFirestorePresence(user, payload, encodedVehicle);
+  }
+
+  private async writeFirestorePresence(
+    user: User,
+    payload: OutgoingPresencePayload,
+    encodedVehicle: string
+  ): Promise<void> {
+    this.writingFirestore = true;
+    try {
+      await setDoc(doc(db, 'onlinePlayers', user.uid), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+      this.lastFsWriteMs = payload.updatedAtMs;
+      this.lastWrittenSnap = {
+        x: payload.x,
+        y: payload.y,
+        z: payload.z,
+        yaw: payload.yaw,
+        worldMode: payload.worldMode,
+        cityId: payload.cityId,
+        encodedVehicle,
+        isMoving: payload.isMoving,
+      };
+      this.firestoreSyncError = null;
+      this.emitSyncError();
+    } catch (err) {
+      if (!this.serverTransportActive) {
+        console.warn('[Multiplayer] Firestore presence update failed:', err);
+        this.firestoreSyncError = formatSyncError(err);
+        this.emitSyncError();
+      }
+    } finally {
+      this.writingFirestore = false;
+      const queued = this.queuedForceFirestore;
+      if (queued) {
+        this.queuedForceFirestore = null;
+        void this.writeFirestorePresence(queued.user, queued.payload, queued.payload.vehicleType);
+      }
+    }
+  }
+
+  private async syncViaHttpOnce(user: User, statePayload: OutgoingPresencePayload | null): Promise<boolean> {
+    if (this.serverTransportUnavailable) return false;
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch('/api/multiplayer/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ state: statePayload }),
+      });
+
+      if (resp.status === 404 || resp.status === 405) {
+        // Static hosting without Express backend -> switch cleanly to Firestore-only mode
+        this.serverTransportUnavailable = true;
+        this.serverTransportActive = false;
+        this.emitSyncError();
+        return false;
+      }
+      if (!resp.ok) return false;
+
+      const data = (await resp.json()) as { ok?: boolean; players?: Record<string, unknown>[] };
+      if (!data.ok || !Array.isArray(data.players)) return false;
+
+      this.serverTransportActive = true;
+      this.emitSyncError();
+
+      const now = Date.now();
+      const seen = new Set<string>();
+      for (const raw of data.players) {
+        const parsed = parseRemotePlayerDoc(String(raw.uid || ''), raw);
+        if (!parsed || parsed.state.uid === user.uid) continue;
+        seen.add(parsed.state.uid);
+        this.serverPlayers.set(parsed.state.uid, { state: parsed.state, localSeenMs: now });
+      }
+      for (const uid of this.serverPlayers.keys()) {
+        if (!seen.has(uid)) this.serverPlayers.delete(uid);
+      }
+      this.emitMergedPlayers();
+      return true;
+    } catch {
+      return false;
     }
   }
 
   public async markOffline(user: User | null): Promise<void> {
     if (!user || !user.emailVerified) return;
+
     try {
-      const ref = doc(db, 'onlinePlayers', user.uid);
-      const snap = await getDoc(ref);
-      if (!snap.exists()) return;
-      await updateDoc(ref, {
-        online: false,
-        chatText: '',
-        updatedAtMs: Date.now(),
-        updatedAt: serverTimestamp(),
-      });
+      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.wsAuthed) {
+        this.ws.send(JSON.stringify({ type: 'offline' }));
+      } else if (!this.serverTransportUnavailable) {
+        const token = await user.getIdToken();
+        void fetch('/api/multiplayer/offline', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          keepalive: true,
+        });
+      }
     } catch {
-      // Best-effort offline flag on logout/unload
-    } finally {
-      this.resetSession();
+      // Best effort
     }
+
+    if (!this.serverTransportActive) {
+      try {
+        const ref = doc(db, 'onlinePlayers', user.uid);
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          await updateDoc(ref, {
+            online: false,
+            chatText: '',
+            updatedAtMs: Date.now(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Best-effort offline flag on logout/unload
+      }
+    }
+
+    this.resetSession();
   }
 
   public subscribeOnlinePlayers(
-    currentUid: string,
+    user: User,
     onPlayersChanged: (players: RemotePlayerState[]) => void
   ): Unsubscribe {
-    const q = query(
-      collection(db, 'onlinePlayers'),
-      where('online', '==', true),
-      limit(50)
-    );
+    const currentUid = user.uid;
+    this.currentUid = currentUid;
+    this.playersCallback = onPlayersChanged;
+    this.serverPlayers.clear();
+    this.firestorePlayers.clear();
 
-    let initialSnapshotDone = false;
+    let disposed = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let httpPollTimer: ReturnType<typeof setInterval> | null = null;
+    let pingTimer: ReturnType<typeof setInterval> | null = null;
+    let unsubFirestore: Unsubscribe | null = null;
 
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const now = Date.now();
-        this.syncErrorListener?.(null);
+    const startFirestoreMirror = () => {
+      if (unsubFirestore || disposed) return;
+      const q = query(
+        collection(db, 'onlinePlayers'),
+        where('online', '==', true),
+        limit(50)
+      );
 
-        // Pass 1: calibrate server clock offset from our own authoritative serverTimestamp when available
-        snapshot.forEach((docSnap) => {
-          if (docSnap.id === currentUid && !docSnap.metadata.hasPendingWrites) {
-            const serverMs = extractServerTimestampMs(docSnap.data().updatedAt);
-            if (serverMs > 0) {
-              this.serverClockOffsetMs = serverMs - now;
+      let initialSnapshotDone = false;
+      unsubFirestore = onSnapshot(
+        q,
+        (snapshot) => {
+          if (disposed) return;
+          const now = Date.now();
+          this.firestoreSyncError = null;
+          this.emitSyncError();
+
+          snapshot.forEach((docSnap) => {
+            if (docSnap.id === currentUid && !docSnap.metadata.hasPendingWrites) {
+              const serverMs = extractServerTimestampMs(docSnap.data().updatedAt);
+              if (serverMs > 0) {
+                this.serverClockOffsetMs = serverMs - now;
+              }
             }
-          }
-        });
+          });
 
-        const seenIds = new Set<string>();
-        const out: RemotePlayerState[] = [];
+          const seenIds = new Set<string>();
+          this.firestorePlayers.clear();
 
-        snapshot.forEach((docSnap) => {
-          if (docSnap.id === currentUid) return;
-          const parsed = parseRemotePlayerDoc(docSnap.id, docSnap.data());
-          if (!parsed) return;
+          snapshot.forEach((docSnap) => {
+            if (docSnap.id === currentUid) return;
+            const parsed = parseRemotePlayerDoc(docSnap.id, docSnap.data());
+            if (!parsed) return;
 
-          const { state, serverUpdatedMs, signature } = parsed;
-          seenIds.add(state.uid);
+            const { state, serverUpdatedMs, signature } = parsed;
+            seenIds.add(state.uid);
 
-          const prevSeen = this.remoteSeenLocal.get(state.uid);
-          let effectiveAgeMs = 0;
+            const prevSeen = this.remoteSeenLocal.get(state.uid);
+            let effectiveAgeMs = 0;
 
-          if (prevSeen && prevSeen.sig !== signature) {
-            // Live update arrived right now -> guaranteed active regardless of device clock skew!
-            this.remoteSeenLocal.set(state.uid, { sig: signature, localMs: now });
-            effectiveAgeMs = 0;
-          } else if (prevSeen) {
-            effectiveAgeMs = now - prevSeen.localMs;
-          } else if (initialSnapshotDone) {
-            // Newly appeared online player after initial load -> guaranteed fresh right now!
-            this.remoteSeenLocal.set(state.uid, { sig: signature, localMs: now });
-            effectiveAgeMs = 0;
-          } else {
-            // Initial snapshot: use server timestamp adjusted for local clock offset when available
-            const refMs =
-              serverUpdatedMs > 0
-                ? serverUpdatedMs - (this.serverClockOffsetMs ?? 0)
-                : state.updatedAtMs;
-            const rawAge = refMs > 0 ? now - refMs : 0;
-            // If clock offset wasn't calibrated yet and rawAge is negative (other device ahead), treat as fresh (0)
-            effectiveAgeMs = Math.max(0, rawAge);
-            if (effectiveAgeMs <= PRESENCE_STALE_MS) {
-              this.remoteSeenLocal.set(state.uid, {
-                sig: signature,
-                localMs: now - effectiveAgeMs,
-              });
-            }
-          }
-
-          if (effectiveAgeMs > PRESENCE_STALE_MS) return;
-          out.push(state);
-        });
-
-        // Prune tracker entries for players who went offline
-        for (const uid of this.remoteSeenLocal.keys()) {
-          if (!seenIds.has(uid)) {
-            this.remoteSeenLocal.delete(uid);
-          }
-        }
-
-        initialSnapshotDone = true;
-
-        for (const p of out) {
-          if (p.passengerOfUid) {
-            if (currentUid.startsWith(p.passengerOfUid)) {
-              p.passengerOfUid = currentUid;
+            if (prevSeen && prevSeen.sig !== signature) {
+              this.remoteSeenLocal.set(state.uid, { sig: signature, localMs: now });
+              effectiveAgeMs = 0;
+            } else if (prevSeen) {
+              effectiveAgeMs = now - prevSeen.localMs;
+            } else if (initialSnapshotDone) {
+              this.remoteSeenLocal.set(state.uid, { sig: signature, localMs: now });
+              effectiveAgeMs = 0;
             } else {
-              const target = out.find((d) => d.uid === p.passengerOfUid || d.uid.startsWith(p.passengerOfUid!));
-              if (target) p.passengerOfUid = target.uid;
+              const refMs =
+                serverUpdatedMs > 0
+                  ? serverUpdatedMs - (this.serverClockOffsetMs ?? 0)
+                  : state.updatedAtMs;
+              const rawAge = refMs > 0 ? now - refMs : 0;
+              effectiveAgeMs = Math.max(0, rawAge);
+              if (effectiveAgeMs <= PRESENCE_STALE_MS) {
+                this.remoteSeenLocal.set(state.uid, {
+                  sig: signature,
+                  localMs: now - effectiveAgeMs,
+                });
+              }
+            }
+
+            if (effectiveAgeMs > PRESENCE_STALE_MS) return;
+            this.firestorePlayers.set(state.uid, state);
+          });
+
+          for (const uid of this.remoteSeenLocal.keys()) {
+            if (!seenIds.has(uid)) {
+              this.remoteSeenLocal.delete(uid);
             }
           }
+
+          initialSnapshotDone = true;
+          this.emitMergedPlayers();
+        },
+        (err) => {
+          if (disposed) return;
+          if (!this.serverTransportActive) {
+            console.warn('[Multiplayer] Firestore listener error:', err);
+            this.firestoreSyncError = formatSyncError(err);
+            this.emitSyncError();
+          }
         }
-        out.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-        onPlayersChanged(out);
-      },
-      (err) => {
-        console.warn('[Multiplayer] Online players listener error:', err);
-        this.syncErrorListener?.(formatSyncError(err));
+      );
+    };
+
+    const startHttpFallbackLoop = () => {
+      if (httpPollTimer || disposed || this.serverTransportUnavailable) return;
+      void this.syncViaHttpOnce(user, this.latestOutgoingPayload);
+      httpPollTimer = setInterval(() => {
+        if (disposed || this.serverTransportUnavailable) {
+          if (httpPollTimer) {
+            clearInterval(httpPollTimer);
+            httpPollTimer = null;
+          }
+          return;
+        }
+        if (this.ws && this.ws.readyState === WebSocket.OPEN && this.wsAuthed) {
+          return;
+        }
+        void this.syncViaHttpOnce(user, this.latestOutgoingPayload);
+      }, 750);
+    };
+
+    const connectWebSocket = async () => {
+      if (disposed || this.serverTransportUnavailable) return;
+      try {
+        const token = await user.getIdToken();
+        if (disposed) return;
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${wsProto}//${window.location.host}/ws/multiplayer`;
+        const ws = new WebSocket(wsUrl);
+        this.ws = ws;
+        this.wsAuthed = false;
+
+        ws.addEventListener('open', () => {
+          if (disposed || this.ws !== ws) {
+            ws.close();
+            return;
+          }
+          ws.send(
+            JSON.stringify({
+              type: 'auth',
+              token,
+              state: this.latestOutgoingPayload,
+            })
+          );
+        });
+
+        ws.addEventListener('message', (event) => {
+          if (disposed || this.ws !== ws) return;
+          let msg: Record<string, unknown>;
+          try {
+            msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+          } catch {
+            return;
+          }
+
+          const now = Date.now();
+          if (msg.type === 'snapshot' && Array.isArray(msg.players)) {
+            this.wsAuthed = true;
+            this.serverTransportActive = true;
+            this.emitSyncError();
+            this.serverPlayers.clear();
+            for (const raw of msg.players as Record<string, unknown>[]) {
+              const parsed = parseRemotePlayerDoc(String(raw.uid || ''), raw);
+              if (!parsed || parsed.state.uid === currentUid) continue;
+              this.serverPlayers.set(parsed.state.uid, { state: parsed.state, localSeenMs: now });
+            }
+            this.emitMergedPlayers();
+            // Send latest position immediately upon auth if we already have one
+            if (this.latestOutgoingPayload) {
+              ws.send(JSON.stringify({ type: 'presence', state: this.latestOutgoingPayload }));
+            }
+          } else if (msg.type === 'player_update' && msg.player && typeof msg.player === 'object') {
+            const raw = msg.player as Record<string, unknown>;
+            const parsed = parseRemotePlayerDoc(String(raw.uid || ''), raw);
+            if (parsed && parsed.state.uid !== currentUid) {
+              this.serverPlayers.set(parsed.state.uid, { state: parsed.state, localSeenMs: now });
+              this.emitMergedPlayers();
+            }
+          } else if (msg.type === 'player_leave' && typeof msg.uid === 'string') {
+            if (this.serverPlayers.delete(msg.uid)) {
+              this.emitMergedPlayers();
+            }
+          }
+        });
+
+        ws.addEventListener('close', () => {
+          if (this.ws === ws) {
+            this.ws = null;
+            this.wsAuthed = false;
+          }
+          if (!disposed && !this.serverTransportUnavailable) {
+            startHttpFallbackLoop();
+            reconnectTimer = setTimeout(() => {
+              void connectWebSocket();
+            }, 3500);
+          }
+        });
+
+        ws.addEventListener('error', () => {
+          if (!disposed && !this.serverTransportUnavailable) {
+            startHttpFallbackLoop();
+          }
+        });
+      } catch {
+        if (!disposed && !this.serverTransportUnavailable) {
+          startHttpFallbackLoop();
+        }
       }
-    );
+    };
+
+    // Start immediate HTTP sync + WebSocket connection in parallel for sub-second first join!
+    void this.syncViaHttpOnce(user, this.latestOutgoingPayload).then((ok) => {
+      if (disposed) return;
+      if (!ok && this.serverTransportUnavailable) {
+        startFirestoreMirror();
+      }
+    });
+    void connectWebSocket();
+
+    pingTimer = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN && this.wsAuthed) {
+        this.ws.send(JSON.stringify({ type: 'ping' }));
+      }
+    }, 15_000);
+
+    return () => {
+      disposed = true;
+      this.playersCallback = null;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (httpPollTimer) clearInterval(httpPollTimer);
+      if (pingTimer) clearInterval(pingTimer);
+      if (unsubFirestore) unsubFirestore();
+      if (this.ws) {
+        try {
+          this.ws.close();
+        } catch {
+          // Ignore close errors
+        }
+        this.ws = null;
+        this.wsAuthed = false;
+      }
+    };
   }
 
   public filterFreshPlayers(players: RemotePlayerState[]): RemotePlayerState[] {
     const now = Date.now();
     return players.filter((p) => {
       if (!p.online) return false;
+      const srv = this.serverPlayers.get(p.uid);
+      if (srv) {
+        return now - srv.localSeenMs <= PRESENCE_STALE_MS;
+      }
       const seen = this.remoteSeenLocal.get(p.uid);
       if (seen) {
         return now - seen.localMs <= PRESENCE_STALE_MS;

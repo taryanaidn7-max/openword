@@ -340,6 +340,14 @@ export class GameEngine {
   private onPresenceTick: ((snap: LocalPresenceSnapshot) => void) | null = null;
   private remotePlayers = new Map<string, RemotePlayerActor>();
   private localPlayerUid = '';
+  private localPlayerName = '';
+  private localChatText = '';
+  private localChatAtMs = 0;
+  private localLabelSprite: THREE.Sprite | null = null;
+  private localLabelCanvas: HTMLCanvasElement | null = null;
+  private localLabelCtx: CanvasRenderingContext2D | null = null;
+  private localLabelTex: THREE.CanvasTexture | null = null;
+  private lastLocalLabelKey = '';
   private ridingDriverUid: string | null = null;
   private ridingDriverName = '';
   private ridingSeatIndex = 0;
@@ -1591,6 +1599,107 @@ export class GameEngine {
 
   public setLocalPlayerUid(uid: string) {
     this.localPlayerUid = uid;
+    if (!uid) {
+      this.localPlayerName = '';
+      this.localChatText = '';
+      this.localChatAtMs = 0;
+      if (this.localLabelSprite) {
+        this.localLabelSprite.visible = false;
+      }
+    }
+  }
+
+  public setLocalPlayerIdentity(uid: string, displayName: string) {
+    this.localPlayerUid = uid;
+    const clean = (displayName || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 60);
+    this.localPlayerName = uid ? clean || 'Pemain' : '';
+    if (!uid) {
+      this.localChatText = '';
+      this.localChatAtMs = 0;
+      if (this.localLabelSprite) this.localLabelSprite.visible = false;
+      return;
+    }
+    this.ensureLocalLabelSprite();
+    this.drawLocalLabel();
+  }
+
+  public setLocalChatBubble(text: string) {
+    const clean = (text || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
+    this.localChatText = clean;
+    this.localChatAtMs = clean ? Date.now() : 0;
+    if (this.localPlayerUid) {
+      this.ensureLocalLabelSprite();
+      this.drawLocalLabel();
+    }
+  }
+
+  private ensureLocalLabelSprite() {
+    if (this.localLabelSprite) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 140;
+    const ctx = canvas.getContext('2d');
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(3.8, 1.04, 1);
+    sprite.visible = false;
+    this.scene.add(sprite);
+    this.localLabelCanvas = canvas;
+    this.localLabelCtx = ctx;
+    this.localLabelTex = tex;
+    this.localLabelSprite = sprite;
+  }
+
+  private drawLocalLabel() {
+    if (!this.localLabelCtx || !this.localLabelCanvas || !this.localLabelTex || !this.localPlayerName) return;
+    const now = Date.now();
+    const activeChat = this.localChatText && now - this.localChatAtMs < 9000 ? this.localChatText : '';
+    const level = this.saveData.level ?? 1;
+    const key = `${level}|${this.localPlayerName}|${activeChat}`;
+    if (this.lastLocalLabelKey === key) return;
+    this.lastLocalLabelKey = key;
+
+    const ctx = this.localLabelCtx;
+    const canvas = this.localLabelCanvas;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (activeChat) {
+      ctx.font = 'bold 24px sans-serif';
+      const chatText = activeChat.slice(0, 42);
+      const chatW = Math.min(480, ctx.measureText(chatText).width + 36);
+      const chatX = (canvas.width - chatW) * 0.5;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.beginPath();
+      ctx.roundRect(chatX, 14, chatW, 48, 16);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(chatText, canvas.width * 0.5, 38, chatW - 20);
+    }
+
+    const nameText = `● [Lv.${level}] ${this.localPlayerName}`;
+    ctx.font = 'bold 24px sans-serif';
+    const boxW = Math.min(490, Math.max(190, ctx.measureText(nameText).width + 36));
+    const boxX = (canvas.width - boxW) * 0.5;
+    ctx.fillStyle = 'rgba(6, 20, 28, 0.86)';
+    ctx.beginPath();
+    ctx.roundRect(boxX, 74, boxW, 46, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#ecfdf5';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(nameText, canvas.width * 0.5, 97, boxW - 20);
+
+    this.localLabelTex.needsUpdate = true;
   }
 
   public setPresenceTickCallback(cb: ((snap: LocalPresenceSnapshot) => void) | null) {
@@ -1743,17 +1852,17 @@ export class GameEngine {
       const icon = isTwoOrThree ? '🛵' : '🚗';
       vehBadge = maxP > 0 ? ` ${icon} ${seatsOcc + 1}/${maxP + 1}` : ` ${icon}`;
     }
-    const nameText = `[Lv.${actor.level}] ${actor.displayName}${vehBadge}`;
+    const nameText = `● [Lv.${actor.level}] ${actor.displayName}${vehBadge}`;
     ctx.font = 'bold 25px sans-serif';
-    const boxW = Math.min(490, Math.max(180, ctx.measureText(nameText).width + 36));
+    const boxW = Math.min(490, Math.max(190, ctx.measureText(nameText).width + 38));
     const boxX = (canvas.width - boxW) * 0.5;
-    ctx.fillStyle = 'rgba(9, 13, 22, 0.86)';
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.88)';
     ctx.beginPath();
     ctx.roundRect(boxX, 74, boxW, 48, 14);
     ctx.fill();
     ctx.strokeStyle = actor.passengerOfUid
       ? 'rgba(251, 191, 36, 0.9)'
-      : 'rgba(56, 189, 248, 0.85)';
+      : 'rgba(56, 189, 248, 0.9)';
     ctx.lineWidth = 3;
     ctx.stroke();
     ctx.fillStyle = '#f8fafc';
@@ -1769,6 +1878,21 @@ export class GameEngine {
     const root = new THREE.Group();
     const rig = createBlockyCharacter(state.shirtColor, state.pantsColor, state.skinColor, false);
     root.add(rig.root);
+
+    // Subtle ground beacon ring so real online players stand out clearly from NPCs
+    const ringGeo = new THREE.RingGeometry(0.62, 0.86, 24);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const beaconRing = new THREE.Mesh(ringGeo, ringMat);
+    beaconRing.rotation.x = -Math.PI / 2;
+    beaconRing.position.y = 0.08;
+    beaconRing.name = 'mp_beacon_ring';
+    root.add(beaconRing);
 
     let vehicleMesh: VehicleInstance | null = null;
     if (state.vehicleType) {
@@ -1835,6 +1959,11 @@ export class GameEngine {
 
   private disposeRemotePlayerActor(actor: RemotePlayerActor) {
     actor.rig.root.parent?.remove(actor.rig.root);
+    const beacon = actor.root.getObjectByName('mp_beacon_ring') as THREE.Mesh | undefined;
+    if (beacon) {
+      beacon.geometry.dispose();
+      (beacon.material as THREE.Material).dispose();
+    }
     this.scene.remove(actor.root);
     disposeCharacterRig(actor.rig);
     actor.labelTex.dispose();
@@ -1920,6 +2049,18 @@ export class GameEngine {
   }
 
   private updateRemotePlayersFrame(dt: number) {
+    // 0. Keep local logged-in player's overhead identity badge positioned cleanly in 3rd-person view
+    if (this.localLabelSprite && this.localPlayerUid && this.localPlayerName) {
+      const showLocalBadge = !this.hideCharacter && this.hudState.activeModal !== 'character';
+      this.localLabelSprite.visible = showLocalBadge;
+      if (showLocalBadge) {
+        const anchorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+        const yOff = this.activeVehicle || this.ridingDriverUid ? 3.25 : 2.95;
+        this.localLabelSprite.position.set(anchorPos.x, anchorPos.y + yOff, anchorPos.z);
+        this.drawLocalLabel();
+      }
+    }
+
     const smooth = 1 - Math.exp(-9 * dt);
     const localCityId = this.activePersonalCity?.cityId || '';
 
@@ -11696,10 +11837,10 @@ export class GameEngine {
         this.checkLocationMissionsAndPrompts(dt);
         this.checkDarkValleyTunnelTrigger(dt);
 
-        // Broadcast local player coordinates/state to real-time Firestore presence (faster when driving/riding)
+        // Broadcast local player coordinates/state to real-time multiplayer server (faster when driving/riding)
         if (this.onPresenceTick) {
           this.presenceTickTimer += dt;
-          const presenceInterval = this.activeVehicle || this.ridingDriverUid ? 0.36 : 0.9;
+          const presenceInterval = this.activeVehicle || this.ridingDriverUid ? 0.2 : 0.36;
           if (this.presenceTickTimer >= presenceInterval) {
             this.presenceTickTimer = 0;
             this.onPresenceTick(this.getLocalPresenceSnapshot());
@@ -11858,6 +11999,15 @@ export class GameEngine {
       this.disposeRemotePlayerActor(actor);
     }
     this.remotePlayers.clear();
+    if (this.localLabelSprite) {
+      this.scene.remove(this.localLabelSprite);
+      this.localLabelTex?.dispose();
+      this.localLabelSprite.material.dispose();
+      this.localLabelSprite = null;
+      this.localLabelTex = null;
+      this.localLabelCtx = null;
+      this.localLabelCanvas = null;
+    }
     if (this.playerRig) {
       disposeWorldPlayerRig(this.playerRig);
     }
