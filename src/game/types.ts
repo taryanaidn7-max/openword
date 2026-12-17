@@ -546,6 +546,8 @@ export interface RemotePlayerState {
   shirtColor: number;
   pantsColor: number;
   skinColor: number;
+  avatarCode?: string;
+  characterConfig?: CharacterConfig;
   chatText: string;
   chatAtMs: number;
   online: boolean;
@@ -553,6 +555,7 @@ export interface RemotePlayerState {
 }
 
 export interface LocalPresenceSnapshot {
+  displayName?: string;
   worldMode: WorldMode;
   cityId: string;
   x: number;
@@ -567,6 +570,8 @@ export interface LocalPresenceSnapshot {
   shirtColor: number;
   pantsColor: number;
   skinColor: number;
+  avatarCode?: string;
+  characterConfig?: CharacterConfig;
   level: number;
   personalCityId: string;
 }
@@ -613,6 +618,7 @@ export interface SaveData {
   character: CharacterAppearance;
   characterConfig: CharacterConfig;
   settings: {
+    username?: string;
     soundEnabled: boolean;
     musicVolume: number;
     vehicleVolume: number;

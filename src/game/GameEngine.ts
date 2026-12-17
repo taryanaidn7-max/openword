@@ -75,6 +75,12 @@ import {
   WorldPlayerRig,
 } from '../character/caract2WorldAdapter';
 import {
+  decodeCompactAvatarCode,
+  encodeCompactAvatarCode,
+  hexNumberToCss,
+  sanitizeCompactCharacterConfig,
+} from '../character/compactAvatarCodec';
+import {
   dispatchVaultAction,
   isVaultBackendConfigured,
   type SecureVaultSnapshot,
@@ -221,7 +227,8 @@ interface NPCCar {
 interface RemotePlayerActor {
   uid: string;
   root: THREE.Group;
-  rig: CharacterRig;
+  rig: WorldPlayerRig;
+  avatarSig: string;
   vehicleMesh: VehicleInstance | null;
   vehicleType: VehicleType | null;
   labelSprite: THREE.Sprite;
@@ -339,6 +346,7 @@ export class GameEngine {
   private onCloudSaveRequested: ((data: SaveData, immediate?: boolean) => void) | null = null;
   private onPresenceTick: ((snap: LocalPresenceSnapshot) => void) | null = null;
   private remotePlayers = new Map<string, RemotePlayerActor>();
+  private remoteAnimElapsed = 0;
   private localPlayerUid = '';
   private localPlayerName = '';
   private localChatText = '';
@@ -1637,13 +1645,13 @@ export class GameEngine {
     if (this.localLabelSprite) return;
     const canvas = document.createElement('canvas');
     canvas.width = 512;
-    canvas.height = 140;
+    canvas.height = 128;
     const ctx = canvas.getContext('2d');
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
     const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(3.8, 1.04, 1);
+    sprite.scale.set(2.8, 0.7, 1);
     sprite.visible = false;
     this.scene.add(sprite);
     this.localLabelCanvas = canvas;
@@ -1656,8 +1664,7 @@ export class GameEngine {
     if (!this.localLabelCtx || !this.localLabelCanvas || !this.localLabelTex || !this.localPlayerName) return;
     const now = Date.now();
     const activeChat = this.localChatText && now - this.localChatAtMs < 9000 ? this.localChatText : '';
-    const level = this.saveData.level ?? 1;
-    const key = `${level}|${this.localPlayerName}|${activeChat}`;
+    const key = `${this.localPlayerName}|${activeChat}`;
     if (this.lastLocalLabelKey === key) return;
     this.lastLocalLabelKey = key;
 
@@ -1666,38 +1673,32 @@ export class GameEngine {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     if (activeChat) {
-      ctx.font = 'bold 24px sans-serif';
+      ctx.font = '500 22px system-ui, -apple-system, "Segoe UI", sans-serif';
       const chatText = activeChat.slice(0, 42);
-      const chatW = Math.min(480, ctx.measureText(chatText).width + 36);
+      const chatW = Math.min(460, ctx.measureText(chatText).width + 32);
       const chatX = (canvas.width - chatW) * 0.5;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
       ctx.beginPath();
-      ctx.roundRect(chatX, 14, chatW, 48, 16);
+      ctx.roundRect(chatX, 14, chatW, 42, 14);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.75)';
+      ctx.lineWidth = 2;
       ctx.stroke();
       ctx.fillStyle = '#0f172a';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(chatText, canvas.width * 0.5, 38, chatW - 20);
+      ctx.fillText(chatText, canvas.width * 0.5, 35, chatW - 20);
     }
 
-    const nameText = `● [Lv.${level}] ${this.localPlayerName}`;
-    ctx.font = 'bold 24px sans-serif';
-    const boxW = Math.min(490, Math.max(190, ctx.measureText(nameText).width + 36));
-    const boxX = (canvas.width - boxW) * 0.5;
-    ctx.fillStyle = 'rgba(6, 20, 28, 0.86)';
-    ctx.beginPath();
-    ctx.roundRect(boxX, 74, boxW, 46, 14);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.fillStyle = '#ecfdf5';
+    ctx.font = '300 20px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(nameText, canvas.width * 0.5, 97, boxW - 20);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = 'rgba(9, 13, 22, 0.85)';
+    ctx.strokeText(this.localPlayerName, canvas.width * 0.5, 96, 460);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(this.localPlayerName, canvas.width * 0.5, 96, 460);
 
     this.localLabelTex.needsUpdate = true;
   }
@@ -1756,12 +1757,17 @@ export class GameEngine {
     const skinColor = cfg?.skinColor
       ? this.colorStringToHexNumber(cfg.skinColor, this.saveData.character.skinColor)
       : this.saveData.character.skinColor;
+    const avatarCode = encodeCompactAvatarCode(cfg);
+    const compactChar = sanitizeCompactCharacterConfig(cfg);
+    const customUsername = this.saveData.settings?.username?.trim();
+    const displayName = customUsername || this.localPlayerName || undefined;
 
     if (this.ridingDriverUid) {
       const driver = this.remotePlayers.get(this.ridingDriverUid);
       const ridePos = driver ? driver.currentPos : this.playerPos;
       const rideYaw = driver ? driver.currentYaw : this.playerYaw;
       return {
+        displayName,
         worldMode: this.worldMode,
         cityId: this.worldMode === 'personal_city' ? this.activePersonalCity?.cityId || 'personal_city' : 'adventure_city',
         x: ridePos.x,
@@ -1776,6 +1782,8 @@ export class GameEngine {
         shirtColor,
         pantsColor,
         skinColor,
+        avatarCode,
+        characterConfig: compactChar,
         level: this.saveData.level ?? 1,
         personalCityId: this.saveData.personalCityId || 'city_local_preview',
       };
@@ -1786,6 +1794,7 @@ export class GameEngine {
     const speedKmh = this.activeVehicle ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6) : 0;
 
     return {
+      displayName,
       worldMode: this.worldMode,
       cityId: this.worldMode === 'personal_city' ? this.activePersonalCity?.cityId || 'personal_city' : 'adventure_city',
       x: actorPos.x,
@@ -1800,9 +1809,32 @@ export class GameEngine {
       shirtColor,
       pantsColor,
       skinColor,
+      avatarCode,
+      characterConfig: compactChar,
       level: this.saveData.level ?? 1,
       personalCityId: this.saveData.personalCityId || 'city_local_preview',
     };
+  }
+
+  private resolveRemoteCharacterConfig(state: RemotePlayerState): {
+    config: CharacterConfig;
+    avatarSig: string;
+  } {
+    if (state.characterConfig) {
+      const cfg = cloneStudioCharacterConfig(state.characterConfig);
+      cfg.skinColor = hexNumberToCss(state.skinColor, cfg.skinColor);
+      cfg.clothing.top.colors.primary = hexNumberToCss(state.shirtColor, cfg.clothing.top.colors.primary);
+      cfg.clothing.bottom.colors.primary = hexNumberToCss(state.pantsColor, cfg.clothing.bottom.colors.primary);
+      const avatarSig = `full|${encodeCompactAvatarCode(cfg)}|${cfg.updatedAt || ''}|${state.shirtColor}|${state.pantsColor}|${state.skinColor}`;
+      return { config: cfg, avatarSig };
+    }
+    const cfg = decodeCompactAvatarCode(state.avatarCode, {
+      shirtColor: state.shirtColor,
+      pantsColor: state.pantsColor,
+      skinColor: state.skinColor,
+    });
+    const avatarSig = `code|${state.avatarCode || ''}|${state.shirtColor}|${state.pantsColor}|${state.skinColor}`;
+    return { config: cfg, avatarSig };
   }
 
   private drawRemoteLabel(actor: RemotePlayerActor) {
@@ -1810,9 +1842,7 @@ export class GameEngine {
     if (!ctx) return;
     const now = Date.now();
     const activeChat = actor.chatText && now - actor.chatAtMs < 9000 ? actor.chatText : '';
-    const maxP = actor.vehicleType ? getVehicleMaxPassengers(actor.vehicleType) : 0;
-    const seatsOcc = actor.vehicleType && maxP > 0 ? this.getPassengerSeatsOnDriver(actor.uid, maxP).count : 0;
-    const key = `${actor.level}|${actor.displayName}|${actor.vehicleType || 'foot'}|${actor.passengerOfUid || ''}|${seatsOcc}|${activeChat}`;
+    const key = `${actor.displayName}|${actor.vehicleType || 'foot'}|${actor.passengerOfUid || ''}|${activeChat}`;
     if (actor.lastLabelKey === key) return;
     actor.lastLabelKey = key;
 
@@ -1820,63 +1850,41 @@ export class GameEngine {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     if (activeChat) {
-      ctx.font = 'bold 24px sans-serif';
+      ctx.font = '500 22px system-ui, -apple-system, "Segoe UI", sans-serif';
       const chatText = activeChat.slice(0, 42);
-      const chatW = Math.min(480, ctx.measureText(chatText).width + 36);
+      const chatW = Math.min(460, ctx.measureText(chatText).width + 32);
       const chatX = (canvas.width - chatW) * 0.5;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
       ctx.beginPath();
-      ctx.roundRect(chatX, 14, chatW, 48, 16);
+      ctx.roundRect(chatX, 14, chatW, 42, 14);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(14, 165, 233, 0.9)';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+      ctx.lineWidth = 2;
       ctx.stroke();
       ctx.fillStyle = '#0f172a';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(chatText, canvas.width * 0.5, 38, chatW - 20);
+      ctx.fillText(chatText, canvas.width * 0.5, 35, chatW - 20);
     }
 
-    let vehBadge = '';
-    if (actor.passengerOfUid) {
-      vehBadge = ' · Bonceng';
-    } else if (actor.vehicleType) {
-      const isTwoOrThree =
-        actor.vehicleType === 'cub' ||
-        actor.vehicleType === 'scooter' ||
-        actor.vehicleType === 'street_naked' ||
-        actor.vehicleType === 'motorbike' ||
-        actor.vehicleType === 'motorsport' ||
-        actor.vehicleType === 'bicycle' ||
-        actor.vehicleType === 'motor_roda3';
-      const icon = isTwoOrThree ? '🛵' : '🚗';
-      vehBadge = maxP > 0 ? ` ${icon} ${seatsOcc + 1}/${maxP + 1}` : ` ${icon}`;
-    }
-    const nameText = `● [Lv.${actor.level}] ${actor.displayName}${vehBadge}`;
-    ctx.font = 'bold 25px sans-serif';
-    const boxW = Math.min(490, Math.max(190, ctx.measureText(nameText).width + 38));
-    const boxX = (canvas.width - boxW) * 0.5;
-    ctx.fillStyle = 'rgba(9, 13, 22, 0.88)';
-    ctx.beginPath();
-    ctx.roundRect(boxX, 74, boxW, 48, 14);
-    ctx.fill();
-    ctx.strokeStyle = actor.passengerOfUid
-      ? 'rgba(251, 191, 36, 0.9)'
-      : 'rgba(56, 189, 248, 0.9)';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.fillStyle = '#f8fafc';
+    ctx.font = '300 20px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(nameText, canvas.width * 0.5, 98, boxW - 20);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = 'rgba(9, 13, 22, 0.85)';
+    ctx.strokeText(actor.displayName, canvas.width * 0.5, 96, 460);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(actor.displayName, canvas.width * 0.5, 96, 460);
 
     actor.labelTex.needsUpdate = true;
-    actor.labelSprite.position.y = actor.vehicleType || actor.passengerOfUid ? 3.25 : 2.85;
+    actor.labelSprite.position.y = actor.vehicleType || actor.passengerOfUid ? 3.0 : 2.55;
   }
 
   private createRemotePlayerActor(state: RemotePlayerState): RemotePlayerActor {
     const root = new THREE.Group();
-    const rig = createBlockyCharacter(state.shirtColor, state.pantsColor, state.skinColor, false);
+    const { config, avatarSig } = this.resolveRemoteCharacterConfig(state);
+    const rig = buildWorldPlayerRig(config, false);
     root.add(rig.root);
 
     // Subtle ground beacon ring so real online players stand out clearly from NPCs
@@ -1884,7 +1892,7 @@ export class GameEngine {
     const ringMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.55,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -1909,14 +1917,14 @@ export class GameEngine {
 
     const labelCanvas = document.createElement('canvas');
     labelCanvas.width = 512;
-    labelCanvas.height = 140;
+    labelCanvas.height = 128;
     const labelCtx = labelCanvas.getContext('2d');
     const labelTex = new THREE.CanvasTexture(labelCanvas);
     labelTex.colorSpace = THREE.SRGBColorSpace;
     const labelMat = new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthWrite: false });
     const labelSprite = new THREE.Sprite(labelMat);
-    labelSprite.scale.set(3.8, 1.04, 1);
-    labelSprite.position.set(0, 2.85, 0);
+    labelSprite.scale.set(2.8, 0.7, 1);
+    labelSprite.position.set(0, 2.55, 0);
     root.add(labelSprite);
 
     root.position.set(state.x, state.y, state.z);
@@ -1927,6 +1935,7 @@ export class GameEngine {
       uid: state.uid,
       root,
       rig,
+      avatarSig,
       vehicleMesh,
       vehicleType: state.vehicleType,
       labelSprite,
@@ -1965,7 +1974,7 @@ export class GameEngine {
       (beacon.material as THREE.Material).dispose();
     }
     this.scene.remove(actor.root);
-    disposeCharacterRig(actor.rig);
+    disposeWorldPlayerRig(actor.rig);
     actor.labelTex.dispose();
     actor.labelSprite.material.dispose();
   }
@@ -1994,11 +2003,26 @@ export class GameEngine {
         actor.cityId = p.cityId;
         actor.displayName = p.displayName;
         actor.level = p.level;
+        actor.shirtColor = p.shirtColor;
+        actor.pantsColor = p.pantsColor;
+        actor.skinColor = p.skinColor;
         actor.chatText = p.chatText;
         actor.chatAtMs = p.chatAtMs;
         actor.passengerOfUid = p.passengerOfUid ?? null;
         actor.passengerSeatIndex = p.passengerSeatIndex ?? 0;
         actor.speedKmh = p.speedKmh ?? 0;
+
+        const { config: nextCharCfg, avatarSig: nextAvatarSig } = this.resolveRemoteCharacterConfig(p);
+        if (actor.avatarSig !== nextAvatarSig) {
+          const oldParent = actor.rig.root.parent;
+          const oldVis = actor.rig.root.visible;
+          oldParent?.remove(actor.rig.root);
+          disposeWorldPlayerRig(actor.rig);
+          actor.rig = buildWorldPlayerRig(nextCharCfg, false);
+          actor.avatarSig = nextAvatarSig;
+          actor.rig.root.visible = oldVis;
+          (oldParent ?? actor.root).add(actor.rig.root);
+        }
 
         if (actor.vehicleType !== p.vehicleType) {
           if (actor.rig.root.parent !== actor.root) {
@@ -2049,13 +2073,15 @@ export class GameEngine {
   }
 
   private updateRemotePlayersFrame(dt: number) {
+    this.remoteAnimElapsed += Math.min(dt, 0.05);
+
     // 0. Keep local logged-in player's overhead identity badge positioned cleanly in 3rd-person view
     if (this.localLabelSprite && this.localPlayerUid && this.localPlayerName) {
       const showLocalBadge = !this.hideCharacter && this.hudState.activeModal !== 'character';
       this.localLabelSprite.visible = showLocalBadge;
       if (showLocalBadge) {
         const anchorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
-        const yOff = this.activeVehicle || this.ridingDriverUid ? 3.25 : 2.95;
+        const yOff = this.activeVehicle || this.ridingDriverUid ? 3.0 : 2.55;
         this.localLabelSprite.position.set(anchorPos.x, anchorPos.y + yOff, anchorPos.z);
         this.drawLocalLabel();
       }
@@ -2136,14 +2162,28 @@ export class GameEngine {
             hostBodyGroup.add(actor.rig.root);
           }
           actor.rig.root.visible = true;
-          actor.rig.root.scale.setScalar(1.0);
-          actor.rig.root.position.set(slot.x, slot.y - 0.12, slot.z);
+          actor.rig.contactShadow.visible = false;
+          actor.rig.root.scale.setScalar(1.48);
+          actor.rig.root.position.set(slot.x, slot.y, slot.z);
           actor.rig.root.rotation.set(0, slot.yaw ?? 0, 0);
+          actor.rig.controller.update(dt, this.remoteAnimElapsed, {
+            isMoving: false,
+            isSprinting: false,
+            isGrounded: true,
+            velY: 0,
+            isSitting: false,
+            isSleeping: false,
+            isCarrying: false,
+            isInVehicle: true,
+            isFishing: false,
+            speedRatio: 0,
+            inStudio: false,
+          });
           poseVehicleCharacterRig(actor.rig, slot.pose);
 
           actor.root.position.copy(hostPos);
           actor.root.rotation.y = hostYaw;
-          actor.labelSprite.position.set(slot.x, slot.y + 2.45, slot.z);
+          actor.labelSprite.position.set(slot.x, slot.y + 2.15, slot.z);
           if (actor.chatText && Date.now() - actor.chatAtMs >= 9000) {
             this.drawRemoteLabel(actor);
           }
@@ -2160,14 +2200,28 @@ export class GameEngine {
             actor.vehicleMesh.bodyGroup.add(actor.rig.root);
           }
           actor.rig.root.visible = true;
-          actor.rig.root.scale.setScalar(1.0);
-          actor.rig.root.position.set(slot.x, slot.y - 0.12, slot.z);
+          actor.rig.contactShadow.visible = false;
+          actor.rig.root.scale.setScalar(1.48);
+          actor.rig.root.position.set(slot.x, slot.y, slot.z);
           actor.rig.root.rotation.set(0, slot.yaw ?? 0, 0);
+          actor.rig.controller.update(dt, this.remoteAnimElapsed, {
+            isMoving: false,
+            isSprinting: false,
+            isGrounded: true,
+            velY: 0,
+            isSitting: false,
+            isSleeping: false,
+            isCarrying: false,
+            isInVehicle: true,
+            isFishing: false,
+            speedRatio: 0,
+            inStudio: false,
+          });
           poseVehicleCharacterRig(actor.rig, slot.pose);
-          actor.labelSprite.position.set(0, 3.25, 0);
+          actor.labelSprite.position.set(0, 3.0, 0);
         } else {
           actor.rig.root.visible = false;
-          actor.labelSprite.position.set(0, 3.25, 0);
+          actor.labelSprite.position.set(0, 3.0, 0);
         }
       } else {
         if (actor.rig.root.parent !== actor.root) {
@@ -2175,23 +2229,24 @@ export class GameEngine {
           actor.root.add(actor.rig.root);
         }
         actor.rig.root.visible = true;
-        actor.rig.root.scale.setScalar(1.0);
+        actor.rig.contactShadow.visible = true;
+        actor.rig.root.scale.setScalar(CHARACTER_WORLD_SCALE);
         actor.rig.root.position.set(0, 0, 0);
         actor.rig.root.rotation.set(0, 0, 0);
-        actor.labelSprite.position.set(0, 2.85, 0);
-        if (actor.isMoving) {
-          actor.walkPhase += dt * 9;
-          const sw = Math.sin(actor.walkPhase) * 0.55;
-          actor.rig.leftLegPivot.rotation.x = sw;
-          actor.rig.rightLegPivot.rotation.x = -sw;
-          actor.rig.leftArmPivot.rotation.x = -sw * 0.72;
-          actor.rig.rightArmPivot.rotation.x = sw * 0.72;
-        } else {
-          actor.rig.leftLegPivot.rotation.x *= 0.85;
-          actor.rig.rightLegPivot.rotation.x *= 0.85;
-          actor.rig.leftArmPivot.rotation.x *= 0.85;
-          actor.rig.rightArmPivot.rotation.x *= 0.85;
-        }
+        actor.labelSprite.position.set(0, 2.55, 0);
+        actor.rig.controller.update(dt, this.remoteAnimElapsed, {
+          isMoving: actor.isMoving,
+          isSprinting: actor.isMoving && actor.speedKmh > 14,
+          isGrounded: true,
+          velY: 0,
+          isSitting: false,
+          isSleeping: false,
+          isCarrying: false,
+          isInVehicle: false,
+          isFishing: false,
+          speedRatio: actor.isMoving ? 0.75 : 0,
+          inStudio: false,
+        });
       }
 
       if (actor.chatText && Date.now() - actor.chatAtMs >= 9000) {
@@ -3814,8 +3869,9 @@ export class GameEngine {
     this.saveData.characterConfig = clean;
     this.hudState.characterConfig = cloneStudioCharacterConfig(clean);
     saveActiveCharacter(clean);
-    this.persistProgress(false);
+    this.persistProgress(true);
     this.rebuildPlayerRig();
+    this.forcePresencePublish();
     this.emitHUD();
   }
 
@@ -4927,6 +4983,14 @@ export class GameEngine {
     this.saveData.settings = { ...this.saveData.settings, ...partial };
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
     soundSystem.setVehicleVolume(this.saveData.settings.vehicleVolume ?? 0.5);
+    if (partial.username !== undefined && this.localPlayerUid) {
+      const cleanName = partial.username.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 24);
+      if (cleanName) {
+        this.localPlayerName = cleanName;
+        this.lastLocalLabelKey = '';
+        this.drawLocalLabel();
+      }
+    }
     if (partial.language) {
       setWorldSignLanguage(partial.language);
       this.hudState.language = partial.language;
@@ -4936,7 +5000,10 @@ export class GameEngine {
     } else if (partial.populationDensity !== undefined) {
       this.applyPopulationAndChunkVisibility();
     }
-    saveGameData(this.saveData);
+    this.persistProgress(partial.username !== undefined);
+    if (partial.username !== undefined) {
+      this.forcePresencePublish();
+    }
     this.emitHUD();
   }
 

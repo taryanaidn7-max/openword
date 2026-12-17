@@ -15,6 +15,7 @@ import {
   normalizeStudioCharacterConfig,
   stripUndefinedForFirestore,
 } from '../character/caract2WorldAdapter';
+import { encodeCompactAvatarCode } from '../character/compactAvatarCodec';
 import {
   fetchEncryptedVaultState,
   isVaultBackendConfigured,
@@ -42,9 +43,20 @@ function clampNum(v: unknown, min: number, max: number, fallback: number): numbe
   return Math.max(min, Math.min(max, v));
 }
 
-function sanitizeDisplayName(user: User): string {
-  const raw = (user.displayName || user.email?.split('@')[0] || 'Warga Kota').trim();
-  return raw.slice(0, 60) || 'Warga Kota';
+export function resolvePlayerDisplayName(
+  username?: string | null,
+  user?: Pick<User, 'displayName' | 'email'> | null
+): string {
+  const custom = (username || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 24);
+  if (custom.length > 0) return custom;
+  const raw = (user?.displayName || user?.email?.split('@')[0] || 'Pemain')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim();
+  return raw.slice(0, 60) || 'Pemain';
+}
+
+function sanitizeDisplayName(user: User, username?: string | null): string {
+  return resolvePlayerDisplayName(username, user);
 }
 
 export function buildPersonalCityId(uid: string): string {
@@ -53,6 +65,7 @@ export function buildPersonalCityId(uid: string): string {
 
 class PlayerManagerImpl {
   private lastSavedHash = '';
+  private lastPublicKey = '';
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private profileInitializedForUid: string | null = null;
   private vaultProtectedUid: string | null = null;
@@ -120,6 +133,21 @@ class PlayerManagerImpl {
             }
           : { ...DEFAULT_SAVE_DATA.lastSafePos };
 
+      const cloudSettings = typeof data.settings === 'object' && data.settings ? data.settings : {};
+      const cloudUsername =
+        typeof cloudSettings.username === 'string'
+          ? cloudSettings.username.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 24)
+          : '';
+      const cloudDisplayName =
+        typeof data.displayName === 'string'
+          ? data.displayName.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 24)
+          : '';
+      const localUsername =
+        typeof localFallback.settings?.username === 'string'
+          ? localFallback.settings.username.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 24)
+          : '';
+      const resolvedUsername = cloudUsername || localUsername || cloudDisplayName;
+
       hydrated = {
         ...structuredClone(DEFAULT_SAVE_DATA),
         ...localFallback,
@@ -155,7 +183,8 @@ class PlayerManagerImpl {
         settings: {
           ...DEFAULT_SAVE_DATA.settings,
           ...(localFallback.settings || {}),
-          ...(typeof data.settings === 'object' && data.settings ? data.settings : {}),
+          ...cloudSettings,
+          username: resolvedUsername,
         },
       };
     } else {
@@ -187,7 +216,11 @@ class PlayerManagerImpl {
         lastWorld: 'adventure_city',
         lastSafePos: initialSafePos,
       };
-      const displayName = sanitizeDisplayName(user);
+      const displayName = sanitizeDisplayName(user, mergedNew.settings?.username);
+      mergedNew.settings = {
+        ...mergedNew.settings,
+        username: mergedNew.settings?.username?.trim() || displayName.slice(0, 24),
+      };
       const email = (user.email || `${uid}@player.local`).slice(0, 160);
 
       const createPayload: Record<string, unknown> = {
@@ -225,7 +258,8 @@ class PlayerManagerImpl {
         handleFirestoreError(err, OperationType.CREATE, userPath);
       }
 
-      await this.upsertPublicProfile(user, 1, defaultCityId);
+      const avatarCode = encodeCompactAvatarCode(mergedNew.characterConfig);
+      await this.upsertPublicProfile(user, 1, defaultCityId, displayName, avatarCode);
       hydrated = mergedNew;
     }
 
@@ -275,6 +309,9 @@ class PlayerManagerImpl {
 
     saveGameData(hydrated);
     this.profileInitializedForUid = uid;
+    if (isReturningPlayer && user.emailVerified) {
+      void this.syncPublicProfile(user, hydrated);
+    }
     return {
       isReturningPlayer,
       saveData: hydrated,
@@ -286,28 +323,65 @@ class PlayerManagerImpl {
 
   public async upsertPublicProfile(
     user: User,
-    level: number,
-    personalCityId: string
+    _level: number,
+    personalCityId: string,
+    customDisplayName?: string,
+    avatarCode?: string
   ): Promise<void> {
+    if (!user.emailVerified) return;
     const uid = sanitizeId(user.uid, 'player');
     const pubPath = `publicProfiles/${uid}`;
     const pubRef = doc(db, 'publicProfiles', uid);
+    const safeCityId = sanitizeId(personalCityId, buildPersonalCityId(uid));
+    const displayName = sanitizeDisplayName(user, customDisplayName);
+    const safeAvatarCode = (avatarCode || '#38bdf8').slice(0, 16);
+    const key = `${uid}|${displayName}|${safeCityId}|${safeAvatarCode}`;
+    if (this.lastPublicKey === key) return;
+
     try {
-      await setDoc(
-        pubRef,
-        {
-          uid,
-          displayName: sanitizeDisplayName(user),
-          level: Math.floor(clampNum(level, 1, 999, 1)),
-          personalCityId: sanitizeId(personalCityId, buildPersonalCityId(uid)),
-          avatarColor: '#38bdf8',
+      const existingSnap = await getDoc(pubRef);
+      if (existingSnap.exists()) {
+        const existingData = existingSnap.data();
+        if (
+          existingData.displayName === displayName &&
+          existingData.personalCityId === safeCityId &&
+          existingData.avatarColor === safeAvatarCode
+        ) {
+          this.lastPublicKey = key;
+          return;
+        }
+        await updateDoc(pubRef, {
+          displayName,
+          personalCityId: safeCityId,
+          avatarColor: safeAvatarCode,
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+        });
+      } else {
+        await setDoc(pubRef, {
+          uid,
+          displayName,
+          level: 1,
+          personalCityId: safeCityId,
+          avatarColor: safeAvatarCode,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      this.lastPublicKey = key;
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, pubPath);
+      console.warn(`[PlayerManager] publicProfile sync skipped (${pubPath}):`, err);
     }
+  }
+
+  public async syncPublicProfile(user: User | null, data: SaveData): Promise<void> {
+    if (!user || !user.emailVerified) return;
+    const uid = sanitizeId(user.uid, 'player');
+    const personalCityId = sanitizeId(
+      data.personalCityId || buildPersonalCityId(uid),
+      buildPersonalCityId(uid)
+    );
+    const displayName = sanitizeDisplayName(user, data.settings?.username);
+    const avatarCode = encodeCompactAvatarCode(data.characterConfig);
+    await this.upsertPublicProfile(user, data.level ?? 1, personalCityId, displayName, avatarCode);
   }
 
   /**
@@ -321,6 +395,7 @@ class PlayerManagerImpl {
     if (this.profileInitializedForUid !== uid) return;
 
     const fingerprint = JSON.stringify({
+      u: (data.settings?.username || '').trim(),
       s: Math.round(data.stamina),
       t: data.tutorialCompleted,
       f: data.totalFishCaught,
@@ -329,7 +404,7 @@ class PlayerManagerImpl {
       lc: data.lastCityId,
       px: Math.round(data.lastSafePos.x),
       pz: Math.round(data.lastSafePos.z),
-      ch: data.characterConfig?.updatedAt || data.characterConfig?.characterId || '',
+      ch: `${data.characterConfig?.updatedAt || ''}|${encodeCompactAvatarCode(data.characterConfig)}`,
       lang: data.settings?.language,
     });
 
@@ -340,10 +415,11 @@ class PlayerManagerImpl {
       const userPath = `users/${uid}`;
       const userRef = doc(db, 'users', uid);
       const personalCityId = sanitizeId(data.personalCityId || buildPersonalCityId(uid), buildPersonalCityId(uid));
+      const resolvedName = sanitizeDisplayName(user, data.settings?.username);
 
       // Non-financial fields only — financial & vehicle fields are locked in firestore.rules!
       const patch: Record<string, unknown> = {
-        displayName: sanitizeDisplayName(user),
+        displayName: resolvedName,
         stamina: clampNum(data.stamina, 0, 100, 100),
         tutorialCompleted: Boolean(data.tutorialCompleted),
         totalFishCaught: Math.floor(clampNum(data.totalFishCaught, 0, 1_000_000, 0)),
@@ -372,6 +448,8 @@ class PlayerManagerImpl {
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, userPath);
       }
+
+      void this.syncPublicProfile(user, data);
     };
 
     if (this.debounceTimer) {

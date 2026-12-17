@@ -66,6 +66,22 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         typeof rawState.chatText === 'string' ? rawState.chatText.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80) : '';
       const rawChatAt = clampNum(rawState.chatAtMs, 0, now + 300_000, 0);
 
+      const rawAvatarCode =
+        typeof rawState.avatarCode === 'string' && /^[A-Za-z0-9_-]{16}$/.test(rawState.avatarCode)
+          ? rawState.avatarCode
+          : undefined;
+      let safeCharCfg: Record<string, unknown> | undefined;
+      if (rawState.characterConfig && typeof rawState.characterConfig === 'object' && !Array.isArray(rawState.characterConfig)) {
+        try {
+          const json = JSON.stringify(rawState.characterConfig);
+          if (json.length <= 16_384) {
+            safeCharCfg = JSON.parse(json) as Record<string, unknown>;
+          }
+        } catch {
+          // Ignore malformed characterConfig
+        }
+      }
+
       await fsWriteDoc(`onlinePlayers/${user.uid}`, {
         uid: user.uid,
         displayName,
@@ -83,6 +99,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         shirtColor: Math.round(clampNum(rawState.shirtColor, 0, 0xffffff, 0x2563eb)),
         pantsColor: Math.round(clampNum(rawState.pantsColor, 0, 0xffffff, 0x1e293b)),
         skinColor: Math.round(clampNum(rawState.skinColor, 0, 0xffffff, 0xfcd34d)),
+        ...(rawAvatarCode ? { avatarCode: rawAvatarCode } : {}),
+        ...(safeCharCfg ? { characterConfig: safeCharCfg } : {}),
         chatText: rawChat,
         chatAtMs: rawChat && rawChatAt > 0 ? rawChatAt : 0,
         online: true,

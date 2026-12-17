@@ -37,6 +37,7 @@ export const DEFAULT_SAVE_DATA: SaveData = {
   character: { ...DEFAULT_CHARACTER_APPEARANCE },
   characterConfig: cloneStudioCharacterConfig(DEFAULT_CHARACTER_CONFIG),
   settings: {
+    username: '',
     soundEnabled: true,
     musicVolume: 0.5,
     vehicleVolume: 0.5,
@@ -120,6 +121,10 @@ export function loadGameData(): SaveData {
       settings: {
         ...DEFAULT_SAVE_DATA.settings,
         ...(parsed.settings || {}),
+        username:
+          typeof parsed.settings?.username === 'string'
+            ? parsed.settings.username.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 24)
+            : '',
         vehicleVolume:
           typeof parsed.settings?.vehicleVolume === 'number' && Number.isFinite(parsed.settings.vehicleVolume)
             ? Math.max(0, Math.min(1, parsed.settings.vehicleVolume))

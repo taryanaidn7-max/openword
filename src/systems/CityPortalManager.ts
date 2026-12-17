@@ -12,6 +12,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { loadGameData } from '../game/SaveManager';
 import {
   CityAccessMode,
   CityBuildObject,
@@ -19,7 +20,7 @@ import {
   CityObjectCategory,
   PersonalCityMeta,
 } from '../game/types';
-import { buildPersonalCityId } from './PlayerManager';
+import { buildPersonalCityId, resolvePlayerDisplayName } from './PlayerManager';
 
 const DEFAULT_CITY_BOUNDS = {
   minX: -120,
@@ -181,8 +182,8 @@ class CityPortalManagerImpl {
       return existingMeta;
     }
 
-    const ownerName =
-      (user.displayName || user.email?.split('@')[0] || 'Warga Kota').trim().slice(0, 60) || 'Warga Kota';
+    const savedUsername = loadGameData().settings?.username;
+    const ownerName = resolvePlayerDisplayName(savedUsername, user);
     const cityName = sanitizeCityName(`Kota ${ownerName}`, 'Kota Lembah Baru');
 
     const payload = {
@@ -333,8 +334,8 @@ class CityPortalManagerImpl {
   ): Promise<void> {
     const cityPath = `cities/${cityId}`;
     const cityRef = doc(db, 'cities', cityId);
-    const ownerName =
-      (user.displayName || user.email?.split('@')[0] || 'Warga Kota').trim().slice(0, 60) || 'Warga Kota';
+    const savedUsername = loadGameData().settings?.username;
+    const ownerName = resolvePlayerDisplayName(savedUsername, user);
     const cleanName = sanitizeCityName(updates.name, 'Lembah Kota Pribadi');
     const cleanVisitors = (updates.allowedVisitors || [])
       .map((v) => v.trim())

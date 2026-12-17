@@ -14,6 +14,10 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  normalizeRemoteCharacterConfig,
+  sanitizeCompactCharacterConfig,
+} from '../character/compactAvatarCodec';
+import {
   CityVisitRequest,
   LocalPresenceSnapshot,
   PersonalCityMeta,
@@ -22,6 +26,7 @@ import {
   VEHICLE_SPECS,
   WorldMode,
 } from '../game/types';
+import type { CharacterConfig } from '../types/character';
 import { buildPersonalCityId } from './PlayerManager';
 
 const PRESENCE_STALE_MS = 10 * 60_000;
@@ -100,6 +105,12 @@ function parseRemotePlayerDoc(
   const chatAtMs = typeof data.chatAtMs === 'number' ? data.chatAtMs : 0;
   const cityId = typeof data.cityId === 'string' ? data.cityId : 'adventure_city';
 
+  const parsedRemoteChar = normalizeRemoteCharacterConfig(data.characterConfig);
+  const avatarCode =
+    typeof data.avatarCode === 'string' && /^[A-Za-z0-9_-]{16}$/.test(data.avatarCode)
+      ? data.avatarCode
+      : undefined;
+
   const state: RemotePlayerState = {
     uid,
     displayName: typeof data.displayName === 'string' ? data.displayName : 'Pemain',
@@ -119,13 +130,15 @@ function parseRemotePlayerDoc(
     shirtColor: typeof data.shirtColor === 'number' ? data.shirtColor : 0x2563eb,
     pantsColor: typeof data.pantsColor === 'number' ? data.pantsColor : 0x1e293b,
     skinColor: typeof data.skinColor === 'number' ? data.skinColor : 0xfcd34d,
+    avatarCode,
+    characterConfig: parsedRemoteChar,
     chatText: typeof data.chatText === 'string' ? data.chatText : '',
     chatAtMs,
     online: true,
     updatedAtMs: serverUpdatedMs > 0 ? serverUpdatedMs : updatedAtMs,
   };
 
-  const signature = `${serverUpdatedMs}|${updatedAtMs}|${x}|${y}|${z}|${yaw}|${worldMode}|${cityId}|${String(data.vehicleType ?? '')}|${chatAtMs}`;
+  const signature = `${serverUpdatedMs}|${updatedAtMs}|${x}|${y}|${z}|${yaw}|${worldMode}|${cityId}|${String(data.vehicleType ?? '')}|${chatAtMs}|${state.displayName}|${avatarCode ?? ''}|${state.shirtColor}|${state.pantsColor}|${state.skinColor}`;
   return { state, serverUpdatedMs, signature };
 }
 
@@ -191,6 +204,8 @@ interface OutgoingPresencePayload {
   shirtColor: number;
   pantsColor: number;
   skinColor: number;
+  avatarCode?: string;
+  characterConfig?: CharacterConfig;
   chatText: string;
   chatAtMs: number;
   online: true;
@@ -211,6 +226,8 @@ class MultiplayerManagerImpl {
   private serverPlayers = new Map<string, { state: RemotePlayerState; localSeenMs: number }>();
   private firestorePlayers = new Map<string, RemotePlayerState>();
   private recentWsLeaves = new Map<string, number>();
+  private publicProfileCache = new Map<string, { avatarCode: string; colorSig: string; fetchedAtMs: number }>();
+  private publicProfileInflight = new Set<string>();
 
   private lastWsWriteMs = 0;
   private lastFsWriteMs = 0;
@@ -223,6 +240,7 @@ class MultiplayerManagerImpl {
     cityId: string;
     encodedVehicle: string;
     isMoving: boolean;
+    appearanceSig: string;
   } | null = null;
   private lastFsWrittenSnap: {
     x: number;
@@ -233,6 +251,7 @@ class MultiplayerManagerImpl {
     cityId: string;
     encodedVehicle: string;
     isMoving: boolean;
+    appearanceSig: string;
   } | null = null;
   private latestOutgoingPayload: OutgoingPresencePayload | null = null;
   private activeChatText = '';
@@ -263,6 +282,33 @@ class MultiplayerManagerImpl {
     }
   }
 
+  private ensureRemotePublicAvatar(uid: string, colorSig: string) {
+    if (!uid || this.publicProfileInflight.has(uid)) return;
+    const now = Date.now();
+    const cached = this.publicProfileCache.get(uid);
+    if (cached && cached.colorSig === colorSig && now - cached.fetchedAtMs < 30_000) {
+      return;
+    }
+    this.publicProfileInflight.add(uid);
+    void getDoc(doc(db, 'publicProfiles', uid))
+      .then((snap) => {
+        if (!snap.exists()) {
+          this.publicProfileCache.set(uid, { avatarCode: '', colorSig, fetchedAtMs: Date.now() });
+          return;
+        }
+        const data = snap.data();
+        const rawCode = typeof data.avatarColor === 'string' ? data.avatarColor.trim() : '';
+        this.publicProfileCache.set(uid, { avatarCode: rawCode, colorSig, fetchedAtMs: Date.now() });
+        this.emitMergedPlayers();
+      })
+      .catch(() => {
+        this.publicProfileCache.set(uid, { avatarCode: cached?.avatarCode ?? '', colorSig, fetchedAtMs: Date.now() });
+      })
+      .finally(() => {
+        this.publicProfileInflight.delete(uid);
+      });
+  }
+
   private emitMergedPlayers() {
     if (!this.playersCallback) return;
     const now = Date.now();
@@ -273,7 +319,16 @@ class MultiplayerManagerImpl {
       if (uid === this.currentUid) continue;
       const leftAt = this.recentWsLeaves.get(uid);
       if (leftAt && now - leftAt < 6_000) continue;
-      merged.set(uid, { ...p });
+      const copy = { ...p };
+      if (!copy.characterConfig && !copy.avatarCode) {
+        const colorSig = `${copy.displayName}|${copy.shirtColor}|${copy.pantsColor}|${copy.skinColor}`;
+        const cached = this.publicProfileCache.get(uid);
+        if (cached?.avatarCode) {
+          copy.avatarCode = cached.avatarCode;
+        }
+        this.ensureRemotePublicAvatar(uid, colorSig);
+      }
+      merged.set(uid, copy);
     }
 
     // Shared server players override with lower-latency live state
@@ -283,7 +338,14 @@ class MultiplayerManagerImpl {
         this.serverPlayers.delete(uid);
         continue;
       }
-      merged.set(uid, { ...rec.state });
+      const copy = { ...rec.state };
+      if (!copy.characterConfig && !copy.avatarCode) {
+        const cached = this.publicProfileCache.get(uid);
+        if (cached?.avatarCode) {
+          copy.avatarCode = cached.avatarCode;
+        }
+      }
+      merged.set(uid, copy);
     }
 
     const out = Array.from(merged.values());
@@ -317,6 +379,8 @@ class MultiplayerManagerImpl {
     this.serverPlayers.clear();
     this.firestorePlayers.clear();
     this.recentWsLeaves.clear();
+    this.publicProfileCache.clear();
+    this.publicProfileInflight.clear();
     this.firestoreSyncError = null;
     this.serverProbeSettled = false;
     this.serverTransportActive = false;
@@ -328,7 +392,12 @@ class MultiplayerManagerImpl {
     user: User,
     snap: LocalPresenceSnapshot,
     nowMs: number
-  ): { payload: OutgoingPresencePayload; encodedVehicle: string; safeCityId: string } {
+  ): {
+    payload: OutgoingPresencePayload;
+    encodedVehicle: string;
+    safeCityId: string;
+    appearanceSig: string;
+  } {
     const encodedVehicle = snap.passengerOfUid
       ? `r${Math.max(0, Math.min(5, Math.floor(snap.passengerSeatIndex ?? 0)))}:${snap.passengerOfUid.slice(0, 28)}`
       : snap.vehicleType ?? 'none';
@@ -344,7 +413,7 @@ class MultiplayerManagerImpl {
     const safeYaw = normalizeYaw(snap.yaw);
 
     const displayName = sanitizeShortText(
-      user.displayName || user.email?.split('@')[0] || 'Pemain',
+      snap.displayName || user.displayName || user.email?.split('@')[0] || 'Pemain',
       'Pemain',
       60
     );
@@ -355,6 +424,15 @@ class MultiplayerManagerImpl {
         : fallbackPersonalCity,
       fallbackPersonalCity
     );
+
+    const shirtColor = Math.max(0, Math.min(0xffffff, Math.round(snap.shirtColor || 0x2563eb)));
+    const pantsColor = Math.max(0, Math.min(0xffffff, Math.round(snap.pantsColor || 0x1e293b)));
+    const skinColor = Math.max(0, Math.min(0xffffff, Math.round(snap.skinColor || 0xfcd34d)));
+    const avatarCode =
+      typeof snap.avatarCode === 'string' && /^[A-Za-z0-9_-]{16}$/.test(snap.avatarCode)
+        ? snap.avatarCode
+        : undefined;
+    const compactChar = sanitizeCompactCharacterConfig(snap.characterConfig);
 
     const payload: OutgoingPresencePayload = {
       uid: user.uid,
@@ -370,16 +448,19 @@ class MultiplayerManagerImpl {
       speedKmh: Math.max(0, Math.min(500, Math.round(snap.speedKmh || 0))),
       vehicleType: encodedVehicle,
       isMoving: Boolean(snap.isMoving),
-      shirtColor: Math.max(0, Math.min(0xffffff, Math.round(snap.shirtColor || 0x2563eb))),
-      pantsColor: Math.max(0, Math.min(0xffffff, Math.round(snap.pantsColor || 0x1e293b))),
-      skinColor: Math.max(0, Math.min(0xffffff, Math.round(snap.skinColor || 0xfcd34d))),
+      shirtColor,
+      pantsColor,
+      skinColor,
+      ...(avatarCode ? { avatarCode } : {}),
+      ...(compactChar ? { characterConfig: compactChar } : {}),
       chatText: this.activeChatText,
       chatAtMs: this.activeChatAtMs,
       online: true,
       updatedAtMs: nowMs,
     };
 
-    return { payload, encodedVehicle, safeCityId };
+    const appearanceSig = `${displayName}|${avatarCode || ''}|${shirtColor}|${pantsColor}|${skinColor}`;
+    return { payload, encodedVehicle, safeCityId, appearanceSig };
   }
 
   public async publishPresence(
@@ -399,7 +480,7 @@ class MultiplayerManagerImpl {
       this.activeChatAtMs = 0;
     }
 
-    const { payload, encodedVehicle, safeCityId } = this.buildPayload(user, snap, nowMs);
+    const { payload, encodedVehicle, safeCityId, appearanceSig } = this.buildPayload(user, snap, nowMs);
     this.latestOutgoingPayload = payload;
 
     const prev = this.lastWrittenSnap;
@@ -408,7 +489,8 @@ class MultiplayerManagerImpl {
       prev.worldMode !== snap.worldMode ||
       prev.cityId !== safeCityId ||
       prev.encodedVehicle !== encodedVehicle ||
-      prev.isMoving !== snap.isMoving;
+      prev.isMoving !== snap.isMoving ||
+      prev.appearanceSig !== appearanceSig;
 
     const force = Boolean(options?.force || options?.chatText !== undefined || stateChanged);
     const movedDist = prev ? Math.hypot(payload.x - prev.x, payload.z - prev.z) : 999;
@@ -436,6 +518,7 @@ class MultiplayerManagerImpl {
             cityId: safeCityId,
             encodedVehicle,
             isMoving: snap.isMoving,
+            appearanceSig,
           };
         } catch {
           // Handled by WS reconnect / HTTP fallback
@@ -456,6 +539,7 @@ class MultiplayerManagerImpl {
           cityId: safeCityId,
           encodedVehicle,
           isMoving: snap.isMoving,
+          appearanceSig,
         };
       }
     }
@@ -471,7 +555,8 @@ class MultiplayerManagerImpl {
       fsPrev.worldMode !== snap.worldMode ||
       fsPrev.cityId !== safeCityId ||
       fsPrev.encodedVehicle !== encodedVehicle ||
-      fsPrev.isMoving !== snap.isMoving;
+      fsPrev.isMoving !== snap.isMoving ||
+      fsPrev.appearanceSig !== appearanceSig;
     const fsMovedDist = fsPrev ? Math.hypot(payload.x - fsPrev.x, payload.z - fsPrev.z) : 999;
     const fsVerticalMove = fsPrev ? Math.abs(payload.y - fsPrev.y) : 999;
     const fsYawDiff = fsPrev ? Math.abs(payload.yaw - fsPrev.yaw) : 999;
@@ -515,11 +600,33 @@ class MultiplayerManagerImpl {
     encodedVehicle: string
   ): Promise<void> {
     this.writingFirestore = true;
+    const firestoreDoc = {
+      uid: payload.uid,
+      displayName: payload.displayName,
+      level: payload.level,
+      personalCityId: payload.personalCityId,
+      worldMode: payload.worldMode,
+      cityId: payload.cityId,
+      x: payload.x,
+      y: payload.y,
+      z: payload.z,
+      yaw: payload.yaw,
+      speedKmh: payload.speedKmh,
+      vehicleType: payload.vehicleType,
+      isMoving: payload.isMoving,
+      shirtColor: payload.shirtColor,
+      pantsColor: payload.pantsColor,
+      skinColor: payload.skinColor,
+      chatText: payload.chatText,
+      chatAtMs: payload.chatAtMs,
+      online: true as const,
+      updatedAtMs: payload.updatedAtMs,
+      updatedAt: serverTimestamp(),
+    };
+    const appearanceSig = `${payload.displayName}|${payload.avatarCode || ''}|${payload.shirtColor}|${payload.pantsColor}|${payload.skinColor}`;
+
     try {
-      await setDoc(doc(db, 'onlinePlayers', user.uid), {
-        ...payload,
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(doc(db, 'onlinePlayers', user.uid), firestoreDoc);
       this.lastFsWriteMs = payload.updatedAtMs;
       this.lastFsWrittenSnap = {
         x: payload.x,
@@ -530,6 +637,7 @@ class MultiplayerManagerImpl {
         cityId: payload.cityId,
         encodedVehicle,
         isMoving: payload.isMoving,
+        appearanceSig,
       };
       if (!this.serverTransportActive) {
         this.lastWrittenSnap = { ...this.lastFsWrittenSnap };
@@ -634,6 +742,9 @@ class MultiplayerManagerImpl {
       this.emitMergedPlayers();
       return true;
     } catch {
+      this.serverProbeSettled = true;
+      this.serverTransportActive = false;
+      this.emitSyncError();
       return false;
     }
   }
@@ -937,6 +1048,17 @@ class MultiplayerManagerImpl {
       }
     }, 1400);
 
+    // Guarantee Firestore mirror can always write even if server probe stalls or errors
+    const probeFallbackTimer = setTimeout(() => {
+      if (disposed) return;
+      if (!this.serverProbeSettled) {
+        this.serverProbeSettled = true;
+      }
+      if (this.latestOutgoingPayload && this.lastFsWriteMs === 0 && !this.writingFirestore) {
+        void this.writeFirestorePresence(user, this.latestOutgoingPayload, this.latestOutgoingPayload.vehicleType);
+      }
+    }, 2500);
+
     pingTimer = setInterval(() => {
       if (this.ws && this.ws.readyState === WebSocket.OPEN && this.wsAuthed) {
         this.ws.send(JSON.stringify({ type: 'ping' }));
@@ -949,6 +1071,7 @@ class MultiplayerManagerImpl {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (httpPollTimer) clearInterval(httpPollTimer);
       if (wsWatchdogTimer) clearTimeout(wsWatchdogTimer);
+      clearTimeout(probeFallbackTimer);
       if (pingTimer) clearInterval(pingTimer);
       if (unsubFirestore) unsubFirestore();
       if (this.ws) {
