@@ -30,6 +30,7 @@ import {
   getStreetLampPoolGeometry,
   getStreetLampGlowMaterials,
   createHelipadGroup,
+  createAgriWarehouseGroup,
 } from './AssetBuilder';
 import {
   CABLE_CAR_TOWERS,
@@ -2867,7 +2868,7 @@ export function buildOpenWorld(
     wallColor: number,
     awningColor: number,
     accentColor: number,
-    propKind: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir'
+    propKind: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir' | 'agri_supply'
   ) => {
     const shopGroup = createRetailShopGroup(shopId, title, wallColor, awningColor, accentColor, propKind);
     shopGroup.position.set(x, 0, z);
@@ -2896,7 +2897,10 @@ export function buildOpenWorld(
     const frontOffsetX = facing === 'west' ? -(d / 2 + 2.4) : d / 2 + 2.4;
     interactZones.push({
       id: `zone_shop_${shopId}`,
-      label: `${title} - Tekan (E) untuk Belanja & Beli Jajanan`,
+      label:
+        shopId === 'agri_supply'
+          ? `${title} - Tekan (E) Beli Pupuk & Bibit Pertanian`
+          : `${title} - Tekan (E) untuk Belanja & Beli Jajanan`,
       type: 'retail_shop',
       shopId,
       x: x + frontOffsetX,
@@ -2910,6 +2914,33 @@ export function buildOpenWorld(
   addRetailShop('cafe_bakery', 'Kafe Kopi Senja & Bakery', -17, 86, 'east', 0xfef3c7, 0x92400e, 0xf59e0b, 'coffee');
   addRetailShop('bakso_noodle', 'Warung Bakso & Mie Juara', 56, -20, 'west', 0xffedd5, 0xdc2626, 0xf97316, 'bakso');
   addRetailShop('souvenir_snack', 'Toko Suvenir & Jajanan Taman', 56, 18, 'west', 0xede9fe, 0x7c3aed, 0x22d3ee, 'souvenir');
+  addRetailShop('agri_supply', 'Toko Pupuk & Bibit Tani [K0]', -16, -20, 'east', 0xecfdf5, 0x15803d, 0x65a30d, 'agri_supply');
+
+  // --- 8b-2. GUDANG HASIL TANI UTAMA [K0] (Core Agricultural Warehouse at -86, 25) ---
+  const coreWarehouseGroup = createAgriWarehouseGroup('core_warehouse', 'Gudang Hasil Tani Utama [K0]', '#d97706');
+  coreWarehouseGroup.position.set(-86, 0, 25);
+  scene.add(coreWarehouseGroup);
+  walkables.push({
+    minX: -96.5,
+    maxX: -75.5,
+    minZ: 16.8,
+    maxZ: 35.5,
+    topY: 0.24,
+  });
+  colliders.push(
+    { minX: -95.2, maxX: -76.8, minZ: 17.7, maxZ: 18.6, minY: 0, maxY: 7.2, tag: 'warehouse' },
+    { minX: -95.2, maxX: -94.4, minZ: 17.7, maxZ: 32.2, minY: 0, maxY: 7.2, tag: 'warehouse' },
+    { minX: -77.6, maxX: -76.8, minZ: 17.7, maxZ: 32.2, minY: 0, maxY: 7.2, tag: 'warehouse' }
+  );
+  interactZones.push({
+    id: 'zone_warehouse_core',
+    label: 'Gudang Hasil Tani Utama [K0] - Tekan (E) Kirim Panen / Cek Gudang',
+    type: 'warehouse',
+    x: -86,
+    y: 0.24,
+    z: 33,
+    radius: 8.5,
+  });
 
   // =========================================================================
   // 8c. TAMAN WAHANA REKREASI (Bianglala, Komidi Putar, Ayunan & Kora-Kora!)

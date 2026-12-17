@@ -34,7 +34,7 @@ export interface ShopItem {
   price: number;
   description: string;
   boostType: 'speed' | 'joy' | 'energy' | 'shield' | 'turbo';
-  matchTag?: 'donut' | 'coffee' | 'bakso' | 'popcorn' | 'ice_cream' | 'shield' | 'turbo';
+  matchTag?: 'donut' | 'coffee' | 'bakso' | 'popcorn' | 'ice_cream' | 'shield' | 'turbo' | 'fertilizer' | 'seeds';
 }
 
 export interface ShopDef {
@@ -97,6 +97,18 @@ export const SHOP_CATALOG: Record<string, ShopDef> = {
       { id: 'st_shield', name: 'Vitamin Penjaga Stamina', emoji: '🛡️', price: 35, description: 'Menjaga stamina 75% lebih awet selama 3 hari!', boostType: 'shield', matchTag: 'shield' },
       { id: 'st_turbo', name: 'Eliksir Turbo Super (Simpan di Tas)', emoji: '🚀', price: 45, description: '+45% kecepatan jalan, +25% kecepatan kendaraan & 2x jasa lebih cepat!', boostType: 'turbo', matchTag: 'turbo' },
       { id: 'sv_plush', name: 'Boneka Maskot Mini City', emoji: '🧸', price: 25, description: 'Oleh-oleh lucu edisi terbatas', boostType: 'joy' },
+    ],
+  },
+  agri_supply: {
+    id: 'agri_supply',
+    name: 'Toko Pupuk & Bibit Tani',
+    subtitle: 'Pupuk kompos, NPK super & bibit perkebunan siap antar ke kebun!',
+    accentColor: '#65a30d',
+    items: [
+      { id: 'ag_fertilizer', name: 'Karung Pupuk Organik & NPK', emoji: '🧪', price: 14, description: 'Pupuk subur lengkap (Cocok untuk order Pupuk Perkebunan!)', boostType: 'energy', matchTag: 'fertilizer' },
+      { id: 'ag_seeds', name: 'Bibit Unggul Sayur & Teh', emoji: '🌱', price: 16, description: 'Bibit tanaman pilihan siap tanam (Cocok untuk order Bibit!)', boostType: 'joy', matchTag: 'seeds' },
+      { id: 'ag_tea', name: 'Teh Segar Pegunungan', emoji: '🍵', price: 8, description: 'Minuman hangat penambah stamina pendaki & petani', boostType: 'speed' },
+      { id: 'ag_shield', name: 'Jamu Stamina Petani', emoji: '🛡️', price: 35, description: 'Menjaga stamina 75% lebih awet selama 3 hari!', boostType: 'shield', matchTag: 'shield' },
     ],
   },
 };
@@ -663,7 +675,9 @@ export interface InteractZone {
     | 'bus_terminal'
     | 'elevator'
     | 'park_bench'
-    | 'valley_tunnel';
+    | 'valley_tunnel'
+    | 'warehouse'
+    | 'farm_plantation';
   shopId?: string;
   elevatorId?: string;
   seatYaw?: number;
@@ -693,7 +707,9 @@ export type JobCategory =
   | 'food_shop'
   | 'fresh_fish'
   | 'clean_house'
-  | 'repair_house';
+  | 'repair_house'
+  | 'farm_supply'
+  | 'farm_harvest';
 
 export type JobScope = 'in_city' | 'inter_city';
 
@@ -809,6 +825,11 @@ export interface GameHUDState {
   canEnterVehicle: boolean;
   canFish: boolean;
   fishingState: 'idle' | 'casting' | 'waiting' | 'biting' | 'caught';
+  fishingProgress: number;
+  fishingTension: number;
+  fishingPulling: boolean;
+  fishingFishSurging: boolean;
+  fishingPullDir: 'left' | 'right' | 'away' | 'center';
   lastCaughtFish: FishItem | null;
   inventory: FishItem[];
   missions: Mission[];

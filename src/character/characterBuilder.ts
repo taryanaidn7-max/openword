@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createBendableFishingRod } from '../game/FishingVisuals';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
@@ -3329,22 +3330,9 @@ export function buildModularCharacter(
   const rightElbowPivot = rightArmBuilt.elbowPivot;
   torso.add(leftArmPivot, rightArmPivot);
 
-  // ---- 6. FISHING ROD & BOBBER (Gameplay Integration) ----
-  const fishingRod = new THREE.Group();
+  // ---- 6. FISHING ROD & BOBBER (Gameplay Integration — Bendable 5-Segment Rod) ----
+  const fishingRod = createBendableFishingRod(2.35, 1.35, disposables);
   fishingRod.position.set(0, -0.26, 0.12);
-  const rodShaft = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(0.015, 0.032, 2.2, 8)),
-    getSharedMat('#78350F', 'matte')
-  );
-  rodShaft.rotation.x = Math.PI / 3;
-  rodShaft.position.set(0, 0.55, 0.85);
-  const reel = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(0.065, 0.065, 0.075, 10)),
-    getSharedMat('#94A3B8', 'metallic')
-  );
-  reel.rotation.z = Math.PI / 2;
-  reel.position.set(0.05, 0.15, 0.25);
-  fishingRod.add(rodShaft, reel);
   fishingRod.visible = false;
   if (hasFishingRod) {
     rightElbowPivot.add(fishingRod);

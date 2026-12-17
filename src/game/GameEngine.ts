@@ -81,6 +81,7 @@ import {
   type VaultActionPayload,
 } from '../services/backendApi';
 import type { AnimationId, CharacterConfig, EmotionId } from '../types/character';
+import { applyFishingRodBend, FishingVisualRig } from './FishingVisuals';
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
 import {
   ADVENTURE_TUNNEL_SPAWN_EXIT,
@@ -94,18 +95,23 @@ import {
   CABLE_CAR_STATIONS,
   CAMPING_AREA_BOUNDS,
   CHUNK_SIZE,
+  CORE_AGRI_SHOP_DEF,
   CORE_BUS_DESTINATIONS,
+  CORE_WAREHOUSE_DEF,
   RAIL_LOOP_LENGTH,
   RoadSeg,
   SAKURA_PARK_BOUNDS,
   TRAIN_STATIONS,
   WATER_SURFACE_Y,
   getActiveRoadSegmentsNear,
+  getAgriShopsInBounds,
   getCityInfoAt,
   getMonorailLoopLength,
+  getPlantationsInBounds,
   getProceduralRoadAndLakeMask,
   getRailBridgeY,
   getSnowCoverage,
+  getWarehousesInBounds,
   getWaterSurfaceAndDepth,
   isSnowRegionAt,
   sampleCableCarAtDist,
@@ -280,6 +286,7 @@ const RETAIL_SHOP_LOCATIONS: { shopId: string; label: string; x: number; z: numb
   { shopId: 'cafe_bakery', label: 'Kafe Kopi Senja & Bakery', x: -17, z: 86 },
   { shopId: 'bakso_noodle', label: 'Warung Bakso & Mie Juara', x: 56, z: -20 },
   { shopId: 'souvenir_snack', label: 'Toko Suvenir & Jajanan', x: 56, z: 18 },
+  { shopId: 'agri_supply', label: CORE_AGRI_SHOP_DEF.title, x: CORE_AGRI_SHOP_DEF.dropX, z: CORE_AGRI_SHOP_DEF.dropZ },
 ];
 
 const RUSH_DESTINATIONS: { label: string; scope: JobScope; x: number; z: number; sec: number; reward: number }[] = [
@@ -457,6 +464,31 @@ export class GameEngine {
   private clock = new THREE.Clock();
   private trafficTimer = 0;
   private fishingTimer = 0;
+  private fishingVisuals: FishingVisualRig | null = null;
+  private fishingCastOrigin = new THREE.Vector3();
+  private fishingBobberPos = new THREE.Vector3();
+  private fishingBobberTarget = new THREE.Vector3();
+  private fishingWaterY = 0.08;
+  private fishingPullHeld = false;
+  private fishingProgress = 0;
+  private fishingTension = 0;
+  private fishingFishMoveTimer = 0;
+  private fishingFishSurgeTimer = 0;
+  private fishingReelSoundTimer = 0;
+  private fishingHudEmitTimer = 0;
+  private fishingPullDir: 'left' | 'right' | 'away' | 'center' = 'center';
+  private pendingCaughtFish: FishItem | null = null;
+  private fishingCatchAnimTimer = 0;
+  private fishingCatchLaunchStart = new THREE.Vector3();
+  private fishingCatchPendulumX = 0;
+  private fishingCatchPendulumZ = 0;
+  private fishingCatchPendulumVelX = 0;
+  private fishingCatchPendulumVelZ = 0;
+  private fishingRodBendForward = 0;
+  private fishingRodBendSide = 0;
+  private readonly _rodTipWorld = new THREE.Vector3();
+  private readonly _fishHookWorld = new THREE.Vector3();
+  private readonly _fishBaseAnchor = new THREE.Vector3();
   private notificationTimer = 0;
   private hudSyncTimer = 0;
   private promptCheckTimer = 0;
@@ -601,6 +633,11 @@ export class GameEngine {
       canEnterVehicle: false,
       canFish: false,
       fishingState: 'idle',
+      fishingProgress: 0,
+      fishingTension: 0,
+      fishingPulling: false,
+      fishingFishSurging: false,
+      fishingPullDir: 'center',
       lastCaughtFish: null,
       inventory: this.saveData.inventory,
       missions: this.missions,
@@ -2292,6 +2329,9 @@ export class GameEngine {
     this.scene.add(this.playerRig.root);
     this.scene.add(this.playerRig.bobber);
 
+    this.fishingVisuals = new FishingVisualRig();
+    this.scene.add(this.fishingVisuals.group);
+
     this.cockpitSystem = new FirstPersonCockpitSystem();
     this.scene.add(this.cockpitSystem.root);
 
@@ -3134,7 +3174,13 @@ export class GameEngine {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
   }
+
+  private onWindowBlur = () => {
+    this.keys = {};
+    this.setFishingPullHeld(false);
+  };
 
   private onResize = () => {
     if (!this.renderer || !this.camera) return;
@@ -3185,7 +3231,11 @@ export class GameEngine {
         this.executeNearbyInteraction(opt.id);
       }
     } else if (e.code === 'KeyF') {
-      this.triggerFishingAction();
+      if (this.hudState.fishingState === 'biting') {
+        this.setFishingPullHeld(true);
+      } else if (!e.repeat) {
+        this.triggerFishingAction();
+      }
     } else if (e.code === 'KeyC') {
       this.cycleCameraMode();
     } else if (e.code === 'KeyV') {
@@ -3209,6 +3259,9 @@ export class GameEngine {
 
   private onKeyUp = (e: KeyboardEvent) => {
     this.keys[e.code] = false;
+    if (e.code === 'KeyF') {
+      this.setFishingPullHeld(false);
+    }
   };
 
   public rotateCameraByDelta(dx: number, dy: number) {
@@ -3498,7 +3551,8 @@ export class GameEngine {
     }
 
     // Eating any food or drink from shops refills stamina to 100% (lasts 5 full in-game days)
-    const isFoodOrDrink = item.id !== 'sv_plush';
+    const isFoodOrDrink =
+      item.id !== 'sv_plush' && item.id !== 'ag_fertilizer' && item.id !== 'ag_seeds';
     if (isFoodOrDrink) {
       this.stamina = 100;
       this.lastSavedStamina = 100;
@@ -3507,12 +3561,12 @@ export class GameEngine {
       this.hudState.stamina = 100;
     }
 
-    // Check active food_shop courier order (e.g. buy Donut from ANY kedai!)
+    // Check active food_shop or farm_supply courier order (buy from ANY matching shop!)
     let fulfilledFoodOrder = false;
     if (
       item.matchTag &&
       this.activeCourierJob &&
-      this.activeCourierJob.jobKind === 'food_shop' &&
+      (this.activeCourierJob.jobKind === 'food_shop' || this.activeCourierJob.jobKind === 'farm_supply') &&
       !this.activeCourierJob.pickedUp &&
       this.activeCourierJob.requiredItemTag === item.matchTag
     ) {
@@ -3853,7 +3907,14 @@ export class GameEngine {
 
   private buildJobOffer(preferredCategory?: JobCategory, preferredScope?: JobScope): CourierJob {
     this.courierSeed += 1;
-    const categoryPool: JobCategory[] = ['food_shop', 'fresh_fish', 'parcel', 'passenger'];
+    const categoryPool: JobCategory[] = [
+      'food_shop',
+      'fresh_fish',
+      'farm_supply',
+      'farm_harvest',
+      'parcel',
+      'passenger',
+    ];
     const jobKind: JobCategory =
       preferredCategory ?? categoryPool[this.courierSeed % categoryPool.length];
     const scope: JobScope =
@@ -3896,6 +3957,119 @@ export class GameEngine {
         hintEn: isClean
           ? `Go to ${node.label} and press (E) to clean the house!`
           : `Go to ${node.label} and press (E) to repair the house!`,
+      };
+    }
+
+    if (jobKind === 'farm_supply' || jobKind === 'farm_harvest') {
+      const px = this.playerPos.x;
+      const pz = this.playerPos.z;
+      const searchSpan = scope === 'inter_city' ? 1450 : 720;
+      const allFarms = getPlantationsInBounds(px, pz, searchSpan);
+      const sortedFarms = [...allFarms].sort(
+        (a, b) => Math.hypot(a.dropX - px, a.dropZ - pz) - Math.hypot(b.dropX - px, b.dropZ - pz)
+      );
+      const scopedFarms =
+        scope === 'inter_city'
+          ? sortedFarms.filter((f) => Math.hypot(f.dropX - px, f.dropZ - pz) >= 240)
+          : sortedFarms.filter((f) => Math.hypot(f.dropX - px, f.dropZ - pz) <= 460);
+      const farmPool = scopedFarms.length > 0 ? scopedFarms : sortedFarms;
+      const chosenFarm =
+        farmPool.length > 0
+          ? farmPool[(this.courierSeed + Math.floor(Math.random() * farmPool.length)) % farmPool.length]
+          : null;
+      const farmLabel = chosenFarm ? chosenFarm.title : 'Perkebunan Dataran Tinggi';
+      const farmPos = chosenFarm
+        ? { x: chosenFarm.dropX, z: chosenFarm.dropZ }
+        : { x: 0, z: 240 };
+
+      if (jobKind === 'farm_supply') {
+        const shops = getAgriShopsInBounds(px, pz, 1100);
+        shops.sort(
+          (a, b) => Math.hypot(a.dropX - px, a.dropZ - pz) - Math.hypot(b.dropX - px, b.dropZ - pz)
+        );
+        const nearestShop = shops[0] ?? CORE_AGRI_SHOP_DEF;
+        const supplySpecs: Array<{ tag: 'fertilizer' | 'seeds'; name: string; tipBase: number }> = [
+          { tag: 'fertilizer', name: 'Karung Pupuk Organik & NPK 🧪', tipBase: 165 },
+          { tag: 'seeds', name: 'Bibit Unggul Sayur & Teh 🌱', tipBase: 175 },
+        ];
+        const spec = supplySpecs[this.courierSeed % supplySpecs.length];
+        const dist = Math.hypot(farmPos.x - nearestShop.dropX, farmPos.z - nearestShop.dropZ);
+        const reward = Math.max(
+          150,
+          Math.min(760, Math.round((spec.tipBase + dist * 0.44 + (scope === 'inter_city' ? 95 : 0)) * variance))
+        );
+        return {
+          id: `fsp_${Date.now()}_${this.courierSeed}`,
+          title: `Kirim Suplai Tani: ${spec.name}`,
+          jobKind: 'farm_supply',
+          scope,
+          cityLabel: scope === 'inter_city' ? 'Antar Kota' : 'Dalam Kota',
+          pickupLabel: nearestShop.title,
+          dropoffLabel: farmLabel,
+          pickupPos: { x: nearestShop.dropX, z: nearestShop.dropZ },
+          dropoffPos: farmPos,
+          pickedUp: false,
+          reward,
+          xpReward: scope === 'inter_city' ? 46 : 32,
+          requiredItemTag: spec.tag,
+          requiredItemName: spec.name,
+          hintId: `Beli ${spec.name} di ${nearestShop.title} (atau Toko Pupuk mana saja), lalu antar ke ${farmLabel}!`,
+          hintEn: `Buy ${spec.name} at ${nearestShop.title} (or any Agri Shop), then deliver to ${farmLabel}!`,
+        };
+      }
+
+      // farm_harvest: pick up fresh harvest at plantation -> deliver to Gudang Hasil Tani or Rumah Warga
+      const cropNames: Record<string, string> = {
+        tea: 'Pucuk Teh Pegunungan 🍃',
+        corn: 'Jagung Manis Panen Kebun 🌽',
+        tomato: 'Tomat Segar Perkebunan 🍅',
+        mixed: 'Hasil Panen Sayur & Buah 🧺',
+      };
+      const harvestName = cropNames[chosenFarm?.cropType ?? 'mixed'] ?? 'Hasil Panen Kebun 🧺';
+      const toHouse = this.courierSeed % 9 >= 5; // ~55% Gudang Hasil Tani, ~45% Rumah Warga
+      let dropLabel = CORE_WAREHOUSE_DEF.title;
+      let dropPos = { x: CORE_WAREHOUSE_DEF.dropX, z: CORE_WAREHOUSE_DEF.dropZ };
+
+      if (toHouse) {
+        const houseCandidates = SERVICE_HOUSE_NODES.filter((n) => n.scope === scope);
+        const housePool = houseCandidates.length > 0 ? houseCandidates : SERVICE_HOUSE_NODES;
+        const houseNode = housePool[this.courierSeed % housePool.length];
+        dropLabel = houseNode.label;
+        dropPos = { x: houseNode.x, z: houseNode.z };
+      } else {
+        const warehouses = getWarehousesInBounds(px, pz, searchSpan);
+        warehouses.sort(
+          (a, b) =>
+            Math.hypot(a.dropX - farmPos.x, a.dropZ - farmPos.z) -
+            Math.hypot(b.dropX - farmPos.x, b.dropZ - farmPos.z)
+        );
+        const scopedWh =
+          scope === 'inter_city' && warehouses.length > 1 ? warehouses[1] : warehouses[0];
+        const chosenWh = scopedWh ?? CORE_WAREHOUSE_DEF;
+        dropLabel = chosenWh.title;
+        dropPos = { x: chosenWh.dropX, z: chosenWh.dropZ };
+      }
+
+      const dist = Math.hypot(dropPos.x - farmPos.x, dropPos.z - farmPos.z);
+      const reward = Math.max(
+        170,
+        Math.min(820, Math.round((185 + dist * 0.45 + (scope === 'inter_city' ? 110 : 0)) * variance))
+      );
+      return {
+        id: `fhv_${Date.now()}_${this.courierSeed}`,
+        title: `Angkut Panen: ${harvestName}`,
+        jobKind: 'farm_harvest',
+        scope,
+        cityLabel: scope === 'inter_city' ? 'Antar Kota' : 'Dalam Kota',
+        pickupLabel: farmLabel,
+        dropoffLabel: dropLabel,
+        pickupPos: farmPos,
+        dropoffPos: dropPos,
+        pickedUp: false,
+        reward,
+        xpReward: scope === 'inter_city' ? 48 : 34,
+        hintId: `Ambil ${harvestName} di ${farmLabel}, lalu angkut ke ${dropLabel}!`,
+        hintEn: `Pick up ${harvestName} at ${farmLabel}, then deliver to ${dropLabel}!`,
       };
     }
 
@@ -4068,8 +4242,8 @@ export class GameEngine {
   private acceptJobOfferObject(offer: CourierJob, announce: boolean) {
     const accepted = { ...offer };
 
-    // Auto-check if player ALREADY holds required donut/food tag or fresh fish in bag!
-    if (accepted.jobKind === 'food_shop' && accepted.requiredItemTag) {
+    // Auto-check if player ALREADY holds required shop/agri tag or fresh fish in bag!
+    if ((accepted.jobKind === 'food_shop' || accepted.jobKind === 'farm_supply') && accepted.requiredItemTag) {
       const tags = Array.isArray(this.saveData.purchasedShopTags) ? this.saveData.purchasedShopTags : [];
       const tagIdx = tags.indexOf(accepted.requiredItemTag);
       if (tagIdx !== -1) {
@@ -4809,6 +4983,10 @@ export class GameEngine {
         return isEn ? 'Deliver Package' : 'Serahkan Paket';
       case 'fishing':
         return isEn ? 'Start Fishing (F)' : 'Mulai Memancing (F)';
+      case 'warehouse':
+        return isEn ? `Harvest Warehouse (${cleanHead})` : `Gudang Hasil Tani (${cleanHead})`;
+      case 'farm_plantation':
+        return isEn ? `Plantation (${cleanHead})` : `Area Perkebunan (${cleanHead})`;
       case 'valley_tunnel':
         return isEn ? 'Enter Dark Valley Tunnel (Choose City)' : 'Masuk Terowongan Lembah Gelap (Pilih Kota)';
       default:
@@ -4854,7 +5032,7 @@ export class GameEngine {
             ? `Pick Up Cargo at ${job.pickupLabel}`
             : `Ambil Muatan di ${job.pickupLabel}`;
 
-        if (!job.pickedUp && job.jobKind === 'food_shop') {
+        if (!job.pickedUp && (job.jobKind === 'food_shop' || job.jobKind === 'farm_supply')) {
           const tags = Array.isArray(this.saveData.purchasedShopTags) ? this.saveData.purchasedShopTags : [];
           if (job.requiredItemTag && tags.includes(job.requiredItemTag)) {
             actionLabel = `Siapkan ${job.requiredItemName} dari Tas`;
@@ -4879,7 +5057,10 @@ export class GameEngine {
             execute: () => {
               if (!this.activeCourierJob) return;
               if (!this.activeCourierJob.pickedUp) {
-                if (this.activeCourierJob.jobKind === 'food_shop' && this.activeCourierJob.requiredItemTag) {
+                if (
+                  (this.activeCourierJob.jobKind === 'food_shop' || this.activeCourierJob.jobKind === 'farm_supply') &&
+                  this.activeCourierJob.requiredItemTag
+                ) {
                   const tags = Array.isArray(this.saveData.purchasedShopTags)
                     ? [...this.saveData.purchasedShopTags]
                     : [];
@@ -5186,10 +5367,10 @@ export class GameEngine {
       return;
     }
 
-    // 1. Fishing reel in / cancel
+    // 1. Fishing interaction guard (biting requires holding Pull / F!)
     if (this.hudState.fishingState === 'biting') {
       this.hudState.interactionMenuOpen = false;
-      this.catchFishNow();
+      this.showNotification('Tahan tombol TARIK (atau tahan F) untuk melawan tarikan ikan!');
       return;
     }
     if (this.hudState.fishingState !== 'idle') {
@@ -5830,6 +6011,26 @@ export class GameEngine {
       this.openBusTransportModal();
     } else if (zone.type === 'park_bench') {
       this.sitOnParkBench(zone);
+    } else if (zone.type === 'warehouse') {
+      if (this.activeCourierJob?.jobKind === 'farm_harvest' && this.activeCourierJob.pickedUp) {
+        this.showNotification(
+          `Kamu membawa muatan panen untuk ${this.activeCourierJob.dropoffLabel}. Dekati titik bongkar tujuan lalu tekan (E)!`
+        );
+      } else if (!this.activeCourierJob) {
+        this.requestJobOffer('farm_harvest');
+      } else {
+        this.showNotification(`${zone.label}: Gudang penerima hasil panen perkebunan.`);
+      }
+    } else if (zone.type === 'farm_plantation') {
+      if (!this.activeCourierJob) {
+        this.requestJobOffer('farm_harvest');
+      } else if (this.activeCourierJob.jobKind === 'farm_supply' && !this.activeCourierJob.pickedUp) {
+        this.showNotification(
+          `Perkebunan membutuhkan ${this.activeCourierJob.requiredItemName}! Beli dulu di Toko Pupuk & Bibit Tani.`
+        );
+      } else {
+        this.showNotification(`${zone.label}: Perkebunan aktif memasok hasil panen dan menerima pupuk & bibit.`);
+      }
     } else if (zone.type === 'valley_tunnel') {
       this.openTunnelPortalModal();
     } else if (zone.type === 'secret_spot') {
@@ -6361,7 +6562,7 @@ export class GameEngine {
           const tz = v.group.position.z + Math.sin(ang) * rad;
           const gy = this.world.getGroundHeight(tx, tz);
           const wInfo = getWaterSurfaceAndDepth(tx, tz);
-          if ((!wInfo.inWater || gy > WATER_SURFACE_Y + 0.25) && !this.checkCollision(tx, tz, 0.55)) {
+          if ((!wInfo.inWater || gy > wInfo.waterSurfaceY + 0.25) && !this.checkCollision(tx, tz, 0.55)) {
             targetX = tx;
             targetZ = tz;
             foundDry = true;
@@ -6459,15 +6660,17 @@ export class GameEngine {
       for (const ang of castAngles) {
         const bx = x + Math.sin(ang) * 4.8;
         const bz = z + Math.cos(ang) * 4.8;
-        if (getWaterSurfaceAndDepth(bx, bz).inWater) {
-          return { bobX: bx, bobZ: bz, yaw: ang, waterY: WATER_SURFACE_Y + 0.08, fromBoat: true };
+        const wCast = getWaterSurfaceAndDepth(bx, bz);
+        if (wCast.inWater) {
+          return { bobX: bx, bobZ: bz, yaw: ang, waterY: wCast.waterSurfaceY + 0.08, fromBoat: true };
         }
       }
+      const wHere = getWaterSurfaceAndDepth(x, z);
       return {
         bobX: x + Math.sin(hdg - 1.15) * 3.2,
         bobZ: z + Math.cos(hdg - 1.15) * 3.2,
         yaw: hdg - 1.15,
-        waterY: WATER_SURFACE_Y + 0.08,
+        waterY: (wHere.inWater ? wHere.waterSurfaceY : WATER_SURFACE_Y) + 0.08,
         fromBoat: true,
       };
     }
@@ -6476,14 +6679,15 @@ export class GameEngine {
       return null;
     }
 
-    // 2. Standing along ANY riverbank, lake shore, pier, or procedural lake!
-    let best: { bobX: number; bobZ: number; yaw: number; score: number } | null = null;
-    for (const rad of [3.4, 5.8, 8.6]) {
+    // 2. Standing along ANY riverbank (including recessed small city rivers), lake shore, pier, or procedural lake!
+    let best: { bobX: number; bobZ: number; yaw: number; waterY: number; score: number } | null = null;
+    for (const rad of [3.4, 5.8, 8.6, 11.4]) {
       for (let i = 0; i < 12; i++) {
         const ang = (i / 12) * Math.PI * 2;
         const tx = x + Math.sin(ang) * rad;
         const tz = z + Math.cos(ang) * rad;
-        if (getWaterSurfaceAndDepth(tx, tz).inWater) {
+        const wProbe = getWaterSurfaceAndDepth(tx, tz);
+        if (wProbe.inWater) {
           let angDiff = ang - this.playerYaw;
           while (angDiff > Math.PI) angDiff -= Math.PI * 2;
           while (angDiff < -Math.PI) angDiff += Math.PI * 2;
@@ -6492,11 +6696,12 @@ export class GameEngine {
             const castDist = Math.max(4.6, rad + 1.2);
             const bx = x + Math.sin(ang) * castDist;
             const bz = z + Math.cos(ang) * castDist;
-            const validCast = getWaterSurfaceAndDepth(bx, bz).inWater;
+            const wCast = getWaterSurfaceAndDepth(bx, bz);
             best = {
-              bobX: validCast ? bx : tx,
-              bobZ: validCast ? bz : tz,
+              bobX: wCast.inWater ? bx : tx,
+              bobZ: wCast.inWater ? bz : tz,
               yaw: ang,
+              waterY: (wCast.inWater ? wCast.waterSurfaceY : wProbe.waterSurfaceY) + 0.08,
               score,
             };
           }
@@ -6506,9 +6711,109 @@ export class GameEngine {
     }
 
     if (best) {
-      return { bobX: best.bobX, bobZ: best.bobZ, yaw: best.yaw, waterY: WATER_SURFACE_Y + 0.08, fromBoat: false };
+      return { bobX: best.bobX, bobZ: best.bobZ, yaw: best.yaw, waterY: best.waterY, fromBoat: false };
     }
     return null;
+  }
+
+  public setFishingPullHeld(held: boolean) {
+    if (!held) {
+      if (this.fishingPullHeld) {
+        this.fishingPullHeld = false;
+        this.hudState.fishingPulling = false;
+        this.emitHUD();
+      }
+      return;
+    }
+    if (!this.hudState.started || this.hudState.paused) return;
+    if (this.hudState.fishingState !== 'biting') return;
+    if (!this.fishingPullHeld) {
+      this.fishingPullHeld = true;
+      this.hudState.fishingPulling = true;
+      soundSystem.playReelClick(this.fishingTension / 100);
+      this.emitHUD();
+    }
+  }
+
+  private rollCatchableFish(): FishItem {
+    const roll = Math.random();
+    let template = FISH_CATALOG[0];
+    if (roll > 0.92) template = FISH_CATALOG[4];
+    else if (roll > 0.76) template = FISH_CATALOG[3];
+    else if (roll > 0.52) template = FISH_CATALOG[2];
+    else if (roll > 0.25) template = FISH_CATALOG[1];
+
+    // Balanced random fish size distribution from tiny Kecil (0.25kg) all the way up to giant Sangat Besar (8.5kg)!
+    const sizeRoll = Math.random();
+    let tier = FISH_SIZE_TIERS[0];
+    if (sizeRoll > 0.89) tier = FISH_SIZE_TIERS[4]; // 11% Sangat Besar
+    else if (sizeRoll > 0.72) tier = FISH_SIZE_TIERS[3]; // 17% Besar
+    else if (sizeRoll > 0.50) tier = FISH_SIZE_TIERS[2]; // 22% Cukup Besar
+    else if (sizeRoll > 0.24) tier = FISH_SIZE_TIERS[1]; // 26% Sedang (24% Kecil)
+
+    const weight = Number((tier.minKg + Math.random() * (tier.maxKg - tier.minKg)).toFixed(2));
+    const finalPrice = getFishSizePrice(template.price, tier.size);
+    return {
+      id: `fish_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      name: template.name,
+      rarity: template.rarity,
+      size: tier.size,
+      price: finalPrice,
+      color: template.color,
+      weight,
+    };
+  }
+
+  private pickRandomFishDragTarget(forceSurge = false) {
+    const fwdX = Math.sin(this.playerYaw);
+    const fwdZ = Math.cos(this.playerYaw);
+    const rightX = Math.cos(this.playerYaw);
+    const rightZ = -Math.sin(this.playerYaw);
+
+    // Pick a lively random lateral & outward direction in the water like a real fighting fish
+    const prevSideSign = this.fishingPullDir === 'left' ? -1 : this.fishingPullDir === 'right' ? 1 : 0;
+    const flipChance = prevSideSign !== 0 ? 0.72 : 0.5;
+    const sideSign = prevSideSign !== 0 ? (Math.random() < flipChance ? -prevSideSign : prevSideSign) : Math.random() < 0.5 ? -1 : 1;
+    const sideDist = 1.15 + Math.random() * 1.95;
+    const depthDist = -0.35 + Math.random() * 2.05;
+
+    let tx = this.fishingCastOrigin.x + rightX * sideSign * sideDist + fwdX * depthDist;
+    let tz = this.fishingCastOrigin.z + rightZ * sideSign * sideDist + fwdZ * depthDist;
+
+    // Keep the struggling bobber safely inside water (try damped radii if near bank/pier)
+    if (!getWaterSurfaceAndDepth(tx, tz).inWater) {
+      const tx2 = THREE.MathUtils.lerp(this.fishingCastOrigin.x, tx, 0.52);
+      const tz2 = THREE.MathUtils.lerp(this.fishingCastOrigin.z, tz, 0.52);
+      if (getWaterSurfaceAndDepth(tx2, tz2).inWater) {
+        tx = tx2;
+        tz = tz2;
+      } else {
+        tx = this.fishingCastOrigin.x + rightX * sideSign * 0.55;
+        tz = this.fishingCastOrigin.z + rightZ * sideSign * 0.55;
+      }
+    }
+
+    this.fishingBobberTarget.set(tx, this.fishingWaterY, tz);
+    this.fishingPullDir = sideDist > 0.7 ? (sideSign < 0 ? 'left' : 'right') : 'away';
+    this.fishingFishMoveTimer = 0.55 + Math.random() * 0.72;
+
+    if (forceSurge || Math.random() < 0.44) {
+      this.fishingFishSurgeTimer = 0.52 + Math.random() * 0.55;
+      soundSystem.playSplash();
+      this.fishingVisuals?.triggerBurstSplash(this.fishingBobberPos.x, this.fishingWaterY, this.fishingBobberPos.z, false);
+    }
+  }
+
+  private getRodTipWorldPosition(out: THREE.Vector3): THREE.Vector3 {
+    this.playerRig.root.updateMatrixWorld(true);
+    const tipObj = this.playerRig.fishingRod.getObjectByName('fishingRodTip');
+    if (tipObj) {
+      tipObj.getWorldPosition(out);
+      return out;
+    }
+    this.playerRig.fishingRod.getWorldPosition(out);
+    out.y += 1.0;
+    return out;
   }
 
   public triggerFishingAction() {
@@ -6523,7 +6828,8 @@ export class GameEngine {
     }
 
     if (this.hudState.fishingState === 'biting') {
-      this.catchFishNow();
+      // Hold-to-pull is required; brief tap gives clear feedback
+      this.showNotification('Tahan tombol TARIK (atau tahan F) untuk menarik ikan!');
       return;
     }
 
@@ -6538,6 +6844,18 @@ export class GameEngine {
       this.showNotification('Berjalanlah ke tepi sungai, danau, dermaga, atau naik Perahu Mancing!');
       return;
     }
+
+    this.fishingWaterY = spot.waterY;
+    this.fishingCastOrigin.set(spot.bobX, spot.waterY, spot.bobZ);
+    this.fishingBobberPos.set(spot.bobX, spot.waterY, spot.bobZ);
+    this.fishingBobberTarget.set(spot.bobX, spot.waterY, spot.bobZ);
+    this.fishingPullHeld = false;
+    this.fishingProgress = 0;
+    this.fishingTension = 0;
+    this.fishingFishSurgeTimer = 0;
+    this.fishingPullDir = 'center';
+    this.pendingCaughtFish = null;
+    this.fishingCatchAnimTimer = 0;
 
     if (spot.fromBoat && this.activeVehicle) {
       this.activeVehicle.speed = 0;
@@ -6556,54 +6874,53 @@ export class GameEngine {
       this.playerRig.bobber.visible = true;
     }
 
+    this.fishingVisuals?.hideAll();
+    this.fishingVisuals?.triggerBurstSplash(spot.bobX, spot.waterY, spot.bobZ, false);
     soundSystem.playSplash();
     this.hudState.fishingState = 'waiting';
+    this.hudState.fishingProgress = 0;
+    this.hudState.fishingTension = 0;
+    this.hudState.fishingPulling = false;
+    this.hudState.fishingFishSurging = false;
+    this.hudState.fishingPullDir = 'center';
     this.hudState.lastCaughtFish = null;
-    this.fishingTimer = 2.5 + Math.random() * 2.3;
+    this.fishingTimer = 2.4 + Math.random() * 2.2;
     this.emitHUD();
   }
 
   private catchFishNow() {
-    const roll = Math.random();
-    let template = FISH_CATALOG[0];
-    if (roll > 0.92) template = FISH_CATALOG[4];
-    else if (roll > 0.76) template = FISH_CATALOG[3];
-    else if (roll > 0.52) template = FISH_CATALOG[2];
-    else if (roll > 0.25) template = FISH_CATALOG[1];
-
-    // Weighted random fish size tier (Kecil, Sedang, Cukup Besar, Besar, Sangat Besar)
-    const sizeRoll = Math.random();
-    let tier = FISH_SIZE_TIERS[0];
-    if (sizeRoll > 0.93) tier = FISH_SIZE_TIERS[4];
-    else if (sizeRoll > 0.80) tier = FISH_SIZE_TIERS[3];
-    else if (sizeRoll > 0.58) tier = FISH_SIZE_TIERS[2];
-    else if (sizeRoll > 0.28) tier = FISH_SIZE_TIERS[1];
-
-    const weight = Number((tier.minKg + Math.random() * (tier.maxKg - tier.minKg)).toFixed(2));
-    const finalPrice = getFishSizePrice(template.price, tier.size);
-    const caught: FishItem = {
-      id: `fish_${Date.now()}_${Math.floor(Math.random() * 999)}`,
-      name: template.name,
-      rarity: template.rarity,
-      size: tier.size,
-      price: finalPrice,
-      color: template.color,
-      weight,
-    };
+    const caught = this.pendingCaughtFish || this.rollCatchableFish();
+    this.pendingCaughtFish = null;
 
     this.saveData.inventory.push(caught);
     this.saveData.totalFishCaught += 1;
     saveGameData(this.saveData);
 
-    this.playerRig.fishingRod.visible = false;
-    this.playerRig.bobber.visible = false;
-    if (this.activeVehicle?.type === 'boat') {
-      this.playerRig.rightArmPivot.rotation.set(-0.52, 0, 0.12);
-      this.playerRig.rightElbowPivot.rotation.set(-0.45, 0, 0);
-    } else {
-      this.playerRig.rightElbowPivot.rotation.set(0, 0, 0);
-    }
+    // Keep rod & line visible so the 3D fish launches out of the water and dangles wiggling on the hook!
+    this.fishingPullHeld = false;
+    this.fishingFishSurgeTimer = 0;
+    this.fishingCatchAnimTimer = 0.001;
+    this.fishingCatchLaunchStart.copy(this.fishingBobberPos);
+    this.fishingCatchPendulumX = 0.18;
+    this.fishingCatchPendulumZ = (Math.random() < 0.5 ? -1 : 1) * 0.34;
+    this.fishingCatchPendulumVelX = 2.4;
+    this.fishingCatchPendulumVelZ = (Math.random() < 0.5 ? -1 : 1) * 4.2;
+
+    this.fishingVisuals?.setFishAppearance(caught.color, caught.size || 'Sedang', caught.weight);
+    this.fishingVisuals?.triggerBurstSplash(
+      this.fishingBobberPos.x,
+      this.fishingWaterY,
+      this.fishingBobberPos.z,
+      true
+    );
+    soundSystem.playSplash();
+
     this.hudState.fishingState = 'caught';
+    this.hudState.fishingProgress = 100;
+    this.hudState.fishingTension = 0;
+    this.hudState.fishingPulling = false;
+    this.hudState.fishingFishSurging = false;
+    this.hudState.fishingPullDir = 'center';
     this.hudState.lastCaughtFish = caught;
     this.hudState.inventory = [...this.saveData.inventory];
 
@@ -6621,20 +6938,12 @@ export class GameEngine {
       );
     } else {
       soundSystem.playMissionComplete();
-      this.showNotification(`Berhasil menangkap ${caught.name} [${tier.size}] (${weight} kg) senilai $${finalPrice}!`);
+      this.showNotification(`Berhasil menangkap ${caught.name} [${caught.size}] (${caught.weight} kg) senilai $${caught.price}!`);
     }
 
     this.advanceMission('m_fish3', 1);
     this.gainXp(18);
     this.completeTutorialStep('work');
-
-    setTimeout(() => {
-      if (this.hudState.fishingState === 'caught') {
-        this.hudState.fishingState = 'idle';
-        this.emitHUD();
-      }
-    }, 2200);
-
     this.emitHUD();
   }
 
@@ -6686,15 +6995,32 @@ export class GameEngine {
   }
 
   private cancelFishing() {
+    this.fishingPullHeld = false;
+    this.fishingProgress = 0;
+    this.fishingTension = 0;
+    this.fishingFishSurgeTimer = 0;
+    this.fishingCatchAnimTimer = 0;
+    this.fishingRodBendForward = 0;
+    this.fishingRodBendSide = 0;
+    this.pendingCaughtFish = null;
+    this.fishingPullDir = 'center';
+    applyFishingRodBend(this.playerRig.fishingRod, 0, 0);
     this.playerRig.fishingRod.visible = false;
     this.playerRig.bobber.visible = false;
+    this.fishingVisuals?.hideAll();
     if (this.activeVehicle?.type === 'boat') {
       this.playerRig.rightArmPivot.rotation.set(-0.52, 0, 0.12);
       this.playerRig.rightElbowPivot.rotation.set(-0.45, 0, 0);
     } else {
+      this.playerRig.rightArmPivot.rotation.set(0, 0, 0);
       this.playerRig.rightElbowPivot.rotation.set(0, 0, 0);
     }
     this.hudState.fishingState = 'idle';
+    this.hudState.fishingProgress = 0;
+    this.hudState.fishingTension = 0;
+    this.hudState.fishingPulling = false;
+    this.hudState.fishingFishSurging = false;
+    this.hudState.fishingPullDir = 'center';
     this.emitHUD();
   }
 
@@ -7017,8 +7343,13 @@ export class GameEngine {
       }
     }
 
-    if (this.hudState.fishingState === 'waiting' || this.hudState.fishingState === 'biting') {
-      if (Math.abs(this.effectiveForward) > 0.2 || Math.abs(this.effectiveRight) > 0.2) {
+    if (
+      this.hudState.fishingState === 'waiting' ||
+      this.hudState.fishingState === 'biting' ||
+      this.hudState.fishingState === 'caught'
+    ) {
+      const allowWalkCancel = this.hudState.fishingState !== 'caught' || this.fishingCatchAnimTimer > 0.85;
+      if (allowWalkCancel && (Math.abs(this.effectiveForward) > 0.2 || Math.abs(this.effectiveRight) > 0.2)) {
         this.cancelFishing();
       } else {
         return;
@@ -7185,7 +7516,7 @@ export class GameEngine {
         this.worldMode === 'personal_city'
           ? { inWater: false, waterSurfaceY: -10, depth: 0 }
           : getWaterSurfaceAndDepth(v.group.position.x, v.group.position.z);
-      const minFloorY = waterAtPos.inWater ? Math.max(rawGroundY, WATER_SURFACE_Y + 0.18) : rawGroundY;
+      const minFloorY = waterAtPos.inWater ? Math.max(rawGroundY, waterAtPos.waterSurfaceY + 0.18) : rawGroundY;
 
       // Vertical collective thrust & gentle hover stabilization
       const canFly = hasFuel && v.rotorRpm > 0.55;
@@ -7298,7 +7629,7 @@ export class GameEngine {
         ? { inWater: false, waterSurfaceY: -10, depth: 0 }
         : getWaterSurfaceAndDepth(v.group.position.x, v.group.position.z);
     const isWaterVehicle = v.type === 'jetski' || v.type === 'boat';
-    const isSubmerged = !isWaterVehicle && waterInfo.inWater && v.group.position.y < WATER_SURFACE_Y + 0.45;
+    const isSubmerged = !isWaterVehicle && waterInfo.inWater && v.group.position.y < waterInfo.waterSurfaceY + 0.45;
 
     // If actively fishing from a Fishing Boat, hold steady until the player accelerates away
     if (v.type === 'boat' && (this.hudState.fishingState === 'waiting' || this.hudState.fishingState === 'biting')) {
@@ -7307,7 +7638,8 @@ export class GameEngine {
       } else {
         v.speed = THREE.MathUtils.damp(v.speed, 0, 5.0, dt);
         const waterBob = Math.sin(this.elapsedTime * 3.8) * 0.05;
-        v.group.position.y = THREE.MathUtils.damp(v.group.position.y, 0.04 + waterBob, 10, dt);
+        const surfY = waterInfo.inWater ? waterInfo.waterSurfaceY : WATER_SURFACE_Y;
+        v.group.position.y = THREE.MathUtils.damp(v.group.position.y, surfY + waterBob, 10, dt);
         this.playerPos.copy(v.group.position);
         this.playerYaw = v.group.rotation.y;
         soundSystem.updateEngine(0, false);
@@ -7379,7 +7711,7 @@ export class GameEngine {
     let blocked = false;
     let slidObstacle = false;
 
-    const vehY = isWaterVehicle ? 0.04 : v.group.position.y;
+    const vehY = isWaterVehicle ? (waterInfo.inWater ? waterInfo.waterSurfaceY : WATER_SURFACE_Y) : v.group.position.y;
     if (isWaterVehicle) {
       // JetSkis & Fishing Boats glide freely across Danau Raya, Sungai Lintas Kota, Danau Biru & under boat-clearance bridges!
       const nextInWater = getWaterSurfaceAndDepth(rawNextX, rawNextZ).inWater;
@@ -7532,8 +7864,13 @@ export class GameEngine {
 
     let groundY = this.getActiveGroundHeight(v.group.position.x, v.group.position.z, v.group.position.y);
     if (isWaterVehicle) {
+      const nextWaterInfo =
+        this.worldMode === 'personal_city'
+          ? { inWater: false, waterSurfaceY: WATER_SURFACE_Y, depth: 0 }
+          : getWaterSurfaceAndDepth(v.group.position.x, v.group.position.z);
+      const surfY = nextWaterInfo.inWater ? nextWaterInfo.waterSurfaceY : WATER_SURFACE_Y;
       const waterBob = Math.sin(this.elapsedTime * 4.5) * 0.055 + Math.min(0.08, Math.abs(v.speed) * 0.003);
-      groundY = 0.04 + waterBob;
+      groundY = surfY + waterBob;
     } else if (isSubmerged && this.worldMode === 'adventure_city') {
       groundY += Math.sin(this.elapsedTime * 3.8) * 0.02;
     }
@@ -9203,15 +9540,301 @@ export class GameEngine {
     }
   }
 
+  private updateFishingVisualsFrame(dt: number, elapsed: number) {
+    const state = this.hudState.fishingState;
+    if (state === 'idle' || !this.fishingVisuals) {
+      if (this.fishingVisuals && (this.fishingVisuals.line.visible || this.fishingVisuals.fishPivot.visible)) {
+        this.fishingVisuals.hideAll();
+      }
+      return;
+    }
+
+    const fromBoat = this.activeVehicle?.type === 'boat';
+
+    if (state === 'waiting') {
+      // Gentle calm bobbing on the actual river/lake water surface + soft catenary line
+      const calmWave = Math.sin(elapsed * 3.2) * 0.032;
+      this.fishingBobberPos.set(this.fishingCastOrigin.x, this.fishingWaterY + calmWave, this.fishingCastOrigin.z);
+      this.playerRig.bobber.visible = true;
+      this.playerRig.bobber.position.copy(this.fishingBobberPos);
+
+      // Gentle breathing sway on fishing arm
+      const armBaseX = fromBoat ? -0.72 : -0.65;
+      const armBaseY = fromBoat ? -0.28 : 0;
+      this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(
+        this.playerRig.rightArmPivot.rotation.x,
+        armBaseX + Math.sin(elapsed * 1.8) * 0.025,
+        6,
+        dt
+      );
+      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(
+        this.playerRig.rightArmPivot.rotation.y,
+        armBaseY,
+        6,
+        dt
+      );
+      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(
+        this.playerRig.rightElbowPivot.rotation.x,
+        fromBoat ? -0.55 : -0.52,
+        6,
+        dt
+      );
+
+      // Relaxed minimal rod tip droop while waiting for a bite
+      this.fishingRodBendForward = THREE.MathUtils.damp(
+        this.fishingRodBendForward,
+        0.09 + Math.sin(elapsed * 2.4) * 0.02,
+        6,
+        dt
+      );
+      this.fishingRodBendSide = THREE.MathUtils.damp(this.fishingRodBendSide, 0, 6, dt);
+      applyFishingRodBend(this.playerRig.fishingRod, this.fishingRodBendForward, this.fishingRodBendSide);
+
+      this.getRodTipWorldPosition(this._rodTipWorld);
+      this.fishingVisuals.fishPivot.visible = false;
+      this.fishingVisuals.updateLine(this._rodTipWorld, this.fishingBobberPos, 0.28, 0, false, elapsed);
+      this.fishingVisuals.updateSplashRings(
+        dt,
+        this.fishingBobberPos.x,
+        this.fishingWaterY,
+        this.fishingBobberPos.z,
+        true,
+        false
+      );
+      return;
+    }
+
+    if (state === 'biting') {
+      // 1. Random directional fish dragging & surge bursts across the water
+      this.fishingFishMoveTimer -= dt;
+      if (this.fishingFishMoveTimer <= 0) {
+        this.pickRandomFishDragTarget(false);
+      }
+      this.fishingFishSurgeTimer = Math.max(0, this.fishingFishSurgeTimer - dt);
+      const isSurging = this.fishingFishSurgeTimer > 0;
+
+      // 2. Hold-to-pull tug-of-war struggle vs fish size resistance
+      const sizeTier = this.pendingCaughtFish?.size || 'Sedang';
+      const sizeResist =
+        sizeTier === 'Sangat Besar'
+          ? 1.32
+          : sizeTier === 'Besar'
+          ? 1.2
+          : sizeTier === 'Cukup Besar'
+          ? 1.1
+          : sizeTier === 'Kecil'
+          ? 0.86
+          : 1.0;
+
+      if (this.fishingPullHeld) {
+        const pullGain = ((isSurging ? 29 : 46) / Math.pow(sizeResist, 0.55)) * dt;
+        this.fishingProgress = Math.min(100, this.fishingProgress + pullGain);
+        this.fishingTension = THREE.MathUtils.damp(this.fishingTension, isSurging ? 90 : 58, 6.5, dt);
+        this.fishingReelSoundTimer -= dt;
+        if (this.fishingReelSoundTimer <= 0) {
+          this.fishingReelSoundTimer = isSurging ? 0.11 : 0.14;
+          soundSystem.playReelClick(this.fishingTension / 100);
+        }
+      } else {
+        const dragLoss = (isSurging ? 22 : 12.5) * sizeResist * dt;
+        this.fishingProgress = Math.max(0, this.fishingProgress - dragLoss);
+        this.fishingTension = THREE.MathUtils.damp(this.fishingTension, isSurging ? 48 : 20, 5.5, dt);
+        this.fishingTimer -= dt;
+      }
+
+      if (this.fishingProgress >= 100) {
+        this.catchFishNow();
+        return;
+      }
+      if (this.fishingProgress <= 0 || (!this.fishingPullHeld && this.fishingTimer <= 0)) {
+        this.showNotification('Ikan berhasil kabur melepaskan diri! Tahan tombol TARIK untuk melawan.');
+        this.cancelFishing();
+        return;
+      }
+
+      // 3. Move bobber & line entry point toward random fish target (reeling pulls closer to player!)
+      const actorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+      const pullRatio = (this.fishingProgress / 100) * (this.fishingPullHeld ? 0.52 : 0.28);
+      const desiredX = THREE.MathUtils.lerp(this.fishingBobberTarget.x, actorPos.x + Math.sin(this.playerYaw) * 1.7, pullRatio);
+      const desiredZ = THREE.MathUtils.lerp(this.fishingBobberTarget.z, actorPos.z + Math.cos(this.playerYaw) * 1.7, pullRatio);
+
+      const moveSpeed = isSurging ? 7.8 : 4.8;
+      this.fishingBobberPos.x = THREE.MathUtils.damp(this.fishingBobberPos.x, desiredX, moveSpeed, dt);
+      this.fishingBobberPos.z = THREE.MathUtils.damp(this.fishingBobberPos.z, desiredZ, moveSpeed, dt);
+
+      // Lively fish-thrash jitter & underwater dive bob
+      const thrashAmp = isSurging ? 0.17 : 0.08;
+      const bobDrawX = this.fishingBobberPos.x + Math.sin(elapsed * 26) * thrashAmp;
+      const bobDrawZ = this.fishingBobberPos.z + Math.cos(elapsed * 23) * thrashAmp;
+      const submergeDip = isSurging ? -0.15 : -0.05;
+      const bobDrawY = this.fishingWaterY + submergeDip + Math.sin(elapsed * 24) * 0.09;
+
+      this.playerRig.bobber.visible = true;
+      this.playerRig.bobber.position.set(bobDrawX, bobDrawY, bobDrawZ);
+
+      // 4. Character rod & arm flex against the fish's random pull direction!
+      const dx = bobDrawX - actorPos.x;
+      const dz = bobDrawZ - actorPos.z;
+      const horizLen = Math.max(0.2, Math.hypot(dx, dz));
+      const rightX = Math.cos(this.playerYaw);
+      const rightZ = -Math.sin(this.playerYaw);
+      const lateralDot = (dx * rightX + dz * rightZ) / horizLen;
+      const rodSwivelY = THREE.MathUtils.clamp(-lateralDot * 0.52, -0.45, 0.45) + (fromBoat ? -0.22 : 0);
+
+      const tensionNorm = THREE.MathUtils.clamp(this.fishingTension / 100, 0, 1);
+      const targetArmX = this.fishingPullHeld
+        ? -1.16 - tensionNorm * 0.32 + Math.sin(elapsed * 18) * 0.06
+        : -0.56 + Math.sin(elapsed * 16) * 0.09;
+      const targetElbowX = this.fishingPullHeld
+        ? -0.78 - tensionNorm * 0.18
+        : -0.44 + Math.sin(elapsed * 18) * 0.06;
+
+      this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, targetArmX, 11, dt);
+      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.y, rodSwivelY, 9, dt);
+      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(
+        this.playerRig.rightArmPivot.rotation.z,
+        0.12 + lateralDot * 0.24,
+        9,
+        dt
+      );
+      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, targetElbowX, 11, dt);
+
+      // 4b. Bend the flexible rod tip into a deep curved fighting arch when pulling against the fish!
+      const sizeBendBonus = (sizeResist - 0.85) * 0.42; // Bigger fish bend the rod tip even deeper!
+      const tipTremble = Math.sin(elapsed * 30) * (this.fishingPullHeld ? 0.09 + tensionNorm * 0.08 : 0.05);
+      const targetBendFwd = this.fishingPullHeld
+        ? 1.05 + tensionNorm * 0.46 + (isSurging ? 0.22 : 0) + sizeBendBonus + tipTremble
+        : 0.36 + (isSurging ? 0.32 : 0) + sizeBendBonus * 0.5 + tipTremble;
+      const targetBendSide = -lateralDot * (this.fishingPullHeld ? 0.62 + tensionNorm * 0.36 : 0.38);
+
+      this.fishingRodBendForward = THREE.MathUtils.damp(this.fishingRodBendForward, targetBendFwd, 12, dt);
+      this.fishingRodBendSide = THREE.MathUtils.damp(this.fishingRodBendSide, targetBendSide, 10, dt);
+      applyFishingRodBend(this.playerRig.fishingRod, this.fishingRodBendForward, this.fishingRodBendSide);
+
+      // 5. Update taut, vibrating 3D fishing line from the bent rod tip & active water splash ripples
+      this.getRodTipWorldPosition(this._rodTipWorld);
+      this._fishHookWorld.set(bobDrawX, bobDrawY, bobDrawZ);
+      const lineSag = this.fishingPullHeld ? 0.025 : 0.11;
+      this.fishingVisuals.fishPivot.visible = false;
+      this.fishingVisuals.updateLine(
+        this._rodTipWorld,
+        this._fishHookWorld,
+        lineSag,
+        tensionNorm,
+        true,
+        elapsed
+      );
+      this.fishingVisuals.updateSplashRings(dt, bobDrawX, this.fishingWaterY, bobDrawZ, true, true);
+
+      // 6. Throttled HUD sync (~14 Hz) so tug-of-war bar updates smoothly without React churn
+      this.hudState.fishingProgress = Math.round(this.fishingProgress);
+      this.hudState.fishingTension = Math.round(this.fishingTension);
+      this.hudState.fishingPulling = this.fishingPullHeld;
+      this.hudState.fishingFishSurging = isSurging;
+      this.hudState.fishingPullDir = this.fishingPullDir;
+      this.fishingHudEmitTimer += dt;
+      if (this.fishingHudEmitTimer >= 0.07) {
+        this.fishingHudEmitTimer = 0;
+        this.emitHUD();
+      }
+      return;
+    }
+
+    if (state === 'caught') {
+      this.fishingCatchAnimTimer += dt;
+      const t = this.fishingCatchAnimTimer;
+
+      // Character raises fishing rod high & proudly to showcase the hooked fish!
+      const raiseArmX = fromBoat ? -1.32 : -1.42;
+      const raiseArmY = fromBoat ? -0.18 : 0.12;
+      this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, raiseArmX, 8.5, dt);
+      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.y, raiseArmY, 8.5, dt);
+      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.z, 0.16, 8.5, dt);
+      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, -0.44, 8.5, dt);
+
+      // Rod tip bends realistically under the caught fish's weight (tiny fish = slight bend, huge fish = deep droop!)
+      const caughtKg = this.hudState.lastCaughtFish?.weight ?? 1.2;
+      const weightDroop = THREE.MathUtils.clamp(0.16 + Math.pow(caughtKg, 0.55) * 0.19, 0.18, 0.72);
+      const launchDuration = 0.58;
+      const targetCaughtBendFwd =
+        t < launchDuration
+          ? THREE.MathUtils.lerp(0.95, weightDroop, t / launchDuration)
+          : weightDroop + Math.sin(elapsed * 14) * 0.055;
+      const targetCaughtBendSide = t < launchDuration ? 0 : -this.fishingCatchPendulumZ * 0.55;
+      this.fishingRodBendForward = THREE.MathUtils.damp(this.fishingRodBendForward, targetCaughtBendFwd, 10, dt);
+      this.fishingRodBendSide = THREE.MathUtils.damp(this.fishingRodBendSide, targetCaughtBendSide, 10, dt);
+      applyFishingRodBend(this.playerRig.fishingRod, this.fishingRodBendForward, this.fishingRodBendSide);
+
+      this.getRodTipWorldPosition(this._rodTipWorld);
+      const lineDropLen = 0.84;
+      this._fishBaseAnchor.set(this._rodTipWorld.x, this._rodTipWorld.y - lineDropLen, this._rodTipWorld.z);
+
+      if (t < launchDuration) {
+        // Stage A: Fish launches dramatically upward out of the water in a parabolic arc!
+        const u = THREE.MathUtils.clamp(t / launchDuration, 0, 1);
+        const easeU = 1 - Math.pow(1 - u, 2.2);
+        this._fishHookWorld.lerpVectors(this.fishingCatchLaunchStart, this._fishBaseAnchor, easeU);
+        this._fishHookWorld.y += Math.sin(u * Math.PI) * 1.95;
+
+        this.fishingVisuals.animateHookedFish(this._fishHookWorld, 'launch', t, this.playerYaw, elapsed, 0, 0);
+        this.fishingVisuals.updateLine(this._rodTipWorld, this._fishHookWorld, 0.04 * (1 - u), 0.18, false, elapsed);
+      } else {
+        // Stage B: Fish dangles from the hook below the raised rod tip while swinging & wiggling!
+        const stiffness = 14.5;
+        const damping = 2.6;
+        // Fish flopping imparts gentle continuous pendulum kicks so the hanging line stays alive
+        const flopKickX = Math.sin(elapsed * 9.5) * 0.85;
+        const flopKickZ = Math.cos(elapsed * 11.2) * 1.15;
+        this.fishingCatchPendulumVelX += (-stiffness * this.fishingCatchPendulumX - damping * this.fishingCatchPendulumVelX + flopKickX) * dt;
+        this.fishingCatchPendulumVelZ += (-stiffness * this.fishingCatchPendulumZ - damping * this.fishingCatchPendulumVelZ + flopKickZ) * dt;
+        this.fishingCatchPendulumX = THREE.MathUtils.clamp(this.fishingCatchPendulumX + this.fishingCatchPendulumVelX * dt, -0.45, 0.45);
+        this.fishingCatchPendulumZ = THREE.MathUtils.clamp(this.fishingCatchPendulumZ + this.fishingCatchPendulumVelZ * dt, -0.52, 0.52);
+
+        this._fishHookWorld.set(
+          this._rodTipWorld.x + Math.sin(this.fishingCatchPendulumZ) * lineDropLen,
+          this._rodTipWorld.y - Math.cos(this.fishingCatchPendulumZ) * Math.cos(this.fishingCatchPendulumX) * lineDropLen,
+          this._rodTipWorld.z + Math.sin(this.fishingCatchPendulumX) * lineDropLen
+        );
+
+        this.fishingVisuals.animateHookedFish(
+          this._fishHookWorld,
+          'dangle',
+          t - launchDuration,
+          this.playerYaw,
+          elapsed,
+          this.fishingCatchPendulumX,
+          this.fishingCatchPendulumZ
+        );
+        this.fishingVisuals.updateLine(this._rodTipWorld, this._fishHookWorld, 0.012, 0.05, false, elapsed);
+      }
+
+      // Position red bobber right along the fishing line above the hooked fish!
+      this.playerRig.bobber.visible = true;
+      this.playerRig.bobber.position.lerpVectors(this._rodTipWorld, this._fishHookWorld, 0.66);
+
+      // Let burst splash rings fade naturally on the water surface
+      this.fishingVisuals.updateSplashRings(
+        dt,
+        this.fishingCatchLaunchStart.x,
+        this.fishingWaterY,
+        this.fishingCatchLaunchStart.z,
+        false,
+        true
+      );
+
+      // After 3.85s showcasing the dangling wiggling fish, neatly stow the fishing rod!
+      if (t >= 3.85) {
+        this.cancelFishing();
+      }
+    }
+  }
+
   private updateDayNightAndWater(dt: number, elapsed: number) {
     this.elapsedTime = elapsed;
     if (this.world.chunkManager.hasVisibleWater()) {
       updateWaterWaves(elapsed);
     }
-    if (this.playerRig.bobber.visible) {
-      const biteBob = this.hudState.fishingState === 'biting' ? Math.sin(elapsed * 22) * 0.12 : Math.sin(elapsed * 3.5) * 0.03;
-      this.playerRig.bobber.position.y = 0.08 + biteBob;
-    }
+    this.updateFishingVisualsFrame(dt, elapsed);
 
     // Wrap volumetric clouds dynamically around player position so infinite sky always has clouds
     const cloudChildren = this.world.clouds.children;
@@ -10026,19 +10649,24 @@ export class GameEngine {
   }
 
   private checkLocationMissionsAndPrompts(dt: number) {
+    // Fishing bite timer & hold-to-pull tug-of-war physics are updated inside updateFishingVisualsFrame!
     if (this.hudState.fishingState === 'waiting') {
       this.fishingTimer -= dt;
       if (this.fishingTimer <= 0) {
+        this.pendingCaughtFish = this.rollCatchableFish();
         this.hudState.fishingState = 'biting';
-        this.fishingTimer = 2.8;
+        this.fishingProgress = 26;
+        this.fishingTension = 36;
+        this.fishingPullHeld = false;
+        this.fishingTimer = 8.5;
+        this.pickRandomFishDragTarget(true);
+        this.hudState.fishingProgress = this.fishingProgress;
+        this.hudState.fishingTension = this.fishingTension;
+        this.hudState.fishingPulling = false;
+        this.hudState.fishingFishSurging = this.fishingFishSurgeTimer > 0;
+        this.hudState.fishingPullDir = this.fishingPullDir;
         soundSystem.playFishBite();
         this.emitHUD();
-      }
-    } else if (this.hudState.fishingState === 'biting') {
-      this.fishingTimer -= dt;
-      if (this.fishingTimer <= 0) {
-        this.showNotification('Ikan lepas karena terlambat menarik pancing! Coba lempar lagi.');
-        this.cancelFishing();
       }
     }
 
@@ -10564,7 +11192,9 @@ export class GameEngine {
         // Drive modular character animations, face blinking/emotions, living accessories & 5-second auto idle poses
         if (this.hudState.activeModal !== 'character' && this.playerRig) {
           const isFishingActive =
-            this.hudState.fishingState === 'waiting' || this.hudState.fishingState === 'biting';
+            this.hudState.fishingState === 'waiting' ||
+            this.hudState.fishingState === 'biting' ||
+            this.hudState.fishingState === 'caught';
           const isInAnyRide =
             !!this.activeVehicle ||
             !!this.ridingDriverUid ||
@@ -10756,6 +11386,7 @@ export class GameEngine {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
     this.unsubCustomHeads?.();
     this.unsubCustomHairs?.();
     this.studioControls?.dispose();
@@ -10770,6 +11401,7 @@ export class GameEngine {
     if (this.playerRig) {
       disposeWorldPlayerRig(this.playerRig);
     }
+    this.fishingVisuals?.dispose();
     this.cockpitSystem?.dispose();
     if (this.renderer) {
       this.renderer.dispose();

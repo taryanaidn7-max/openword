@@ -6484,6 +6484,19 @@ export function getShopDisplayWindowMaterial(shopId: string): THREE.MeshStandard
           { icon: '🧸', name: 'Boneka Kota', price: '$25', badge: '#7c3aed' },
         ],
       },
+      agri_supply: {
+        bgTop: '#f7fee7',
+        bgBot: '#ecfccb',
+        shelf: '#65a30d',
+        bannerBg: '#4d7c0f',
+        bannerText: 'TOKO PUPUK & BIBIT PERTANIAN',
+        items: [
+          { icon: '🧪', name: 'Pupuk NPK', price: '$14', badge: '#65a30d' },
+          { icon: '🌱', name: 'Bibit Unggul', price: '$16', badge: '#16a34a' },
+          { icon: '🍵', name: 'Teh Kebun', price: '$8', badge: '#0d9488' },
+          { icon: '🛡️', name: 'Jamu Tani', price: '$35', badge: '#d97706' },
+        ],
+      },
     };
 
     const t = themes[shopId] || themes.ice_cream;
@@ -6609,6 +6622,11 @@ function autoTranslateIndonesianLabel(raw: string): string {
     .replace(/Warung Bakso & Mie/gi, 'Noodle & Meatball Shop')
     .replace(/Toko Suvenir & Jajanan Taman/gi, 'Park Souvenir & Snacks')
     .replace(/Toko Suvenir & Jajanan/gi, 'Souvenir & Snack Shop')
+    .replace(/Toko Pupuk & Bibit Tani/gi, 'Fertilizer & Seed Supply')
+    .replace(/Toko Pupuk & Bibit/gi, 'Fertilizer & Seeds')
+    .replace(/Gudang Hasil Tani/gi, 'Harvest Warehouse')
+    .replace(/Perkebunan/gi, 'Plantation')
+    .replace(/Jalur Pendakian/gi, 'Hiking Trail')
     .replace(/Toko Ikan/gi, 'Fish Market')
     .replace(/Pasar Ikan Segar/gi, 'Fresh Fish Market')
     .replace(/Pasar Ikan Barat/gi, 'West Fish Market')
@@ -6743,7 +6761,7 @@ export function createRetailShopGroup(
   wallColor: number,
   awningColor: number,
   accentColor: number,
-  propKind: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir',
+  propKind: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir' | 'agri_supply',
   titleEn?: string
 ): THREE.Group {
   const shopGroup = new THREE.Group();
@@ -6852,6 +6870,28 @@ export function createRetailShopGroup(
       shopGroup.add(mb);
     }
     shopGroup.add(bowl, broth);
+  } else if (propKind === 'agri_supply') {
+    // Giant 3D Fertilizer Sack & Fresh Green Sprout Sculpture + Stacked Seed Bags out front!
+    const sackMat = getPBRMat('agSack', 0xd97706, 0.85, 0.04);
+    const leafMat = getPBRMat('agSprout', 0x65a30d, 0.62, 0.06);
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.72, 1.1, 10), getPBRMat('agPot', 0x9a3412, 0.78, 0.05));
+    pot.position.set(0, roofY + 0.55, 0.6);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 1.65, 8), leafMat);
+    stem.position.set(0, roofY + 1.65, 0.6);
+    const leafL = new THREE.Mesh(new THREE.SphereGeometry(0.68, 8, 6), leafMat);
+    leafL.scale.set(1.35, 0.35, 0.72);
+    leafL.position.set(-0.68, roofY + 2.25, 0.6);
+    leafL.rotation.z = 0.38;
+    const leafR = new THREE.Mesh(new THREE.SphereGeometry(0.68, 8, 6), leafMat);
+    leafR.scale.set(1.35, 0.35, 0.72);
+    leafR.position.set(0.68, roofY + 2.38, 0.6);
+    leafR.rotation.z = -0.35;
+    for (let s = 0; s < 3; s++) {
+      const sack = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.34, 0.52), sackMat);
+      sack.position.set(2.55 + (s % 2) * 0.18, 0.39 + Math.floor(s / 2) * 0.34, d / 2 + 1.55);
+      shopGroup.add(sack);
+    }
+    shopGroup.add(pot, stem, leafL, leafR);
   } else {
     const giftBox = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.65, 1.85), getPBRMat('giftBox', 0x8b5cf6, 0.4, 0.1));
     giftBox.position.set(0, roofY + 0.88, 0.6);
@@ -6863,6 +6903,301 @@ export function createRetailShopGroup(
   }
 
   return shopGroup;
+}
+
+/**
+ * Multi-part Agricultural Harvest Warehouse ("Gudang Hasil Tani") with corrugated gable roof,
+ * open roller loading bay, timber crates, burlap sacks, pallet cart, and bilingual signage.
+ */
+export function createAgriWarehouseGroup(
+  id: string,
+  title: string,
+  accentHex = '#b45309'
+): THREE.Group {
+  const g = new THREE.Group();
+  const w = 13.0;
+  const h = 5.4;
+  const d = 10.0;
+
+  const padMat = getPBRMat('whPad', 0x94a3b8, 0.85, 0.08);
+  const wallMat = getPBRMat('whWall', 0xfef3c7, 0.72, 0.08);
+  const trimMat = getPBRMat('whTrim', 0x78350f, 0.68, 0.12);
+  const roofMat = getPBRMat('whRoof', 0xb45309, 0.56, 0.25);
+  const shutterMat = getPBRMat('whShutter', 0x475569, 0.45, 0.62);
+  const woodMat = getPBRMat('whCrateWood', 0xa16207, 0.78, 0.05);
+  const sackMat = getPBRMat('whBurlapSack', 0xd6b47c, 0.92, 0.02);
+  const interiorMat = getPBRMat('whInterior', 0x1e293b, 0.75, 0.1);
+  const lampMat = getPBRMat('whBayLamp', 0xfef08a, 0.2, 0.05, 0xfacc15, 0.55);
+
+  const basePad = new THREE.Mesh(new THREE.BoxGeometry(w + 2.2, 0.24, d + 4.2), padMat);
+  basePad.position.set(0, 0.12, 1.2);
+  basePad.receiveShadow = true;
+  g.add(basePad);
+
+  // Rear & side walls + front piers flanking a wide open loading bay (open face at +Z)
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.55), wallMat);
+  backWall.position.set(0, h / 2 + 0.22, -d / 2 + 0.28);
+  backWall.castShadow = true;
+  backWall.receiveShadow = true;
+
+  const sideWallL = new THREE.Mesh(new THREE.BoxGeometry(0.55, h, d), wallMat);
+  sideWallL.position.set(-w / 2 + 0.28, h / 2 + 0.22, 0);
+  sideWallL.castShadow = true;
+  const sideWallR = sideWallL.clone();
+  sideWallR.position.x = w / 2 - 0.28;
+
+  const bayW = 6.8;
+  const pierW = (w - bayW) * 0.5;
+  const pierL = new THREE.Mesh(new THREE.BoxGeometry(pierW, h, 0.55), wallMat);
+  pierL.position.set(-bayW / 2 - pierW / 2, h / 2 + 0.22, d / 2 - 0.28);
+  const pierR = pierL.clone();
+  pierR.position.x = bayW / 2 + pierW / 2;
+
+  const bayLintel = new THREE.Mesh(new THREE.BoxGeometry(bayW + 0.2, 1.5, 0.55), trimMat);
+  bayLintel.position.set(0, h - 0.53, d / 2 - 0.28);
+
+  const rolledShutter = new THREE.Mesh(new THREE.BoxGeometry(bayW - 0.2, 0.72, 0.35), shutterMat);
+  rolledShutter.position.set(0, 4.18, d / 2 - 0.48);
+
+  const bayFloorDark = new THREE.Mesh(new THREE.BoxGeometry(w - 1.2, 0.08, d - 1.2), interiorMat);
+  bayFloorDark.position.set(0, 0.26, 0);
+
+  const bayLamp = new THREE.Mesh(new THREE.BoxGeometry(bayW - 1.2, 0.14, 0.45), lampMat);
+  bayLamp.position.set(0, 4.82, d / 2 + 0.5);
+
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(bayW + 1.8, 0.18, 2.2), roofMat);
+  awning.position.set(0, 4.45, d / 2 + 0.95);
+  awning.rotation.x = 0.22;
+
+  g.add(backWall, sideWallL, sideWallR, pierL, pierR, bayLintel, rolledShutter, bayFloorDark, bayLamp, awning);
+
+  // Pitched Gable Roof + Skylight Ridge
+  const peakH = 2.4;
+  const roofShape = new THREE.Shape();
+  roofShape.moveTo(-w / 2 - 0.8, 0);
+  roofShape.lineTo(0, peakH);
+  roofShape.lineTo(w / 2 + 0.8, 0);
+  roofShape.lineTo(w / 2 + 0.5, -0.25);
+  roofShape.lineTo(0, peakH - 0.32);
+  roofShape.lineTo(-w / 2 - 0.5, -0.25);
+  roofShape.closePath();
+  const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: d + 1.2, bevelEnabled: false });
+  roofGeo.translate(0, 0, -(d + 1.2) / 2);
+  const roofMesh = new THREE.Mesh(roofGeo, roofMat);
+  roofMesh.position.set(0, h + 0.22, 0);
+  roofMesh.castShadow = true;
+
+  const gableWallShape = new THREE.Shape();
+  gableWallShape.moveTo(-w / 2, 0);
+  gableWallShape.lineTo(0, peakH - 0.3);
+  gableWallShape.lineTo(w / 2, 0);
+  gableWallShape.closePath();
+  const gableWallGeo = new THREE.ExtrudeGeometry(gableWallShape, { depth: d - 0.2, bevelEnabled: false });
+  gableWallGeo.translate(0, 0, -(d - 0.2) / 2);
+  const gableWall = new THREE.Mesh(gableWallGeo, wallMat);
+  gableWall.position.set(0, h + 0.22, 0);
+  g.add(roofMesh, gableWall);
+
+  // Bilingual Signboard on Front Header
+  const signMat = getBilingualSignMaterial(
+    `wh_${id}`,
+    title,
+    autoTranslateIndonesianLabel(title),
+    accentHex,
+    'PENYIMPANAN HASIL TANI',
+    'AGRICULTURAL HARVEST DEPOT'
+  );
+  const signBack = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.15, 0.24), trimMat);
+  signBack.position.set(0, h + 0.72, d / 2 + 0.14);
+  const signFace = new THREE.Mesh(new THREE.PlaneGeometry(7.9, 1.0), signMat);
+  signFace.position.set(0, h + 0.72, d / 2 + 0.28);
+  g.add(signBack, signFace);
+
+  // Interior & Apron Harvest Crates, Sacks & Produce Cart
+  const cratePositions: [number, number, number][] = [
+    [-4.2, 0.68, -2.5],
+    [-4.2, 1.54, -2.5],
+    [-2.8, 0.68, -2.5],
+    [4.1, 0.68, -2.2],
+    [4.1, 0.68, 0.4],
+    [4.5, 0.68, d / 2 + 1.4],
+    [-4.4, 0.68, d / 2 + 1.5],
+  ];
+  for (const [cxP, cyP, czP] of cratePositions) {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.85, 1.15), woodMat);
+    crate.position.set(cxP, cyP, czP);
+    g.add(crate);
+  }
+  for (let i = 0; i < 4; i++) {
+    const sack = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.42, 0.65), sackMat);
+    sack.position.set(-1.1 + (i % 2) * 1.05, 0.45 + Math.floor(i / 2) * 0.42, -1.6);
+    g.add(sack);
+  }
+
+  return g;
+}
+
+/**
+ * Multi-part Non-Snow Plantation ("Perkebunan") with tilled loam ridges,
+ * crop rows (tea/corn/tomato/mixed), wooden harvest gazebo ("Saung Kebun"),
+ * stacked harvest crates, fertilizer sacks, water drum, and wooden perimeter fence.
+ */
+export function createPlantationGroup(
+  id: string,
+  title: string,
+  cropType: 'tea' | 'corn' | 'tomato' | 'mixed',
+  accentHex = '#15803d'
+): THREE.Group {
+  const g = new THREE.Group();
+  const plotW = 24.0;
+  const plotD = 20.0;
+
+  const soilMat = getPBRMat('farmLoamSoil', 0x5c3a21, 0.94, 0.02);
+  const fenceWoodMat = getPBRMat('farmFenceWood', 0x854d0e, 0.84, 0.05);
+  const thatchRoofMat = getPBRMat('farmSaungRoof', 0xa16207, 0.88, 0.04);
+  const crateMat = getPBRMat('farmHarvestCrate', 0xb45309, 0.78, 0.06);
+  const sackMat = getPBRMat('farmFertSack', 0xfacc15, 0.82, 0.04);
+  const drumMat = getPBRMat('farmWaterDrum', 0x0284c7, 0.35, 0.55);
+
+  const leafColor =
+    cropType === 'tea'
+      ? 0x15803d
+      : cropType === 'corn'
+        ? 0x4d7c0f
+        : cropType === 'tomato'
+          ? 0x16a34a
+          : 0x22c55e;
+  const cropLeafMat = getPBRMat(`farmLeaf_${cropType}`, leafColor, 0.82, 0.04);
+  const fruitColor = cropType === 'corn' ? 0xfacc15 : cropType === 'tomato' ? 0xef4444 : 0x84cc16;
+  const cropFruitMat = getPBRMat(`farmFruit_${cropType}`, fruitColor, 0.45, 0.06);
+
+  // 1. Central Farm Work Apron & 5 Raised Tilled Soil Crop Rows
+  const gravelPathMat = getPBRMat('farmPath', 0xa8a29e, 0.9, 0.04);
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.12, 8.2), gravelPathMat);
+  apron.position.set(-7.6, 0.06, 5.2);
+  apron.receiveShadow = true;
+  g.add(apron);
+
+  const rowXPositions = [-2.2, 1.4, 5.0, 8.6];
+  const stalkH = cropType === 'corn' ? 1.85 : cropType === 'tea' ? 0.92 : 1.15;
+  for (let r = 0; r < rowXPositions.length; r++) {
+    const rx = rowXPositions[r];
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.24, 15.6), soilMat);
+    ridge.position.set(rx, 0.12, -0.4);
+    ridge.receiveShadow = true;
+    g.add(ridge);
+
+    for (let z = -7.0; z <= 6.2; z += 1.65) {
+      if (cropType === 'tea') {
+        const bush = new THREE.Mesh(new THREE.SphereGeometry(0.68, 7, 6), cropLeafMat);
+        bush.scale.set(1.15, 0.72, 1.15);
+        bush.position.set(rx, 0.52, z);
+        g.add(bush);
+      } else {
+        const plant = new THREE.Mesh(
+          cropType === 'corn'
+            ? new THREE.ConeGeometry(0.45, stalkH, 6)
+            : new THREE.SphereGeometry(0.54, 7, 6),
+          cropLeafMat
+        );
+        plant.position.set(rx, 0.22 + stalkH * 0.45, z);
+        g.add(plant);
+        if (cropType === 'corn' || cropType === 'tomato' || r % 2 === 0) {
+          const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 5), cropFruitMat);
+          fruit.position.set(rx + 0.26, 0.24 + stalkH * 0.58, z + 0.12);
+          g.add(fruit);
+        }
+      }
+    }
+  }
+
+  // 2. Harvest Gazebo ("Saung Kebun") on West Workpad
+  const deckX = -7.8;
+  const deckZ = -1.5;
+  const saungDeck = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.28, 4.8), fenceWoodMat);
+  saungDeck.position.set(deckX, 0.14, deckZ);
+  saungDeck.receiveShadow = true;
+  g.add(saungDeck);
+  for (const px of [-2.0, 2.0]) {
+    for (const pz of [-2.0, 2.0]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 2.9, 6), fenceWoodMat);
+      post.position.set(deckX + px, 1.55, deckZ + pz);
+      g.add(post);
+    }
+  }
+  const saungRoof = new THREE.Mesh(new THREE.ConeGeometry(3.85, 1.55, 4), thatchRoofMat);
+  saungRoof.rotation.y = Math.PI / 4;
+  saungRoof.position.set(deckX, 3.62, deckZ);
+  saungRoof.castShadow = true;
+  g.add(saungRoof);
+
+  // Harvest crates, fertilizer bags & blue irrigation water drum next to Saung
+  for (let c = 0; c < 3; c++) {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 0.95), crateMat);
+    crate.position.set(deckX - 1.2 + c * 1.1, 0.64, deckZ + 1.2);
+    g.add(crate);
+  }
+  for (let s = 0; s < 3; s++) {
+    const sack = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.34, 0.55), sackMat);
+    sack.position.set(deckX - 1.4, 0.44 + s * 0.34, deckZ - 1.3);
+    g.add(sack);
+  }
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.15, 10), drumMat);
+  drum.position.set(deckX + 1.8, 0.65, deckZ - 2.1);
+  g.add(drum);
+
+  // 3. Perimeter Wooden Post-and-Rail Fence with Open Front Gate (+Z at [-10.5..-4.5])
+  const hw = plotW * 0.5;
+  const hd = plotD * 0.5;
+  const addFenceRun = (x0: number, z0: number, x1: number, z1: number) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    if (len < 0.5) return;
+    const mx = (x0 + x1) * 0.5;
+    const mz = (z0 + z1) * 0.5;
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.14, 0.12), fenceWoodMat);
+    rail.position.set(mx, 0.78, mz);
+    rail.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+    g.add(rail);
+    const railLow = rail.clone();
+    railLow.position.y = 0.4;
+    g.add(railLow);
+    const postCount = Math.max(2, Math.round(len / 3.5) + 1);
+    for (let i = 0; i < postCount; i++) {
+      const t = i / (postCount - 1);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.12, 0.18), fenceWoodMat);
+      post.position.set(x0 + (x1 - x0) * t, 0.56, z0 + (z1 - z0) * t);
+      g.add(post);
+    }
+  };
+  addFenceRun(-hw, -hd, hw, -hd);
+  addFenceRun(-hw, -hd, -hw, hd);
+  addFenceRun(hw, -hd, hw, hd);
+  // Front fence leaves x in [-10.2 .. -4.8] open as gate!
+  addFenceRun(-4.8, hd, hw, hd);
+
+  // 4. Bilingual Farm Entrance Arch Signboard at Gate (-7.5, +hd)
+  const gatePostL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 3.6, 8), fenceWoodMat);
+  gatePostL.position.set(-10.2, 1.8, hd);
+  const gatePostR = gatePostL.clone();
+  gatePostR.position.x = -4.8;
+  const signMat = getBilingualSignMaterial(
+    `farm_${id}`,
+    title,
+    autoTranslateIndonesianLabel(title),
+    accentHex,
+    'KIRIM PUPUK / ANGKUT HASIL PANEN',
+    'DELIVER FERTILIZER / PICKUP HARVEST'
+  );
+  const signBoard = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.05, 0.24), fenceWoodMat);
+  signBoard.position.set(-7.5, 3.45, hd);
+  const signFaceF = new THREE.Mesh(new THREE.PlaneGeometry(5.35, 0.92), signMat);
+  signFaceF.position.set(-7.5, 3.45, hd + 0.14);
+  const signFaceB = new THREE.Mesh(new THREE.PlaneGeometry(5.35, 0.92), signMat);
+  signFaceB.position.set(-7.5, 3.45, hd - 0.14);
+  signFaceB.rotation.y = Math.PI;
+  g.add(gatePostL, gatePostR, signBoard, signFaceF, signFaceB);
+
+  return g;
 }
 
 // =========================================================================

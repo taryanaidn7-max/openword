@@ -17,6 +17,7 @@ import {
   validateCharacterJSON,
 } from '@/src/storage/studioStorage';
 import { AnimationId, CharacterConfig, EmotionId } from '@/src/types/character';
+import { createBendableFishingRod } from '@/src/game/FishingVisuals';
 
 /**
  * Scales caract2's ~1.15m grounded studio rig to ~2.14m in the Open World
@@ -110,23 +111,10 @@ export function buildWorldPlayerRig(
 
   const extraDisposables: Array<THREE.BufferGeometry | THREE.Material> = [];
 
-  // Fishing rod mounted to the right forearm / hand pivot
-  const fishingRod = new THREE.Group();
+  // Articulated 5-segment bendable fishing rod mounted to the right forearm / hand pivot
+  const fishingRod = createBendableFishingRod(1.58, 1.0, extraDisposables);
   fishingRod.position.set(0.02, -0.22, 0.05);
-  const rodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.65 });
-  const rodGeo = new THREE.CylinderGeometry(0.011, 0.02, 1.35, 7);
-  const rodMesh = new THREE.Mesh(rodGeo, rodMat);
-  rodMesh.rotation.x = Math.PI * 0.34;
-  rodMesh.position.set(0, 0.32, 0.52);
-  rodMesh.castShadow = true;
-
-  const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-  const lineGeo = new THREE.CylinderGeometry(0.0035, 0.0035, 1.0, 5);
-  const lineMesh = new THREE.Mesh(lineGeo, lineMat);
-  lineMesh.position.set(0, 0.14, 1.1);
-  fishingRod.add(rodMesh, lineMesh);
   fishingRod.visible = false;
-  extraDisposables.push(rodMat, rodGeo, lineMat, lineGeo);
   if (withFishingGear) {
     baseRig.elbowRightPivot.add(fishingRod);
   }

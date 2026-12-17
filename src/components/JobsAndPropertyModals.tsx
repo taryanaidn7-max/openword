@@ -17,10 +17,12 @@ import {
   Rocket,
   Shield,
   Sparkles,
+  Sprout,
   Timer,
   Truck,
   UserCheck,
   Utensils,
+  Warehouse,
   X,
   Zap,
 } from 'lucide-react';
@@ -49,6 +51,8 @@ const JOB_KIND_META: Record<
   fresh_fish: { label: 'Antar Ikan Segar', colorClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' },
   clean_house: { label: 'Jasa Bersih Rumah', colorClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' },
   repair_house: { label: 'Jasa Perbaiki Rumah', colorClass: 'bg-amber-500/20 text-amber-300 border-amber-400/40' },
+  farm_supply: { label: 'Kirim Pupuk & Bibit', colorClass: 'bg-lime-500/20 text-lime-300 border-lime-400/40' },
+  farm_harvest: { label: 'Angkut Hasil Tani', colorClass: 'bg-yellow-500/20 text-yellow-300 border-yellow-400/40' },
 };
 
 export const IncomingJobOfferBanner: React.FC<IncomingJobOfferBannerProps> = ({
@@ -417,6 +421,34 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                     <div>
                       <div className="font-bold text-white">Pesanan Ikan Segar</div>
                       <div className="text-[11px] text-slate-400">Mancing sendiri atau beli di Pasar Ikan · $140–$720</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      onRequestJob('farm_supply', selectedScope);
+                      onClose();
+                    }}
+                    className="p-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-lime-400/25 text-left flex items-start gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Sprout className="w-4 h-4 text-lime-400 mt-0.5 shrink-0" />
+                    <div>
+                      <div className="font-bold text-white">Antar Pupuk & Bibit Tani</div>
+                      <div className="text-[11px] text-slate-400">Beli di Toko Pupuk & Bibit lalu antar ke perkebunan · $150–$760</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      onRequestJob('farm_harvest', selectedScope);
+                      onClose();
+                    }}
+                    className="p-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-yellow-400/25 text-left flex items-start gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Warehouse className="w-4 h-4 text-yellow-400 mt-0.5 shrink-0" />
+                    <div>
+                      <div className="font-bold text-white">Angkut Hasil Perkebunan</div>
+                      <div className="text-[11px] text-slate-400">Ambil panen kebun ke Gudang Tani atau Rumah Warga · $170–$820</div>
                     </div>
                   </button>
                 </div>

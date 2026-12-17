@@ -5,14 +5,18 @@ import {
   AmusementParkAnimRefs,
   buildInnerFullFoliageCardsGeometry,
   buildOuterFoliageCardsGeometry,
+  createAgriWarehouseGroup,
   createAmusementParkRides,
   createBusStopMesh,
   createEnterableSkyscraper,
   createFishMarketStallGroup,
   createOuterFoliageLeafMaterial,
+  createParkBenchMesh,
+  createPlantationGroup,
   createRetailShopGroup,
   createTunnelEarthMoundGroup,
   getArchGlassMat,
+  getBilingualSignMaterial,
   getPBRMat,
   getStreetLampConeGeometry,
   getStreetLampGlowMaterials,
@@ -246,14 +250,107 @@ export function evaluateWalkableSurfaceY(w: WalkableSurface, x: number, z: numbe
   return THREE.MathUtils.lerp(w.rampStartY, w.rampEndY, t);
 }
 
+export const HIGHLAND_PLATEAU_HEIGHT = 12.5;
+
+export function isHighlandMacroCell(mx: number, mz: number): boolean {
+  // Keep Core City (0,0), inner ring (|mx|<=1 && |mz|<=1), and South City (0,2) at lowland elevation
+  if (Math.max(Math.abs(mx), Math.abs(mz)) <= 1) return false;
+  if (mx === 0 && mz === 2) return false;
+  // Keep all 8-city railway loop station hubs flat at lowland elevation
+  if (mz === -2 && Math.abs(mx) <= 1) return false;
+  // Keep fixed sea-lake coastal cells & immediate bay basins free from highland lifting
+  if (
+    (mx === -2 && mz === 1) ||
+    (mx === 2 && mz === 1) ||
+    (mx === 2 && mz === -1) ||
+    (mx === -2 && mz === -1) ||
+    (mx === 1 && mz === 2) ||
+    (mx === 0 && mz === -3)
+  ) {
+    return false;
+  }
+  // Curated lush non-snow highland plateau cities (drivable uphill switchbacks + plantations + hiking trails!)
+  if (
+    (mx === 2 && mz === 0) ||
+    (mx === -1 && mz === 2) ||
+    (mx === -2 && mz === 2) ||
+    (mx === 1 && mz === 3)
+  ) {
+    return true;
+  }
+  // Curated snowy alpine highland city
+  if (mx === -2 && mz === -2) return true;
+  return hash2D(mx, mz, 977) < 0.28;
+}
+
+export function getHighlandCoverage(x: number, z: number): number {
+  const fx = x / CELL_SIZE;
+  const fz = z / CELL_SIZE;
+  const mx0 = Math.floor(fx);
+  const mz0 = Math.floor(fz);
+  // 0.32..0.72 keeps each city's +/-84m street grid completely level at 12.5m while creating smooth ~128m uphill climbs
+  const tx = smoothstep(0.32, 0.72, fx - mx0);
+  const tz = smoothstep(0.32, 0.72, fz - mz0);
+
+  const h00 = isHighlandMacroCell(mx0, mz0) ? 1 : 0;
+  const h10 = isHighlandMacroCell(mx0 + 1, mz0) ? 1 : 0;
+  const h01 = isHighlandMacroCell(mx0, mz0 + 1) ? 1 : 0;
+  const h11 = isHighlandMacroCell(mx0 + 1, mz0 + 1) ? 1 : 0;
+
+  const hx0 = h00 + (h10 - h00) * tx;
+  const hx1 = h01 + (h11 - h01) * tx;
+  let cov = hx0 + (hx1 - hx0) * tz;
+  if (cov <= 0.001) return 0;
+
+  // Protect Core City, Danau Raya, Camping Ground & Sakura Park with a smooth collar
+  const coreDx = Math.max(-182 - x, x - 288, 0);
+  const coreDz = Math.max(-182 - z, z - 378, 0);
+  const coreDist = Math.hypot(coreDx, coreDz);
+  if (coreDist < 38) {
+    cov *= smoothstep(6, 38, coreDist);
+  }
+
+  // Keep Grand Closed Railway Loop flat
+  const railDist = getMinDistToRailLoop(x, z);
+  if (railDist < 36) {
+    cov *= smoothstep(12, 36, railDist);
+  }
+
+  // Protect fixed coastal sea-lakes from highland uplift
+  for (let i = 0; i < FIXED_ORGANIC_SEA_LAKES.length; i++) {
+    const sea = FIXED_ORGANIC_SEA_LAKES[i];
+    const dist = Math.hypot(x - sea.cx, z - sea.cz);
+    const guard = sea.maxBoundRadius + 46;
+    if (dist < guard) {
+      cov *= smoothstep(sea.maxBoundRadius + 4, guard, dist);
+    }
+  }
+  return cov;
+}
+
+export function getHighlandBaseY(x: number, z: number): number {
+  const cov = getHighlandCoverage(x, z);
+  if (cov <= 0.001) return 0;
+  return cov * HIGHLAND_PLATEAU_HEIGHT;
+}
+
 export function isSnowMacroCell(mx: number, mz: number): boolean {
   // Keep Core City (0,0), inner ring (|mx|<=1 && |mz|<=1), and South City (0,2) snow-free
   if (Math.max(Math.abs(mx), Math.abs(mz)) <= 1) return false;
   if (mx === 0 && mz === 2) return false;
+  // Keep curated agricultural highland plateau cities lush & snow-free
+  if (
+    (mx === 2 && mz === 0) ||
+    (mx === -1 && mz === 2) ||
+    (mx === -2 && mz === 2) ||
+    (mx === 1 && mz === 3)
+  ) {
+    return false;
+  }
   // Distant northern snow mountain cities KU2 (0,-2), KTU2 (1,-2), KBU2 (-1,-2) & outer regions
   if (mz === -2 && Math.abs(mx) <= 1) return true;
-  if (mx === 2 && mz === 0) return true;
   if (mx === -2 && mz === 0) return true;
+  if (mx === -2 && mz === -2) return true;
   if (mz <= -2) return hash2D(mx, mz, 919) < 0.72;
   return hash2D(mx, mz, 919) < 0.36;
 }
@@ -292,27 +389,41 @@ export function getCityInfo(mx: number, mz: number): { code: string; name: strin
   if (mx === 0 && mz === -2) return { code: 'KU2', name: 'Kota Salju Utara' };
   if (mx === 1 && mz === -2) return { code: 'KTU2', name: 'Kota Salju Timur' };
   if (mx === -1 && mz === -2) return { code: 'KBU2', name: 'Kota Salju Barat' };
+  if (mx === 2 && mz === 0) return { code: 'KBT', name: 'Kota Bukit Timur (Dataran Tinggi)' };
+  if (mx === -1 && mz === 2) return { code: 'KLS', name: 'Kota Lereng Selatan (Dataran Tinggi)' };
+  if (mx === -2 && mz === 2) return { code: 'KPB', name: 'Kota Puncak Barat (Dataran Tinggi)' };
+  if (mx === 1 && mz === 3) return { code: 'KPT', name: 'Kota Puncak Tenggara (Dataran Tinggi)' };
+  if (mx === -2 && mz === -2) return { code: 'KPS', name: 'Kota Puncak Salju (Dataran Tinggi)' };
   const biome = getMacroBiome(mx, mz);
   const isSnow = isSnowMacroCell(mx, mz);
+  const isHighland = isHighlandMacroCell(mx, mz);
   const prefix = biome === 'city' ? 'K' : biome === 'village' ? 'D' : biome === 'lake' ? 'L' : 'B';
   const dirX = mx === 0 ? '' : `${mx > 0 ? 'T' : 'B'}${Math.abs(mx)}`;
   const dirZ = mz === 0 ? '' : `${mz > 0 ? 'S' : 'U'}${Math.abs(mz)}`;
   const code = `${prefix}${dirX}${dirZ || '0'}`;
   const biomeLabel = isSnow
-    ? biome === 'city'
-      ? 'Kota Salju'
-      : biome === 'village'
-        ? 'Desa Salju'
-        : biome === 'lake'
-          ? 'Danau Es'
-          : 'Bukit Salju'
-    : biome === 'city'
-      ? 'Kota'
-      : biome === 'village'
-        ? 'Desa'
-        : biome === 'lake'
-          ? 'Kawasan Danau'
-          : 'Perbukitan';
+    ? isHighland
+      ? 'Pegunungan Salju'
+      : biome === 'city'
+        ? 'Kota Salju'
+        : biome === 'village'
+          ? 'Desa Salju'
+          : biome === 'lake'
+            ? 'Danau Es'
+            : 'Bukit Salju'
+    : isHighland
+      ? biome === 'city'
+        ? 'Kota Dataran Tinggi'
+        : biome === 'village'
+          ? 'Desa Pegunungan'
+          : 'Dataran Tinggi'
+      : biome === 'city'
+        ? 'Kota'
+        : biome === 'village'
+          ? 'Desa'
+          : biome === 'lake'
+            ? 'Kawasan Danau'
+            : 'Perbukitan';
   return { code, name: `${biomeLabel} ${code}` };
 }
 
@@ -1179,6 +1290,341 @@ export const GRAND_LAKE_BOUNDS = {
   maxZ: 345,
 };
 
+// =========================================================================
+// RANDOM ORGANIC SEA-LIKE GREAT LAKES WITH SANDY BEACHES ("DANAU LAUT & PANTAI")
+// Non-rectangular multi-harmonic bays/lagoons scattered across the open world
+// =========================================================================
+export interface SeaLakeDef {
+  id: string;
+  name: string;
+  cx: number;
+  cz: number;
+  baseRadius: number;
+  beachWidth: number;
+  orientAngle: number;
+  a2: number;
+  a3: number;
+  a4: number;
+  a5: number;
+  p2: number;
+  p3: number;
+  p4: number;
+  p5: number;
+  pierAngle: number;
+  maxBoundRadius: number;
+}
+
+const SEA_LAKE_SUPER_CELL = 960; // 3x3 macro-cells per procedural ocean-bay region
+const SEA_LAKE_NAMES = [
+  'Pantai Teluk Biru',
+  'Pantai Pasir Emas',
+  'Teluk Samudra Indah',
+  'Pantai Karang Mutiara',
+  'Laguna Ombak Tenang',
+  'Pantai Kelapa Hijau',
+  'Teluk Senja Permata',
+  'Pantai Bintang Laut',
+  'Teluk Cakrawala',
+  'Pantai Air Jernih',
+];
+
+function createSeaLakeDef(
+  id: string,
+  name: string,
+  cx: number,
+  cz: number,
+  baseRadius: number,
+  beachWidth: number,
+  seedA: number,
+  seedB: number
+): SeaLakeDef {
+  const orientAngle = hash2D(seedA, seedB, 911) * Math.PI * 2;
+  // Multi-harmonic organic coastline (coves, bays, curved headlands — never boxy or plain circle!)
+  const a2 = 0.14 + hash2D(seedA, seedB, 912) * 0.11;
+  const a3 = 0.08 + hash2D(seedA, seedB, 913) * 0.10;
+  const a4 = 0.05 + hash2D(seedA, seedB, 914) * 0.07;
+  const a5 = 0.03 + hash2D(seedA, seedB, 915) * 0.05;
+  const p2 = hash2D(seedA, seedB, 916) * Math.PI * 2;
+  const p3 = hash2D(seedA, seedB, 917) * Math.PI * 2;
+  const p4 = hash2D(seedA, seedB, 918) * Math.PI * 2;
+  const p5 = hash2D(seedA, seedB, 919) * Math.PI * 2;
+  const pierAngle = hash2D(seedA, seedB, 920) * Math.PI * 2;
+  const maxBoundRadius = baseRadius * (1 + a2 + a3 + a4 + a5) + beachWidth + 24;
+  return {
+    id,
+    name,
+    cx,
+    cz,
+    baseRadius,
+    beachWidth,
+    orientAngle,
+    a2,
+    a3,
+    a4,
+    a5,
+    p2,
+    p3,
+    p4,
+    p5,
+    pierAngle,
+    maxBoundRadius,
+  };
+}
+
+// Curated-random near-world coastal bays & sea-lakes placed in scenic open spots around the cities
+const FIXED_ORGANIC_SEA_LAKES: SeaLakeDef[] = [
+  createSeaLakeDef('sea_west_bay', 'Pantai Teluk Barat', -615, 290, 134, 28, 17, 41),
+  createSeaLakeDef('sea_east_gold', 'Pantai Pasir Emas', 645, 315, 148, 30, 29, 63),
+  createSeaLakeDef('sea_ne_ocean', 'Teluk Samudra Timur', 705, -295, 140, 28, 53, 19),
+  createSeaLakeDef('sea_nw_coral', 'Pantai Karang Indah', -690, -310, 136, 26, 71, 37),
+  createSeaLakeDef('sea_south_lagoon', 'Pantai Laguna Selatan', 375, 685, 126, 26, 83, 47),
+  createSeaLakeDef('sea_north_frost', 'Teluk Salju Utara', 85, -985, 144, 28, 97, 13),
+];
+
+const proceduralSeaLakeCache = new Map<string, SeaLakeDef | null>();
+
+function getProceduralSeaLakeForSuperCell(sx: number, sz: number): SeaLakeDef | null {
+  // Keep inner 3x3 super-cell core managed by FIXED_ORGANIC_SEA_LAKES & Core City
+  if (Math.abs(sx) <= 0 && Math.abs(sz) <= 0) return null;
+  const key = `${sx},${sz}`;
+  if (proceduralSeaLakeCache.has(key)) {
+    return proceduralSeaLakeCache.get(key) ?? null;
+  }
+
+  // ~44% of outer super-regions get a massive random organic sea-like lake with sandy beaches
+  if (hash2D(sx, sz, 941) > 0.44) {
+    proceduralSeaLakeCache.set(key, null);
+    return null;
+  }
+
+  const cx = sx * SEA_LAKE_SUPER_CELL + (hash2D(sx, sz, 942) - 0.5) * 460;
+  const cz = sz * SEA_LAKE_SUPER_CELL + (hash2D(sx, sz, 943) - 0.5) * 460;
+  const baseRadius = 112 + hash2D(sx, sz, 944) * 56; // 224m - 336m wide sea-lake!
+  const beachWidth = 24 + hash2D(sx, sz, 945) * 11;
+
+  // Keep clear of Core City, South Landmass, Fixed Sea-Lakes, Highland Plateaus & Main Train Stations
+  if (cx > -420 && cx < 460 && cz > -420 && cz < 540) {
+    proceduralSeaLakeCache.set(key, null);
+    return null;
+  }
+  if (getHighlandCoverage(cx, cz) > 0.05) {
+    proceduralSeaLakeCache.set(key, null);
+    return null;
+  }
+  for (const fixed of FIXED_ORGANIC_SEA_LAKES) {
+    if (Math.hypot(cx - fixed.cx, cz - fixed.cz) < fixed.maxBoundRadius + baseRadius + 90) {
+      proceduralSeaLakeCache.set(key, null);
+      return null;
+    }
+  }
+  const nearStation = TRAIN_STATIONS.some((st) => Math.hypot(cx - st.x, cz - st.z) < baseRadius + 85);
+  if (nearStation) {
+    proceduralSeaLakeCache.set(key, null);
+    return null;
+  }
+
+  const nameIdx = Math.floor(hash2D(sx, sz, 946) * SEA_LAKE_NAMES.length) % SEA_LAKE_NAMES.length;
+  const sea = createSeaLakeDef(
+    `sea_proc_${sx}_${sz}`,
+    SEA_LAKE_NAMES[nameIdx],
+    cx,
+    cz,
+    baseRadius,
+    beachWidth,
+    sx * 31 + 7,
+    sz * 47 + 11
+  );
+  if (proceduralSeaLakeCache.size > 120) {
+    const first = proceduralSeaLakeCache.keys().next().value;
+    if (first) proceduralSeaLakeCache.delete(first);
+  }
+  proceduralSeaLakeCache.set(key, sea);
+  return sea;
+}
+
+export function getSeaLakeRadiusAtAngle(sea: SeaLakeDef, angle: number): number {
+  const a = angle - sea.orientAngle;
+  const harmonic =
+    1 +
+    sea.a2 * Math.cos(2 * a + sea.p2) +
+    sea.a3 * Math.cos(3 * a + sea.p3) +
+    sea.a4 * Math.cos(4 * a + sea.p4) +
+    sea.a5 * Math.cos(5 * a + sea.p5);
+  return sea.baseRadius * Math.max(0.54, Math.min(1.44, harmonic));
+}
+
+export function getSeaLakePierCoords(sea: SeaLakeDef): {
+  shoreX: number;
+  shoreZ: number;
+  midX: number;
+  midZ: number;
+  tipX: number;
+  tipZ: number;
+  dirX: number;
+  dirZ: number;
+  length: number;
+} {
+  const rShore = getSeaLakeRadiusAtAngle(sea, sea.pierAngle);
+  const cosA = Math.cos(sea.pierAngle);
+  const sinA = Math.sin(sea.pierAngle);
+  // Pier starts 4m up onto dry sand and extends 18m inward into the bay water
+  const length = 22;
+  const shoreX = sea.cx + cosA * (rShore + 4);
+  const shoreZ = sea.cz + sinA * (rShore + 4);
+  const dirX = -cosA;
+  const dirZ = -sinA;
+  const tipX = shoreX + dirX * length;
+  const tipZ = shoreZ + dirZ * length;
+  return {
+    shoreX,
+    shoreZ,
+    midX: (shoreX + tipX) * 0.5,
+    midZ: (shoreZ + tipZ) * 0.5,
+    tipX,
+    tipZ,
+    dirX,
+    dirZ,
+    length,
+  };
+}
+
+export function getSeaLakesInBounds(centerX: number, centerZ: number, halfSpan: number): SeaLakeDef[] {
+  const out: SeaLakeDef[] = [];
+  const margin = halfSpan + 240;
+
+  for (let i = 0; i < FIXED_ORGANIC_SEA_LAKES.length; i++) {
+    const sea = FIXED_ORGANIC_SEA_LAKES[i];
+    if (Math.abs(sea.cx - centerX) <= margin && Math.abs(sea.cz - centerZ) <= margin) {
+      out.push(sea);
+    }
+  }
+
+  const minSx = Math.floor((centerX - margin) / SEA_LAKE_SUPER_CELL);
+  const maxSx = Math.ceil((centerX + margin) / SEA_LAKE_SUPER_CELL);
+  const minSz = Math.floor((centerZ - margin) / SEA_LAKE_SUPER_CELL);
+  const maxSz = Math.ceil((centerZ + margin) / SEA_LAKE_SUPER_CELL);
+
+  for (let sz = minSz; sz <= maxSz; sz++) {
+    for (let sx = minSx; sx <= maxSx; sx++) {
+      const sea = getProceduralSeaLakeForSuperCell(sx, sz);
+      if (sea && Math.abs(sea.cx - centerX) <= margin && Math.abs(sea.cz - centerZ) <= margin) {
+        out.push(sea);
+      }
+    }
+  }
+  return out;
+}
+
+const seaLakeSvgPolyCache = new Map<
+  string,
+  { beachPoints: string; waterPoints: string; deepPoints: string }
+>();
+
+export function getSeaLakeSvgPolygons(sea: SeaLakeDef): {
+  beachPoints: string;
+  waterPoints: string;
+  deepPoints: string;
+} {
+  const cached = seaLakeSvgPolyCache.get(sea.id);
+  if (cached) return cached;
+
+  const steps = 44;
+  const beachPts: string[] = [];
+  const waterPts: string[] = [];
+  const deepPts: string[] = [];
+  for (let i = 0; i < steps; i++) {
+    const ang = (i / steps) * Math.PI * 2;
+    const rWater = getSeaLakeRadiusAtAngle(sea, ang);
+    const rBeach = rWater + sea.beachWidth;
+    const rDeep = Math.max(24, rWater - 26);
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    beachPts.push(`${(sea.cx + c * rBeach).toFixed(0)},${(sea.cz + s * rBeach).toFixed(0)}`);
+    waterPts.push(`${(sea.cx + c * rWater).toFixed(0)},${(sea.cz + s * rWater).toFixed(0)}`);
+    deepPts.push(`${(sea.cx + c * rDeep).toFixed(0)},${(sea.cz + s * rDeep).toFixed(0)}`);
+  }
+  const result = {
+    beachPoints: beachPts.join(' '),
+    waterPoints: waterPts.join(' '),
+    deepPoints: deepPts.join(' '),
+  };
+  if (seaLakeSvgPolyCache.size > 100) {
+    const first = seaLakeSvgPolyCache.keys().next().value;
+    if (first) seaLakeSvgPolyCache.delete(first);
+  }
+  seaLakeSvgPolyCache.set(sea.id, result);
+  return result;
+}
+
+export function getSeaLakeInfo(x: number, z: number): {
+  sea: SeaLakeDef | null;
+  waterDepth: number;
+  beachFactor: number;
+  distToShore: number;
+  onPier: boolean;
+} {
+  let bestSea: SeaLakeDef | null = null;
+  let bestWaterDepth = 0;
+  let bestBeachFactor = 0;
+  let bestDistToShore = 9999;
+  let onPier = false;
+
+  const evaluateSea = (sea: SeaLakeDef) => {
+    const dx = x - sea.cx;
+    const dz = z - sea.cz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq > sea.maxBoundRadius * sea.maxBoundRadius) return;
+
+    const d = Math.sqrt(dSq);
+    const ang = Math.atan2(dz, dx);
+    const shoreR = getSeaLakeRadiusAtAngle(sea, ang);
+    const distToShore = d - shoreR; // < 0 inside water, > 0 on sandy beach / land
+
+    // Check wooden beachfront pier footprint
+    const pier = getSeaLakePierCoords(sea);
+    const relX = x - pier.shoreX;
+    const relZ = z - pier.shoreZ;
+    const along = relX * pier.dirX + relZ * pier.dirZ;
+    const perp = Math.abs(-relX * pier.dirZ + relZ * pier.dirX);
+    const hitPier = along >= -1.5 && along <= pier.length + 1.0 && perp <= 2.65;
+
+    const waterDepth = distToShore < 3 ? smoothstep(3, -24, distToShore) : 0;
+    const beachFactor =
+      distToShore <= sea.beachWidth + 10
+        ? smoothstep(sea.beachWidth + 10, sea.beachWidth - 3, distToShore)
+        : 0;
+
+    if (waterDepth > bestWaterDepth || beachFactor > bestBeachFactor || hitPier) {
+      bestSea = sea;
+      if (waterDepth > bestWaterDepth) bestWaterDepth = waterDepth;
+      if (beachFactor > bestBeachFactor) bestBeachFactor = beachFactor;
+      if (distToShore < bestDistToShore) bestDistToShore = distToShore;
+      if (hitPier) onPier = true;
+    }
+  };
+
+  for (let i = 0; i < FIXED_ORGANIC_SEA_LAKES.length; i++) {
+    evaluateSea(FIXED_ORGANIC_SEA_LAKES[i]);
+  }
+
+  const baseSx = Math.round(x / SEA_LAKE_SUPER_CELL);
+  const baseSz = Math.round(z / SEA_LAKE_SUPER_CELL);
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const sea = getProceduralSeaLakeForSuperCell(baseSx + dx, baseSz + dz);
+      if (sea) evaluateSea(sea);
+    }
+  }
+
+  return {
+    sea: bestSea,
+    waterDepth: bestWaterDepth,
+    beachFactor: bestBeachFactor,
+    distToShore: bestDistToShore,
+    onPier,
+  };
+}
+
 export const CAMPING_AREA_BOUNDS = {
   minX: 162,
   maxX: 224,
@@ -1338,14 +1784,179 @@ export function getCoreEastRiverBridgeHeight(x: number, z: number): number {
   return deckTop;
 }
 
+// =========================================================================
+// DEEP SMALL CITY RIVERS ("SUNGAI KECIL ANTAR KOTA") WITH LOW BRIDGES
+// Wide enough for 2 boats side-by-side (10.8m navigable width), recessed deep
+// below road level (-1.65m water surface, -2.90m bed) so bridges stay low (+0.58m)!
+// =========================================================================
+export const SMALL_RIVER_HALF_WIDTH = 5.4;
+export const SMALL_RIVER_WATER_Y = -1.65;
+
+function getSmallRiverRowBaseZ(mz: number): number {
+  if (mz === 0) return 52;
+  if (mz === -1) return -242;
+  if (mz === -2) return -562;
+  if (mz === 1) return 466;
+  if (mz === 2) return 702;
+  return mz * CELL_SIZE + (hash2D(0, mz, 913) - 0.5) * 92;
+}
+
+export function getSmallRiverRowZ(mz: number, x: number): number {
+  const baseZ = getSmallRiverRowBaseZ(mz);
+  const amp = mz === 0 || mz === 1 ? 18 : 22;
+  return baseZ + Math.sin(x * 0.0082 + mz * 1.35) * amp + Math.cos(x * 0.019 - mz * 0.65) * 7;
+}
+
+export function hasSmallRiverCol(mx: number): boolean {
+  if (mx === -1) return true;
+  if (mx === 0 || mx === 1) return false;
+  return Math.abs(mx) % 2 === 0;
+}
+
+export function getSmallRiverColX(mx: number, z: number): number {
+  const baseX = mx === -1 ? -248 : mx * CELL_SIZE + (mx > 0 ? 58 : -58);
+  return baseX + Math.sin(z * 0.008 + mx * 1.7) * 18 + Math.cos(z * 0.018 + mx * 0.5) * 6;
+}
+
+function getSmallRiverCoreExclusionFade(x: number, z: number): number {
+  // Keep Core City, Danau Biru, Danau Raya, Camping Ground & Sakura Park intact
+  const dx = Math.max(-162 - x, x - 278, 0);
+  const dz = Math.max(-162 - z, z - 368, 0);
+  const outsideDist = Math.hypot(dx, dz);
+  if (outsideDist <= 2) return 0;
+  return smoothstep(2, 26, outsideDist);
+}
+
+export function getSmallRiverWaterSurfaceY(x: number, z: number): number {
+  const mainDist = getInterCityRiverBridgeDistance(x, z);
+  if (mainDist < 42) {
+    return THREE.MathUtils.lerp(WATER_SURFACE_Y, SMALL_RIVER_WATER_Y, smoothstep(12, 42, mainDist));
+  }
+  return SMALL_RIVER_WATER_Y;
+}
+
+export function getSmallCityRiverInfo(x: number, z: number): {
+  depth: number;
+  dist: number;
+  waterSurfaceY: number;
+} {
+  const coreFade = getSmallRiverCoreExclusionFade(x, z);
+  const highlandCov = getHighlandCoverage(x, z);
+  const lowlandFade = coreFade * (1 - smoothstep(0.04, 0.24, highlandCov));
+  if (lowlandFade <= 0.001) {
+    return { depth: 0, dist: 999, waterSurfaceY: SMALL_RIVER_WATER_Y };
+  }
+
+  let bestDist = 999;
+  let bestFade = 0;
+
+  // 1. East-West meandering small rivers (passing through almost every city row)
+  const baseMz = Math.floor((z + CELL_SIZE / 2) / CELL_SIZE);
+  for (let dmz = -1; dmz <= 1; dmz++) {
+    const mz = baseMz + dmz;
+    // Row mz === 0 already has East Inter-City River on X >= 134, so mz === 0 small river serves the West cities (X <= -162)
+    let rowFade = lowlandFade;
+    if (mz === 0) {
+      if (x > -158) continue;
+      rowFade = Math.min(rowFade, smoothstep(-158, -182, x));
+    }
+    const rz = getSmallRiverRowZ(mz, x);
+    const d = Math.abs(z - rz);
+    if (d < bestDist) {
+      bestDist = d;
+      bestFade = rowFade;
+    }
+  }
+
+  // 2. North-South connecting small rivers linking outer cities vertically
+  const baseMx = Math.floor((x + CELL_SIZE / 2) / CELL_SIZE);
+  for (let dmx = -1; dmx <= 1; dmx++) {
+    const mx = baseMx + dmx;
+    if (!hasSmallRiverCol(mx)) continue;
+    const rx = getSmallRiverColX(mx, z);
+    const d = Math.abs(x - rx);
+    if (d < bestDist) {
+      bestDist = d;
+      bestFade = lowlandFade;
+    }
+  }
+
+  if (bestDist >= SMALL_RIVER_HALF_WIDTH + 14.5 || bestFade <= 0.001) {
+    return { depth: 0, dist: bestDist, waterSurfaceY: SMALL_RIVER_WATER_Y };
+  }
+
+  const depth =
+    smoothstep(SMALL_RIVER_HALF_WIDTH + 3.8, SMALL_RIVER_HALF_WIDTH - 1.1, bestDist) * bestFade;
+  return {
+    depth,
+    dist: bestFade > 0.15 ? bestDist : 999,
+    waterSurfaceY: getSmallRiverWaterSurfaceY(x, z),
+  };
+}
+
+export function getSmallRiverPolylinesInBounds(
+  centerX: number,
+  centerZ: number,
+  halfSpan: number
+): string[] {
+  const polylines: string[] = [];
+  const step = halfSpan > 900 ? 48 : 28;
+  const minX = Math.floor((centerX - halfSpan - 60) / step) * step;
+  const maxX = Math.ceil((centerX + halfSpan + 60) / step) * step;
+  const minZ = Math.floor((centerZ - halfSpan - 60) / step) * step;
+  const maxZ = Math.ceil((centerZ + halfSpan + 60) / step) * step;
+
+  const minMz = Math.floor((minZ + CELL_SIZE / 2) / CELL_SIZE) - 1;
+  const maxMz = Math.floor((maxZ + CELL_SIZE / 2) / CELL_SIZE) + 1;
+  for (let mz = minMz; mz <= maxMz; mz++) {
+    let seg: string[] = [];
+    for (let x = minX; x <= maxX; x += step) {
+      if (mz === 0 && x > -164) {
+        if (seg.length >= 2) polylines.push(seg.join(' '));
+        seg = [];
+        continue;
+      }
+      const z = getSmallRiverRowZ(mz, x);
+      if (getSmallRiverCoreExclusionFade(x, z) > 0.2 && z >= minZ - 80 && z <= maxZ + 80) {
+        seg.push(`${x.toFixed(0)},${z.toFixed(0)}`);
+      } else {
+        if (seg.length >= 2) polylines.push(seg.join(' '));
+        seg = [];
+      }
+    }
+    if (seg.length >= 2) polylines.push(seg.join(' '));
+  }
+
+  const minMx = Math.floor((minX + CELL_SIZE / 2) / CELL_SIZE) - 1;
+  const maxMx = Math.floor((maxX + CELL_SIZE / 2) / CELL_SIZE) + 1;
+  for (let mx = minMx; mx <= maxMx; mx++) {
+    if (!hasSmallRiverCol(mx)) continue;
+    let seg: string[] = [];
+    for (let z = minZ; z <= maxZ; z += step) {
+      const x = getSmallRiverColX(mx, z);
+      if (getSmallRiverCoreExclusionFade(x, z) > 0.2 && x >= minX - 80 && x <= maxX + 80) {
+        seg.push(`${x.toFixed(0)},${z.toFixed(0)}`);
+      } else {
+        if (seg.length >= 2) polylines.push(seg.join(' '));
+        seg = [];
+      }
+    }
+    if (seg.length >= 2) polylines.push(seg.join(' '));
+  }
+
+  return polylines;
+}
+
 /**
- * Gentle-slope elevated steel railway bridge lift wherever the railway loop crosses the Inter-City River,
+ * Gentle-slope elevated steel railway bridge lift wherever the railway loop crosses rivers,
  * allowing boats & jetskis to glide cleanly underneath passing trains without steep climbs.
  */
 export function getRailBridgeY(x: number, z: number): number {
   const minDist = getInterCityRiverBridgeDistance(x, z);
-  if (minDist >= 33.5) return 0;
-  return 2.75 * smoothstep(33.5, 11.5, minDist);
+  const mainLift = minDist < 33.5 ? 2.75 * smoothstep(33.5, 11.5, minDist) : 0;
+  const smallInfo = getSmallCityRiverInfo(x, z);
+  const smallLift = smallInfo.dist < 19.5 ? 0.58 * smoothstep(19.5, 6.2, smallInfo.dist) : 0;
+  return Math.max(mainLift, smallLift);
 }
 
 // =========================================================================
@@ -1373,7 +1984,7 @@ export function getMacroBiome(mx: number, mz: number): MacroBiome {
   if (mx === 0 && mz === 0) return 'core';
   if (mx === 0 && mz === 1) return 'village'; // South Landmass across Grand Lake!
   if (mx === 0 && mz === 2) return 'city';    // Bustling South City connected beyond the Long Bridge!
-  // Force major bustling cities at all outer Train Station hubs AND right beyond main tunnels!
+  // Force major bustling cities at all outer Train Station hubs, main tunnels & curated highlands!
   if (
     (mx === 1 && mz === -1) ||
     (mx === -1 && mz === -1) ||
@@ -1382,9 +1993,20 @@ export function getMacroBiome(mx: number, mz: number): MacroBiome {
     (mx === -1 && mz === -2) ||
     (mx === -1 && mz === 0) ||
     (mx === 0 && mz === -1) ||
-    (mx === 1 && mz === 0)
+    (mx === 1 && mz === 0) ||
+    (mx === 2 && mz === 0) ||
+    (mx === -1 && mz === 2) ||
+    (mx === -2 && mz === 2) ||
+    (mx === 1 && mz === 3) ||
+    (mx === -2 && mz === -2)
   ) {
     return 'city';
+  }
+  if (isHighlandMacroCell(mx, mz)) {
+    const hh = hash2D(mx, mz, 779);
+    if (hh < 0.44) return 'city';
+    if (hh < 0.78) return 'village';
+    return 'hills';
   }
   const h = hash2D(mx, mz, 777);
   if (h < 0.36) return 'city';
@@ -1399,12 +2021,15 @@ function hasHorizontalEdge(mx: number, mz: number): boolean {
   if (mx === 1 && mz === 1) return false; // Keep Taman Bunga Sakura completely free of cross-roads!
   if (mx === 0 && mz === 2) return true;  // South Landmass connects straight into South City!
   if (mx === 0 && mz === 0) return true;  // North Tunnel exit
+  if (mx === 1 && mz === 3) return true;  // Approach to Highland City KPT
   return mz % 2 === 0 || hash2D(mx, mz, 501) > 0.34;
 }
 
 function hasVerticalEdge(mx: number, mz: number): boolean {
   // Left edge of cell (mx, mz) at x = mx * 320 - 160
   if ((mx === 0 || mx === 1) && mz === 0) return true; // Core West Tunnel & East exit
+  if (mx === 2 && mz === 0) return true; // East approach climbing into Kota Bukit Timur (Dataran Tinggi)
+  if ((mx === 0 || mx === -1) && mz === 2) return true; // South-West approach climbing into Kota Lereng Selatan & Kota Puncak Barat
   if ((mx === 0 || mx === 1) && mz === 1) return false; // Keep Grand Lake east/west peninsulas intact without submerged roads
   return mx % 2 === 0 || hash2D(mx, mz, 601) > 0.34;
 }
@@ -1484,13 +2109,29 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
     // Bustling South City pinned cleanly at (0, 640) so Terminal Kota Selatan aligns with central block!
     hubX = 0;
     hubZ = 640;
+  } else if (mx === 2 && mz === 0) {
+    hubX = 640;
+    hubZ = 0;
+  } else if (mx === -1 && mz === 2) {
+    hubX = -320;
+    hubZ = 640;
+  } else if (mx === -2 && mz === 2) {
+    hubX = -640;
+    hubZ = 640;
+  } else if (mx === 1 && mz === 3) {
+    hubX = 320;
+    hubZ = 960;
+  } else if (mx === -2 && mz === -2) {
+    hubX = -640;
+    hubZ = -640;
   } else if (mx === 1 && mz === 1) {
     // Keep cell (1, 1) center east & south of Sakura Park
     hubX = Math.max(336, hubX);
     hubZ = Math.max(336, hubZ);
   }
 
-  if (biome === 'lake') {
+  const isCellHighland = isHighlandMacroCell(mx, mz);
+  if (biome === 'lake' && !isCellHighland) {
     const lx = cx + (hash2D(mx, mz, 81) - 0.5) * 70;
     const lz = cz + (hash2D(mx, mz, 82) - 0.5) * 70;
     const lr = 42 + hash2D(mx, mz, 83) * 18;
@@ -1501,6 +2142,35 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
       pierX: lx - lr + 4,
       pierZ: lz,
     };
+  } else if (!isCellHighland && (biome === 'city' || biome === 'village') && !(mx === 0 && mz === 1) && hash2D(mx, mz, 847) < 0.34) {
+    // Random cozy small fishing lake ("Danau Kecil") in ~34% of cities/villages (not every city)
+    const lr = 21 + hash2D(mx, mz, 851) * 9;
+    const quadBase = Math.floor(hash2D(mx, mz, 849) * 4);
+    const cornerOffsets: [number, number][] = [
+      [118, 118],
+      [-118, 118],
+      [118, -118],
+      [-118, -118],
+    ];
+    for (let k = 0; k < 4; k++) {
+      const [ox, oz] = cornerOffsets[(quadBase + k) % 4];
+      const lx = cx + ox * 0.96 + (hash2D(mx, mz, 855 + k) - 0.5) * 14;
+      const lz = cz + oz * 0.96 + (hash2D(mx, mz, 865 + k) - 0.5) * 14;
+      if (getSmallRiverCoreExclusionFade(lx, lz) < 0.95) continue;
+      if (getInterCityRiverBridgeDistance(lx, lz) < lr + 28) continue;
+      if (getSmallCityRiverInfo(lx, lz).dist < lr + 22) continue;
+      if (getMinDistToRailLoop(lx, lz) < lr + 18) continue;
+      const nearStation = TRAIN_STATIONS.some((st) => Math.hypot(lx - st.x, lz - st.z) < lr + 28);
+      if (nearStation) continue;
+      lake = {
+        x: lx,
+        z: lz,
+        r: lr,
+        pierX: lx - lr + 3,
+        pierZ: lz,
+      };
+      break;
+    }
   }
 
   // Gather active edge ports for this cell
@@ -1572,8 +2242,8 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
       }
     }
 
-    // Connect each outer highway border port smoothly into the nearest perimeter city intersection
-    ports.forEach((pt) => {
+    // Connect each outer highway border port smoothly into the nearest perimeter city intersection (winding S-curves on highland climbs!)
+    ports.forEach((pt, idx) => {
       let targetX = hubX;
       let targetZ = hubZ;
       if (pt.inZ === 1) {
@@ -1590,37 +2260,60 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
         targetZ = hubZ + (pt.z < hubZ ? -28 : 28);
       }
 
+      const adjHighland =
+        isCellHighland ||
+        isHighlandMacroCell(mx - pt.inX, mz - pt.inZ);
       const ctrlX = pt.x + pt.inX * 36;
       const ctrlZ = pt.z + pt.inZ * 36;
-      const steps = 4;
+      const steps = adjHighland ? 12 : 4;
+      const dirSign = (idx + mx + mz) % 2 === 0 ? 1 : -1;
+      const perpX = -pt.inZ;
+      const perpZ = pt.inX;
       let prevX = pt.x;
       let prevZ = pt.z;
       for (let s = 1; s <= steps; s++) {
         const t = s / steps;
         const omt = 1 - t;
-        const nx = omt * omt * pt.x + 2 * omt * t * ctrlX + t * t * targetX;
-        const nz = omt * omt * pt.z + 2 * omt * t * ctrlZ + t * t * targetZ;
+        let nx = omt * omt * pt.x + 2 * omt * t * ctrlX + t * t * targetX;
+        let nz = omt * omt * pt.z + 2 * omt * t * ctrlZ + t * t * targetZ;
+        if (adjHighland) {
+          // Graceful uphill serpentine switchback wiggle (0 at endpoints t=0 & t=1)
+          const wave = Math.sin(t * Math.PI * 3.0) * Math.sin(t * Math.PI) * 26 * dirSign;
+          nx += perpX * wave;
+          nz += perpZ * wave;
+        }
         pushSeg(prevX, prevZ, nx, nz);
         prevX = nx;
         prevZ = nz;
       }
     });
   } else {
-    // Build smooth quadratic Bezier curves from each active port into the cell's internal junction/curve
+    // Build smooth quadratic Bezier curves (plus serpentine mountain switchbacks in highlands!)
     ports.forEach((pt, idx) => {
+      const adjHighland =
+        isCellHighland ||
+        isHighlandMacroCell(mx - pt.inX, mz - pt.inZ);
       const curveSwirl = (hash2D(mx, mz, 90 + idx) - 0.5) * 70;
       const ctrlX = pt.x + pt.inX * 82 + (pt.inX === 0 ? curveSwirl : 0);
       const ctrlZ = pt.z + pt.inZ * 82 + (pt.inZ === 0 ? curveSwirl : 0);
 
-      const steps = 8;
+      const steps = adjHighland ? 12 : 8;
+      const dirSign = (idx + mx + mz) % 2 === 0 ? 1 : -1;
+      const perpX = -pt.inZ;
+      const perpZ = pt.inX;
       let prevX = pt.x;
       let prevZ = pt.z;
       for (let s = 1; s <= steps; s++) {
         const t = s / steps;
         const omt = 1 - t;
-        const nx = omt * omt * pt.x + 2 * omt * t * ctrlX + t * t * hubX;
-        const nz = omt * omt * pt.z + 2 * omt * t * ctrlZ + t * t * hubZ;
-        const isTunnel = biome === 'hills' && s >= 3 && s <= 5 && idx % 2 === 0;
+        let nx = omt * omt * pt.x + 2 * omt * t * ctrlX + t * t * hubX;
+        let nz = omt * omt * pt.z + 2 * omt * t * ctrlZ + t * t * hubZ;
+        if (adjHighland) {
+          const wave = Math.sin(t * Math.PI * 2.5) * Math.sin(t * Math.PI) * 28 * dirSign;
+          nx += perpX * wave;
+          nz += perpZ * wave;
+        }
+        const isTunnel = !adjHighland && biome === 'hills' && s >= 3 && s <= 5 && idx % 2 === 0;
         const isTunnelPortal = isTunnel && (s === 3 || s === 5);
         pushSeg(prevX, prevZ, nx, nz, isTunnel, isTunnelPortal);
         prevX = nx;
@@ -1664,6 +2357,667 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
   const data: MacroCellData = { mx, mz, biome, hubX, hubZ, roadSegs, lake };
   macroCellCache.set(key, data);
   return data;
+}
+
+// =========================================================================
+// HIGHLAND HIKING TRAILS, PLANTATIONS, AGRI SHOPS & WAREHOUSES
+// =========================================================================
+
+export interface MountainTrailDef {
+  id: string;
+  mx: number;
+  mz: number;
+  cityName: string;
+  isSnow: boolean;
+  points: { x: number; z: number; elevOffset: number }[];
+  trailheadX: number;
+  trailheadZ: number;
+  summitX: number;
+  summitZ: number;
+  streamA: { x: number; z: number };
+  streamB: { x: number; z: number };
+  bridgeX: number;
+  bridgeZ: number;
+  bridgeYaw: number;
+  bridgeDeckY: number;
+  baseHighY: number;
+}
+
+export interface PlantationDef {
+  id: string;
+  mx: number;
+  mz: number;
+  title: string;
+  cropType: 'tea' | 'corn' | 'tomato' | 'mixed';
+  isHighland: boolean;
+  x: number;
+  z: number;
+  rotY: number;
+  dropX: number;
+  dropZ: number;
+}
+
+export interface WarehouseDef {
+  id: string;
+  cityCode: string;
+  cityName: string;
+  title: string;
+  isHighland: boolean;
+  x: number;
+  z: number;
+  dropX: number;
+  dropZ: number;
+}
+
+export interface AgriShopDef {
+  id: string;
+  cityCode: string;
+  cityName: string;
+  title: string;
+  isHighland: boolean;
+  x: number;
+  z: number;
+  dropX: number;
+  dropZ: number;
+}
+
+export const CORE_WAREHOUSE_DEF: WarehouseDef = {
+  id: 'core_warehouse',
+  cityCode: 'K0',
+  cityName: 'Kota Utama',
+  title: 'Gudang Hasil Tani Utama [K0]',
+  isHighland: false,
+  x: -86,
+  z: 25,
+  dropX: -86,
+  dropZ: 33,
+};
+
+export const CORE_AGRI_SHOP_DEF: AgriShopDef = {
+  id: 'core_agri_shop',
+  cityCode: 'K0',
+  cityName: 'Kota Utama',
+  title: 'Toko Pupuk & Bibit Tani [K0]',
+  isHighland: false,
+  x: -16,
+  z: -20,
+  dropX: -10.1,
+  dropZ: -20,
+};
+
+const mountainTrailCache = new Map<string, MountainTrailDef | null>();
+const plantationCache = new Map<string, PlantationDef | null>();
+const warehouseCache = new Map<string, WarehouseDef | null>();
+const agriShopCache = new Map<string, AgriShopDef | null>();
+
+function isPointClearOfInfraStatic(wx: number, wz: number, minRoadDist = 7.8): boolean {
+  if (wx > -158 && wx < 165 && wz > -135 && wz < 366) return false;
+  if (
+    wx >= CAMPING_AREA_BOUNDS.minX - 6 &&
+    wx <= CAMPING_AREA_BOUNDS.maxX + 6 &&
+    wz >= CAMPING_AREA_BOUNDS.minZ - 6 &&
+    wz <= CAMPING_AREA_BOUNDS.maxZ + 6
+  ) {
+    return false;
+  }
+  if (
+    wx >= SAKURA_PARK_BOUNDS.minX - 6 &&
+    wx <= SAKURA_PARK_BOUNDS.maxX + 6 &&
+    wz >= SAKURA_PARK_BOUNDS.minZ - 6 &&
+    wz <= SAKURA_PARK_BOUNDS.maxZ + 6
+  ) {
+    return false;
+  }
+  if (getInterCityRiverDepth(wx, wz) > 0.01) return false;
+  if (getSmallCityRiverInfo(wx, wz).depth > 0.01) return false;
+  const seaClr = getSeaLakeInfo(wx, wz);
+  if (seaClr.waterDepth > 0.01 || seaClr.beachFactor > 0.12) return false;
+  if (getMinDistToRailLoop(wx, wz) < 11.5) return false;
+  const mask = getProceduralRoadAndLakeMask(wx, wz);
+  if (mask.roadDist < minRoadDist || mask.lakeDepth > 0.02) return false;
+  for (const st of TRAIN_STATIONS) {
+    if (Math.hypot(wx - st.x, wz - st.z) < 20) return false;
+  }
+  for (const t of CABLE_CAR_TOWERS) {
+    if (Math.hypot(wx - t.x, wz - t.z) < (t.isStation ? 19 : 7.5)) return false;
+  }
+  for (const bs of CORE_BUS_DESTINATIONS) {
+    if (bs.cityCode !== 'K0' && Math.hypot(wx - bs.x, wz - bs.z) < 10.5) return false;
+  }
+  return true;
+}
+
+const CITY_BLOCK_SLOTS = [
+  { ox: 56, oz: -56 },  // NE
+  { ox: -56, oz: 56 },  // SW
+  { ox: 56, oz: 56 },   // SE
+  { ox: -56, oz: -56 }, // NW
+  { ox: 0, oz: 56 },    // S middle
+  { ox: 56, oz: 0 },    // E middle
+  { ox: -56, oz: 0 },   // W middle
+  { ox: 0, oz: -56 },   // N middle
+] as const;
+
+function getCityBlockSlotsAssignment(mx: number, mz: number): {
+  skySlot: { x: number; z: number } | null;
+  parkSlot: { x: number; z: number } | null;
+  shopSlot: { x: number; z: number } | null;
+  fishSlot1: { x: number; z: number } | null;
+  fishSlot2: { x: number; z: number } | null;
+  warehouseSlot: { x: number; z: number } | null;
+  agriSlot: { x: number; z: number } | null;
+} {
+  const cell = getMacroCellData(mx, mz);
+  if ((mx === 0 && mz === 0) || cell.biome !== 'city') {
+    return {
+      skySlot: null,
+      parkSlot: null,
+      shopSlot: null,
+      fishSlot1: null,
+      fishSlot2: null,
+      warehouseSlot: null,
+      agriSlot: null,
+    };
+  }
+  const used: { x: number; z: number }[] = [];
+  const checkBox = (bx: number, bz: number, hw: number, hd: number): boolean => {
+    const pts: [number, number][] = [
+      [0, 0],
+      [-hw, -hd],
+      [hw, -hd],
+      [-hw, hd],
+      [hw, hd],
+      [0, -hd],
+      [0, hd],
+      [-hw, 0],
+      [hw, 0],
+    ];
+    for (const [lx, lz] of pts) {
+      const wx = bx + lx;
+      const wz = bz + lz;
+      if (!isPointClearOfInfraStatic(wx, wz, 7.8)) return false;
+      if (Math.hypot(wx - cell.hubX, wz - (cell.hubZ - 14.2)) < 11.5) return false;
+    }
+    return true;
+  };
+  const pickSlot = (hw: number, hd: number): { x: number; z: number } | null => {
+    for (const s of CITY_BLOCK_SLOTS) {
+      const sx = cell.hubX + s.ox;
+      const sz = cell.hubZ + s.oz;
+      if (used.some((u) => Math.abs(u.x - sx) < 4 && Math.abs(u.z - sz) < 4)) continue;
+      if (checkBox(sx, sz, hw, hd)) {
+        const res = { x: sx, z: sz };
+        used.push(res);
+        return res;
+      }
+    }
+    return null;
+  };
+
+  const skySlot = pickSlot(9.2, 10.2);
+  const parkSlot = pickSlot(18.2, 16.0);
+  const shopSlot = pickSlot(13.2, 7.2);
+  const warehouseSlot = !isSnowMacroCell(mx, mz) ? pickSlot(12.2, 11.5) : null;
+  const agriSlot = !isSnowMacroCell(mx, mz) ? pickSlot(7.2, 7.2) : null;
+  const fishSlot1 = pickSlot(5.8, 5.2);
+  const fishSlot2 = pickSlot(5.8, 5.2);
+  return { skySlot, parkSlot, shopSlot, fishSlot1, fishSlot2, warehouseSlot, agriSlot };
+}
+
+export function getWarehouseForCityCell(mx: number, mz: number): WarehouseDef | null {
+  if (mx === 0 && mz === 0) return CORE_WAREHOUSE_DEF;
+  const key = `${mx},${mz}`;
+  if (warehouseCache.has(key)) return warehouseCache.get(key) ?? null;
+
+  const cell = getMacroCellData(mx, mz);
+  if (cell.biome !== 'city' || isSnowMacroCell(mx, mz)) {
+    warehouseCache.set(key, null);
+    return null;
+  }
+  const { warehouseSlot } = getCityBlockSlotsAssignment(mx, mz);
+  if (!warehouseSlot) {
+    warehouseCache.set(key, null);
+    return null;
+  }
+  const cInfo = getCityInfo(mx, mz);
+  const def: WarehouseDef = {
+    id: `wh_${mx}_${mz}`,
+    cityCode: cInfo.code,
+    cityName: cInfo.name,
+    title: `Gudang Hasil Tani ${cInfo.name} [${cInfo.code}]`,
+    isHighland: isHighlandMacroCell(mx, mz),
+    x: warehouseSlot.x,
+    z: warehouseSlot.z,
+    dropX: warehouseSlot.x,
+    dropZ: warehouseSlot.z + 9.2,
+  };
+  if (warehouseCache.size > 200) {
+    const first = warehouseCache.keys().next().value;
+    if (first) warehouseCache.delete(first);
+  }
+  warehouseCache.set(key, def);
+  return def;
+}
+
+export function getWarehousesInBounds(cx: number, cz: number, span = 1400): WarehouseDef[] {
+  const res: WarehouseDef[] = [];
+  if (Math.hypot(CORE_WAREHOUSE_DEF.x - cx, CORE_WAREHOUSE_DEF.z - cz) <= span + 200) {
+    res.push(CORE_WAREHOUSE_DEF);
+  }
+  const minMx = Math.floor((cx - span) / CELL_SIZE);
+  const maxMx = Math.ceil((cx + span) / CELL_SIZE);
+  const minMz = Math.floor((cz - span) / CELL_SIZE);
+  const maxMz = Math.ceil((cz + span) / CELL_SIZE);
+  for (let mz = minMz; mz <= maxMz; mz++) {
+    for (let mx = minMx; mx <= maxMx; mx++) {
+      if (mx === 0 && mz === 0) continue;
+      const wh = getWarehouseForCityCell(mx, mz);
+      if (wh && Math.hypot(wh.x - cx, wh.z - cz) <= span + 180) {
+        res.push(wh);
+      }
+    }
+  }
+  return res;
+}
+
+export function getAgriShopForCityCell(mx: number, mz: number): AgriShopDef | null {
+  if (mx === 0 && mz === 0) return CORE_AGRI_SHOP_DEF;
+  const key = `${mx},${mz}`;
+  if (agriShopCache.has(key)) return agriShopCache.get(key) ?? null;
+
+  const cell = getMacroCellData(mx, mz);
+  if (cell.biome !== 'city' || isSnowMacroCell(mx, mz)) {
+    agriShopCache.set(key, null);
+    return null;
+  }
+  const { agriSlot } = getCityBlockSlotsAssignment(mx, mz);
+  if (!agriSlot) {
+    agriShopCache.set(key, null);
+    return null;
+  }
+  const cInfo = getCityInfo(mx, mz);
+  const def: AgriShopDef = {
+    id: `agri_shop_${mx}_${mz}`,
+    cityCode: cInfo.code,
+    cityName: cInfo.name,
+    title: `Toko Pupuk & Bibit ${cInfo.name} [${cInfo.code}]`,
+    isHighland: isHighlandMacroCell(mx, mz),
+    x: agriSlot.x,
+    z: agriSlot.z,
+    dropX: agriSlot.x,
+    dropZ: agriSlot.z + 6.0,
+  };
+  if (agriShopCache.size > 200) {
+    const first = agriShopCache.keys().next().value;
+    if (first) agriShopCache.delete(first);
+  }
+  agriShopCache.set(key, def);
+  return def;
+}
+
+export function getAgriShopsInBounds(cx: number, cz: number, span = 1400): AgriShopDef[] {
+  const res: AgriShopDef[] = [];
+  if (Math.hypot(CORE_AGRI_SHOP_DEF.x - cx, CORE_AGRI_SHOP_DEF.z - cz) <= span + 200) {
+    res.push(CORE_AGRI_SHOP_DEF);
+  }
+  const minMx = Math.floor((cx - span) / CELL_SIZE);
+  const maxMx = Math.ceil((cx + span) / CELL_SIZE);
+  const minMz = Math.floor((cz - span) / CELL_SIZE);
+  const maxMz = Math.ceil((cz + span) / CELL_SIZE);
+  for (let mz = minMz; mz <= maxMz; mz++) {
+    for (let mx = minMx; mx <= maxMx; mx++) {
+      if (mx === 0 && mz === 0) continue;
+      const sh = getAgriShopForCityCell(mx, mz);
+      if (sh && Math.hypot(sh.x - cx, sh.z - cz) <= span + 180) {
+        res.push(sh);
+      }
+    }
+  }
+  return res;
+}
+
+export function getMountainTrailForCell(mx: number, mz: number): MountainTrailDef | null {
+  if (!isHighlandMacroCell(mx, mz)) return null;
+  const key = `${mx},${mz}`;
+  if (mountainTrailCache.has(key)) return mountainTrailCache.get(key) ?? null;
+
+  const cell = getMacroCellData(mx, mz);
+  const cInfo = getCityInfo(mx, mz);
+  const cellCx = mx * CELL_SIZE;
+  const cellCz = mz * CELL_SIZE;
+  const baseHighY = HIGHLAND_PLATEAU_HEIGHT;
+  const isSnow = isSnowMacroCell(mx, mz);
+
+  let chosen: MountainTrailDef | null = null;
+  const baseAngle = hash2D(mx, mz, 811) * Math.PI * 2;
+  const minHubDist = cell.biome === 'city' ? 118 : 66;
+
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const ang = baseAngle + (attempt / 16) * Math.PI * 2;
+    const rad = cell.biome === 'city' ? 114 : 68;
+    const midX = cellCx + Math.cos(ang) * rad;
+    const midZ = cellCz + Math.sin(ang) * rad;
+    const tanX = -Math.sin(ang);
+    const tanZ = Math.cos(ang);
+    const outX = Math.cos(ang);
+    const outZ = Math.sin(ang);
+
+    const pts: { x: number; z: number; elevOffset: number }[] = [];
+    let ok = true;
+    const trailHalfLen = 36;
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6;
+      const s = (t - 0.5) * 2; // -1 .. 1
+      const wiggle = Math.sin(t * Math.PI * 2.0) * 6.5;
+      const px = midX + tanX * s * trailHalfLen + outX * wiggle;
+      const pz = midZ + tanZ * s * trailHalfLen + outZ * wiggle;
+      if (Math.abs(px - cellCx) > 136 || Math.abs(pz - cellCz) > 136) {
+        ok = false;
+        break;
+      }
+      if (Math.abs(px - cell.hubX) < minHubDist && Math.abs(pz - cell.hubZ) < minHubDist) {
+        ok = false;
+        break;
+      }
+      if (getHighlandCoverage(px, pz) < 0.88) {
+        ok = false;
+        break;
+      }
+      const m = getProceduralRoadAndLakeMask(px, pz);
+      if (m.roadDist < 14.5 || m.lakeDepth > 0.01) {
+        ok = false;
+        break;
+      }
+      if (
+        getMinDistToRailLoop(px, pz) < 22 ||
+        getInterCityRiverDepth(px, pz) > 0.01 ||
+        getSmallCityRiverInfo(px, pz).depth > 0.01 ||
+        getSeaLakeInfo(px, pz).sea
+      ) {
+        ok = false;
+        break;
+      }
+      // Smooth mountain ridge elevation climbing 0.0m -> 2.8m (bridge saddle) -> 5.6m summit
+      const elevOffset = smoothstep(0.02, 0.96, t) * 5.6;
+      pts.push({ x: px, z: pz, elevOffset });
+    }
+    if (!ok) continue;
+
+    // Perpendicular small mountain stream crossing at point index 3 (t = 0.50)
+    const pPrev = pts[2];
+    const pMid = pts[3];
+    const pNext = pts[4];
+    const dirX = pNext.x - pPrev.x;
+    const dirZ = pNext.z - pPrev.z;
+    const dLen = Math.hypot(dirX, dirZ) || 1;
+    const ux = dirX / dLen;
+    const uz = dirZ / dLen;
+    const sxPerp = -uz;
+    const szPerp = ux;
+    const streamHalfLen = 19;
+    const streamA = { x: pMid.x - sxPerp * streamHalfLen, z: pMid.z - szPerp * streamHalfLen };
+    const streamB = { x: pMid.x + sxPerp * streamHalfLen, z: pMid.z + szPerp * streamHalfLen };
+
+    for (const sp of [streamA, streamB]) {
+      if (
+        getProceduralRoadAndLakeMask(sp.x, sp.z).roadDist < 11.5 ||
+        getMinDistToRailLoop(sp.x, sp.z) < 20 ||
+        getHighlandCoverage(sp.x, sp.z) < 0.72
+      ) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+
+    chosen = {
+      id: `trail_${mx}_${mz}`,
+      mx,
+      mz,
+      cityName: cInfo.name,
+      isSnow,
+      points: pts,
+      trailheadX: pts[0].x,
+      trailheadZ: pts[0].z,
+      summitX: pts[6].x,
+      summitZ: pts[6].z,
+      streamA,
+      streamB,
+      bridgeX: pMid.x,
+      bridgeZ: pMid.z,
+      bridgeYaw: Math.atan2(ux, uz),
+      bridgeDeckY: baseHighY + pMid.elevOffset,
+      baseHighY,
+    };
+    break;
+  }
+
+  if (mountainTrailCache.size > 180) {
+    const first = mountainTrailCache.keys().next().value;
+    if (first) mountainTrailCache.delete(first);
+  }
+  mountainTrailCache.set(key, chosen);
+  return chosen;
+}
+
+export function getMountainTrailsInBounds(cx: number, cz: number, span = 1400): MountainTrailDef[] {
+  const res: MountainTrailDef[] = [];
+  const minMx = Math.floor((cx - span) / CELL_SIZE);
+  const maxMx = Math.ceil((cx + span) / CELL_SIZE);
+  const minMz = Math.floor((cz - span) / CELL_SIZE);
+  const maxMz = Math.ceil((cz + span) / CELL_SIZE);
+  for (let mz = minMz; mz <= maxMz; mz++) {
+    for (let mx = minMx; mx <= maxMx; mx++) {
+      const tr = getMountainTrailForCell(mx, mz);
+      if (tr && Math.hypot(tr.bridgeX - cx, tr.bridgeZ - cz) <= span + 180) {
+        res.push(tr);
+      }
+    }
+  }
+  return res;
+}
+
+export function getMountainTrailFieldInfo(x: number, z: number): {
+  trail: MountainTrailDef | null;
+  trailDist: number;
+  trailElevOffset: number;
+  hillEnvelope: number;
+  streamDist: number;
+  streamDepth: number;
+  streamWaterY: number;
+} {
+  const { mx, mz } = getMacroCellCoords(x, z);
+  const tr = getMountainTrailForCell(mx, mz);
+  if (!tr) {
+    return {
+      trail: null,
+      trailDist: 9999,
+      trailElevOffset: 0,
+      hillEnvelope: 0,
+      streamDist: 9999,
+      streamDepth: 0,
+      streamWaterY: 0,
+    };
+  }
+
+  let bestTrailDistSq = Infinity;
+  let bestElev = 0;
+  for (let i = 0; i < tr.points.length - 1; i++) {
+    const a = tr.points[i];
+    const b = tr.points[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lSq = dx * dx + dz * dz;
+    const t = lSq > 1e-5 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lSq)) : 0;
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (dSq < bestTrailDistSq) {
+      bestTrailDistSq = dSq;
+      bestElev = a.elevOffset + (b.elevOffset - a.elevOffset) * t;
+    }
+  }
+  const trailDist = Math.sqrt(bestTrailDistSq);
+  const hillEnvelope = smoothstep(32, 6, trailDist);
+
+  // Perpendicular mountain stream distance & depression
+  const sdx = tr.streamB.x - tr.streamA.x;
+  const sdz = tr.streamB.z - tr.streamA.z;
+  const slSq = sdx * sdx + sdz * sdz;
+  const st = slSq > 1e-5 ? Math.max(0, Math.min(1, ((x - tr.streamA.x) * sdx + (z - tr.streamA.z) * sdz) / slSq)) : 0;
+  const spx = tr.streamA.x + sdx * st;
+  const spz = tr.streamA.z + sdz * st;
+  const streamDist = Math.hypot(x - spx, z - spz);
+  const streamEndFade = smoothstep(0, 0.14, st) * smoothstep(1, 0.86, st);
+  const streamDepth = streamDist < 2.8 ? smoothstep(2.8, 0.7, streamDist) * streamEndFade : 0;
+  const streamWaterY = tr.bridgeDeckY - 0.34;
+
+  return {
+    trail: tr,
+    trailDist,
+    trailElevOffset: bestElev,
+    hillEnvelope,
+    streamDist,
+    streamDepth,
+    streamWaterY,
+  };
+}
+
+export function getMountainFootbridgeHeight(x: number, z: number): number {
+  const { mx, mz } = getMacroCellCoords(x, z);
+  const tr = getMountainTrailForCell(mx, mz);
+  if (!tr) return 0;
+  const dx = x - tr.bridgeX;
+  const dz = z - tr.bridgeZ;
+  if (Math.abs(dx) > 6 || Math.abs(dz) > 6) return 0;
+  const cos = Math.cos(tr.bridgeYaw);
+  const sin = Math.sin(tr.bridgeYaw);
+  const lx = dx * cos - dz * sin;
+  const lz = dx * sin + dz * cos;
+  const halfLen = 3.9;
+  const halfWid = 1.55;
+  if (Math.abs(lx) <= halfWid && Math.abs(lz) <= halfLen) {
+    const t = Math.abs(lz) / halfLen;
+    const arch = Math.cos(t * Math.PI * 0.5) * 0.82;
+    return tr.bridgeDeckY + arch + 0.14;
+  }
+  return 0;
+}
+
+export function getPlantationForCell(mx: number, mz: number): PlantationDef | null {
+  if (mx === 0 && mz === 0) return null;
+  if (isSnowMacroCell(mx, mz)) return null;
+  const key = `${mx},${mz}`;
+  if (plantationCache.has(key)) return plantationCache.get(key) ?? null;
+
+  const isGuaranteed =
+    isHighlandMacroCell(mx, mz) ||
+    (mx === 0 && mz === 1) ||
+    (mx === 1 && mz === 0) ||
+    (mx === -1 && mz === 0) ||
+    (mx === 0 && mz === -1) ||
+    (mx === 0 && mz === 2);
+
+  if (!isGuaranteed && hash2D(mx, mz, 742) > 0.62) {
+    plantationCache.set(key, null);
+    return null;
+  }
+
+  const cell = getMacroCellData(mx, mz);
+  const cInfo = getCityInfo(mx, mz);
+  const isHighland = isHighlandMacroCell(mx, mz);
+  const trail = getMountainTrailForCell(mx, mz);
+  const crops: PlantationDef['cropType'][] = isHighland
+    ? ['tea', 'tea', 'tomato', 'mixed']
+    : ['corn', 'tomato', 'mixed', 'tea'];
+  const cropType = crops[Math.abs(mx * 7 + mz * 13) % crops.length];
+
+  let chosen: PlantationDef | null = null;
+  const cellCx = mx * CELL_SIZE;
+  const cellCz = mz * CELL_SIZE;
+  const minHubDist = cell.biome === 'city' ? 116 : 58;
+
+  for (let attempt = 0; attempt < 18; attempt++) {
+    const ang = hash2D(mx, mz, 751 + attempt * 3) * Math.PI * 2;
+    const dist = cell.biome === 'city' ? 118 + (attempt % 3) * 8 : 66 + (attempt % 4) * 14;
+    const px = cellCx + Math.cos(ang) * dist;
+    const pz = cellCz + Math.sin(ang) * dist;
+
+    if (px > -170 && px < 170 && pz > -145 && pz < 372) continue;
+    if (Math.abs(px - cellCx) > 132 || Math.abs(pz - cellCz) > 132) continue;
+    if (Math.abs(px - cell.hubX) < minHubDist && Math.abs(pz - cell.hubZ) < minHubDist) continue;
+    if (isSnowRegionAt(px, pz)) continue;
+    if (isHighland && getHighlandCoverage(px, pz) < 0.9) continue;
+    if (!isHighland && getHighlandCoverage(px, pz) > 0.08) continue;
+    if (trail && Math.hypot(px - trail.bridgeX, pz - trail.bridgeZ) < 42) continue;
+
+    const roadInfo = getNearestRoadInfo(px, pz);
+    if (roadInfo.dist < 17.5 || roadInfo.dist > 64) continue;
+    const mask = getProceduralRoadAndLakeMask(px, pz);
+    if (mask.roadDist < 17.5 || mask.lakeDepth > 0.01) continue;
+    if (
+      getMinDistToRailLoop(px, pz) < 20 ||
+      getInterCityRiverDepth(px, pz) > 0.01 ||
+      getSmallCityRiverInfo(px, pz).depth > 0.01 ||
+      getSeaLakeInfo(px, pz).sea ||
+      isBlockedByAnyBusStop(px, pz)
+    ) {
+      continue;
+    }
+
+    const rotY = roadInfo.rotY;
+    const sinR = Math.round(Math.sin(rotY));
+    const cosR = Math.round(Math.cos(rotY));
+    const dropX = px + 11.8 * sinR;
+    const dropZ = pz + 11.8 * cosR;
+    const cropTitle =
+      cropType === 'tea'
+        ? 'Perkebunan Teh & Sayur'
+        : cropType === 'corn'
+          ? 'Perkebunan Jagung'
+          : cropType === 'tomato'
+            ? 'Perkebunan Tomat & Sayur'
+            : 'Perkebunan Terpadu';
+
+    chosen = {
+      id: `farm_${mx}_${mz}`,
+      mx,
+      mz,
+      title: `${cropTitle} ${cInfo.name}`,
+      cropType,
+      isHighland,
+      x: px,
+      z: pz,
+      rotY,
+      dropX,
+      dropZ,
+    };
+    break;
+  }
+
+  if (plantationCache.size > 200) {
+    const first = plantationCache.keys().next().value;
+    if (first) plantationCache.delete(first);
+  }
+  plantationCache.set(key, chosen);
+  return chosen;
+}
+
+export function getPlantationsInBounds(cx: number, cz: number, span = 1400): PlantationDef[] {
+  const res: PlantationDef[] = [];
+  const minMx = Math.floor((cx - span) / CELL_SIZE);
+  const maxMx = Math.ceil((cx + span) / CELL_SIZE);
+  const minMz = Math.floor((cz - span) / CELL_SIZE);
+  const maxMz = Math.ceil((cz + span) / CELL_SIZE);
+  for (let mz = minMz; mz <= maxMz; mz++) {
+    for (let mx = minMx; mx <= maxMx; mx++) {
+      const pl = getPlantationForCell(mx, mz);
+      if (pl && Math.hypot(pl.x - cx, pl.z - cz) <= span + 180) {
+        res.push(pl);
+      }
+    }
+  }
+  return res;
 }
 
 const activeRoadSegsCache = new Map<string, RoadSeg[]>();
@@ -1785,10 +3139,17 @@ function getProceduralLakeLiftAt(x: number, z: number): { lakeDepth: number; riv
   }
   const riverDepth = getInterCityRiverDepth(x, z);
   const riverDist = getInterCityRiverBridgeDistance(x, z);
-  // Gentle 28m shore ramp up to +2.75m (deck top ~2.94m -> >2.45m boat clearance without steep climb!)
+  // Gentle 28m shore ramp up to +2.75m for the wide Main Inter-City River (water at +0.04m)
   const riverLift = riverDist < 40.0 ? 2.75 * smoothstep(40.0, 12.0, riverDist) : 0;
-  const bridgeLift = Math.max(lakeLift, riverLift);
-  return { lakeDepth, riverDepth, bridgeLift };
+  // Low gentle +0.58m bridge crown over deep recessed Small City Rivers (water at -1.65m -> 2.0m clearance!)
+  const smallRiver = getSmallCityRiverInfo(x, z);
+  const smallRiverLift = smallRiver.dist < 19.5 ? 0.58 * smoothstep(19.5, 6.2, smallRiver.dist) : 0;
+  // Organic Sea-Lake coastal bridge elevation whenever a highway crosses a bay
+  const seaInfo = getSeaLakeInfo(x, z);
+  const seaBridgeLift = seaInfo.sea && seaInfo.distToShore < 24 ? 2.65 * smoothstep(24, -4, seaInfo.distToShore) : 0;
+  if (seaInfo.waterDepth > lakeDepth) lakeDepth = seaInfo.waterDepth;
+  const bridgeLift = Math.max(lakeLift, riverLift, smallRiverLift, seaBridgeLift);
+  return { lakeDepth, riverDepth: Math.max(riverDepth, smallRiver.depth), bridgeLift };
 }
 
 function getNearestRoadInfo(x: number, z: number): {
@@ -1900,7 +3261,9 @@ export function getProceduralRoadAndLakeMask(x: number, z: number): {
   const roadDist = Math.sqrt(minDistSq);
   // Evaluate bridge elevation at road centerline (closestX, closestZ) so deck height is flat across road width
   const riverDepthHere = getInterCityRiverDepth(x, z);
-  const combinedWater = Math.max(lakeDepth, riverDepthHere);
+  const smallRiverDepthHere = getSmallCityRiverInfo(x, z).depth;
+  const seaLakeDepthHere = getSeaLakeInfo(x, z).waterDepth;
+  const combinedWater = Math.max(lakeDepth, riverDepthHere, smallRiverDepthHere, seaLakeDepthHere);
   let bridgeHeight = 0;
   if (roadDist < 8.5) {
     const centerLift = getProceduralLakeLiftAt(closestX, closestZ).bridgeLift;
@@ -1960,6 +3323,19 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
     };
   }
 
+  // 2b. Deep Recessed Small City Rivers ("Sungai Kecil Antar Kota") — navigable under low bridges & fishable from banks!
+  const smallRiver = getSmallCityRiverInfo(x, z);
+  if (smallRiver.depth > 0.08) {
+    const surfY = smallRiver.waterSurfaceY;
+    const bedY = THREE.MathUtils.lerp(0.02, surfY - 1.25, smallRiver.depth);
+    return {
+      inWater: bedY < surfY - 0.04,
+      waterSurfaceY: surfY,
+      bedY,
+      depth: Math.max(0, surfY - bedY),
+    };
+  }
+
   // 3. GRAND CITY-SIZED LAKE (Danau Raya: 296m x 220m separating North Core City & South Landmass!)
   if (
     x >= GRAND_LAKE_BOUNDS.minX &&
@@ -1979,6 +3355,23 @@ export function getWaterSurfaceAndDepth(x: number, z: number): {
       bedY,
       depth: Math.max(0, WATER_SURFACE_Y - bedY),
     };
+  }
+
+  // 3b. Organic Sea-Like Great Lakes with Sandy Beaches ("Danau Laut & Pantai Acak")
+  const seaInfo = getSeaLakeInfo(x, z);
+  if (seaInfo.sea) {
+    if (seaInfo.onPier) {
+      return { inWater: false, waterSurfaceY: WATER_SURFACE_Y, bedY: 0.62, depth: 0 };
+    }
+    if (seaInfo.waterDepth > 0.03) {
+      const bedY = 0.04 - 2.15 * seaInfo.waterDepth;
+      return {
+        inWater: bedY < WATER_SURFACE_Y - 0.03,
+        waterSurfaceY: WATER_SURFACE_Y,
+        bedY,
+        depth: Math.max(0, WATER_SURFACE_Y - bedY),
+      };
+    }
   }
 
   // 4. Procedural Infinite Lakes (outside wooden piers)
@@ -2081,6 +3474,14 @@ export function getTerrainHeight(x: number, z: number): number {
     return 0.02 - 0.96 * riverDepthHere;
   }
 
+  const highlandBaseY = getHighlandBaseY(x, z);
+
+  // Carve deeper Small City Rivers smoothly below street level so low bridges clear 2 boats side-by-side
+  const smallRiverHere = getSmallCityRiverInfo(x, z);
+  if (smallRiverHere.depth > 0.02) {
+    return THREE.MathUtils.lerp(highlandBaseY + 0.02, smallRiverHere.waterSurfaceY - 1.25, smallRiverHere.depth);
+  }
+
   // Keep Bumi Perkemahan Sungai & Taman Bunga Sakura smoothly flat on the river's East bank
   if (
     x >= CAMPING_AREA_BOUNDS.minX - 6 &&
@@ -2103,21 +3504,40 @@ export function getTerrainHeight(x: number, z: number): number {
   const railDist = getMinDistToRailLoop(x, z);
   if (railDist < 12) return 0;
 
+  // Sculpt Organic Sea-Like Great Lakes & Gentle Sloping Golden Sandy Beaches!
+  const seaHere = getSeaLakeInfo(x, z);
+  if (seaHere.sea && (seaHere.waterDepth > 0.01 || seaHere.beachFactor > 0.01)) {
+    if (seaHere.waterDepth > 0.01) {
+      return 0.04 - 2.15 * seaHere.waterDepth;
+    }
+    // Gentle sandy beach slope rising softly from waterline (0.04m) up to soft coastal dune (0.55m)
+    const beachSlope = smoothstep(0, seaHere.sea.beachWidth, seaHere.distToShore) * 0.52;
+    const beachHeight = 0.04 + beachSlope;
+    if (seaHere.beachFactor >= 0.92) {
+      return beachHeight;
+    }
+    // Blend outer beach edge smoothly into surrounding terrain
+    const { roadDist: rDist } = getProceduralRoadAndLakeMask(x, z);
+    if (rDist < 8.0) return -0.06;
+    if (rDist < 13.5) return 0;
+    return beachHeight * seaHere.beachFactor;
+  }
+
   const { roadDist, lakeDepth, biome, bridgeHeight } = getProceduralRoadAndLakeMask(x, z);
   // Keep lakebed smoothly depressed underneath elevated bridges so water flows visibly under bridge decks
   if (lakeDepth > 0.08 && (bridgeHeight > 0.05 || roadDist > 13.5)) {
     return -0.92 * lakeDepth;
   }
   // Wide flat road corridor (13.5m) depressed slightly beneath asphalt so terrain triangles never poke through road curves
-  if (roadDist < 8.0) return -0.06;
-  if (roadDist < 13.5) return 0;
+  if (roadDist < 8.0) return highlandBaseY - 0.06;
+  if (roadDist < 13.5) return highlandBaseY;
 
-  // Keep the entire dense multi-block downtown footprint of every 'city' cell flat for clean houses & streets
+  // Keep the entire dense multi-block downtown footprint of every 'city' cell flat on its plateau/lowland
+  const { mx, mz } = getMacroCellCoords(x, z);
   if (biome === 'city') {
-    const { mx, mz } = getMacroCellCoords(x, z);
     const cityCell = getMacroCellData(mx, mz);
     if (Math.abs(x - cityCell.hubX) < 112 && Math.abs(z - cityCell.hubZ) < 112) {
-      return 0;
+      return highlandBaseY;
     }
   }
 
@@ -2126,10 +3546,37 @@ export function getTerrainHeight(x: number, z: number): number {
     return -0.92 * lakeDepth;
   }
 
+  // Keep Plantations (Perkebunan) smoothly leveled at local base elevation
+  const plant = getPlantationForCell(mx, mz);
+  let plantFlat = 1;
+  if (plant) {
+    const pDist = Math.max(Math.abs(x - plant.x), Math.abs(z - plant.z));
+    if (pDist < 15.5) return highlandBaseY;
+    plantFlat = smoothstep(15.5, 25.5, pDist);
+  }
+
+  // Mountain Hiking Trail Ridge + Stream Carving inside Highland Cells
+  const trailField = getMountainTrailFieldInfo(x, z);
+  if (trailField.trail) {
+    const ridgeBase = highlandBaseY + trailField.trailElevOffset * trailField.hillEnvelope;
+    if (trailField.streamDepth > 0.02) {
+      return THREE.MathUtils.lerp(ridgeBase, trailField.streamWaterY - 0.72, trailField.streamDepth);
+    }
+    if (trailField.trailDist < 3.6) {
+      return ridgeBase;
+    }
+    if (trailField.hillEnvelope > 0.02) {
+      const roadMaskT = smoothstep(13.5, 24, roadDist);
+      const railMaskT = smoothstep(12, 24, railDist);
+      const blendT = trailField.hillEnvelope * Math.min(roadMaskT, railMaskT) * plantFlat;
+      return THREE.MathUtils.lerp(highlandBaseY, ridgeBase, blendT);
+    }
+  }
+
   const roadMask = smoothstep(13.5, 29, roadDist);
   const railMask = smoothstep(12, 26, railDist);
-  const flatMask = Math.min(roadMask, railMask);
-  if (flatMask <= 0.001) return 0;
+  const flatMask = Math.min(roadMask, railMask, plantFlat);
+  if (flatMask <= 0.001) return highlandBaseY;
 
   // Biome-driven elevation amplitude
   const w1 = Math.sin(x * 0.011) * Math.cos(z * 0.012);
@@ -2142,8 +3589,11 @@ export function getTerrainHeight(x: number, z: number): number {
   else if (biome === 'lake') amp = 4.2;
   else if (biome === 'hills') amp = 12.5;
 
+  const isHigh = getHighlandCoverage(x, z) > 0.35;
+  if (isHigh) amp = Math.max(amp, 4.6);
+
   const hills = Math.max(0, (w1 + w2 + 0.58) * amp + w3 * 2.1);
-  return hills * flatMask;
+  return highlandBaseY + hills * flatMask;
 }
 
 const dynamicBusStopCache = new Map<string, BusStopDestination | null>();
@@ -2196,6 +3646,7 @@ export function getDynamicBusStopForCell(mx: number, mz: number): BusStopDestina
       bz = roadPt.z + rz * 8.1;
       bYaw = roadPt.yaw;
       const hMask = getProceduralRoadAndLakeMask(hx, hz);
+      const hDelta = getTerrainHeight(hx, hz) - getHighlandBaseY(hx, hz);
       validSpot =
         getInterCityRiverDepth(hx, hz) < 0.02 &&
         getInterCityRiverDepth(bx, bz) < 0.02 &&
@@ -2203,8 +3654,8 @@ export function getDynamicBusStopForCell(mx: number, mz: number): BusStopDestina
         hMask.roadDist >= 8.8 &&
         hMask.lakeDepth < 0.02 &&
         getWaterSurfaceAndDepth(hx, hz).depth === 0 &&
-        getTerrainHeight(hx, hz) >= -0.02 &&
-        getTerrainHeight(hx, hz) <= 1.2;
+        hDelta >= -0.04 &&
+        hDelta <= 1.25;
     }
   }
 
@@ -2378,11 +3829,16 @@ export function getWorldGroundHeight(x: number, z: number, refY?: number): numbe
   const coreRoadH = getCoreCityRoadSurfaceHeight(x, z);
   if (coreRoadH > 0) return coreRoadH;
 
-  // 9. Procedural Curvy Roads, Shoulders & Sloped Lake Bridges (100% continuous with visual deck)
+  // 8a. Highland Hiking Trail Arched Wooden Footbridges
+  const trailBridgeH = getMountainFootbridgeHeight(x, z);
+  if (trailBridgeH > 0) return trailBridgeH;
+
+  // 9. Procedural Curvy Roads, Sloped Highland Climbs & Lake Bridges (100% continuous with visual deck)
   const { roadDist, bridgeHeight } = getProceduralRoadAndLakeMask(x, z);
-  if (roadDist < 5.7) return 0.19 + bridgeHeight;
-  if (roadDist < 7.0) return 0.14 + bridgeHeight;
-  if (bridgeHeight > 0) return 0.14 + bridgeHeight;
+  const highY = getHighlandBaseY(x, z);
+  if (roadDist < 5.7) return 0.19 + bridgeHeight + highY;
+  if (roadDist < 7.0) return 0.14 + bridgeHeight + highY;
+  if (bridgeHeight > 0) return 0.14 + bridgeHeight + highY;
 
   return getTerrainHeight(x, z);
 }
@@ -2803,6 +4259,7 @@ export class ChunkManager {
   private rockMat: THREE.MeshStandardMaterial;
   private snowRockMat: THREE.MeshStandardMaterial;
   private waterLakeMat: THREE.MeshStandardMaterial;
+  private seaWaterMat: THREE.MeshStandardMaterial;
   private iceWaterLakeMat: THREE.MeshStandardMaterial;
   private sandMat: THREE.MeshStandardMaterial;
   private snowSandMat: THREE.MeshStandardMaterial;
@@ -2820,6 +4277,9 @@ export class ChunkManager {
   private frameWhiteMat: THREE.MeshStandardMaterial;
   private fenceDarkMat: THREE.MeshStandardMaterial;
   private flowerMat: THREE.MeshStandardMaterial;
+  private palmLeafMat: THREE.MeshStandardMaterial;
+  private cocoMat: THREE.MeshStandardMaterial;
+  private beachUmbrellaMats: THREE.MeshStandardMaterial[];
   private graphicsQuality: GraphicsQuality = 'high';
 
   // Shared geometries
@@ -2860,6 +4320,7 @@ export class ChunkManager {
     this.sandMat = getPBRMat('sand', 0xe2c792, 0.88, 0.04);
     this.snowSandMat = getPBRMat('snowSand', 0xcbd5e1, 0.88, 0.04);
     this.waterLakeMat = createWavyWaterMaterial(0x0ea5e9, 0.84);
+    this.seaWaterMat = createWavyWaterMaterial(0x0284c7, 0.88);
     this.iceWaterLakeMat = createWavyWaterMaterial(0x7dd3fc, 0.88);
     this.poleMat = getPBRMat('pole', 0x334155, 0.5, 0.7);
     this.lampBulbMat = getPBRMat('chunkLamp', 0xfef08a, 0.2, 0.1, 0xfef08a, 0.8);
@@ -2875,6 +4336,15 @@ export class ChunkManager {
     this.frameWhiteMat = getPBRMat('winFrame', 0xf8fafc, 0.45, 0.12);
     this.fenceDarkMat = getPBRMat('fenceDark', 0x1e293b, 0.5, 0.45);
     this.flowerMat = getPBRMat('yardFlower', 0xf43f5e, 0.65, 0.05);
+    this.palmLeafMat = new THREE.MeshStandardMaterial({
+      color: 0x15803d,
+      roughness: 0.72,
+      side: THREE.DoubleSide,
+    });
+    this.cocoMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.82 });
+    this.beachUmbrellaMats = [0xf43f5e, 0x0ea5e9, 0xf59e0b, 0x10b981, 0xec4899].map(
+      (hex) => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.62, side: THREE.DoubleSide })
+    );
 
     const archetypes: TreeArchetypeData[] = [
       buildTallUmbrellaTreeArchetype(),
@@ -3305,11 +4775,13 @@ export class ChunkManager {
     const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(posAttr.count * 3);
     const colGrass = new THREE.Color(0x3f8f4e);
-    const colHighland = new THREE.Color(0x4b773c);
+    const colHighland = new THREE.Color(0x8d6e3f);
+    const colHighlandSlope = new THREE.Color(0xa1622b);
     const colRock = new THREE.Color(0x64748b);
+    const colTrailDirt = new THREE.Color(0x7c583a);
     const colSand = new THREE.Color(0xebd08c);
     const colSnow = new THREE.Color(0xf1f5f9);
-    const colSnowHigh = new THREE.Color(0xe2e8f0);
+    const colSnowHigh = new THREE.Color(0xcbd5e1);
     const colSnowRock = new THREE.Color(0x94a3b8);
     const colSnowSand = new THREE.Color(0xcbd5e1);
     const tmpCol = new THREE.Color();
@@ -3324,11 +4796,40 @@ export class ChunkManager {
       posAttr.setY(i, wy);
 
       const snowCov = getSnowCoverage(wx, wz);
+      const highCov = getHighlandCoverage(wx, wz);
+      const trailF = getMountainTrailFieldInfo(wx, wz);
       const isUndergroundTunnelCut = wx >= -166 && wx <= -110 && wz >= 56 && wz <= 88;
-      if (!isUndergroundTunnelCut && (wy < -0.12 || (wz > 113 && wz < 356 && Math.abs(wx) < 158))) {
+      const seaVertexInfo = getSeaLakeInfo(wx, wz);
+      if (!isUndergroundTunnelCut && (seaVertexInfo.beachFactor > 0.05 || seaVertexInfo.waterDepth > 0.02)) {
+        const isWetSurf = seaVertexInfo.distToShore > -4 && seaVertexInfo.distToShore < 4.5;
+        tmpCol.setHex(isWetSurf ? 0xd4b270 : 0xf2d99b);
+        if (seaVertexInfo.beachFactor < 0.85 && seaVertexInfo.waterDepth <= 0.02) {
+          tmpCol.lerp(colGrass, 1 - seaVertexInfo.beachFactor);
+        }
+        if (snowCov > 0.01) {
+          tmpCol.lerp(colSnowSand, snowCov * 0.72);
+        }
+      } else if (!isUndergroundTunnelCut && (wy < -0.12 || (wz > 113 && wz < 356 && Math.abs(wx) < 158))) {
         tmpCol.copy(colSand);
         if (snowCov > 0.01) {
           tmpCol.lerp(colSnowSand, snowCov * 0.65);
+        }
+      } else if (trailF.streamDepth > 0.15) {
+        tmpCol.setHex(0x6b7280);
+      } else if (trailF.trail && trailF.trailDist < 3.4) {
+        tmpCol.copy(colTrailDirt);
+        if (snowCov > 0.01) tmpCol.lerp(colSnowHigh, snowCov * 0.55);
+      } else if (highCov > 0.08) {
+        // Distinct highland plateau & slope color (warm alpine ochre / golden-olive plateau!)
+        const plateauMix = smoothstep(0.08, 0.85, highCov);
+        tmpCol.lerpColors(colGrass, colHighlandSlope, plateauMix * 0.65);
+        tmpCol.lerp(colHighland, smoothstep(7.5, 13.5, wy) * 0.85);
+        if (wy > 14.5) {
+          tmpCol.lerp(colRock, smoothstep(14.5, 20.0, wy) * 0.78);
+        }
+        if (snowCov > 0.01) {
+          snowTmp.lerpColors(colSnowHigh, colSnowRock, smoothstep(12.0, 19.0, wy) * 0.5);
+          tmpCol.lerp(snowTmp, snowCov * 0.92);
         }
       } else if (wy > 10.5) {
         tmpCol.lerpColors(colHighland, colRock, smoothstep(10.5, 17, wy));
@@ -3418,13 +4919,236 @@ export class ChunkManager {
             pierMesh.castShadow = true;
 
             group.add(sandMesh, lakeMesh, pierMesh);
+            interactZones.push({
+              id: `zone_lake_pier_${mx + dx}_${mz + dz}`,
+              label:
+                nc.lake.r <= 32
+                  ? 'Dermaga Danau Kecil - Tekan MEMANCING (F) / (E)'
+                  : 'Dermaga Danau Kota - Tekan MEMANCING (F) / (E)',
+              type: 'fishing',
+              x: nc.lake.pierX + 2,
+              z: nc.lake.pierZ,
+              radius: 9.0,
+            });
           }
         }
       }
     }
 
-    // 2b. Render Dedicated Inter-City Navigable River Water Ribbons & Riverside Fishing Decks
-    const addRiverStrip = (ax: number, az: number, bx: number, bz: number, halfW: number) => {
+    // 2a. Render Organic Sea-Like Great Lakes (Chunk-Clipped Animated Ocean Water, Beach Palms, Umbrellas & Pier)
+    const nearbySeaLakes = getSeaLakesInBounds(centerX, centerZ, CHUNK_SIZE * 0.75);
+    if (nearbySeaLakes.length > 0) {
+      // Build chunk-clipped water mesh so huge 300m sea-lakes stay visible from ANY shoreline!
+      const wGrid = this.isMobile ? 8 : 10;
+      const cellStep = CHUNK_SIZE / wGrid;
+      const wPos: number[] = [];
+      const wUvs: number[] = [];
+      const wIdx: number[] = [];
+      let seaCellCount = 0;
+
+      for (let gz = 0; gz < wGrid; gz++) {
+        for (let gx = 0; gx < wGrid; gx++) {
+          const x0 = startX + gx * cellStep;
+          const z0 = startZ + gz * cellStep;
+          const x1 = x0 + cellStep;
+          const z1 = z0 + cellStep;
+          const i00 = getSeaLakeInfo(x0, z0);
+          const i10 = getSeaLakeInfo(x1, z0);
+          const i01 = getSeaLakeInfo(x0, z1);
+          const i11 = getSeaLakeInfo(x1, z1);
+          const iMid = getSeaLakeInfo((x0 + x1) * 0.5, (z0 + z1) * 0.5);
+          // Emit water quad if any corner/center dips into the sea-lake basin (sand slope hides edge cleanly!)
+          if (
+            i00.distToShore < 5 ||
+            i10.distToShore < 5 ||
+            i01.distToShore < 5 ||
+            i11.distToShore < 5 ||
+            iMid.distToShore < 5
+          ) {
+            const base = seaCellCount * 4;
+            wPos.push(
+              x0, WATER_SURFACE_Y, z0,
+              x1, WATER_SURFACE_Y, z0,
+              x0, WATER_SURFACE_Y, z1,
+              x1, WATER_SURFACE_Y, z1
+            );
+            wUvs.push(
+              (x0 * 0.03) % 1, (z0 * 0.03) % 1,
+              (x1 * 0.03) % 1, (z0 * 0.03) % 1,
+              (x0 * 0.03) % 1, (z1 * 0.03) % 1,
+              (x1 * 0.03) % 1, (z1 * 0.03) % 1
+            );
+            wIdx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+            seaCellCount++;
+          }
+        }
+      }
+
+      if (seaCellCount > 0) {
+        const seaGeo = new THREE.BufferGeometry();
+        seaGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
+        seaGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wUvs, 2));
+        seaGeo.setIndex(wIdx);
+        seaGeo.computeVertexNormals();
+        disposables.push(seaGeo);
+        const isColdSea = isSnowRegionAt(centerX, centerZ);
+        const seaMesh = new THREE.Mesh(seaGeo, isColdSea ? this.iceWaterLakeMat : this.seaWaterMat);
+        group.add(seaMesh);
+        hasWater = true;
+      }
+
+      // Beachfront wooden pier, tropical coconut palm trees & colorful beach umbrellas on dry sand!
+
+      for (const sea of nearbySeaLakes) {
+        // 1) Wooden Beach Fishing Pier (built in the chunk owning the pier midpoint)
+        const pier = getSeaLakePierCoords(sea);
+        if (pier.midX >= startX && pier.midX < endX && pier.midZ >= startZ && pier.midZ < endZ) {
+          const pierGroup = new THREE.Group();
+          const deckGeo = new THREE.BoxGeometry(4.4, 0.32, pier.length);
+          const postGeo = new THREE.CylinderGeometry(0.16, 0.19, 2.8, 7);
+          const railGeo = new THREE.BoxGeometry(0.14, 0.14, pier.length);
+          disposables.push(deckGeo, postGeo, railGeo);
+
+          const deck = new THREE.Mesh(deckGeo, this.woodMat);
+          deck.position.y = 0.48;
+          deck.castShadow = true;
+          deck.receiveShadow = true;
+          pierGroup.add(deck);
+
+          for (let pStep = -pier.length * 0.42; pStep <= pier.length * 0.45; pStep += 4.2) {
+            for (const side of [-1.95, 1.95]) {
+              const post = new THREE.Mesh(postGeo, this.woodMat);
+              post.position.set(side, -0.35, pStep);
+              pierGroup.add(post);
+            }
+          }
+          for (const side of [-2.05, 2.05]) {
+            const rail = new THREE.Mesh(railGeo, this.woodMat);
+            rail.position.set(side, 1.18, 0);
+            pierGroup.add(rail);
+          }
+
+          pierGroup.position.set(pier.midX, 0, pier.midZ);
+          pierGroup.rotation.y = Math.atan2(pier.dirX, pier.dirZ);
+          group.add(pierGroup);
+
+          interactZones.push({
+            id: `zone_sea_pier_${sea.id}`,
+            label: `Dermaga ${sea.name} - Tekan MEMANCING (F) / (E)`,
+            type: 'fishing',
+            x: pier.tipX - pier.dirX * 3.5,
+            z: pier.tipZ - pier.dirZ * 3.5,
+            radius: 10.5,
+          });
+        }
+
+        // 2) Tropical Coconut Palm Trees & Beach Umbrellas along the organic sandy beach inside this chunk!
+        const beachSlots = 22;
+        const isColdBeach = isSnowRegionAt(sea.cx, sea.cz);
+        for (let bi = 0; bi < beachSlots; bi++) {
+          const ang = (bi / beachSlots) * Math.PI * 2 + (hash2D(bi, Math.round(sea.cx), 961) - 0.5) * 0.16;
+          const rShore = getSeaLakeRadiusAtAngle(sea, ang);
+          const sandOffset = 6.5 + hash2D(bi, Math.round(sea.cz), 962) * Math.max(6, sea.beachWidth - 11);
+          const px = sea.cx + Math.cos(ang) * (rShore + sandOffset);
+          const pz = sea.cz + Math.sin(ang) * (rShore + sandOffset);
+
+          if (px < startX + 2 || px >= endX - 2 || pz < startZ + 2 || pz >= endZ - 2) continue;
+          if (Math.hypot(px - pier.shoreX, pz - pier.shoreZ) < 10) continue;
+          if (getProceduralRoadAndLakeMask(px, pz).roadDist < 12.5) continue;
+          if (getMinDistToRailLoop(px, pz) < 13) continue;
+
+          const py = getTerrainHeight(px, pz);
+          if (py < 0.05) continue;
+
+          const isPalm = bi % 3 !== 2;
+          if (isPalm && !isColdBeach) {
+            // Composite curved coconut palm tree (4 angled trunk segments + 6 palm fronds + coconuts)
+            const palm = new THREE.Group();
+            const leanAng = ang + Math.PI + (hash2D(bi, 7, 963) - 0.5) * 0.6; // Lean gracefully toward the ocean!
+            const palmH = 5.4 + hash2D(bi, 9, 964) * 2.8;
+            let curY = 0;
+            let curLean = 0;
+            const segCount = 4;
+            const segH = palmH / segCount;
+            for (let s = 0; s < segCount; s++) {
+              const rBot = 0.25 - s * 0.032;
+              const rTop = 0.21 - s * 0.032;
+              const tGeo = new THREE.CylinderGeometry(rTop, rBot, segH + 0.08, 7);
+              disposables.push(tGeo);
+              const tMesh = new THREE.Mesh(tGeo, this.trunkMat);
+              const tilt = 0.07 + s * 0.055;
+              tMesh.position.set(0, curY + segH * 0.5, curLean + Math.sin(tilt) * segH * 0.5);
+              tMesh.rotation.x = tilt;
+              tMesh.castShadow = true;
+              palm.add(tMesh);
+              curY += Math.cos(tilt) * segH;
+              curLean += Math.sin(tilt) * segH;
+            }
+            const crownGroup = new THREE.Group();
+            crownGroup.position.set(0, curY, curLean);
+            const frondGeo = new THREE.BoxGeometry(0.42, 0.08, 2.65);
+            const cocoGeo = new THREE.SphereGeometry(0.16, 7, 6);
+            disposables.push(frondGeo, cocoGeo);
+            for (let f = 0; f < 6; f++) {
+              const fPivot = new THREE.Group();
+              fPivot.rotation.y = (f / 6) * Math.PI * 2 + hash2D(bi, f, 965) * 0.35;
+              const fMesh = new THREE.Mesh(frondGeo, this.palmLeafMat);
+              fMesh.position.set(0, 0.15, 1.25);
+              fMesh.rotation.x = 0.42;
+              fPivot.add(fMesh);
+              crownGroup.add(fPivot);
+            }
+            for (let c = 0; c < 3; c++) {
+              const ca = (c / 3) * Math.PI * 2;
+              const coco = new THREE.Mesh(cocoGeo, this.cocoMat);
+              coco.position.set(Math.cos(ca) * 0.22, -0.14, Math.sin(ca) * 0.22);
+              crownGroup.add(coco);
+            }
+            palm.add(crownGroup);
+            palm.position.set(px, py - 0.08, pz);
+            palm.rotation.y = Math.atan2(Math.cos(leanAng), Math.sin(leanAng));
+            group.add(palm);
+          } else {
+            // Colorful Beach Parasol Umbrella + Wooden Sun Lounger facing the water!
+            const spot = new THREE.Group();
+            const canopyMat = this.beachUmbrellaMats[bi % this.beachUmbrellaMats.length];
+            const poleGeo = new THREE.CylinderGeometry(0.05, 0.05, 2.65, 6);
+            const canopyGeo = new THREE.ConeGeometry(1.75, 0.68, 8, 1, true);
+            const chairGeo = new THREE.BoxGeometry(0.82, 0.16, 1.85);
+            const backGeo = new THREE.BoxGeometry(0.82, 0.14, 0.72);
+            disposables.push(poleGeo, canopyGeo, chairGeo, backGeo);
+
+            const pole = new THREE.Mesh(poleGeo, this.frameWhiteMat);
+            pole.position.y = 1.32;
+            const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+            canopy.position.y = 2.52;
+            canopy.castShadow = true;
+
+            const lounger = new THREE.Mesh(chairGeo, this.woodMat);
+            lounger.position.set(0.95, 0.28, 0.15);
+            const backrest = new THREE.Mesh(backGeo, this.frameWhiteMat);
+            backrest.position.set(0.95, 0.56, -0.62);
+            backrest.rotation.x = 0.62;
+
+            spot.add(pole, canopy, lounger, backrest);
+            spot.position.set(px, py - 0.04, pz);
+            // Face the bay water!
+            spot.rotation.y = Math.atan2(sea.cx - px, sea.cz - pz);
+            group.add(spot);
+          }
+        }
+      }
+    }
+
+    // 2b. Render Dedicated Inter-City & Small City Navigable River Water Ribbons & Riverside Fishing Decks
+    const addRiverStrip = (
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number,
+      halfW: number,
+      getWaterY?: (wx: number, wz: number) => number
+    ) => {
       const len = Math.hypot(bx - ax, bz - az);
       if (len < 1) return;
       const dx = (bx - ax) / len;
@@ -3444,9 +5168,10 @@ export class ChunkManager {
         const t = i / segs;
         const cxP = a0x + (b0x - a0x) * t;
         const czP = a0z + (b0z - a0z) * t;
+        const wy = (getWaterY ? getWaterY(cxP, czP) : WATER_SURFACE_Y) - 0.002;
         for (let j = 0; j <= wSegs; j++) {
           const s = (j / wSegs) * 2 - 1;
-          positions.push(cxP + rx * s * halfW, WATER_SURFACE_Y - 0.002, czP + rz * s * halfW);
+          positions.push(cxP + rx * s * halfW, wy, czP + rz * s * halfW);
           uvs.push(j / wSegs, t);
         }
       }
@@ -3557,6 +5282,96 @@ export class ChunkManager {
       }
     }
 
+    // 2c. Render Deep Small City Rivers ("Sungai Kecil Antar Kota") & Bank Fishing Decks
+    const smallRowMinMz = Math.floor((startZ - 48 + CELL_SIZE / 2) / CELL_SIZE);
+    const smallRowMaxMz = Math.floor((endZ + 48 + CELL_SIZE / 2) / CELL_SIZE);
+    for (let smz = smallRowMinMz; smz <= smallRowMaxMz; smz++) {
+      for (let x0 = startX; x0 < endX; x0 += riverStep) {
+        const x1 = x0 + riverStep;
+        const xm = (x0 + x1) * 0.5;
+        if (smz === 0 && xm > -162) continue;
+        const z0 = getSmallRiverRowZ(smz, x0);
+        const z1 = getSmallRiverRowZ(smz, x1);
+        const zm = (z0 + z1) * 0.5;
+        if (zm < startZ || zm >= endZ) continue;
+        if (getSmallRiverCoreExclusionFade(xm, zm) < 0.25) continue;
+        addRiverStrip(x0, z0, x1, z1, SMALL_RIVER_HALF_WIDTH + 2.4, getSmallRiverWaterSurfaceY);
+
+        // Wooden fishing deck perched cleanly on the small river bank
+        if (Math.abs(Math.round(xm)) % 112 < riverStep) {
+          const deckZ = zm + (SMALL_RIVER_HALF_WIDTH + 4.4);
+          const mask = getProceduralRoadAndLakeMask(xm, deckZ);
+          if (mask.roadDist > 11 && mask.lakeDepth < 0.05 && getMinDistToRailLoop(xm, deckZ) > 10) {
+            const deckGeo = new THREE.BoxGeometry(7.2, 0.28, 3.8);
+            disposables.push(deckGeo);
+            const dMesh = new THREE.Mesh(deckGeo, this.woodMat);
+            dMesh.position.set(xm, 0.18, deckZ);
+            dMesh.receiveShadow = true;
+            group.add(dMesh);
+            walkables.push({
+              minX: xm - 3.6,
+              maxX: xm + 3.6,
+              minZ: deckZ - 1.9,
+              maxZ: deckZ + 1.9,
+              topY: 0.32,
+            });
+            interactZones.push({
+              id: `zone_small_river_ew_${cx}_${cz}_${smz}_${Math.round(xm)}`,
+              label: 'Tepi Sungai Kecil Kota - Tekan MEMANCING (F) / (E)',
+              type: 'fishing',
+              x: xm,
+              z: deckZ,
+              radius: 9.0,
+            });
+          }
+        }
+      }
+    }
+
+    const smallColMinMx = Math.floor((startX - 48 + CELL_SIZE / 2) / CELL_SIZE);
+    const smallColMaxMx = Math.floor((endX + 48 + CELL_SIZE / 2) / CELL_SIZE);
+    for (let smx = smallColMinMx; smx <= smallColMaxMx; smx++) {
+      if (!hasSmallRiverCol(smx)) continue;
+      for (let z0 = startZ; z0 < endZ; z0 += riverStep) {
+        const z1 = z0 + riverStep;
+        const zm = (z0 + z1) * 0.5;
+        const x0 = getSmallRiverColX(smx, z0);
+        const x1 = getSmallRiverColX(smx, z1);
+        const xm = (x0 + x1) * 0.5;
+        if (xm < startX || xm >= endX) continue;
+        if (getSmallRiverCoreExclusionFade(xm, zm) < 0.25) continue;
+        addRiverStrip(x0, z0, x1, z1, SMALL_RIVER_HALF_WIDTH + 2.4, getSmallRiverWaterSurfaceY);
+
+        if (Math.abs(Math.round(zm)) % 128 < riverStep) {
+          const deckX = xm - (SMALL_RIVER_HALF_WIDTH + 4.4);
+          const mask = getProceduralRoadAndLakeMask(deckX, zm);
+          if (mask.roadDist > 11 && mask.lakeDepth < 0.05 && getMinDistToRailLoop(deckX, zm) > 10) {
+            const deckGeo = new THREE.BoxGeometry(3.8, 0.28, 7.2);
+            disposables.push(deckGeo);
+            const dMesh = new THREE.Mesh(deckGeo, this.woodMat);
+            dMesh.position.set(deckX, 0.18, zm);
+            dMesh.receiveShadow = true;
+            group.add(dMesh);
+            walkables.push({
+              minX: deckX - 1.9,
+              maxX: deckX + 1.9,
+              minZ: zm - 3.6,
+              maxZ: zm + 3.6,
+              topY: 0.32,
+            });
+            interactZones.push({
+              id: `zone_small_river_ns_${cx}_${cz}_${smx}_${Math.round(zm)}`,
+              label: 'Tepi Anak Sungai Kota - Tekan MEMANCING (F) / (E)',
+              type: 'fishing',
+              x: deckX,
+              z: zm,
+              radius: 9.0,
+            });
+          }
+        }
+      }
+    }
+
     // 3. Render Continuous Winding Curvy Roads, Sloped Lake Bridges, Joint Discs & Mountain Tunnels
     const nearbySegs: RoadSeg[] = [];
     for (let dz = -1; dz <= 1; dz++) {
@@ -3586,15 +5401,17 @@ export class ChunkManager {
       if (renderedJointKeys.has(jKey)) return;
       renderedJointKeys.add(jKey);
 
+      const baseHighY = getHighlandBaseY(vx, vz);
       const { bridgeLift } = getProceduralLakeLiftAt(vx, vz);
-      const eL1 = getProceduralLakeLiftAt(vx + 6.9, vz).bridgeLift;
-      const eL2 = getProceduralLakeLiftAt(vx - 6.9, vz).bridgeLift;
-      const eL3 = getProceduralLakeLiftAt(vx, vz + 6.9).bridgeLift;
-      const eL4 = getProceduralLakeLiftAt(vx, vz - 6.9).bridgeLift;
-      const maxEdgeLift = Math.max(bridgeLift, eL1, eL2, eL3, eL4);
-      const minEdgeLift = Math.min(bridgeLift, eL1, eL2, eL3, eL4);
+      const centerLift = bridgeLift + baseHighY;
+      const eL1 = getProceduralLakeLiftAt(vx + 6.9, vz).bridgeLift + getHighlandBaseY(vx + 6.9, vz);
+      const eL2 = getProceduralLakeLiftAt(vx - 6.9, vz).bridgeLift + getHighlandBaseY(vx - 6.9, vz);
+      const eL3 = getProceduralLakeLiftAt(vx, vz + 6.9).bridgeLift + getHighlandBaseY(vx, vz + 6.9);
+      const eL4 = getProceduralLakeLiftAt(vx, vz - 6.9).bridgeLift + getHighlandBaseY(vx, vz - 6.9);
+      const maxEdgeLift = Math.max(centerLift, eL1, eL2, eL3, eL4);
+      const minEdgeLift = Math.min(centerLift, eL1, eL2, eL3, eL4);
       const isBridge = bridgeLift > 0.14;
-      const deckH = maxEdgeLift > 0.04 ? 0.42 : 0.16;
+      const deckH = bridgeLift > 0.04 ? 0.42 : 0.16;
 
       const swDiscGeo = new THREE.CylinderGeometry(6.95, 6.95, deckH, 14);
       const rDiscGeo = new THREE.CylinderGeometry(5.72, 5.72, 0.07, 14);
@@ -3604,7 +5421,10 @@ export class ChunkManager {
           for (let i = 0; i < p.count; i++) {
             const lx = p.getX(i);
             const lz = p.getZ(i);
-            const dLift = getProceduralRoadAndLakeMask(vx + lx, vz + lz).bridgeHeight - bridgeLift;
+            const dLift =
+              getProceduralRoadAndLakeMask(vx + lx, vz + lz).bridgeHeight +
+              getHighlandBaseY(vx + lx, vz + lz) -
+              centerLift;
             p.setY(i, p.getY(i) + dLift);
           }
           p.needsUpdate = true;
@@ -3617,22 +5437,26 @@ export class ChunkManager {
 
       const isSnowJoint = !isBridge && isSnowRegionAt(vx, vz);
       const swDisc = new THREE.Mesh(swDiscGeo, isBridge ? this.woodMat : isSnowJoint ? this.snowShoulderMat : this.shoulderMat);
-      swDisc.position.set(vx, 0.136 + bridgeLift - deckH * 0.5, vz);
+      swDisc.position.set(vx, 0.136 + centerLift - deckH * 0.5, vz);
       swDisc.receiveShadow = true;
 
       const rDisc = new THREE.Mesh(rDiscGeo, this.roadMat);
-      rDisc.position.set(vx, 0.186 + bridgeLift - 0.035, vz);
+      rDisc.position.set(vx, 0.186 + centerLift - 0.035, vz);
       rDisc.receiveShadow = true;
 
       group.add(swDisc, rDisc);
 
-      // Grounded bridge pier underneath elevated over-water junctions (skip center navigable river channel so boats glide freely!)
-      if (bridgeLift > 0.45 && getInterCityRiverDepth(vx, vz) < 0.22) {
+      // Grounded bridge pier underneath elevated over-water junctions (skip navigable river channels so boats glide freely!)
+      if (
+        bridgeLift > 0.45 &&
+        getInterCityRiverDepth(vx, vz) < 0.22 &&
+        getSmallCityRiverInfo(vx, vz).depth < 0.14
+      ) {
         const pierH = bridgeLift + 1.25;
         const pierGeo = new THREE.CylinderGeometry(0.62, 0.78, pierH, 8);
         disposables.push(pierGeo);
         const pier = new THREE.Mesh(pierGeo, this.tunnelConcMat);
-        pier.position.set(vx, 0.136 + bridgeLift - deckH - pierH * 0.5 + 0.08, vz);
+        pier.position.set(vx, 0.136 + centerLift - deckH - pierH * 0.5 + 0.08, vz);
         group.add(pier);
       }
     };
@@ -3657,18 +5481,22 @@ export class ChunkManager {
       const rx = -uz;
       const rz = ux;
 
-      // Sample 5 points along segment so shore ramps are always subdivided smoothly
+      // Sample 5 points along segment so both shore ramps and highland uphill climbs subdivide smoothly
       const lift0 = getProceduralLakeLiftAt(s.ax, s.az).bridgeLift;
       const lift25 = getProceduralLakeLiftAt(s.ax + (s.bx - s.ax) * 0.25, s.az + (s.bz - s.az) * 0.25).bridgeLift;
       const liftM = getProceduralLakeLiftAt(s.mx, s.mz).bridgeLift;
       const lift75 = getProceduralLakeLiftAt(s.ax + (s.bx - s.ax) * 0.75, s.az + (s.bz - s.az) * 0.75).bridgeLift;
       const lift1 = getProceduralLakeLiftAt(s.bx, s.bz).bridgeLift;
+      const high0 = getHighlandBaseY(s.ax, s.az);
+      const highM = getHighlandBaseY(s.mx, s.mz);
+      const high1 = getHighlandBaseY(s.bx, s.bz);
       const maxLift = Math.max(lift0, lift25, liftM, lift75, lift1);
       const hasBridge = maxLift > 0.002;
+      const isSlope = Math.abs(high1 - high0) > 0.08 || Math.abs((high0 + high1) * 0.5 - highM) > 0.08;
       const isBridgeDeck = liftM > 0.14 || (lift0 > 0.14 && lift1 > 0.14);
-      const slices = hasBridge ? 20 : 1;
+      const slices = hasBridge ? 20 : isSlope ? 14 : 1;
       const segBias = (Math.abs(Math.round(s.mx * 3 + s.mz * 7)) % 5) * 0.002;
-      const deckThickness = hasBridge ? 0.42 : 0.16;
+      const deckThickness = hasBridge ? 0.42 : isSlope ? 0.36 : 0.16;
 
       // Extend endpoints by 0.45m along travel tangent so consecutive sloped ribbons physically overlap with zero seams
       const exAx = s.ax - ux * 0.45;
@@ -3684,7 +5512,7 @@ export class ChunkManager {
         13.8,
         deckThickness,
         slices,
-        (wx, wz) => 0.14 + getProceduralLakeLiftAt(wx, wz).bridgeLift + segBias
+        (wx, wz) => 0.14 + getProceduralLakeLiftAt(wx, wz).bridgeLift + getHighlandBaseY(wx, wz) + segBias
       );
       const rGeo = createSlopedRibbonGeo(
         exAx,
@@ -3694,7 +5522,7 @@ export class ChunkManager {
         11.4,
         0.07,
         slices,
-        (wx, wz) => 0.19 + getProceduralLakeLiftAt(wx, wz).bridgeLift + segBias
+        (wx, wz) => 0.19 + getProceduralLakeLiftAt(wx, wz).bridgeLift + getHighlandBaseY(wx, wz) + segBias
       );
       disposables.push(swGeo, rGeo);
 
@@ -3719,8 +5547,8 @@ export class ChunkManager {
           dbz,
           0.28,
           0.03,
-          hasBridge ? 2 : 1,
-          (wx, wz) => 0.215 + getProceduralLakeLiftAt(wx, wz).bridgeLift + segBias
+          hasBridge || isSlope ? 3 : 1,
+          (wx, wz) => 0.215 + getProceduralLakeLiftAt(wx, wz).bridgeLift + getHighlandBaseY(wx, wz) + segBias
         );
         disposables.push(dashGeo);
         group.add(new THREE.Mesh(dashGeo, this.lineYellowMat));
@@ -3742,9 +5570,9 @@ export class ChunkManager {
             const c1x = s.ax + (s.bx - s.ax) * t1;
             const c1z = s.az + (s.bz - s.az) * t1;
 
-            const l0 = getProceduralLakeLiftAt(c0x, c0z).bridgeLift;
+            const l0 = getProceduralLakeLiftAt(c0x, c0z).bridgeLift + getHighlandBaseY(c0x, c0z);
             const lm = getProceduralLakeLiftAt(cmx, cmz).bridgeLift;
-            const l1 = getProceduralLakeLiftAt(c1x, c1z).bridgeLift;
+            const l1 = getProceduralLakeLiftAt(c1x, c1z).bridgeLift + getHighlandBaseY(c1x, c1z);
             if (lm < 0.12) continue;
 
             const x0 = c0x + rx * side;
@@ -3754,7 +5582,6 @@ export class ChunkManager {
             const x1 = c1x + rx * side;
             const z1 = c1z + rz * side;
 
-            // Skip any rail sub-span whose inner zone comes within 6.2m of another road centerline
             const chkAX = x0 + (x1 - x0) * 0.18;
             const chkAZ = z0 + (z1 - z0) * 0.18;
             const chkBX = x0 + (x1 - x0) * 0.82;
@@ -3792,7 +5619,7 @@ export class ChunkManager {
           getProceduralRoadAndLakeMask(lx, lz).roadDist >= 6.7 &&
           !isBlockedByAnyBusStop(lx, lz)
         ) {
-          const roadY = 0.16 + liftM;
+          const roadY = 0.16 + liftM + highM;
           const poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 4.8, 6);
           const bulbGeo = new THREE.BoxGeometry(0.55, 0.2, 0.38);
           disposables.push(poleGeo, bulbGeo);
@@ -3841,7 +5668,6 @@ export class ChunkManager {
           wall.rotation.y = angle;
           group.add(wall);
 
-          // Wall colliders along the tunnel flanks
           colliders.push({
             minX: wx - 1.2,
             maxX: wx + 1.2,
@@ -3855,7 +5681,6 @@ export class ChunkManager {
         roof.position.set(s.mx, 7.0, s.mz);
         roof.rotation.y = angle;
 
-        // Continuous sculpted earthen hillside mound burying the tunnel roof & flanks cleanly
         const moundWrap = new THREE.Group();
         moundWrap.position.set(s.mx, 0, s.mz);
         moundWrap.rotation.y = angle;
@@ -3977,7 +5802,11 @@ export class ChunkManager {
         group.add(segGrp);
 
         // Slim concrete viaduct piers on dry riverbanks cleanly underneath the bridge deck
-        if (yM > 0.85 && getInterCityRiverDepth(midX, midZ) < 0.28) {
+        if (
+          yM > 0.85 &&
+          getInterCityRiverDepth(midX, midZ) < 0.28 &&
+          getSmallCityRiverInfo(midX, midZ).depth < 0.14
+        ) {
           const pierH = yM + 0.4;
           const rPierGeo = new THREE.BoxGeometry(3.4, pierH, 0.95);
           disposables.push(rPierGeo);
@@ -3991,38 +5820,10 @@ export class ChunkManager {
 
     // Helper: multi-point clearance check for any rotated box footprint against roads, rivers, lakes, rail, and stations
     const isPointClearOfRoadAndWater = (wx: number, wz: number, minRoadDist = 7.8): boolean => {
-      if (wx > -158 && wx < 165 && wz > -135 && wz < 366) return false;
-      if (
-        wx >= CAMPING_AREA_BOUNDS.minX - 6 &&
-        wx <= CAMPING_AREA_BOUNDS.maxX + 6 &&
-        wz >= CAMPING_AREA_BOUNDS.minZ - 6 &&
-        wz <= CAMPING_AREA_BOUNDS.maxZ + 6
-      ) {
-        return false;
-      }
-      if (
-        wx >= SAKURA_PARK_BOUNDS.minX - 6 &&
-        wx <= SAKURA_PARK_BOUNDS.maxX + 6 &&
-        wz >= SAKURA_PARK_BOUNDS.minZ - 6 &&
-        wz <= SAKURA_PARK_BOUNDS.maxZ + 6
-      ) {
-        return false;
-      }
-      if (getInterCityRiverDepth(wx, wz) > 0.01) return false;
-      if (getMinDistToRailLoop(wx, wz) < 11.5) return false;
-      const mask = getProceduralRoadAndLakeMask(wx, wz);
-      if (mask.roadDist < minRoadDist || mask.lakeDepth > 0.02) return false;
+      if (!isPointClearOfInfraStatic(wx, wz, minRoadDist)) return false;
       const th = getTerrainHeight(wx, wz);
-      if (th < -0.04 || th > 0.58) return false;
-      for (const st of TRAIN_STATIONS) {
-        if (Math.hypot(wx - st.x, wz - st.z) < 20) return false;
-      }
-      for (const t of CABLE_CAR_TOWERS) {
-        if (Math.hypot(wx - t.x, wz - t.z) < (t.isStation ? 19 : 7.5)) return false;
-      }
-      for (const bs of CORE_BUS_DESTINATIONS) {
-        if (bs.cityCode !== 'K0' && Math.hypot(wx - bs.x, wz - bs.z) < 10.5) return false;
-      }
+      const highBase = getHighlandBaseY(wx, wz);
+      if (Math.abs(th - highBase) > 0.62) return false;
       if (isBlockedByAnyBusStop(wx, wz)) return false;
       return true;
     };
@@ -4066,66 +5867,32 @@ export class ChunkManager {
 
     const landmarkBoxes: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
 
-    // 4b. Guaranteed City Landmarks in EVERY Procedural 'city' Macro Cell:
-    //     1) Tall Enterable Skyscraper with Working Lift + Beds + Rooftop Panorama Deck
-    //     2) City Amusement Park (Bianglala, Komidi Putar, Ayunan, Kora-Kora) - ALL 4 RIDEABLE!
-    //     3) Two Interactive Etalase Retail Shops with Front Showcase Artwork + Walkable Base Pad!
-    //     Placed strictly inside the 42m x 42m DRY BLOCK CENTERS between [-84, -28, +28, +84] grid roads!
+    // 4b. Guaranteed City Landmarks in EVERY Procedural 'city' Macro Cell
     if (!isCoreChunk && cell.biome === 'city') {
       const cityInfo = getCityInfo(mx, mz);
       const cityLabel = `${cityInfo.name} [${cityInfo.code}]`;
+      const { skySlot, parkSlot, shopSlot, fishSlot1, fishSlot2, warehouseSlot, agriSlot } =
+        getCityBlockSlotsAssignment(mx, mz);
 
-      const blockSlots = [
-        { ox: 56, oz: -56 },  // NE outer block center
-        { ox: -56, oz: 56 },  // SW outer block center
-        { ox: 56, oz: 56 },   // SE outer block center
-        { ox: -56, oz: -56 }, // NW outer block center
-        { ox: 0, oz: 56 },    // S middle block center
-        { ox: 56, oz: 0 },    // E middle block center
-        { ox: -56, oz: 0 },   // W middle block center
-        { ox: 0, oz: -56 },   // N middle block center
-      ];
-
-      const pickClearBlockSlot = (
-        halfW: number,
-        halfD: number,
-        used: { x: number; z: number }[]
-      ): { x: number; z: number } | null => {
-        for (const s of blockSlots) {
-          const sx = cell.hubX + s.ox;
-          const sz = cell.hubZ + s.oz;
-          if (used.some((u) => Math.abs(u.x - sx) < 4 && Math.abs(u.z - sz) < 4)) continue;
-          if (isRotatedBoxClear(sx, sz, 0, -halfW, halfW, -halfD, halfD, 7.8, false)) {
-            return { x: sx, z: sz };
-          }
-        }
-        return null;
-      };
-
-      const usedSlots: { x: number; z: number }[] = [];
-      const skySlot = pickClearBlockSlot(9.2, 10.2, usedSlots);
       if (skySlot) {
-        usedSlots.push(skySlot);
         landmarkBoxes.push({ minX: skySlot.x - 10, maxX: skySlot.x + 10, minZ: skySlot.z - 10, maxZ: skySlot.z + 11.5 });
       }
-      const parkSlot = pickClearBlockSlot(18.2, 16.0, usedSlots);
       if (parkSlot) {
-        usedSlots.push(parkSlot);
         landmarkBoxes.push({ minX: parkSlot.x - 19, maxX: parkSlot.x + 19, minZ: parkSlot.z - 15.5, maxZ: parkSlot.z + 17.5 });
       }
-      const shopSlot = pickClearBlockSlot(13.2, 7.2, usedSlots);
       if (shopSlot) {
-        usedSlots.push(shopSlot);
         landmarkBoxes.push({ minX: shopSlot.x - 14, maxX: shopSlot.x + 14, minZ: shopSlot.z - 7.5, maxZ: shopSlot.z + 8.0 });
       }
-      const fishSlot1 = pickClearBlockSlot(5.8, 5.2, usedSlots);
+      if (warehouseSlot) {
+        landmarkBoxes.push({ minX: warehouseSlot.x - 12, maxX: warehouseSlot.x + 12, minZ: warehouseSlot.z - 11, maxZ: warehouseSlot.z + 12 });
+      }
+      if (agriSlot) {
+        landmarkBoxes.push({ minX: agriSlot.x - 7, maxX: agriSlot.x + 7, minZ: agriSlot.z - 6, maxZ: agriSlot.z + 8 });
+      }
       if (fishSlot1) {
-        usedSlots.push(fishSlot1);
         landmarkBoxes.push({ minX: fishSlot1.x - 6.5, maxX: fishSlot1.x + 6.5, minZ: fishSlot1.z - 5.5, maxZ: fishSlot1.z + 6.5 });
       }
-      const fishSlot2 = pickClearBlockSlot(5.8, 5.2, usedSlots);
       if (fishSlot2) {
-        usedSlots.push(fishSlot2);
         landmarkBoxes.push({ minX: fishSlot2.x - 6.5, maxX: fishSlot2.x + 6.5, minZ: fishSlot2.z - 5.5, maxZ: fishSlot2.z + 6.5 });
       }
 
@@ -4341,6 +6108,328 @@ export class ChunkManager {
           radius: 7.5,
         });
       });
+
+      // 5) Agricultural Warehouse (Gudang Hasil Tani) in outer non-snow cities
+      const whDef = getWarehouseForCityCell(mx, mz);
+      if (whDef && whDef.x >= startX && whDef.x < endX && whDef.z >= startZ && whDef.z < endZ) {
+        const wy = Math.max(0, getTerrainHeight(whDef.x, whDef.z));
+        const whMesh = createAgriWarehouseGroup(whDef.id, whDef.title, whDef.isHighland ? '#b45309' : '#d97706');
+        whMesh.position.set(whDef.x, wy, whDef.z);
+        whMesh.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+        });
+        group.add(whMesh);
+        walkables.push({
+          minX: whDef.x - 10.5,
+          maxX: whDef.x + 10.5,
+          minZ: whDef.z - 8.2,
+          maxZ: whDef.z + 10.5,
+          topY: wy + 0.24,
+        });
+        colliders.push(
+          { minX: whDef.x - 9.2, maxX: whDef.x + 9.2, minZ: whDef.z - 7.3, maxZ: whDef.z - 6.4, minY: wy, maxY: wy + 7.2, tag: 'warehouse' },
+          { minX: whDef.x - 9.2, maxX: whDef.x - 8.4, minZ: whDef.z - 7.3, maxZ: whDef.z + 7.2, minY: wy, maxY: wy + 7.2, tag: 'warehouse' },
+          { minX: whDef.x + 8.4, maxX: whDef.x + 9.2, minZ: whDef.z - 7.3, maxZ: whDef.z + 7.2, minY: wy, maxY: wy + 7.2, tag: 'warehouse' }
+        );
+        interactZones.push({
+          id: `zone_warehouse_${mx}_${mz}`,
+          label: `${whDef.title} - Tekan (E) Kirim Hasil Tani / Cek Gudang`,
+          type: 'warehouse',
+          x: whDef.dropX,
+          y: wy + 0.24,
+          z: whDef.dropZ,
+          radius: 8.5,
+        });
+      }
+
+      // 6) Agri Supply Retail Shop (Toko Pupuk & Bibit Tani) in outer non-snow cities
+      const agDef = getAgriShopForCityCell(mx, mz);
+      if (agDef && agDef.x >= startX && agDef.x < endX && agDef.z >= startZ && agDef.z < endZ) {
+        const ay = Math.max(0, getTerrainHeight(agDef.x, agDef.z));
+        const agMesh = createRetailShopGroup('agri_supply', agDef.title, 0xecfdf5, 0x15803d, 0x65a30d, 'agri_supply');
+        agMesh.position.set(agDef.x, ay, agDef.z);
+        agMesh.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+        });
+        group.add(agMesh);
+        walkables.push({
+          minX: agDef.x - 5.2,
+          maxX: agDef.x + 5.2,
+          minZ: agDef.z - 4.4,
+          maxZ: agDef.z + 5.8,
+          topY: ay + 0.22,
+        });
+        colliders.push({
+          minX: agDef.x - 5.1,
+          maxX: agDef.x + 5.1,
+          minZ: agDef.z - 4.2,
+          maxZ: agDef.z + 4.2,
+          tag: 'retail_shop',
+        });
+        interactZones.push({
+          id: `zone_agri_shop_${mx}_${mz}`,
+          label: `${agDef.title} - Tekan (E) Beli Pupuk & Bibit`,
+          type: 'retail_shop',
+          shopId: 'agri_supply',
+          x: agDef.dropX,
+          y: ay + 0.22,
+          z: agDef.dropZ,
+          radius: 7.5,
+        });
+      }
+    }
+
+    // 4b-2. Plantations (Perkebunan di luar daerah salju — dataran rendah & dataran tinggi hijau)
+    if (!isCoreChunk) {
+      const plantDef = getPlantationForCell(mx, mz);
+      if (plantDef && plantDef.x >= startX && plantDef.x < endX && plantDef.z >= startZ && plantDef.z < endZ) {
+        const py = Math.max(0, getTerrainHeight(plantDef.x, plantDef.z));
+        const pGroup = createPlantationGroup(
+          plantDef.id,
+          plantDef.title,
+          plantDef.cropType,
+          plantDef.isHighland ? '#ca8a04' : '#16a34a'
+        );
+        pGroup.position.set(plantDef.x, py, plantDef.z);
+        pGroup.rotation.y = plantDef.rotY;
+        pGroup.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+        });
+        group.add(pGroup);
+
+        const cosR = Math.round(Math.cos(plantDef.rotY));
+        const sinR = Math.round(Math.sin(plantDef.rotY));
+        const toWorldPlantBox = (lMinX: number, lMaxX: number, lMinZ: number, lMaxZ: number) => {
+          const pts: [number, number][] = [
+            [lMinX, lMinZ],
+            [lMaxX, lMinZ],
+            [lMinX, lMaxZ],
+            [lMaxX, lMaxZ],
+          ];
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          for (const [lx, lz] of pts) {
+            const wx = plantDef.x + lx * cosR + lz * sinR;
+            const wz = plantDef.z - lx * sinR + lz * cosR;
+            if (wx < minX) minX = wx;
+            if (wx > maxX) maxX = wx;
+            if (wz < minZ) minZ = wz;
+            if (wz > maxZ) maxZ = wz;
+          }
+          return { minX, maxX, minZ, maxZ };
+        };
+
+        walkables.push({
+          ...toWorldPlantBox(-11.5, 11.5, -10.0, 12.2),
+          topY: py + 0.08,
+        });
+        colliders.push(
+          { ...toWorldPlantBox(-7.4, -0.4, -7.8, -3.2), minY: py, maxY: py + 3.6, tag: 'plantation_shed' },
+          { ...toWorldPlantBox(-11.5, 11.5, -9.8, -9.2), minY: py, maxY: py + 1.8, tag: 'plantation_fence' },
+          { ...toWorldPlantBox(-11.5, -10.9, -9.8, 9.8), minY: py, maxY: py + 1.8, tag: 'plantation_fence' },
+          { ...toWorldPlantBox(10.9, 11.5, -9.8, 9.8), minY: py, maxY: py + 1.8, tag: 'plantation_fence' },
+          { ...toWorldPlantBox(-11.5, -3.2, 9.2, 9.8), minY: py, maxY: py + 1.8, tag: 'plantation_fence' },
+          { ...toWorldPlantBox(3.2, 11.5, 9.2, 9.8), minY: py, maxY: py + 1.8, tag: 'plantation_fence' }
+        );
+        landmarkBoxes.push(toWorldPlantBox(-12.5, 12.5, -10.5, 13.5));
+        interactZones.push({
+          id: `zone_plantation_${mx}_${mz}`,
+          label: `${plantDef.title} - Tekan (E) Kirim Pupuk/Bibit atau Muat Panen`,
+          type: 'farm_plantation',
+          x: plantDef.dropX,
+          y: py + 0.1,
+          z: plantDef.dropZ,
+          radius: 9.0,
+        });
+      }
+    }
+
+    // 4b-3. Highland Hiking Trails (Jalan Setapak Mendaki, Medan Bebatuan, Pohon, Sungai Kecil & Jembatan Kecil)
+    const trailDef = getMountainTrailForCell(mx, mz);
+    if (trailDef) {
+      // Mountain stream water ribbon inside trail chunk
+      const stMidX = (trailDef.streamA.x + trailDef.streamB.x) * 0.5;
+      const stMidZ = (trailDef.streamA.z + trailDef.streamB.z) * 0.5;
+      if (stMidX >= startX && stMidX < endX && stMidZ >= startZ && stMidZ < endZ) {
+        addRiverStrip(
+          trailDef.streamA.x,
+          trailDef.streamA.z,
+          trailDef.streamB.x,
+          trailDef.streamB.z,
+          2.2,
+          () => trailDef.bridgeDeckY - 0.34
+        );
+      }
+
+      // Small Arched Wooden Footbridge (Jembatan Kecil Jalan Setapak)
+      if (trailDef.bridgeX >= startX && trailDef.bridgeX < endX && trailDef.bridgeZ >= startZ && trailDef.bridgeZ < endZ) {
+        const bGrp = new THREE.Group();
+        bGrp.position.set(trailDef.bridgeX, trailDef.bridgeDeckY, trailDef.bridgeZ);
+        bGrp.rotation.y = trailDef.bridgeYaw;
+        const plankSteps = 9;
+        const bridgeSpan = 7.8;
+        const plankGeo = new THREE.BoxGeometry(2.85, 0.16, bridgeSpan / plankSteps + 0.08);
+        const railPostGeo = new THREE.BoxGeometry(0.14, 0.95, 0.14);
+        const sideBeamGeo = new THREE.BoxGeometry(0.14, 0.14, 0.95);
+        disposables.push(plankGeo, railPostGeo, sideBeamGeo);
+        for (let pi = 0; pi < plankSteps; pi++) {
+          const zL = -bridgeSpan * 0.5 + ((pi + 0.5) / plankSteps) * bridgeSpan;
+          const tArch = Math.abs(zL) / (bridgeSpan * 0.5);
+          const yArch = Math.cos(tArch * Math.PI * 0.5) * 0.82;
+          const plank = new THREE.Mesh(plankGeo, this.woodMat);
+          plank.position.set(0, yArch + 0.06, zL);
+          plank.castShadow = true;
+          plank.receiveShadow = true;
+          bGrp.add(plank);
+          if (pi % 2 === 0) {
+            for (const sx of [-1.35, 1.35]) {
+              const post = new THREE.Mesh(railPostGeo, this.woodMat);
+              post.position.set(sx, yArch + 0.55, zL);
+              const railTop = new THREE.Mesh(sideBeamGeo, this.woodMat);
+              railTop.position.set(sx, yArch + 1.0, zL);
+              bGrp.add(post, railTop);
+            }
+          }
+        }
+        group.add(bGrp);
+      }
+
+      // Trailhead signpost at points[0]
+      if (trailDef.trailheadX >= startX && trailDef.trailheadX < endX && trailDef.trailheadZ >= startZ && trailDef.trailheadZ < endZ) {
+        const thY = getTerrainHeight(trailDef.trailheadX, trailDef.trailheadZ);
+        const signPostGeo = new THREE.CylinderGeometry(0.08, 0.1, 2.3, 6);
+        const signBoardGeo = new THREE.BoxGeometry(2.3, 0.92, 0.12);
+        disposables.push(signPostGeo, signBoardGeo);
+        const sPost = new THREE.Mesh(signPostGeo, this.woodMat);
+        sPost.position.set(trailDef.trailheadX + 2.2, thY + 1.15, trailDef.trailheadZ);
+        const sMat = getBilingualSignMaterial(`trail_sign_${mx}_${mz}`, `Jalur Pendakian ${trailDef.cityName}`, 'Hiking Trail & Summit', '#d97706');
+        const sBoard = new THREE.Mesh(signBoardGeo, sMat);
+        sBoard.position.set(trailDef.trailheadX + 2.2, thY + 2.05, trailDef.trailheadZ);
+        group.add(sPost, sBoard);
+      }
+
+      // Summit rest bench at points[6]
+      if (trailDef.summitX >= startX && trailDef.summitX < endX && trailDef.summitZ >= startZ && trailDef.summitZ < endZ) {
+        const smY = getTerrainHeight(trailDef.summitX, trailDef.summitZ);
+        const bench = createParkBenchMesh();
+        bench.position.set(trailDef.summitX, smY, trailDef.summitZ);
+        bench.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+        });
+        group.add(bench);
+        interactZones.push({
+          id: `zone_summit_bench_${mx}_${mz}`,
+          label: `Puncak Pendakian ${trailDef.cityName} - Tekan (E) untuk Duduk & Lihat Panorama`,
+          type: 'park_bench',
+          x: trailDef.summitX,
+          y: smY + 0.65,
+          z: trailDef.summitZ,
+          seatYaw: 0,
+          radius: 3.6,
+        });
+      }
+
+      // Clustered Rocky Terrain (Medan Bebatuan) & Mountain Trees along BOTH flanks of the hiking trail
+      const trailTrees: {
+        tx: number;
+        tz: number;
+        ty: number;
+        sx: number;
+        sy: number;
+        sz: number;
+        rot: number;
+        kind: number;
+        tint: number;
+        isSnow: boolean;
+      }[] = [];
+      for (let pi = 0; pi < trailDef.points.length; pi++) {
+        const pt = trailDef.points[pi];
+        for (const side of [-1, 1]) {
+          // 2 rocky outcrops per flank
+          for (let rk = 0; rk < 2; rk++) {
+            const angOff = hash2D(pi * 7 + rk, side + mx * 11, 861) * Math.PI * 2;
+            const dOff = 3.6 + hash2D(pi * 13 + rk, mz * 17, 862) * 5.2;
+            const rx = pt.x + side * Math.cos(angOff) * dOff;
+            const rz = pt.z + Math.sin(angOff) * dOff;
+            if (rx < startX + 1 || rx >= endX - 1 || rz < startZ + 1 || rz >= endZ - 1) continue;
+            if (getMountainTrailFieldInfo(rx, rz).trailDist < 2.8) continue;
+            if (getProceduralRoadAndLakeMask(rx, rz).roadDist < 8.5) continue;
+            const ry = getTerrainHeight(rx, rz);
+            const rMesh = new THREE.Mesh(this.rockGeo, trailDef.isSnow ? this.snowRockMat : this.rockMat);
+            const sc = 0.75 + hash2D(pi, rk + side * 3, 863) * 1.1;
+            rMesh.scale.set(sc * 1.35, sc * 0.88, sc * 1.05);
+            rMesh.position.set(rx, ry + sc * 0.36, rz);
+            rMesh.rotation.set(rk * 0.4, pi * 0.8 + side, 0);
+            group.add(rMesh);
+            colliders.push({
+              minX: rx - sc * 0.9,
+              maxX: rx + sc * 0.9,
+              minZ: rz - sc * 0.9,
+              maxZ: rz + sc * 0.9,
+              tag: 'trail_rock',
+            });
+          }
+
+          // 1 mountain pine/tree flanking trail
+          const tDist = 5.4 + hash2D(pi * 5, side + mx * 19, 871) * 6.5;
+          const tAng = (pi * 1.3 + side * 1.57) % (Math.PI * 2);
+          const tx = pt.x + Math.cos(tAng) * tDist;
+          const tz = pt.z + Math.sin(tAng) * tDist;
+          if (
+            tx >= startX + 2 &&
+            tx < endX - 2 &&
+            tz >= startZ + 2 &&
+            tz < endZ - 2 &&
+            getMountainTrailFieldInfo(tx, tz).trailDist >= 3.8 &&
+            getProceduralRoadAndLakeMask(tx, tz).roadDist >= 10
+          ) {
+            const ty = getTerrainHeight(tx, tz);
+            const scale = 0.82 + hash2D(pi, side + mz, 872) * 0.48;
+            trailTrees.push({
+              tx,
+              tz,
+              ty,
+              sx: scale,
+              sy: scale * 1.12,
+              sz: scale,
+              rot: hash2D(pi, side, 873) * Math.PI * 2,
+              kind: trailDef.isSnow ? 1 : pi % 2 === 0 ? 1 : 3,
+              tint: trailDef.isSnow ? 0x0f766e : 0x15803d,
+              isSnow: trailDef.isSnow,
+            });
+            colliders.push({ minX: tx - 0.5, maxX: tx + 0.5, minZ: tz - 0.5, maxZ: tz + 0.5, tag: 'tree' });
+          }
+        }
+      }
+      if (trailTrees.length > 0) {
+        const dummyT = new THREE.Object3D();
+        const tCol = new THREE.Color();
+        for (const k of [1, 3]) {
+          const sub = trailTrees.filter((p) => p.kind === k);
+          if (sub.length === 0) continue;
+          const tInst = new THREE.InstancedMesh(this.trunkGeos[k], this.trunkMat, sub.length);
+          const cInst = new THREE.InstancedMesh(this.canopyGeos[k], this.crownMat, sub.length);
+          for (let i = 0; i < sub.length; i++) {
+            const p = sub[i];
+            dummyT.position.set(p.tx, p.ty, p.tz);
+            dummyT.rotation.set(0, p.rot, 0);
+            dummyT.scale.set(p.sx, p.sy, p.sz);
+            dummyT.updateMatrix();
+            tInst.setMatrixAt(i, dummyT.matrix);
+            cInst.setMatrixAt(i, dummyT.matrix);
+            tCol.setHex(p.tint);
+            cInst.setColorAt(i, tCol);
+          }
+          tInst.instanceMatrix.needsUpdate = true;
+          cInst.instanceMatrix.needsUpdate = true;
+          if (cInst.instanceColor) cInst.instanceColor.needsUpdate = true;
+          tInst.computeBoundingSphere();
+          cInst.computeBoundingSphere();
+          group.add(tInst, cInst);
+        }
+      }
     }
 
     // 4c. Outer Bus Terminals & Halte Bus (CORE_BUS_DESTINATIONS + procedural city/village/lake stops)
@@ -5736,6 +7825,16 @@ export class ChunkManager {
     }
     // Keep all bus stops & bays clear of trees/rocks
     if (isBlockedByAnyBusStop(tx, tz)) return false;
+    // Keep hiking trails & plantation clearings free of stray trees/rocks
+    const trailFld = getMountainTrailFieldInfo(tx, tz);
+    if (trailFld.trail && (trailFld.trailDist < 4.0 + margin || trailFld.streamDist < 3.6 + margin)) {
+      return false;
+    }
+    const { mx: pmx, mz: pmz } = getMacroCellCoords(tx, tz);
+    const pl = getPlantationForCell(pmx, pmz);
+    if (pl && Math.abs(tx - pl.x) < 14 + margin && Math.abs(tz - pl.z) < 14 + margin) {
+      return false;
+    }
     // Keep curvy procedural roads & lakes clear (extra margin so tall tree canopies never overhang onto asphalt!)
     const { roadDist, lakeDepth } = getProceduralRoadAndLakeMask(tx, tz);
     if (roadDist < 12.5 + margin || lakeDepth > 0.05) return false;

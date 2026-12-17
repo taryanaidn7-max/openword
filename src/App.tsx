@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Car,
   Compass,
@@ -39,7 +39,6 @@ import {
   Snowflake,
   Globe,
   Menu,
-  Search,
   LogIn,
   Landmark,
   Home,
@@ -49,6 +48,12 @@ import {
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { GameEngine } from './game/GameEngine';
+import {
+  attachLiveStartToRoute,
+  computeShortestRoadRoute,
+  findPolylineMinimapExit,
+  sampleChevronsAlongPolyline,
+} from './game/RoadRouter';
 const CharacterCreatorStudio = lazy(() => import('./components/CharacterCreatorStudio'));
 const OnboardingTutorialCard = lazy(() =>
   import('./components/ProfileAndPortalModals').then((m) => ({ default: m.OnboardingTutorialCard }))
@@ -77,21 +82,33 @@ import { playerManager } from './systems/PlayerManager';
 import { cityPortalManager, createOfflineDemoCity } from './systems/CityPortalManager';
 import { multiplayerManager } from './systems/MultiplayerManager';
 import { soundSystem } from './game/SoundSystem';
+import { MapNavTarget, WorldMapModal } from './components/WorldMapModal';
 import {
   CABLE_CAR_LOOP_POINTS,
   CABLE_CAR_STATIONS,
   CAMPING_AREA_BOUNDS,
+  CORE_AGRI_SHOP_DEF,
   CORE_BUS_DESTINATIONS,
+  CORE_WAREHOUSE_DEF,
   GRAND_LAKE_BOUNDS,
   RAIL_LOOP_POINTS,
   SAKURA_PARK_BOUNDS,
   TRAIN_STATIONS,
-  getCityInfo,
+  getAgriShopsInBounds,
   getEastRiverCenterZ,
   getInterCityRiverCenterX,
   getMacroCellCoords,
   getMacroCellData,
+  getMountainTrailsInBounds,
+  getPlantationsInBounds,
+  getSeaLakePierCoords,
+  getSeaLakesInBounds,
+  getSeaLakeSvgPolygons,
+  getSmallRiverPolylinesInBounds,
+  getWarehousesInBounds,
+  isHighlandMacroCell,
   isSnowMacroCell,
+  isSnowRegionAt,
 } from './game/ChunkManager';
 import {
   AppLanguage,
@@ -147,15 +164,8 @@ export default function App() {
   const [topMenuOpen, setTopMenuOpen] = useState(false);
   const [settingsState, setSettingsState] = useState(() => loadGameData().settings);
   const [selectedBusDestId, setSelectedBusDestId] = useState<string>(CORE_BUS_DESTINATIONS[0].id);
-  const [mapSearchQuery, setMapSearchQuery] = useState('');
-  const [mapFocusPlace, setMapFocusPlace] = useState<{
-    id: string;
-    name: string;
-    subtitle: string;
-    x: number;
-    z: number;
-    color: string;
-  } | null>(null);
+  const [mapFocusPlace, setMapFocusPlace] = useState<MapNavTarget | null>(null);
+  const [activeNavTarget, setActiveNavTarget] = useState<MapNavTarget | null>(null);
 
   // Firebase Auth, Cloud Profile & Personal City Portal State
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
@@ -206,6 +216,34 @@ export default function App() {
       window.removeEventListener('contextmenu', preventContextMenu);
     };
   }, []);
+
+  // Auto-complete active GPS navigation when player arrives near destination
+  useEffect(() => {
+    if (!activeNavTarget || !hud) return;
+    const dist = Math.hypot(hud.playerPos.x - activeNavTarget.x, hud.playerPos.z - activeNavTarget.z);
+    if (dist <= 18) {
+      soundSystem.playWakeUpChime();
+      engineRef.current?.showNotification(
+        t(`Kamu telah tiba di ${activeNavTarget.name}!`, `You arrived at ${activeNavTarget.name}!`)
+      );
+      setActiveNavTarget(null);
+    }
+  }, [activeNavTarget, hud?.playerPos.x, hud?.playerPos.z]);
+
+  // Cached shortest road-following A* route for active top-right minimap guidance ("Mulai Pandu")
+  const navStartBucketX = Math.round((hud?.playerPos.x ?? 0) / 6);
+  const navStartBucketZ = Math.round((hud?.playerPos.z ?? 0) / 6);
+  const baseActiveNavRoute = useMemo(() => {
+    if (!activeNavTarget || !hud || hud.worldMode !== 'adventure_city') return null;
+    return computeShortestRoadRoute(hud.playerPos.x, hud.playerPos.z, activeNavTarget.x, activeNavTarget.z);
+  }, [
+    activeNavTarget?.id,
+    activeNavTarget?.x,
+    activeNavTarget?.z,
+    hud?.worldMode,
+    navStartBucketX,
+    navStartBucketZ,
+  ]);
 
   // Virtual Joystick state for mobile/touch
   const joystickRef = useRef<HTMLDivElement | null>(null);
@@ -1284,9 +1322,13 @@ export default function App() {
                       ? `${t('Antar ke', 'Deliver to')} ${hud.activeCourierJob.dropoffLabel}`
                       : hud.activeCourierJob.jobKind === 'food_shop'
                         ? t(`Beli ${hud.activeCourierJob.requiredItemName} di kedai mana saja`, `Buy ${hud.activeCourierJob.requiredItemName} at any shop`)
-                        : hud.activeCourierJob.jobKind === 'fresh_fish'
-                          ? t(`Cari/Beli Ikan ${hud.activeCourierJob.requiredFishRarity}`, `Catch/Buy ${hud.activeCourierJob.requiredFishRarity} Fish`)
-                          : `${t('Jemput di', 'Pick up at')} ${hud.activeCourierJob.pickupLabel}`}
+                        : hud.activeCourierJob.jobKind === 'farm_supply'
+                          ? t(`Beli ${hud.activeCourierJob.requiredItemName} di Toko Pupuk & Bibit`, `Buy ${hud.activeCourierJob.requiredItemName} at Agri Supply`)
+                          : hud.activeCourierJob.jobKind === 'farm_harvest'
+                            ? t(`Ambil hasil panen di ${hud.activeCourierJob.pickupLabel}`, `Pick up harvest at ${hud.activeCourierJob.pickupLabel}`)
+                            : hud.activeCourierJob.jobKind === 'fresh_fish'
+                              ? t(`Cari/Beli Ikan ${hud.activeCourierJob.requiredFishRarity}`, `Catch/Buy ${hud.activeCourierJob.requiredFishRarity} Fish`)
+                              : `${t('Jemput di', 'Pick up at')} ${hud.activeCourierJob.pickupLabel}`}
                   {' · '}
                   <strong className="text-emerald-400">+${hud.activeCourierJob.reward}</strong>
                 </span>
@@ -1334,6 +1376,49 @@ export default function App() {
           }
         }
 
+        // Active GPS manual guidance target ("Mulai Pandu") following shortest road route
+        const navTarget = activeNavTarget;
+        const liveNavRoute =
+          navTarget && baseActiveNavRoute ? attachLiveStartToRoute(baseActiveNavRoute, px, pz) : null;
+        const navRoutePoints =
+          liveNavRoute && liveNavRoute.points.length >= 2
+            ? liveNavRoute.points
+            : navTarget
+            ? [
+                { x: px, z: pz },
+                { x: navTarget.x, z: navTarget.z },
+              ]
+            : [];
+        const navRouteStr =
+          navRoutePoints.length >= 2
+            ? navRoutePoints.map((pt) => `${pt.x.toFixed(1)},${pt.z.toFixed(1)}`).join(' ')
+            : '';
+        const navDist = liveNavRoute
+          ? liveNavRoute.totalDistance
+          : navTarget
+          ? Math.hypot(navTarget.x - px, navTarget.z - pz)
+          : 0;
+        const navExit =
+          navTarget && navRoutePoints.length >= 2
+            ? findPolylineMinimapExit(navRoutePoints, px, pz, 108)
+            : { x: 0, z: 0, angle: 0, isClamped: false };
+        const navPinX = navExit.x;
+        const navPinZ = navExit.z;
+        const navAngleDeg = navExit.angle;
+        const isNavClamped = navExit.isClamped;
+        const navChevrons =
+          navTarget && navRoutePoints.length >= 2
+            ? sampleChevronsAlongPolyline(navRoutePoints, 32, 10, {
+                minX: px - 115,
+                maxX: px + 115,
+                minZ: pz - 115,
+                maxZ: pz + 115,
+              })
+            : [];
+
+        const badgeTarget = navTarget || target;
+        const badgeColorClass = navTarget ? 'text-cyan-300' : 'text-emerald-400';
+
         const radarCells = [];
         for (let dz = -1; dz <= 1; dz++) {
           for (let dx = -1; dx <= 1; dx++) {
@@ -1343,6 +1428,17 @@ export default function App() {
         const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const cableCarPointsStr = CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const miniRivers = buildRiverPolylines(px, pz, 145);
+        const miniSmallRivers = getSmallRiverPolylinesInBounds(px, pz, 145);
+        const miniSeaLakes = getSeaLakesInBounds(px, pz, 260).map((sea) => ({
+          sea,
+          polys: getSeaLakeSvgPolygons(sea),
+          pier: getSeaLakePierCoords(sea),
+          isCold: isSnowRegionAt(sea.cx, sea.cz),
+        }));
+        const miniMountainTrails = getMountainTrailsInBounds(px, pz, 220);
+        const miniPlantations = getPlantationsInBounds(px, pz, 220);
+        const miniWarehouses = getWarehousesInBounds(px, pz, 220);
+        const miniAgriShops = getAgriShopsInBounds(px, pz, 220);
 
         return (
           <div className="fixed top-3 right-3 z-20 flex flex-col items-end gap-1.5">
@@ -1360,9 +1456,9 @@ export default function App() {
                 </span>
               </div>
 
-              {target && (
-                <div className="absolute top-2 right-2 z-10 text-[10px] font-mono-num font-bold text-emerald-400 bg-black/75 px-1.5 py-0.5 rounded">
-                  {Math.round(Math.hypot(px - target.x, pz - target.z))}m
+              {badgeTarget && (
+                <div className={`absolute top-2 right-2 z-10 text-[10px] font-mono-num font-bold ${badgeColorClass} bg-black/75 px-1.5 py-0.5 rounded`}>
+                  {Math.round(navTarget ? navDist : Math.hypot(px - badgeTarget.x, pz - badgeTarget.z))}m
                 </div>
               )}
 
@@ -1372,11 +1468,25 @@ export default function App() {
                   className="w-full h-full block"
                   preserveAspectRatio="xMidYMid slice"
                 >
-                  {/* Infinite Procedural Lakes, Snow Regions & Winding Curvy Roads */}
+                  {/* Infinite Procedural Snow & Highland Regions, City Hubs & Small Lakes */}
                   {radarCells.map((cell) => {
                     const isSnow = isSnowMacroCell(cell.mx, cell.mz);
+                    const isHighland = isHighlandMacroCell(cell.mx, cell.mz);
                     return (
-                      <g key={`${cell.mx},${cell.mz}`}>
+                      <g key={`mbg-${cell.mx},${cell.mz}`}>
+                        {isHighland && !isSnow && (
+                          <rect
+                            x={cell.mx * 320 - 160}
+                            y={cell.mz * 320 - 160}
+                            width={320}
+                            height={320}
+                            fill="#7c5627"
+                            stroke="#d97706"
+                            strokeWidth={2}
+                            strokeDasharray="10 6"
+                            opacity={0.78}
+                          />
+                        )}
                         {isSnow && (
                           <rect
                             x={cell.mx * 320 - 160}
@@ -1384,23 +1494,96 @@ export default function App() {
                             width={320}
                             height={320}
                             fill="#cbd5e1"
+                            stroke={isHighland ? '#64748b' : 'none'}
+                            strokeWidth={isHighland ? 2 : 0}
+                            strokeDasharray={isHighland ? '10 6' : undefined}
                             opacity={0.78}
                           />
                         )}
                         {cell.biome === 'city' && (
-                          <circle cx={cell.hubX} cy={cell.hubZ} r={54} fill={isSnow ? '#64748b' : '#263549'} opacity={0.65} />
+                          <circle cx={cell.hubX} cy={cell.hubZ} r={54} fill={isSnow ? '#64748b' : isHighland ? '#3b2f24' : '#263549'} opacity={0.68} />
                         )}
                         {cell.lake && (
                           <circle cx={cell.lake.x} cy={cell.lake.z} r={cell.lake.r} fill={isSnow ? '#7dd3fc' : '#0ea5e9'} opacity={0.85} />
                         )}
-                        <g stroke="#475569" strokeWidth={12} strokeLinecap="round" fill="none">
-                          {cell.roadSegs.map((s, idx) => (
-                            <line key={idx} x1={s.ax} y1={s.az} x2={s.bx} y2={s.bz} />
-                          ))}
-                        </g>
                       </g>
                     );
                   })}
+
+                  {/* Plantations (Perkebunan) & Mountain Hiking Trails (Jalan Setapak) */}
+                  {miniPlantations.map((pl) => (
+                    <g key={`mpl-${pl.id}`} transform={`translate(${pl.x}, ${pl.z})`}>
+                      <rect x={-16} y={-12} width={32} height={24} rx={3} fill="#15803d" stroke="#84cc16" strokeWidth={1.6} opacity={0.92} />
+                      <line x1={-11} y1={-4} x2={11} y2={-4} stroke="#a3e635" strokeWidth={1.5} />
+                      <line x1={-11} y1={4} x2={11} y2={4} stroke="#a3e635" strokeWidth={1.5} />
+                    </g>
+                  ))}
+                  {miniMountainTrails.map((tr) => (
+                    <g key={`mtr-${tr.id}`}>
+                      <polyline
+                        points={tr.points.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ')}
+                        fill="none"
+                        stroke="#fbbf24"
+                        strokeWidth={3.2}
+                        strokeDasharray="4 4"
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={tr.streamA.x}
+                        y1={tr.streamA.z}
+                        x2={tr.streamB.x}
+                        y2={tr.streamB.z}
+                        stroke="#38bdf8"
+                        strokeWidth={4.2}
+                        strokeLinecap="round"
+                      />
+                      <circle cx={tr.bridgeX} cy={tr.bridgeZ} r={3.2} fill="#d97706" stroke="#fef3c7" strokeWidth={1} />
+                      <circle cx={tr.summitX} cy={tr.summitZ} r={4.2} fill="#f59e0b" stroke="#ffffff" strokeWidth={1.2} />
+                    </g>
+                  ))}
+
+                  {/* Organic Non-Rectangular Sea-Like Great Lakes with Golden Sandy Beaches */}
+                  {miniSeaLakes.map(({ sea, polys, pier, isCold }) => (
+                    <g key={`msea-${sea.id}`}>
+                      <polygon
+                        points={polys.beachPoints}
+                        fill={isCold ? '#d6d3d1' : '#f0cf7b'}
+                        stroke={isCold ? '#e2e8f0' : '#eab308'}
+                        strokeWidth={2}
+                        opacity={0.94}
+                      />
+                      <polygon
+                        points={polys.waterPoints}
+                        fill={isCold ? '#38bdf8' : '#0284c7'}
+                        stroke="#7dd3fc"
+                        strokeWidth={1.8}
+                        opacity={0.94}
+                      />
+                      <polygon
+                        points={polys.deepPoints}
+                        fill={isCold ? '#0284c7' : '#0369a1'}
+                        opacity={0.82}
+                      />
+                      <line
+                        x1={pier.shoreX}
+                        y1={pier.shoreZ}
+                        x2={pier.tipX}
+                        y2={pier.tipZ}
+                        stroke="#b45309"
+                        strokeWidth={5}
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  ))}
+
+                  {/* Procedural Winding Curvy Roads (drawn above sea-lakes so coastal bridges stay crisp) */}
+                  {radarCells.map((cell) => (
+                    <g key={`mrd-${cell.mx},${cell.mz}`} stroke="#475569" strokeWidth={12} strokeLinecap="round" fill="none">
+                      {cell.roadSegs.map((s, idx) => (
+                        <line key={idx} x1={s.ax} y1={s.az} x2={s.bx} y2={s.bz} />
+                      ))}
+                    </g>
+                  ))}
 
                   {/* Core City Landmarks, City-Sized Grand Lake (Danau Raya), Long Suspension Bridge & Street Grid */}
                   <rect
@@ -1433,6 +1616,12 @@ export default function App() {
                     {miniRivers.northRiver && <polyline points={miniRivers.northRiver} />}
                     {miniRivers.southRiver && <polyline points={miniRivers.southRiver} />}
                     {miniRivers.eastRiver && <polyline points={miniRivers.eastRiver} />}
+                  </g>
+                  {/* Small City Rivers ("Sungai Kecil") */}
+                  <g fill="none" stroke="#38bdf8" strokeWidth={11} strokeLinecap="round" strokeLinejoin="round" opacity={0.86}>
+                    {miniSmallRivers.map((pts, idx) => (
+                      <polyline key={`msr-${idx}`} points={pts} />
+                    ))}
                   </g>
                   <circle cx={108} cy={20} r={36} fill="#0ea5e9" opacity={0.88} />
 
@@ -1531,11 +1720,19 @@ export default function App() {
                   <circle cx={58} cy={52} r={5} fill="#06b6d4" stroke="#ffffff" strokeWidth={1.5} />
                   <circle cx={-62} cy={90} r={5} fill="#06b6d4" stroke="#ffffff" strokeWidth={1.5} />
 
-                  {/* Retail Shops (Ice Cream, Cafe, Bakso, Souvenir) */}
+                  {/* Retail Shops (Ice Cream, Cafe, Bakso, Souvenir) + Warehouses + Agri Shops */}
                   <circle cx={17} cy={86} r={5} fill="#ec4899" stroke="#ffffff" strokeWidth={1.5} />
                   <circle cx={-17} cy={86} r={5} fill="#f59e0b" stroke="#ffffff" strokeWidth={1.5} />
                   <circle cx={56} cy={-20} r={5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
                   <circle cx={56} cy={18} r={5} fill="#14b8a6" stroke="#ffffff" strokeWidth={1.5} />
+                  <circle cx={CORE_AGRI_SHOP_DEF.x} cy={CORE_AGRI_SHOP_DEF.z} r={5} fill="#84cc16" stroke="#ffffff" strokeWidth={1.5} />
+                  <rect x={CORE_WAREHOUSE_DEF.x - 5} y={CORE_WAREHOUSE_DEF.z - 5} width={10} height={10} rx={2} fill="#f59e0b" stroke="#ffffff" strokeWidth={1.5} />
+                  {miniWarehouses.map((wh) => (
+                    <rect key={`mwh-${wh.id}`} x={wh.x - 5} y={wh.z - 5} width={10} height={10} rx={2} fill="#f59e0b" stroke="#ffffff" strokeWidth={1.4} />
+                  ))}
+                  {miniAgriShops.map((ag) => (
+                    <circle key={`mag-${ag.id}`} cx={ag.x} cy={ag.z} r={5} fill="#84cc16" stroke="#ffffff" strokeWidth={1.4} />
+                  ))}
 
                   {/* Amusement Park (Taman Wahana Rekreasi) */}
                   <circle cx={73} cy={81} r={9} fill="#a855f7" stroke="#fde047" strokeWidth={2} opacity={0.95} />
@@ -1555,6 +1752,57 @@ export default function App() {
                   {target && (
                     <g transform={`translate(${pinX}, ${pinZ})`}>
                       <circle r={isPinClamped ? 6 : 7.5} fill={targetColor} stroke="#ffffff" strokeWidth={2} />
+                    </g>
+                  )}
+
+                  {/* Active GPS Navigation Guidance Line ("Mulai Pandu" - Shortest Road-Following Route) */}
+                  {navTarget && (
+                    <g>
+                      {navRouteStr && (
+                        <>
+                          <polyline
+                            points={navRouteStr}
+                            fill="none"
+                            stroke="#06b6d4"
+                            strokeWidth={11}
+                            strokeOpacity={0.35}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <polyline
+                            points={navRouteStr}
+                            fill="none"
+                            stroke="#38bdf8"
+                            strokeWidth={4.8}
+                            strokeDasharray="9 6"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </>
+                      )}
+                      {navChevrons.map((ch, idx) => (
+                        <g key={`nav-ch-${idx}`} transform={`translate(${ch.x}, ${ch.z}) rotate(${ch.angle})`}>
+                          <polyline
+                            points="-4.2,-4.2 3.2,0 -4.2,4.2"
+                            fill="none"
+                            stroke="#ffffff"
+                            strokeWidth={2.2}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </g>
+                      ))}
+                      {isNavClamped ? (
+                        <g transform={`translate(${navPinX}, ${navPinZ}) rotate(${navAngleDeg})`}>
+                          <circle r={8.5} fill="#0891b2" fillOpacity={0.45} />
+                          <polygon points="8,0 -5,-5.5 -2.5,0 -5,5.5" fill="#38bdf8" stroke="#ffffff" strokeWidth={1.6} />
+                        </g>
+                      ) : (
+                        <g transform={`translate(${navPinX}, ${navPinZ})`}>
+                          <circle r={11.5} fill="none" stroke="#38bdf8" strokeWidth={2.2} strokeDasharray="4 3" />
+                          <circle r={6.8} fill={navTarget.color} stroke="#ffffff" strokeWidth={2} />
+                        </g>
+                      )}
                     </g>
                   )}
 
@@ -1588,6 +1836,40 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {/* Active GPS Guidance Pill under Top-Right Minimap */}
+            {navTarget && (
+              <div className="w-36 sm:w-44 px-2 py-1.5 rounded-xl bg-[#090d16]/95 border border-cyan-400/45 shadow-xl flex items-center justify-between gap-1.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMapFocusPlace(navTarget);
+                    engineRef.current?.toggleModal('map');
+                  }}
+                  className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer"
+                  title={t('Lihat rute di peta layar penuh', 'View route on full-screen map')}
+                >
+                  <Navigation className="w-3 h-3 text-cyan-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-bold text-white truncate leading-tight">{navTarget.name}</div>
+                    <div className="font-mono-num text-[9px] text-cyan-300 leading-tight">
+                      {Math.round(navDist)}m · {t('Panduan Aktif', 'Guiding')}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveNavTarget(null);
+                    engineRef.current?.showNotification(t('Panduan navigasi dihentikan.', 'Navigation guidance stopped.'));
+                  }}
+                  title={t('Hentikan Pandu', 'Stop Guidance')}
+                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )}
           </div>
         );
       })()}
@@ -1622,13 +1904,102 @@ export default function App() {
           )}
 
           {hud.fishingState === 'biting' && (
-            <button
-              onClick={() => engineRef.current?.triggerFishingAction()}
-              className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold font-display px-6 py-3 rounded-xl shadow-xl text-sm md:text-base flex items-center gap-2 cursor-pointer"
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-72 sm:w-80 max-w-[90vw] bg-[#090d16]/95 border border-amber-400/70 rounded-2xl p-3 shadow-2xl space-y-2.5 select-none"
             >
-              <Fish className="w-5 h-5" />
-              <span>{t('IKAN MENGGIGIT! TEKAN TARIK PANCING SEKARANG!', 'FISH BITING! REEL IT IN NOW!')}</span>
-            </button>
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span className="text-amber-300 flex items-center gap-1.5">
+                  <Fish className="w-4 h-4 shrink-0" />
+                  <span>
+                    {hud.fishingFishSurging
+                      ? t('Ikan Melawan Keras!', 'Fish Fighting Hard!')
+                      : hud.fishingPullDir === 'left'
+                      ? t('Senar ditarik ke Kiri', 'Line pulling Left')
+                      : hud.fishingPullDir === 'right'
+                      ? t('Senar ditarik ke Kanan', 'Line pulling Right')
+                      : t('Ikan Menarik Umpan!', 'Fish Pulling Line!')}
+                  </span>
+                </span>
+                <span className="font-mono-num text-cyan-300">{Math.round(hud.fishingProgress)}%</span>
+              </div>
+
+              {/* Tug-of-war reel progress bar */}
+              <div className="space-y-1">
+                <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden border border-white/10">
+                  <div
+                    className={`h-full transition-[width] duration-75 rounded-full ${
+                      hud.fishingPulling ? 'bg-emerald-400' : 'bg-amber-400'
+                    }`}
+                    style={{ width: `${Math.max(0, Math.min(100, hud.fishingProgress))}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span>{t('Tarikan Senar', 'Line Tension')}</span>
+                  <span
+                    className={`font-mono-num font-bold ${
+                      hud.fishingTension >= 75
+                        ? 'text-rose-400'
+                        : hud.fishingTension >= 45
+                        ? 'text-amber-300'
+                        : 'text-sky-300'
+                    }`}
+                  >
+                    {Math.round(hud.fishingTension)}%
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  engineRef.current?.setFishingPullHeld(true);
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  engineRef.current?.setFishingPullHeld(false);
+                }}
+                onPointerCancel={(e) => {
+                  e.stopPropagation();
+                  engineRef.current?.setFishingPullHeld(false);
+                }}
+                onLostPointerCapture={() => {
+                  engineRef.current?.setFishingPullHeld(false);
+                }}
+                className={`w-full font-extrabold font-display px-5 py-3 rounded-xl shadow-lg text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer touch-none select-none transition-colors ${
+                  hud.fishingPulling
+                    ? 'bg-emerald-400 text-slate-950 ring-2 ring-emerald-200'
+                    : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                }`}
+              >
+                <Fish className="w-4 h-4 shrink-0" />
+                <span>
+                  {hud.fishingPulling
+                    ? t('MENARIK IKAN... TERUS TAHAN!', 'REELING IN... KEEP HOLDING!')
+                    : t('TAHAN TOMBOL TARIK / TAHAN (F)', 'HOLD TO PULL / HOLD (F)')}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {hud.fishingState === 'caught' && hud.lastCaughtFish && (
+            <div className="bg-[#090d16]/95 border border-emerald-400/70 rounded-2xl px-4 py-2.5 shadow-2xl flex items-center gap-3 text-xs sm:text-sm">
+              <span
+                className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/60"
+                style={{ backgroundColor: hud.lastCaughtFish.color }}
+              />
+              <div>
+                <div className="font-bold text-emerald-300">
+                  {t('Ikan Terangkat!', 'Fish Caught!')} · {hud.lastCaughtFish.name}
+                </div>
+                <div className="text-[11px] text-slate-300 font-mono-num">
+                  {hud.lastCaughtFish.size} · {hud.lastCaughtFish.weight} kg · ${hud.lastCaughtFish.price}
+                </div>
+              </div>
+            </div>
           )}
 
           {/* Multi-Item Interaction Dropdown (Up to 3 Nearest Items) */}
@@ -1806,14 +2177,50 @@ export default function App() {
 
               {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && (hud.canFish || hud.fishingState !== 'idle') && (!hud.inVehicle || hud.inBoat) && (
                 <button
+                  type="button"
                   onPointerDown={(e) => {
                     e.stopPropagation();
-                    engineRef.current?.triggerFishingAction();
+                    if (hud.fishingState === 'biting') {
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      engineRef.current?.setFishingPullHeld(true);
+                    } else {
+                      engineRef.current?.triggerFishingAction();
+                    }
                   }}
-                  className="px-3.5 py-2.5 rounded-xl bg-sky-500 active:bg-sky-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md"
+                  onPointerUp={(e) => {
+                    e.stopPropagation();
+                    if (hud.fishingState === 'biting') {
+                      engineRef.current?.setFishingPullHeld(false);
+                    }
+                  }}
+                  onPointerCancel={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.setFishingPullHeld(false);
+                  }}
+                  onLostPointerCapture={() => {
+                    engineRef.current?.setFishingPullHeld(false);
+                  }}
+                  className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md touch-none select-none ${
+                    hud.fishingState === 'biting'
+                      ? hud.fishingPulling
+                        ? 'bg-emerald-400 text-slate-950 ring-2 ring-emerald-200'
+                        : 'bg-amber-400 text-slate-950'
+                      : 'bg-sky-500 active:bg-sky-400 text-slate-950'
+                  }`}
                 >
                   <Fish className="w-4 h-4" />
-                  <span>{hud.fishingState === 'biting' ? 'TARIK!' : hud.fishingState === 'waiting' ? 'Batal' : 'Pancing (F)'}</span>
+                  <span>
+                    {hud.fishingState === 'biting'
+                      ? hud.fishingPulling
+                        ? t('Menarik...', 'Pulling...')
+                        : t('Tahan Tarik', 'Hold Pull')
+                      : hud.fishingState === 'waiting'
+                      ? t('Batal', 'Cancel')
+                      : hud.fishingState === 'caught'
+                      ? t('Simpan', 'Stow')
+                      : t('Pancing (F)', 'Fish (F)')}
+                  </span>
                 </button>
               )}
 
@@ -2051,657 +2458,38 @@ export default function App() {
         </>
       )}
 
-      {/* Modal: Infinite Live World Map, Place Search, Mode Toggles (Kurir & Misi), & Mission List */}
-      {hud && hud.activeModal === 'map' && (() => {
-        const px = hud.playerPos.x;
-        const pz = hud.playerPos.z;
-        const viewCenterX = mapFocusPlace ? mapFocusPlace.x : px;
-        const viewCenterZ = mapFocusPlace ? mapFocusPlace.z : pz;
-        const { mx: baseMx, mz: baseMz } = getMacroCellCoords(viewCenterX, viewCenterZ);
-        const cells = [];
-        for (let dz = -2; dz <= 2; dz++) {
-          for (let dx = -2; dx <= 2; dx++) {
-            cells.push(getMacroCellData(baseMx + dx, baseMz + dz));
-          }
-        }
-        const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
-        const cableCarPointsStr = CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
-        const worldRivers = buildRiverPolylines(viewCenterX, viewCenterZ, 560);
-        const courierTarget = hud.activeCourierJob
-          ? hud.activeCourierJob.pickedUp
-            ? hud.activeCourierJob.dropoffPos
-            : hud.activeCourierJob.pickupPos
-          : null;
-        const rushTarget =
-          hud.timedRushMission?.status === 'active' ? hud.timedRushMission.targetPos : undefined;
-        const missionTarget =
-          rushTarget || (hud.missionsActive ? hud.activeMission?.targetPos : undefined);
-
-        // Build searchable catalog of all cities, stations, bus stops, parks, shops, and landmarks
-        const searchablePlaces: Array<{
-          id: string;
-          name: string;
-          subtitle: string;
-          keywords: string;
-          x: number;
-          z: number;
-          color: string;
-        }> = [];
-        const seenIds = new Set<string>();
-        const pushPlace = (item: {
-          id: string;
-          name: string;
-          subtitle: string;
-          keywords?: string;
-          x: number;
-          z: number;
-          color: string;
-        }) => {
-          if (seenIds.has(item.id)) return;
-          seenIds.add(item.id);
-          searchablePlaces.push({
-            ...item,
-            keywords: `${item.name} ${item.subtitle} ${item.keywords ?? ''}`.toLowerCase(),
-          });
-        };
-
-        // 1. Core City Landmarks, Parks, Lakes & Shops
-        const coreLandmarks = [
-          { id: 'lm_danau_biru', name: t('Danau Biru', 'Blue Lake'), subtitle: '[K0] ' + t('Wisata & Mancing', 'Lake & Fishing'), keywords: 'danau lake air mancing perahu', x: 108, z: 20, color: '#0284c7' },
-          { id: 'lm_danau_raya', name: t('Danau Raya (Grand Lake)', 'Grand Lake'), subtitle: '[K0] ' + t('Danau Besar & Dermaga', 'Big Lake & Pier'), keywords: 'danau raya grand lake perahu mancing', x: Math.round((GRAND_LAKE_BOUNDS.minX + GRAND_LAKE_BOUNDS.maxX) * 0.5), z: Math.round((GRAND_LAKE_BOUNDS.minZ + GRAND_LAKE_BOUNDS.maxZ) * 0.5), color: '#0ea5e9' },
-          { id: 'lm_wahana', name: t('Taman Wahana Rekreasi', 'Amusement Park'), subtitle: '[K0] ' + t('Bianglala, Komidi Putar, Kora-Kora', 'Ferris Wheel, Carousel, Rides'), keywords: 'wahana rekreasi taman bermain bianglala komidi putar ayunan', x: 73, z: 81, color: '#a855f7' },
-          { id: 'lm_camping', name: t('Bumi Perkemahan Sungai', 'River Camping Ground'), subtitle: '[K0] ' + t('Tenda & Api Unggun', 'Tents & Campfire'), keywords: 'kemah camping tenda api unggun sungai', x: Math.round((CAMPING_AREA_BOUNDS.minX + CAMPING_AREA_BOUNDS.maxX) * 0.5), z: Math.round((CAMPING_AREA_BOUNDS.minZ + CAMPING_AREA_BOUNDS.maxZ) * 0.5), color: '#10b981' },
-          { id: 'lm_sakura', name: t('Taman Bunga Sakura', 'Sakura Blossom Park'), subtitle: '[K0] ' + t('Taman Sakura & Foto', 'Sakura Garden'), keywords: 'sakura taman bunga park pink', x: Math.round((SAKURA_PARK_BOUNDS.minX + SAKURA_PARK_BOUNDS.maxX) * 0.5), z: Math.round((SAKURA_PARK_BOUNDS.minZ + SAKURA_PARK_BOUNDS.maxZ) * 0.5), color: '#f472b6' },
-          { id: 'lm_icecream', name: t('Kedai Ice Cream', 'Ice Cream Parlor'), subtitle: '[K0] ' + t('Kedai Jajanan', 'Sweet Shop'), keywords: 'es krim ice cream kedai toko', x: 17, z: 86, color: '#ec4899' },
-          { id: 'lm_cafe', name: t('Kafe & Roti Kota', 'City Cafe & Bakery'), subtitle: '[K0] ' + t('Kafe & Makanan', 'Cafe & Snacks'), keywords: 'kafe cafe kopi roti kedai', x: -17, z: 86, color: '#f59e0b' },
-          { id: 'lm_bakso', name: t('Warung Bakso & Mie', 'Meatball & Noodle Stall'), subtitle: '[K0] ' + t('Kuliner Kota', 'Street Food'), keywords: 'bakso mie warung makan kedai', x: 56, z: -20, color: '#ef4444' },
-          { id: 'lm_souvenir', name: t('Toko Suvenir & Jajanan', 'Souvenir & Snack Shop'), subtitle: '[K0] ' + t('Toko Taman', 'Park Shop'), keywords: 'suvenir souvenir toko jajanan', x: 56, z: 18, color: '#8b5cf6' },
-          { id: 'lm_fish_east', name: t('Toko Ikan Timur', 'East Fish Market'), subtitle: '[K0] ' + t('Jual Hasil Pancing', 'Sell Caught Fish'), keywords: 'ikan fish pasar toko jual', x: 58, z: 52, color: '#38bdf8' },
-          { id: 'lm_fish_south', name: t('Toko Ikan Selatan', 'South Fish Market'), subtitle: '[K0] ' + t('Jual Hasil Pancing', 'Sell Caught Fish'), keywords: 'ikan fish pasar toko jual', x: -62, z: 90, color: '#38bdf8' },
-          { id: 'lm_showroom', name: t('Showroom Mobil & Motor', 'Vehicle Showroom'), subtitle: '[K0] ' + t('Dealer Kendaraan', 'Car Dealership'), keywords: 'mobil motor showroom toko kendaraan garasi', x: 18, z: -48, color: '#6366f1' },
-          { id: 'lm_bengkel', name: t('Bengkel Kota', 'City Workshop'), subtitle: '[K0] ' + t('Servis Kendaraan', 'Vehicle Repair'), keywords: 'bengkel repair servis workshop', x: -22, z: 48, color: '#0ea5e9' },
-          { id: 'lm_spbu', name: t('SPBU Kota', 'City Gas Station'), subtitle: '[K0] ' + t('Isi Bahan Bakar', 'Refuel Station'), keywords: 'spbu bensin fuel gas pom', x: -48, z: 22, color: '#f97316' },
-          { id: 'lm_minimarket', name: t('Minimarket Barat', 'West Minimarket'), subtitle: '[K0] ' + t('Belanja & Kurir', 'Groceries & Courier'), keywords: 'minimarket toko belanja kurir', x: -82, z: -18, color: '#22c55e' },
-          { id: 'lm_helipad', name: t('Helipad Kota Utama', 'Main City Helipad'), subtitle: '[K0] ' + t('Lapangan Helikopter VIP ($3500)', 'VIP Helicopter Pad ($3500)'), keywords: 'helipad helicopter helikopter lapangan terbang udara vip', x: -86, z: 62, color: '#ef4444' },
-          { id: 'lm_valley_tunnel', name: t('Terowongan Lembah Gelap', 'Dark Valley Tunnel'), subtitle: '[PORTAL] ' + t('Portal Kota Pribadi & Kota Pemain', 'Personal City & Player Cities Portal'), keywords: 'terowongan lembah gelap tunnel portal kota pribadi valley', x: -115, z: 72, color: '#06b6d4' },
-        ];
-        coreLandmarks.forEach(pushPlace);
-
-        // 2. Bus Terminals & Halte Bus
-        const allBusStops = hud.busDestinations.length ? hud.busDestinations : CORE_BUS_DESTINATIONS;
-        for (const stop of allBusStops) {
-          pushPlace({
-            id: `bus_${stop.id}`,
-            name: stop.name,
-            subtitle: `[${stop.cityCode}] ${stop.isTerminal ? t('Terminal Bus', 'Bus Terminal') : t('Halte Bus', 'Bus Stop')}`,
-            keywords: `bus halte terminal ${stop.cityCode} ${stop.cityName}`,
-            x: stop.x,
-            z: stop.z,
-            color: stop.isTerminal ? '#0ea5e9' : '#22d3ee',
-          });
-        }
-
-        // 3. Train Stations (All 8 Inter-City Stations)
-        for (const st of TRAIN_STATIONS) {
-          pushPlace({
-            id: `train_${st.id}`,
-            name: st.name,
-            subtitle: `${st.cityName} · ${t('Stasiun Kereta Api', 'City Train Station')}`,
-            keywords: `kereta stasiun train rel ${st.cityName}`,
-            x: st.x,
-            z: st.z,
-            color: '#f59e0b',
-          });
-        }
-
-        // 4. KRL Gantung Stations
-        for (const cs of CABLE_CAR_STATIONS) {
-          pushPlace({
-            id: `krl_${cs.name}`,
-            name: cs.name,
-            subtitle: t('Stasiun KRL Gantung / Monorel', 'Sky Monorail Station'),
-            keywords: 'krl gantung monorel stasiun sky',
-            x: cs.x,
-            z: cs.z,
-            color: '#22d3ee',
-          });
-        }
-
-        // 5. Surrounding Infinite Cities (grid around player + origin)
-        const { mx: playerMx, mz: playerMz } = getMacroCellCoords(px, pz);
-        for (let dz = -3; dz <= 3; dz++) {
-          for (let dx = -3; dx <= 3; dx++) {
-            const mx = playerMx + dx;
-            const mz = playerMz + dz;
-            const info = getCityInfo(mx, mz);
-            const snowCity = isSnowMacroCell(mx, mz);
-            pushPlace({
-              id: `city_${mx}_${mz}`,
-              name: `[${info.code}] ${info.name}`,
-              subtitle: snowCity ? t('Wilayah Kota Salju', 'Snowy City Region') : t('Kota & Distrik', 'City District'),
-              keywords: `kota city ${info.code} ${snowCity ? 'salju snow' : ''}`,
-              x: mx * 320,
-              z: mz * 320,
-              color: snowCity ? '#bae6fd' : '#34d399',
-            });
-          }
-        }
-
-        const qTrim = mapSearchQuery.trim().toLowerCase();
-        const filteredPlaces = searchablePlaces
-          .map((pl) => ({
-            ...pl,
-            dist: Math.hypot(pl.x - px, pl.z - pz),
-          }))
-          .filter((pl) => (!qTrim ? true : pl.keywords.includes(qTrim)))
-          .sort((a, b) => {
-            if (qTrim) {
-              const aStarts = a.name.toLowerCase().startsWith(qTrim) ? 0 : 1;
-              const bStarts = b.name.toLowerCase().startsWith(qTrim) ? 0 : 1;
-              if (aStarts !== bStarts) return aStarts - bStarts;
-            }
-            return a.dist - b.dist;
-          });
-
-        const getCompassDir = (dx: number, dz: number) => {
-          const ang = (Math.atan2(dx, -dz) * 180) / Math.PI;
-          const norm = (ang + 360) % 360;
-          const dirs = isEn
-            ? ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
-            : ['U', 'TL', 'T', 'TG', 'S', 'BD', 'B', 'BL'];
-          return dirs[Math.round(norm / 45) % 8];
-        };
-
-        return (
-          <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
-            <div className="bg-[#0f172a] border border-white/15 rounded-2xl max-w-3xl w-full p-5 max-h-[88vh] overflow-y-auto space-y-4">
-              <div className="flex items-center justify-between border-b border-white/10 pb-3">
-                <h2 className="text-lg font-bold font-display text-white">
-                  {t('Peta Dunia Tak Terbatas, Pencarian & Misi', 'Infinite World Map, Search & Quests')}
-                </h2>
-                <button
-                  onClick={() => {
-                    setMapFocusPlace(null);
-                    engineRef.current?.toggleModal('none');
-                  }}
-                  className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Place Search Bar inside Map */}
-              <div className="bg-[#090d16] border border-white/10 rounded-xl p-2.5 space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={mapSearchQuery}
-                      onChange={(e) => setMapSearchQuery(e.target.value)}
-                      onKeyDown={(e) => e.stopPropagation()}
-                      placeholder={t(
-                        'Cari tempat: kota (K0, N1), taman sakura, danau, kedai, halte bus, stasiun...',
-                        'Search places: city (K0, N1), sakura park, lake, shop, bus stop, station...'
-                      )}
-                      className="w-full pl-9 pr-8 py-2 rounded-lg bg-slate-900 border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-                    />
-                    {mapSearchQuery && (
-                      <button
-                        onClick={() => setMapSearchQuery('')}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  {mapFocusPlace && (
-                    <button
-                      onClick={() => setMapFocusPlace(null)}
-                      className="px-3 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                    >
-                      <Navigation className="w-3.5 h-3.5" />
-                      <span>{t('Posisi Saya', 'My Location')}</span>
-                    </button>
-                  )}
-                </div>
-
-                {(qTrim.length > 0 || mapFocusPlace) && (
-                  <div className="max-h-36 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-                    {filteredPlaces.length === 0 ? (
-                      <div className="col-span-full text-center text-xs text-slate-500 py-2">
-                        {t('Tempat tidak ditemukan. Coba kata kunci lain (misal: Sakura, Danau, Bus, KRL, N1).', 'No places found. Try another keyword (e.g., Sakura, Lake, Bus, KRL, N1).')}
-                      </div>
-                    ) : (
-                      filteredPlaces.slice(0, 8).map((place) => {
-                        const isSelected = mapFocusPlace?.id === place.id;
-                        return (
-                          <button
-                            key={place.id}
-                            onClick={() =>
-                              setMapFocusPlace({
-                                id: place.id,
-                                name: place.name,
-                                subtitle: place.subtitle,
-                                x: place.x,
-                                z: place.z,
-                                color: place.color,
-                              })
-                            }
-                            className={`px-2.5 py-1.5 rounded-lg border text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
-                              isSelected
-                                ? 'bg-cyan-500/20 border-cyan-400 text-white'
-                                : 'bg-slate-900/80 border-white/10 text-slate-200 hover:bg-slate-800'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className="w-2.5 h-2.5 rounded-full shrink-0"
-                                style={{ backgroundColor: place.color }}
-                              />
-                              <div className="min-w-0">
-                                <div className="font-semibold truncate">{place.name}</div>
-                                <div className="text-[10px] text-slate-400 truncate">{place.subtitle}</div>
-                              </div>
-                            </div>
-                            <span className="font-mono-num text-[10px] text-cyan-300 shrink-0">
-                              {Math.round(place.dist)}m {getCompassDir(place.x - px, place.z - pz)}
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Infinite Live World SVG Map (1040m x 1040m centered on player or searched place) */}
-                <div className="bg-[#090d16] border border-white/10 rounded-xl p-3 flex flex-col items-center">
-                  <div className="w-full max-w-[360px] aspect-square bg-[#1b3a2a] rounded-lg overflow-hidden border border-white/10">
-                    <svg viewBox={`${viewCenterX - 520} ${viewCenterZ - 520} 1040 1040`} className="w-full h-full block">
-                      {cells.map((cell) => {
-                        const isSnow = isSnowMacroCell(cell.mx, cell.mz);
-                        return (
-                          <g key={`${cell.mx},${cell.mz}`}>
-                            {isSnow && (
-                              <rect
-                                x={cell.mx * 320 - 160}
-                                y={cell.mz * 320 - 160}
-                                width={320}
-                                height={320}
-                                fill="#cbd5e1"
-                                opacity={0.8}
-                              />
-                            )}
-                            {cell.biome === 'city' && (
-                              <circle cx={cell.hubX} cy={cell.hubZ} r={82} fill={isSnow ? '#64748b' : '#263549'} opacity={0.7} />
-                            )}
-                            {cell.lake && (
-                              <circle cx={cell.lake.x} cy={cell.lake.z} r={cell.lake.r} fill={isSnow ? '#7dd3fc' : '#0ea5e9'} opacity={0.85} />
-                            )}
-                            <g stroke="#475569" strokeWidth={18} strokeLinecap="round" fill="none">
-                              {cell.roadSegs.map((s, idx) => (
-                                <line key={idx} x1={s.ax} y1={s.az} x2={s.bx} y2={s.bz} />
-                              ))}
-                            </g>
-                            {cell.biome !== 'core' && (() => {
-                              const cInfo = getCityInfo(cell.mx, cell.mz);
-                              return (
-                                <text
-                                  x={cell.hubX}
-                                  y={cell.hubZ - 24}
-                                  textAnchor="middle"
-                                  fill={isSnow ? '#0f172a' : '#cbd5e1'}
-                                  fontSize={23}
-                                  fontWeight="bold"
-                                  opacity={0.9}
-                                >
-                                  [{cInfo.code}] {cInfo.name.replace(/Kota |Desa |Danau |Bukit /g, '')}
-                                </text>
-                              );
-                            })()}
-                          </g>
-                        );
-                      })}
-
-                      {/* Core City Base, City-Sized Grand Lake (Danau Raya) & Long Suspension Bridge */}
-                      <rect
-                        x={GRAND_LAKE_BOUNDS.minX - 10}
-                        y={GRAND_LAKE_BOUNDS.minZ - 12}
-                        width={GRAND_LAKE_BOUNDS.maxX - GRAND_LAKE_BOUNDS.minX + 20}
-                        height={15}
-                        fill="#eab308"
-                        opacity={0.8}
-                      />
-                      <rect
-                        x={GRAND_LAKE_BOUNDS.minX - 10}
-                        y={GRAND_LAKE_BOUNDS.maxZ - 3}
-                        width={GRAND_LAKE_BOUNDS.maxX - GRAND_LAKE_BOUNDS.minX + 20}
-                        height={15}
-                        fill="#eab308"
-                        opacity={0.8}
-                      />
-                      <rect
-                        x={GRAND_LAKE_BOUNDS.minX}
-                        y={GRAND_LAKE_BOUNDS.minZ}
-                        width={GRAND_LAKE_BOUNDS.maxX - GRAND_LAKE_BOUNDS.minX}
-                        height={GRAND_LAKE_BOUNDS.maxZ - GRAND_LAKE_BOUNDS.minZ}
-                        rx={18}
-                        fill="#0284c7"
-                        opacity={0.92}
-                      />
-                      {/* Dedicated Inter-City Navigable River (Sungai Lintas Kota) */}
-                      <g fill="none" stroke="#0ea5e9" strokeWidth={24} strokeLinecap="round" strokeLinejoin="round" opacity={0.88}>
-                        {worldRivers.northRiver && <polyline points={worldRivers.northRiver} />}
-                        {worldRivers.southRiver && <polyline points={worldRivers.southRiver} />}
-                        {worldRivers.eastRiver && <polyline points={worldRivers.eastRiver} />}
-                      </g>
-                      <circle cx={108} cy={20} r={36} fill="#0ea5e9" opacity={0.88} />
-                      <g stroke="#94a3b8" strokeWidth={13} strokeLinecap="round" fill="none">
-                        <line x1={-40} y1={-105} x2={-40} y2={105} />
-                        <line x1={0} y1={-160} x2={0} y2={105} />
-                        <line x1={40} y1={-105} x2={40} y2={105} />
-                        <line x1={-105} y1={-40} x2={105} y2={-40} />
-                        <line x1={-160} y1={0} x2={105} y2={0} />
-                        <line x1={-105} y1={40} x2={105} y2={40} />
-                        <line x1={-105} y1={-105} x2={160} y2={-105} />
-                        <line x1={-105} y1={105} x2={105} y2={105} />
-                        <line x1={-105} y1={-105} x2={-105} y2={105} />
-                        <line x1={105} y1={-105} x2={105} y2={105} />
-                      </g>
-                      {/* Tunnel-Aligned Railway Overpass Bridge (X = 0) */}
-                      <line x1={0} y1={-92.5} x2={0} y2={-47.5} stroke="#f59e0b" strokeWidth={17} strokeLinecap="round" />
-                      <line x1={0} y1={-92.5} x2={0} y2={-47.5} stroke="#64748b" strokeWidth={11} strokeLinecap="round" />
-                      {/* High Boat-Clearance East River Bridge */}
-                      <line x1={112} y1={-105} x2={161} y2={-105} stroke="#e2e8f0" strokeWidth={16} strokeLinecap="round" />
-                      <line x1={112} y1={-105} x2={161} y2={-105} stroke="#64748b" strokeWidth={10} strokeLinecap="round" />
-                      {/* 260m Long Suspension Bridge */}
-                      <line x1={0} y1={105} x2={0} y2={365} stroke="#f8fafc" strokeWidth={15} strokeLinecap="round" />
-                      <line x1={0} y1={105} x2={0} y2={365} stroke="#ef4444" strokeWidth={4} strokeDasharray="14 10" />
-                      {/* Compact Helipad Kota Utama (-86, 62) */}
-                      <g>
-                        <rect x={-94} y={54} width={16} height={16} rx={2} fill="#1e293b" stroke="#facc15" strokeWidth={2.5} />
-                        <text x={-86} y={66} textAnchor="middle" fill="#f8fafc" fontSize={12} fontWeight="bold">H</text>
-                      </g>
-                      <text x={0} y={8} textAnchor="middle" fill="#f8fafc" fontSize={28} fontWeight="bold">[K0] KOTA UTAMA</text>
-                      <text x={0} y={240} textAnchor="middle" fill="#e0f2fe" fontSize={24} fontWeight="bold">DANAU RAYA [K0]</text>
-
-                      {/* Inter-City Suspended Monorail / KRL Gantung Aerial Loop & 5 City Stations */}
-                      <polygon points={cableCarPointsStr} fill="none" stroke="#22d3ee" strokeWidth={8} />
-                      {CABLE_CAR_STATIONS.map((st) => (
-                        <g key={st.id}>
-                          <rect x={st.x - 13} y={st.z - 13} width={26} height={26} rx={5} fill="#0284c7" stroke="#f8fafc" strokeWidth={4} />
-                          <text x={st.x} y={st.z + 32} textAnchor="middle" fill="#67e8f9" fontSize={20} fontWeight="bold">
-                            {st.name.replace('Stasiun KRL Gantung ', 'KRL ')}
-                          </text>
-                        </g>
-                      ))}
-                      <circle cx={hud.cableCarPos.x} cy={hud.cableCarPos.z} r={15} fill="#facc15" stroke="#0284c7" strokeWidth={4.5} />
-
-                      {/* Grand Railway Loop & 4 Stations */}
-                      <polygon points={railPointsStr} fill="none" stroke="#f59e0b" strokeWidth={8} strokeDasharray="16 10" />
-                      {TRAIN_STATIONS.map((st) => (
-                        <g key={st.id}>
-                          <rect x={st.x - 16} y={st.z - 12} width={32} height={24} rx={4} fill="#1d4ed8" stroke="#fbbf24" strokeWidth={4} />
-                          <text x={st.x} y={st.z - 18} textAnchor="middle" fill="#93c5fd" fontSize={22} fontWeight="bold">
-                            {st.name}
-                          </text>
-                        </g>
-                      ))}
-                      <circle cx={hud.trainPos.x} cy={hud.trainPos.z} r={16} fill="#ef4444" stroke="#ffffff" strokeWidth={4} />
-
-                      {/* Wooden Footbridge + Camping Area + Half-City Sakura Blossom Park */}
-                      <line x1={110} y1={82} x2={162} y2={82} stroke="#d97706" strokeWidth={8} strokeLinecap="round" />
-                      <g>
-                        <rect
-                          x={CAMPING_AREA_BOUNDS.minX}
-                          y={CAMPING_AREA_BOUNDS.minZ}
-                          width={CAMPING_AREA_BOUNDS.maxX - CAMPING_AREA_BOUNDS.minX}
-                          height={CAMPING_AREA_BOUNDS.maxZ - CAMPING_AREA_BOUNDS.minZ}
-                          rx={8}
-                          fill="#14532d"
-                          stroke="#f59e0b"
-                          strokeWidth={3}
-                          opacity={0.92}
-                        />
-                        {[
-                          [174, 65],
-                          [206, 65],
-                          [176, 98],
-                          [210, 96],
-                          [194, 80],
-                        ].map(([cx, cz], idx) => (
-                          <circle key={`wcmp-${idx}`} cx={cx} cy={cz} r={4.8} fill="#fb923c" stroke="#fef3c7" strokeWidth={1.8} />
-                        ))}
-                        <text x={193} y={50} textAnchor="middle" fill="#fde68a" fontSize={17} fontWeight="bold">
-                          KEMAH [K0]
-                        </text>
-                      </g>
-
-                      <g>
-                        <rect
-                          x={SAKURA_PARK_BOUNDS.minX}
-                          y={SAKURA_PARK_BOUNDS.minZ}
-                          width={SAKURA_PARK_BOUNDS.maxX - SAKURA_PARK_BOUNDS.minX}
-                          height={SAKURA_PARK_BOUNDS.maxZ - SAKURA_PARK_BOUNDS.minZ}
-                          rx={14}
-                          fill="#831843"
-                          stroke="#f9a8d4"
-                          strokeWidth={3.5}
-                          opacity={0.78}
-                        />
-                        <rect
-                          x={SAKURA_PARK_BOUNDS.minX + 10}
-                          y={SAKURA_PARK_BOUNDS.minZ + 12}
-                          width={SAKURA_PARK_BOUNDS.maxX - SAKURA_PARK_BOUNDS.minX - 20}
-                          height={SAKURA_PARK_BOUNDS.maxZ - SAKURA_PARK_BOUNDS.minZ - 24}
-                          rx={10}
-                          fill="none"
-                          stroke="#fbcfe8"
-                          strokeWidth={5}
-                          opacity={0.85}
-                        />
-                        <circle cx={217} cy={196} r={13} fill="#38bdf8" stroke="#fbcfe8" strokeWidth={2.5} />
-                        <text x={217} y={248} textAnchor="middle" fill="#fbcfe8" fontSize={19} fontWeight="bold">
-                          TAMAN SAKURA
-                        </text>
-                      </g>
-
-                      {/* Core City Fish Markets (2 Shops) */}
-                      <circle cx={58} cy={52} r={11} fill="#06b6d4" stroke="#ffffff" strokeWidth={3} />
-                      <circle cx={-62} cy={90} r={11} fill="#06b6d4" stroke="#ffffff" strokeWidth={3} />
-
-                      {/* Retail Shops & Amusement Park */}
-                      <circle cx={17} cy={86} r={11} fill="#ec4899" stroke="#ffffff" strokeWidth={3} />
-                      <circle cx={-17} cy={86} r={11} fill="#f59e0b" stroke="#ffffff" strokeWidth={3} />
-                      <circle cx={56} cy={-20} r={11} fill="#ef4444" stroke="#ffffff" strokeWidth={3} />
-                      <circle cx={56} cy={18} r={11} fill="#14b8a6" stroke="#ffffff" strokeWidth={3} />
-                      <g>
-                        <circle cx={73} cy={81} r={20} fill="#a855f7" stroke="#fde047" strokeWidth={4} />
-                        <text x={73} y={114} textAnchor="middle" fill="#e9d5ff" fontSize={19} fontWeight="bold">
-                          WAHANA
-                        </text>
-                      </g>
-
-                      {/* Bus Terminals & Halte Bus Markers */}
-                      {(hud.busDestinations.length ? hud.busDestinations : CORE_BUS_DESTINATIONS).map((stop) => (
-                        <g key={stop.id} transform={`translate(${stop.x}, ${stop.z})`}>
-                          {stop.isTerminal ? (
-                            <>
-                              <rect x={-14} y={-14} width={28} height={28} rx={5} fill="#0ea5e9" stroke="#facc15" strokeWidth={4} />
-                              <text y={-20} textAnchor="middle" fill="#7dd3fc" fontSize={17} fontWeight="bold">
-                                [{stop.cityCode}] BUS
-                              </text>
-                            </>
-                          ) : (
-                            <circle r={10} fill="#22d3ee" stroke="#0f172a" strokeWidth={3} />
-                          )}
-                        </g>
-                      ))}
-
-                      {/* Courier Job Pin */}
-                      {courierTarget && (
-                        <circle cx={courierTarget.x} cy={courierTarget.z} r={24} fill="#10b981" stroke="#ffffff" strokeWidth={5} />
-                      )}
-
-                      {/* Active Mission Target */}
-                      {missionTarget && (
-                        <circle cx={missionTarget.x} cy={missionTarget.z} r={22} fill="#fbbf24" stroke="#ffffff" strokeWidth={5} />
-                      )}
-
-                      {/* Searched / Focused Place Marker + Dashed Guide Line */}
-                      {mapFocusPlace && (
-                        <g>
-                          <line
-                            x1={px}
-                            y1={pz}
-                            x2={mapFocusPlace.x}
-                            y2={mapFocusPlace.z}
-                            stroke="#fbbf24"
-                            strokeWidth={6}
-                            strokeDasharray="16 12"
-                            strokeOpacity={0.85}
-                          />
-                          <circle
-                            cx={mapFocusPlace.x}
-                            cy={mapFocusPlace.z}
-                            r={38}
-                            fill="none"
-                            stroke="#fbbf24"
-                            strokeWidth={6}
-                          />
-                          <circle
-                            cx={mapFocusPlace.x}
-                            cy={mapFocusPlace.z}
-                            r={16}
-                            fill={mapFocusPlace.color}
-                            stroke="#ffffff"
-                            strokeWidth={5}
-                          />
-                          <text
-                            x={mapFocusPlace.x}
-                            y={mapFocusPlace.z - 48}
-                            textAnchor="middle"
-                            fill="#fef08a"
-                            fontSize={26}
-                            fontWeight="bold"
-                          >
-                            {mapFocusPlace.name}
-                          </text>
-                        </g>
-                      )}
-
-                      {/* Player Marker */}
-                      <circle cx={px} cy={pz} r={24} fill="#38bdf8" stroke="#090d16" strokeWidth={6} />
-                    </svg>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-2 text-center">
-                    {mapFocusPlace ? (
-                      <>
-                        {t('Fokus Peta:', 'Map Focus:')}{' '}
-                        <strong className="text-amber-300">{mapFocusPlace.name}</strong> (
-                        {Math.round(Math.hypot(mapFocusPlace.x - px, mapFocusPlace.z - pz))}m{' '}
-                        {getCompassDir(mapFocusPlace.x - px, mapFocusPlace.z - pz)})
-                      </>
-                    ) : (
-                      <>
-                        {t('Posisi:', 'Position:')}{' '}
-                        <strong className="text-cyan-300">
-                          [{hud.currentCityCode}] {hud.currentCityName}
-                        </strong>{' '}
-                        ({px}, {pz}) · {t('Area Putih = Salju · Kotak Cyan = Terminal Bus', 'White = Snow · Cyan Box = Bus Terminal')}
-                      </>
-                    )}
-                  </p>
-                </div>
-
-                {/* Right Column: Menu Toggles (Kurir / Driver & Misi) + Missions */}
-                <div className="flex flex-col gap-3">
-                  {/* Toggle Kurir / Driver & Toggle Misi */}
-                  <div className="bg-[#090d16] border border-white/10 rounded-xl p-3 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2">
-                        <Briefcase className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <div>
-                          <div className="font-bold text-white">Job Kurir / Driver</div>
-                          <div className="text-[11px] text-slate-400">Aktifkan untuk ambil order antar barang</div>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => engineRef.current?.toggleCourierJob()}
-                        className={`px-3 py-1.5 rounded-lg font-bold text-xs cursor-pointer transition-colors ${
-                          hud.courierJobActive
-                            ? 'bg-emerald-500 text-slate-950'
-                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        {hud.courierJobActive ? 'Aktif' : 'Nonaktif'}
-                      </button>
-                    </div>
-
-                    {hud.courierJobActive && hud.activeCourierJob && (
-                      <div className="bg-emerald-950/35 border border-emerald-500/30 rounded-lg px-2.5 py-2 text-[11px] text-emerald-200">
-                        {hud.activeCourierJob.pickedUp ? 'Menuju Tujuan: ' : 'Jemput Muatan: '}
-                        <strong>
-                          {hud.activeCourierJob.pickedUp
-                            ? hud.activeCourierJob.dropoffLabel
-                            : hud.activeCourierJob.pickupLabel}
-                        </strong>{' '}
-                        (+${hud.activeCourierJob.reward})
-                      </div>
-                    )}
-
-                    <div className="border-t border-white/10 pt-2.5 flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2">
-                        <Target className="w-4 h-4 text-amber-400 shrink-0" />
-                        <div>
-                          <div className="font-bold text-white">Mode Misi Petualangan</div>
-                          <div className="text-[11px] text-slate-400">Matikan untuk eksplorasi bebas</div>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => engineRef.current?.toggleMissions()}
-                        className={`px-3 py-1.5 rounded-lg font-bold text-xs cursor-pointer transition-colors ${
-                          hud.missionsActive
-                            ? 'bg-amber-400 text-slate-950'
-                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        {hud.missionsActive ? 'Aktif' : 'Nonaktif'}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Missions List */}
-                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                    {hud.missions.map((m) => (
-                      <div
-                        key={m.id}
-                        className={`p-3 rounded-xl border text-xs ${
-                          !hud.missionsActive
-                            ? 'bg-[#090d16]/50 border-white/5 text-slate-500'
-                            : m.completed
-                            ? 'bg-emerald-950/30 border-emerald-500/30 text-slate-300'
-                            : 'bg-[#090d16] border-white/10 text-white'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between font-semibold">
-                          <span>{m.title}</span>
-                          <span className="font-mono-num text-emerald-400">
-                            {m.completed ? 'SELESAI ✓' : `+$${m.reward}`}
-                          </span>
-                        </div>
-                        <p className="text-slate-400 mt-0.5">{m.description}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {/* Modal: Full-Screen Interactive Zoom & Pan World Map with "Mulai Pandu" Navigation */}
+      {hud && hud.activeModal === 'map' && (
+        <WorldMapModal
+          hud={hud}
+          onlinePlayers={onlinePlayers}
+          language={language}
+          initialFocusPlace={mapFocusPlace}
+          activeNavTarget={activeNavTarget}
+          onStartNavigation={(target) => {
+            setActiveNavTarget(target);
+            setMapFocusPlace(target);
+            soundSystem.playBikeBell();
+            engineRef.current?.toggleModal('none');
+            engineRef.current?.showNotification(
+              t(
+                `Mulai pandu menuju ${target.name} — ikuti garis navigasi di peta kanan atas!`,
+                `Guidance started to ${target.name} — follow the route line on the top-right minimap!`
+              )
+            );
+          }}
+          onStopNavigation={() => {
+            setActiveNavTarget(null);
+            engineRef.current?.showNotification(t('Panduan navigasi dihentikan.', 'Navigation guidance stopped.'));
+          }}
+          onToggleCourierJob={() => engineRef.current?.toggleCourierJob()}
+          onToggleMissions={() => engineRef.current?.toggleMissions()}
+          onClose={() => {
+            setMapFocusPlace(null);
+            engineRef.current?.toggleModal('none');
+          }}
+        />
+      )}
 
       {/* Modal: Fish Inventory */}
       {hud && hud.activeModal === 'inventory' && (
@@ -3047,13 +2835,16 @@ export default function App() {
                 <span className="font-mono-num font-bold text-emerald-400 text-sm">${hud.money}</span>
               </div>
 
-              {hud.activeCourierJob?.jobKind === 'food_shop' && !hud.activeCourierJob.pickedUp && (
+              {(hud.activeCourierJob?.jobKind === 'food_shop' || hud.activeCourierJob?.jobKind === 'farm_supply') &&
+                !hud.activeCourierJob.pickedUp && (
                 <div className="bg-pink-500/15 border border-pink-400/45 rounded-xl px-3.5 py-2.5 text-xs text-pink-100">
                   <div className="font-bold text-pink-300">
                     Order Kurir Aktif: Beli {hud.activeCourierJob.requiredItemName} (+${hud.activeCourierJob.reward})
                   </div>
                   <div className="text-[11px] text-pink-200/80 mt-0.5">
-                    Boleh dibeli di kedai mana saja yang menyediakan menu sesuai pesanan!
+                    {hud.activeCourierJob.jobKind === 'farm_supply'
+                      ? 'Beli barang yang cocok lalu antarkan ke lokasi Perkebunan tujuan!'
+                      : 'Boleh dibeli di kedai mana saja yang menyediakan menu sesuai pesanan!'}
                   </div>
                 </div>
               )}
@@ -3061,10 +2852,11 @@ export default function App() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[52vh] overflow-y-auto pr-0.5">
                 {shop.items.map((item) => {
                   const canAfford = hud.money >= item.price;
+                  const isAgriCargo = item.id === 'ag_fertilizer' || item.id === 'ag_seeds';
                   const refillsStamina =
-                    item.id !== 'sv_plush' && item.id !== 'st_shield' && item.id !== 'st_turbo';
+                    item.id !== 'sv_plush' && item.id !== 'st_shield' && item.id !== 'st_turbo' && item.id !== 'ag_shield' && !isAgriCargo;
                   const matchesOrder =
-                    hud.activeCourierJob?.jobKind === 'food_shop' &&
+                    (hud.activeCourierJob?.jobKind === 'food_shop' || hud.activeCourierJob?.jobKind === 'farm_supply') &&
                     !hud.activeCourierJob.pickedUp &&
                     Boolean(item.matchTag && item.matchTag === hud.activeCourierJob.requiredItemTag);
                   return (
@@ -3089,6 +2881,12 @@ export default function App() {
                           )}
                         </div>
                         <p className="text-[11px] text-slate-400 mt-1.5 leading-snug">{item.description}</p>
+                        {isAgriCargo && (
+                          <div className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-lime-500/15 border border-lime-400/30 text-[10px] font-semibold text-lime-300">
+                            <Package className="w-3 h-3 shrink-0" />
+                            <span>{t('Muatan Suplai Tani · Disimpan di Tas', 'Farm Supply Cargo · Stored in Bag')}</span>
+                          </div>
+                        )}
                         {refillsStamina && (
                           <div className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-semibold text-emerald-300">
                             <Zap className="w-3 h-3 shrink-0" />
@@ -3391,6 +3189,25 @@ export default function App() {
             </div>
 
             <div className="p-5 pt-4 overflow-y-scroll settings-scroll touch-pan-y space-y-3 text-xs">
+              {/* Quick Full-Screen Interactive Map & Navigation Launcher */}
+              <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-emerald-400/35">
+                <div>
+                  <div className="text-white font-semibold flex items-center gap-1.5">
+                    <MapIcon className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>{t('Peta Dunia Layar Penuh & Navigasi', 'Full-Screen World Map & GPS')}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {t('Zoom, geser peta, pilih tujuan & mulai pandu arah', 'Zoom, pan map, pick destination & start guidance')}
+                  </div>
+                </div>
+                <button
+                  onClick={() => engineRef.current?.toggleModal('map')}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer shrink-0 transition-colors"
+                >
+                  {t('Buka Peta', 'Open Map')}
+                </button>
+              </div>
+
               {/* System Language Selector (Updates UI + all 3D public signboards live!) */}
               <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-cyan-400/30">
                 <div>
