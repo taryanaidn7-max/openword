@@ -123,9 +123,110 @@ export const CITY_BUILD_CATALOG: Record<string, CityBuildItemDef> = {
     rentPerCycle: 0,
     maxLevel: 3,
   },
+  house_small: {
+    kind: 'house_small',
+    category: 'residential',
+    nameId: 'Rumah Kecil (1 Lantai)',
+    nameEn: 'Small House (1F)',
+    price: 450,
+    npcBonus: 2,
+    roadBonus: 0,
+    rentPerCycle: 45,
+    maxLevel: 5,
+  },
+  house_medium: {
+    kind: 'house_medium',
+    category: 'residential',
+    nameId: 'Rumah Sedang (1 Lantai)',
+    nameEn: 'Medium House (1F)',
+    price: 950,
+    npcBonus: 4,
+    roadBonus: 0,
+    rentPerCycle: 102,
+    maxLevel: 5,
+  },
+  house_2f: {
+    kind: 'house_2f',
+    category: 'residential',
+    nameId: 'Rumah Tingkat 2',
+    nameEn: '2-Story House',
+    price: 1800,
+    npcBonus: 6,
+    roadBonus: 0,
+    rentPerCycle: 200,
+    maxLevel: 5,
+  },
+  house_3f: {
+    kind: 'house_3f',
+    category: 'residential',
+    nameId: 'Rumah Tingkat 3',
+    nameEn: '3-Story House',
+    price: 3200,
+    npcBonus: 8,
+    roadBonus: 0,
+    rentPerCycle: 370,
+    maxLevel: 5,
+  },
+  apt_4f: {
+    kind: 'apt_4f',
+    category: 'residential',
+    nameId: 'Apartemen 4 Lantai',
+    nameEn: '4-Floor Apartment',
+    price: 5800,
+    npcBonus: 12,
+    roadBonus: 0,
+    rentPerCycle: 700,
+    maxLevel: 5,
+  },
+  apt_6f: {
+    kind: 'apt_6f',
+    category: 'residential',
+    nameId: 'Apartemen 6 Lantai',
+    nameEn: '6-Floor Apartment',
+    price: 9500,
+    npcBonus: 18,
+    roadBonus: 0,
+    rentPerCycle: 1250,
+    maxLevel: 5,
+  },
+  apt_8f: {
+    kind: 'apt_8f',
+    category: 'residential',
+    nameId: 'Apartemen 8 Lantai',
+    nameEn: '8-Floor Apartment',
+    price: 15000,
+    npcBonus: 26,
+    roadBonus: 0,
+    rentPerCycle: 2150,
+    maxLevel: 5,
+  },
+};
+
+export interface ServerPropertyDef {
+  kind: string;
+  nameId: string;
+  nameEn: string;
+  floors: number;
+  price: number;
+  rentMin: number;
+  rentMax: number;
+}
+
+export const PROPERTY_CATALOG: Record<string, ServerPropertyDef> = {
+  house_small: { kind: 'house_small', nameId: 'Rumah Kecil', nameEn: 'Small House', floors: 1, price: 450, rentMin: 35, rentMax: 55 },
+  house_medium: { kind: 'house_medium', nameId: 'Rumah Sedang', nameEn: 'Medium House', floors: 1, price: 950, rentMin: 80, rentMax: 125 },
+  house_2f: { kind: 'house_2f', nameId: 'Rumah Tingkat 2', nameEn: '2-Story House', floors: 2, price: 1800, rentMin: 160, rentMax: 240 },
+  house_3f: { kind: 'house_3f', nameId: 'Rumah Tingkat 3', nameEn: '3-Story House', floors: 3, price: 3200, rentMin: 300, rentMax: 440 },
+  apt_4f: { kind: 'apt_4f', nameId: 'Apartemen 4 Lantai', nameEn: '4-Floor Apartment', floors: 4, price: 5800, rentMin: 580, rentMax: 820 },
+  apt_6f: { kind: 'apt_6f', nameId: 'Apartemen 6 Lantai', nameEn: '6-Floor Apartment', floors: 6, price: 9500, rentMin: 1050, rentMax: 1450 },
+  apt_8f: { kind: 'apt_8f', nameId: 'Apartemen 8 Lantai', nameEn: '8-Floor Apartment', floors: 8, price: 15000, rentMin: 1800, rentMax: 2500 },
 };
 
 export const VEHICLE_PRICES: Record<string, number> = {
+  colt_pickup: 0,
+  motor_roda3: 0,
+  sedan_cabrio: 550,
+  jeep_open: 750,
   cub: 90,
   scooter: 140,
   street_naked: 260,
@@ -155,6 +256,7 @@ export const SHOP_ITEM_PRICES: Record<string, number> = {
   ic_straw: 12,
   ic_matcha: 15,
   ic_waffle: 18,
+  ic_donut: 9,
   cf_latte: 10,
   cf_croissant: 12,
   cf_donut: 9,
@@ -163,10 +265,14 @@ export const SHOP_ITEM_PRICES: Record<string, number> = {
   bk_mieayam: 12,
   bk_esteh: 6,
   bk_sate: 15,
+  bk_donut: 9,
   sv_cotton: 8,
   sv_popcorn: 10,
   sv_energy: 14,
+  sv_donut: 9,
   sv_plush: 25,
+  st_shield: 35,
+  st_turbo: 45,
 };
 
 export const TRANSIT_FARES: Record<string, number> = {
@@ -188,6 +294,12 @@ export const MISSION_REWARDS: Record<string, number> = {
   m_bridge: 220,
   m_railway: 250,
   m_secret: 500,
+  m_timed_lake: 240,
+  m_timed_sakura: 280,
+  m_timed_north: 360,
+  m_service_clean: 220,
+  m_service_repair: 260,
+  m_buy_property: 350,
 };
 
 export const TUTORIAL_STEPS = [
@@ -219,6 +331,11 @@ export function computeServerFishPrice(rarity: string, size?: string): number {
   const base = FISH_RARITY_BASE_PRICE[rarity] ?? 25;
   const mult = size && FISH_SIZE_MULTIPLIER[size] ? FISH_SIZE_MULTIPLIER[size] : 1.0;
   return Math.max(5, Math.round(base * mult));
+}
+
+export function computeServerFishBuyPrice(rarity: string, size?: string): number {
+  // Strictly higher than resell price so players cannot profit by buying & reselling at Fish Market
+  return Math.max(10, Math.round(computeServerFishPrice(rarity, size) * 1.18));
 }
 
 export function getXpToNextLevel(level: number): number {

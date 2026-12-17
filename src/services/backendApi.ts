@@ -1,5 +1,5 @@
 import { auth } from '../firebase';
-import type { CityBuildObject, VehicleType } from '../game/types';
+import type { CityBuildObject, OwnedProperty, VehicleType } from '../game/types';
 
 export type EconomyTransactionKind =
   | 'job_reward'
@@ -28,6 +28,8 @@ export interface SecureVaultSnapshot {
   completedMissions: string[];
   tutorialStepsClaimed: string[];
   tutorialBonusClaimed: boolean;
+  ownedProperties?: OwnedProperty[];
+  staminaBonusClaimed?: boolean;
   personalCity: {
     cityId: string;
     name: string;
@@ -69,6 +71,12 @@ export type VaultActionPayload =
   | { action: 'claim_mission'; missionId: string }
   | { action: 'claim_tutorial_step'; stepId: string }
   | { action: 'claim_courier_reward'; amount: number }
+  | { action: 'claim_service_reward'; amount: number }
+  | { action: 'claim_timed_mission'; amount: number }
+  | { action: 'claim_stamina_bonus' }
+  | { action: 'buy_fish_item'; rarity: string; size?: string }
+  | { action: 'buy_property'; kind: string }
+  | { action: 'collect_property_rent' }
   | { action: 'claim_delivery_reward' }
   | { action: 'claim_fish_sale'; items: Array<{ rarity: string; size?: string }> }
   | { action: 'add_xp'; amount: number }

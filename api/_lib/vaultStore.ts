@@ -79,6 +79,17 @@ export async function loadOrInitVault(user: VerifiedFirebaseUser): Promise<{
   if (existingVault.exists && existingVault.data) {
     const envelope = existingVault.data as unknown as EncryptedVaultEnvelope;
     const vault = decryptVaultEnvelope(user.uid, envelope);
+    vault.ownedProperties = Array.isArray(vault.ownedProperties) ? vault.ownedProperties : [];
+    vault.staminaBonusClaimed = Boolean(vault.staminaBonusClaimed);
+    vault.rateLimits = {
+      lastCourierAt: vault.rateLimits?.lastCourierAt ?? 0,
+      lastFishSellAt: vault.rateLimits?.lastFishSellAt ?? 0,
+      lastDeliveryAt: vault.rateLimits?.lastDeliveryAt ?? 0,
+      lastRentAt: vault.rateLimits?.lastRentAt ?? 0,
+      lastServiceAt: vault.rateLimits?.lastServiceAt ?? 0,
+      lastPropertyRentAt: vault.rateLimits?.lastPropertyRentAt ?? 0,
+      lastTimedMissionAt: vault.rateLimits?.lastTimedMissionAt ?? 0,
+    };
     return { vault, updateTime: existingVault.updateTime, migrated: false };
   }
 
@@ -156,6 +167,8 @@ export async function loadOrInitVault(user: VerifiedFirebaseUser): Promise<{
       ? ['move', 'drive', 'work', 'earn', 'valley_tunnel', 'personal_city']
       : [],
     tutorialBonusClaimed: Boolean(uData.tutorialCompleted),
+    ownedProperties: [],
+    staminaBonusClaimed: false,
     personalCity: {
       cityId,
       name: cityName,
@@ -167,6 +180,9 @@ export async function loadOrInitVault(user: VerifiedFirebaseUser): Promise<{
       lastFishSellAt: 0,
       lastDeliveryAt: 0,
       lastRentAt: 0,
+      lastServiceAt: 0,
+      lastPropertyRentAt: 0,
+      lastTimedMissionAt: 0,
     },
     updatedAt: nowIso,
   };
@@ -323,6 +339,8 @@ export function sanitizeVaultForClient(vault: EncryptedVaultState) {
     completedMissions: vault.completedMissions,
     tutorialStepsClaimed: vault.tutorialStepsClaimed,
     tutorialBonusClaimed: vault.tutorialBonusClaimed,
+    ownedProperties: vault.ownedProperties ?? [],
+    staminaBonusClaimed: Boolean(vault.staminaBonusClaimed),
     personalCity: vault.personalCity,
     updatedAt: vault.updatedAt,
   };

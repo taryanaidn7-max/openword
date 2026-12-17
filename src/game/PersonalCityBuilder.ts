@@ -960,6 +960,163 @@ function createPersonalCityObjectMesh(obj: CityBuildObject): {
       return { group: g, halfW: 4.9, halfD: 4.3, height: h + 0.4 };
     }
 
+    case 'house_small': {
+      const h = 3.5 + (lvl - 1) * 0.9;
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.82 });
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.78 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(6.8, h, 6.2), wallMat);
+      body.position.y = h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(5.2, 2.3, 4), roofMat);
+      roof.position.y = h + 1.15;
+      roof.rotation.y = Math.PI / 4;
+      roof.castShadow = true;
+      g.add(roof);
+      const porch = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.25, 1.4), trimMat);
+      porch.position.set(0, 0.14, 3.6);
+      g.add(porch);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.1, 0.16), doorMat);
+      door.position.set(0, 1.05, 3.12);
+      g.add(door);
+      for (const sx of [-1.9, 1.9]) {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 0.16), glassMat);
+        win.position.set(sx, 1.9, 3.12);
+        g.add(win);
+      }
+      return { group: g, halfW: 3.6, halfD: 3.4, height: h + 2.3 };
+    }
+
+    case 'house_medium': {
+      const h = 4.2 + (lvl - 1) * 1.1;
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.78 });
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.75 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(9.2, h, 7.6), wallMat);
+      body.position.y = h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(3.6, h * 0.85, 5.2), trimMat);
+      wing.position.set(4.8, (h * 0.85) / 2, 0.6);
+      wing.castShadow = true;
+      g.add(wing);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(6.8, 2.6, 4), roofMat);
+      roof.position.y = h + 1.3;
+      roof.rotation.y = Math.PI / 4;
+      roof.castShadow = true;
+      g.add(roof);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 0.18), doorMat);
+      door.position.set(-1.0, 1.1, 3.82);
+      g.add(door);
+      for (const sx of [-3.0, 1.5]) {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.4, 0.18), glassMat);
+        win.position.set(sx, 2.1, 3.82);
+        g.add(win);
+      }
+      return { group: g, halfW: 5.5, halfD: 4.0, height: h + 2.6 };
+    }
+
+    case 'house_2f': {
+      const floorH = 3.4 + (lvl - 1) * 0.45;
+      const h = floorH * 2;
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.74 });
+      const accentMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.68 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(9.4, h, 8.2), wallMat);
+      body.position.y = h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.35, 8.6), accentMat);
+      slab.position.y = floorH;
+      g.add(slab);
+      const balcony = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.28, 1.8), trimMat);
+      balcony.position.set(0, floorH + 0.15, 4.6);
+      g.add(balcony);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.5, 8.6), accentMat);
+      roof.position.y = h + 0.25;
+      g.add(roof);
+      for (let f = 0; f < 2; f++) {
+        const wy = 1.9 + f * floorH;
+        for (const sx of [-2.6, 2.6]) {
+          const win = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.4, 0.18), glassMat);
+          win.position.set(sx, wy, 4.12);
+          g.add(win);
+        }
+      }
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.3, 0.18), doorMat);
+      door.position.set(0, 1.15, 4.14);
+      g.add(door);
+      return { group: g, halfW: 4.9, halfD: 4.4, height: h + 0.6 };
+    }
+
+    case 'house_3f': {
+      const floorH = 3.2 + (lvl - 1) * 0.35;
+      const h = floorH * 3;
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xfef2f2, roughness: 0.72 });
+      const accentMat = new THREE.MeshStandardMaterial({ color: 0x9f1239, roughness: 0.65 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(9.6, h, 8.4), wallMat);
+      body.position.y = h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      for (let f = 1; f <= 3; f++) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(9.9, 0.28, 8.7), accentMat);
+        band.position.y = f * floorH;
+        g.add(band);
+      }
+      for (let f = 0; f < 3; f++) {
+        const wy = 1.8 + f * floorH;
+        const winBand = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.35, 0.18), glassMat);
+        winBand.position.set(0, wy, 4.22);
+        g.add(winBand);
+      }
+      const penthouse = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.5, 5.2), trimMat);
+      penthouse.position.y = h + 0.75;
+      g.add(penthouse);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.3, 0.2), doorMat);
+      door.position.set(0, 1.15, 4.24);
+      g.add(door);
+      return { group: g, halfW: 5.0, halfD: 4.5, height: h + 1.6 };
+    }
+
+    case 'apt_4f':
+    case 'apt_6f':
+    case 'apt_8f': {
+      const floors = obj.kind === 'apt_8f' ? 8 : obj.kind === 'apt_6f' ? 6 : 4;
+      const floorH = 3.15;
+      const h = floors * floorH + (lvl - 1) * 1.1;
+      const width = floors >= 8 ? 12.2 : floors >= 6 ? 11.2 : 10.4;
+      const depth = floors >= 8 ? 10.2 : 9.4;
+      const bodyColor = floors >= 8 ? 0x1e293b : floors >= 6 ? 0x334155 : 0x475569;
+      const accentColor = floors >= 8 ? 0x0284c7 : floors >= 6 ? 0x0ea5e9 : 0x38bdf8;
+      const wallMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.52, metalness: 0.25 });
+      const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.4, metalness: 0.35 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(width, h, depth), wallMat);
+      body.position.y = h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      for (let f = 0; f < floors; f++) {
+        const wy = 2.0 + f * floorH;
+        const winBand = new THREE.Mesh(new THREE.BoxGeometry(width + 0.18, 1.35, depth + 0.18), glassMat);
+        winBand.position.y = wy;
+        g.add(winBand);
+        if (f > 0 && f % 2 === 0) {
+          const balcony = new THREE.Mesh(new THREE.BoxGeometry(width * 0.65, 0.24, 1.1), trimMat);
+          balcony.position.set(0, wy - 0.78, depth / 2 + 0.45);
+          g.add(balcony);
+        }
+      }
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.4, 2.2), accentMat);
+      canopy.position.set(0, 3.0, depth / 2 + 0.9);
+      g.add(canopy);
+      const roofCrown = new THREE.Mesh(new THREE.BoxGeometry(width * 0.72, 1.2, depth * 0.72), accentMat);
+      roofCrown.position.y = h + 0.6;
+      g.add(roofCrown);
+      return { group: g, halfW: width / 2 + 0.2, halfD: depth / 2 + 0.6, height: h + 1.3 };
+    }
+
     case 'house_cozy':
     default: {
       const h = 3.8 + (lvl - 1) * 1.3;

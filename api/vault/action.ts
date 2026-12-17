@@ -6,9 +6,11 @@ import crypto from 'node:crypto';
 import {
   CITY_BUILD_BOUNDS,
   CITY_BUILD_CATALOG,
+  computeServerFishBuyPrice,
   computeServerFishPrice,
   getXpToNextLevel,
   MISSION_REWARDS,
+  PROPERTY_CATALOG,
   SHOP_ITEM_PRICES,
   TRANSIT_FARES,
   TUTORIAL_STEPS,
@@ -16,7 +18,7 @@ import {
 } from '../_lib/catalog.js';
 import { applyCors, getBearerToken, parseJsonBody, type ApiRequest, type ApiResponse } from '../_lib/cors.js';
 import { isServiceAccountConfigured, verifyFirebaseIdToken } from '../_lib/firebaseRest.js';
-import { isVaultCryptoConfigured, type VaultCityObject } from '../_lib/vaultCrypto.js';
+import { isVaultCryptoConfigured, type VaultCityObject, type VaultOwnedProperty } from '../_lib/vaultCrypto.js';
 import {
   loadOrInitVault,
   recomputeCityMetrics,
@@ -211,15 +213,139 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         }
 
         case 'claim_courier_reward': {
-          if (nowMs - vault.rateLimits.lastCourierAt < 6000) {
+          if (nowMs - vault.rateLimits.lastCourierAt < 5000) {
             res.status(429).json({ ok: false, error: 'Pengantaran kurir terlalu cepat, tunggu sebentar.' });
             return;
           }
-          const rawAmt = typeof body.amount === 'number' ? Math.round(body.amount) : 85;
-          const reward = Math.max(40, Math.min(350, Number.isFinite(rawAmt) ? rawAmt : 85));
+          const rawAmt = typeof body.amount === 'number' ? Math.round(body.amount) : 140;
+          const reward = Math.max(40, Math.min(750, Number.isFinite(rawAmt) ? rawAmt : 140));
           vault.cash = Math.min(MAX_BALANCE, vault.cash + reward);
           vault.rateLimits.lastCourierAt = nowMs;
           actionResult = { reward };
+          break;
+        }
+
+        case 'claim_service_reward': {
+          const lastSvc = vault.rateLimits.lastServiceAt ?? 0;
+          if (nowMs - lastSvc < 5000) {
+            res.status(429).json({ ok: false, error: 'Penyelesaian jasa terlalu cepat, tunggu sebentar.' });
+            return;
+          }
+          const rawAmt = typeof body.amount === 'number' ? Math.round(body.amount) : 180;
+          const reward = Math.max(80, Math.min(550, Number.isFinite(rawAmt) ? rawAmt : 180));
+          vault.cash = Math.min(MAX_BALANCE, vault.cash + reward);
+          vault.rateLimits.lastServiceAt = nowMs;
+          actionResult = { reward };
+          break;
+        }
+
+        case 'claim_timed_mission': {
+          const lastTimed = vault.rateLimits.lastTimedMissionAt ?? 0;
+          if (nowMs - lastTimed < 8000) {
+            res.status(429).json({ ok: false, error: 'Misi kilat terlalu cepat, tunggu sebentar.' });
+            return;
+          }
+          const rawAmt = typeof body.amount === 'number' ? Math.round(body.amount) : 200;
+          const reward = Math.max(100, Math.min(450, Number.isFinite(rawAmt) ? rawAmt : 200));
+          vault.cash = Math.min(MAX_BALANCE, vault.cash + reward);
+          vault.rateLimits.lastTimedMissionAt = nowMs;
+          actionResult = { reward };
+          break;
+        }
+
+        case 'claim_stamina_bonus': {
+          if (vault.staminaBonusClaimed) {
+            res.status(200).json({
+              ok: true,
+              encrypted: true,
+              duplicate: true,
+              vault: sanitizeVaultForClient(vault),
+              actionResult: { bonusCash: 0 },
+            });
+            return;
+          }
+          vault.staminaBonusClaimed = true;
+          const bonusCash = 150;
+          vault.cash = Math.min(MAX_BALANCE, vault.cash + bonusCash);
+          actionResult = { bonusCash };
+          break;
+        }
+
+        case 'buy_fish_item': {
+          const rarity = typeof body.rarity === 'string' ? body.rarity : 'Common';
+          const size = typeof body.size === 'string' ? body.size : 'Sedang';
+          const price = computeServerFishBuyPrice(rarity, size);
+          if (vault.cash < price) {
+            res.status(422).json({ ok: false, error: `Uang tidak cukup untuk membeli ikan segar ($${price}).` });
+            return;
+          }
+          vault.cash -= price;
+          actionResult = { rarity, size, price };
+          break;
+        }
+
+        case 'buy_property': {
+          const kind = typeof body.kind === 'string' ? body.kind : '';
+          const def = PROPERTY_CATALOG[kind];
+          if (!def) {
+            res.status(400).json({ ok: false, error: 'Jenis properti tidak valid.' });
+            return;
+          }
+          vault.ownedProperties = Array.isArray(vault.ownedProperties) ? vault.ownedProperties : [];
+          if (vault.ownedProperties.length >= 60) {
+            res.status(422).json({ ok: false, error: 'Batas maksimal kepemilikan 60 properti tercapai.' });
+            return;
+          }
+          if (vault.cash < def.price) {
+            res.status(422).json({ ok: false, error: `Saldo tidak cukup untuk membeli ${def.nameId} ($${def.price}).` });
+            return;
+          }
+          vault.cash -= def.price;
+          const prop: VaultOwnedProperty = {
+            propertyId: generateObjectId(def.kind),
+            kind: def.kind,
+            purchasedAt: nowIso,
+          };
+          vault.ownedProperties.push(prop);
+          actionResult = { property: prop, cost: def.price };
+          break;
+        }
+
+        case 'collect_property_rent': {
+          const cooldownMs = 45_000;
+          const lastPropRent = vault.rateLimits.lastPropertyRentAt ?? 0;
+          const elapsed = nowMs - lastPropRent;
+          if (elapsed < cooldownMs) {
+            const waitSec = Math.ceil((cooldownMs - elapsed) / 1000);
+            res.status(429).json({
+              ok: false,
+              error: `Sewa properti bisa diambil lagi dalam ${waitSec} detik.`,
+            });
+            return;
+          }
+          const owned = Array.isArray(vault.ownedProperties) ? vault.ownedProperties : [];
+          if (owned.length === 0) {
+            res.status(422).json({ ok: false, error: 'Kamu belum memiliki rumah atau apartemen sewaan.' });
+            return;
+          }
+          const marketRoll = 0.85 + crypto.randomInt(0, 41) / 100; // 0.85 .. 1.25
+          const marketLabel =
+            marketRoll >= 1.15 ? 'Ramai Puncak' : marketRoll >= 1.0 ? 'Ramai' : marketRoll >= 0.92 ? 'Normal' : 'Sepi';
+          let totalRent = 0;
+          const breakdown: Array<{ kind: string; amount: number }> = [];
+          for (const p of owned) {
+            const def = PROPERTY_CATALOG[p.kind];
+            if (!def) continue;
+            const baseRoll = def.rentMin + crypto.randomInt(0, Math.max(1, def.rentMax - def.rentMin + 1));
+            const varied = Math.max(def.rentMin, Math.min(Math.round(def.rentMax * 1.15), Math.round(baseRoll * marketRoll)));
+            p.lastRentRoll = varied;
+            totalRent += varied;
+            breakdown.push({ kind: def.kind, amount: varied });
+          }
+          totalRent = Math.min(80_000, totalRent);
+          vault.cash = Math.min(MAX_BALANCE, vault.cash + totalRent);
+          vault.rateLimits.lastPropertyRentAt = nowMs;
+          actionResult = { rentCollected: totalRent, marketLabel, breakdown };
           break;
         }
 

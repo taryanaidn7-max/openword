@@ -19,6 +19,13 @@ export const DEFAULT_SAVE_DATA: SaveData = {
   tutorialStepsDone: [],
   lastWorld: 'adventure_city',
   lastSafePos: { x: 0, y: 0, z: 14, yaw: 0 },
+  ownedProperties: [],
+  staminaBonusClaimed: false,
+  staminaShieldTimer: 0,
+  turboBoostTimer: 0,
+  energyPacks: { shieldCount: 0, turboCount: 0, mealCount: 0 },
+  jobStreak: 0,
+  purchasedShopTags: [],
   inventory: [],
   ownedVehicles: ['sedan', 'pickup', 'bicycle', 'boat'],
   completedMissions: [],
@@ -82,6 +89,28 @@ export function loadGameData(): SaveData {
       tutorialStepsDone: Array.isArray(parsed.tutorialStepsDone) ? parsed.tutorialStepsDone.slice(0, 12) : [],
       lastWorld: parsed.lastWorld === 'personal_city' ? 'personal_city' : 'adventure_city',
       lastSafePos: safePos,
+      lastSafePosAt:
+        typeof parsed.lastSafePosAt === 'number' && Number.isFinite(parsed.lastSafePosAt)
+          ? parsed.lastSafePosAt
+          : undefined,
+      lastSafePosUid: typeof parsed.lastSafePosUid === 'string' ? parsed.lastSafePosUid : undefined,
+      ownedProperties: Array.isArray(parsed.ownedProperties) ? parsed.ownedProperties.slice(0, 60) : [],
+      staminaBonusClaimed: Boolean(parsed.staminaBonusClaimed),
+      staminaShieldTimer:
+        typeof parsed.staminaShieldTimer === 'number' && Number.isFinite(parsed.staminaShieldTimer)
+          ? Math.max(0, parsed.staminaShieldTimer)
+          : 0,
+      turboBoostTimer:
+        typeof parsed.turboBoostTimer === 'number' && Number.isFinite(parsed.turboBoostTimer)
+          ? Math.max(0, parsed.turboBoostTimer)
+          : 0,
+      energyPacks: {
+        shieldCount: Math.max(0, Math.floor(parsed.energyPacks?.shieldCount ?? 0)),
+        turboCount: Math.max(0, Math.floor(parsed.energyPacks?.turboCount ?? 0)),
+        mealCount: Math.max(0, Math.floor(parsed.energyPacks?.mealCount ?? 0)),
+      },
+      jobStreak: typeof parsed.jobStreak === 'number' && Number.isFinite(parsed.jobStreak) ? Math.max(0, Math.floor(parsed.jobStreak)) : 0,
+      purchasedShopTags: Array.isArray(parsed.purchasedShopTags) ? parsed.purchasedShopTags.slice(0, 20) : [],
       ownedVehicles: mergedOwned,
       character: {
         ...DEFAULT_CHARACTER_APPEARANCE,
@@ -141,3 +170,58 @@ export function unlockVehicleInSave(save: SaveData, type: VehicleType): SaveData
   saveGameData(save);
   return save;
 }
+
+const LAST_USER_POS_KEY = 'mini_life_city_last_pos_v1';
+
+export interface LocalUserPositionRecord {
+  uid: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  world: 'adventure_city' | 'personal_city';
+  savedAt: number;
+}
+
+export function saveUserLastPositionLocal(record: LocalUserPositionRecord): void {
+  try {
+    localStorage.setItem(LAST_USER_POS_KEY, JSON.stringify(record));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadUserLastPositionLocal(uid?: string): LocalUserPositionRecord | null {
+  try {
+    const raw = localStorage.getItem(LAST_USER_POS_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (
+      !p ||
+      typeof p.uid !== 'string' ||
+      typeof p.x !== 'number' ||
+      typeof p.y !== 'number' ||
+      typeof p.z !== 'number' ||
+      typeof p.yaw !== 'number' ||
+      !Number.isFinite(p.x) ||
+      !Number.isFinite(p.y) ||
+      !Number.isFinite(p.z) ||
+      !Number.isFinite(p.yaw)
+    ) {
+      return null;
+    }
+    if (uid && p.uid !== uid) return null;
+    return {
+      uid: p.uid,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      yaw: p.yaw,
+      world: p.world === 'personal_city' ? 'personal_city' : 'adventure_city',
+      savedAt: typeof p.savedAt === 'number' && Number.isFinite(p.savedAt) ? p.savedAt : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+

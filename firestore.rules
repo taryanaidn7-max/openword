@@ -175,12 +175,105 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function canViewCityData(cityData) {
+    function hasApprovedVisitRequest(cityId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/visitRequests/$(cityId + '_' + request.auth.uid))
+        && get(/databases/$(database)/documents/visitRequests/$(cityId + '_' + request.auth.uid)).data.status == 'approved';
+    }
+
+    function canViewCityById(cityId, cityData) {
       return isSignedIn() && (
         cityData.ownerId == request.auth.uid
         || cityData.accessMode == 'public'
         || (cityData.accessMode == 'friends' && request.auth.uid in cityData.allowedVisitors)
+        || hasApprovedVisitRequest(cityId)
       );
+    }
+
+    function isValidOnlinePlayer(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'level', 'personalCityId', 'worldMode', 'cityId',
+          'x', 'y', 'z', 'yaw', 'speedKmh', 'vehicleType', 'isMoving',
+          'shirtColor', 'pantsColor', 'skinColor', 'chatText', 'chatAtMs',
+          'online', 'updatedAtMs', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'level', 'personalCityId', 'worldMode', 'cityId',
+          'x', 'y', 'z', 'yaw', 'speedKmh', 'vehicleType', 'isMoving',
+          'shirtColor', 'pantsColor', 'skinColor', 'chatText', 'chatAtMs',
+          'online', 'updatedAtMs', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.level is number && data.level >= 1 && data.level <= 999
+        && isValidId(data.personalCityId)
+        && data.worldMode in ['adventure_city', 'personal_city']
+        && isValidId(data.cityId)
+        && data.x is number && data.x >= -100000 && data.x <= 100000
+        && data.y is number && data.y >= -50 && data.y <= 500
+        && data.z is number && data.z >= -100000 && data.z <= 100000
+        && data.yaw is number && data.yaw >= -10 && data.yaw <= 10
+        && data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 500
+        && data.vehicleType is string && data.vehicleType.size() >= 1 && data.vehicleType.size() <= 32
+        && data.isMoving is bool
+        && data.shirtColor is number && data.shirtColor >= 0 && data.shirtColor <= 16777215
+        && data.pantsColor is number && data.pantsColor >= 0 && data.pantsColor <= 16777215
+        && data.skinColor is number && data.skinColor >= 0 && data.skinColor <= 16777215
+        && data.chatText is string && data.chatText.size() <= 80
+        && data.chatAtMs is number && data.chatAtMs >= 0
+        && data.online is bool
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCityDirectory(data, cityId) {
+      return data.keys().hasAll([
+          'cityId', 'ownerId', 'ownerName', 'name', 'nameLower',
+          'accessMode', 'cityLevel', 'buildingCount', 'allowVisitRequests', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cityId', 'ownerId', 'ownerName', 'name', 'nameLower',
+          'accessMode', 'cityLevel', 'buildingCount', 'allowVisitRequests', 'updatedAt'
+        ])
+        && data.cityId == cityId
+        && isValidId(data.cityId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 64
+        && data.nameLower is string && data.nameLower.size() >= 2 && data.nameLower.size() <= 64
+        && data.accessMode in ['public', 'friends', 'private']
+        && data.cityLevel is number && data.cityLevel >= 1 && data.cityLevel <= 100
+        && data.buildingCount is number && data.buildingCount >= 0 && data.buildingCount <= 500
+        && data.allowVisitRequests is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVisitRequest(data, requestId) {
+      return data.keys().hasAll([
+          'requestId', 'cityId', 'cityName', 'ownerId', 'visitorUid', 'visitorName',
+          'status', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId', 'cityId', 'cityName', 'ownerId', 'visitorUid', 'visitorName',
+          'status', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.requestId == requestId
+        && isValidId(data.requestId)
+        && isValidId(data.cityId)
+        && isValidId(data.ownerId)
+        && isValidId(data.visitorUid)
+        && data.requestId == (data.cityId + '_' + data.visitorUid)
+        && data.ownerId != data.visitorUid
+        && data.cityName is string && data.cityName.size() >= 1 && data.cityName.size() <= 64
+        && data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 60
+        && data.status in ['pending', 'approved', 'rejected', 'cancelled']
+        && data.createdAtMs is number && data.createdAtMs >= 0
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -307,7 +400,7 @@ service cloud.firestore {
     // 3. Personal Valley Cities (Build Metrics & Objects Locked to Backend)
     // -------------------------------------------------------------------------
     match /cities/{cityId} {
-      allow get: if isSignedIn() && isValidId(cityId) && canViewCityData(existing());
+      allow get: if isSignedIn() && isValidId(cityId) && canViewCityById(cityId, existing());
       allow list: if isSignedIn() && (
         resource.data.ownerId == request.auth.uid
         || resource.data.accessMode == 'public'
@@ -343,20 +436,133 @@ service cloud.firestore {
       allow delete: if false;
 
       // Subcollection: Placed City Buildings, Roads & Facilities
-      // Read-only for permitted visitors; ALL writes are strictly server-only via Encrypted Vault API!
+      // Read-only for permitted/approved visitors; ALL writes are strictly server-only via Encrypted Vault API!
       match /objects/{objectId} {
         allow get: if isSignedIn()
           && isValidId(cityId)
           && isValidId(objectId)
           && exists(/databases/$(database)/documents/cities/$(cityId))
-          && canViewCityData(get(/databases/$(database)/documents/cities/$(cityId)).data);
+          && canViewCityById(cityId, get(/databases/$(database)/documents/cities/$(cityId)).data);
         allow list: if isSignedIn()
           && isValidId(cityId)
           && exists(/databases/$(database)/documents/cities/$(cityId))
-          && canViewCityData(get(/databases/$(database)/documents/cities/$(cityId)).data)
+          && canViewCityById(cityId, get(/databases/$(database)/documents/cities/$(cityId)).data)
           && resource.data.cityId == cityId;
         allow create, update, delete: if false;
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Real-Time Multiplayer Presence (/onlinePlayers/{userId})
+    // -------------------------------------------------------------------------
+    match /onlinePlayers/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || existing().online == true);
+      allow list: if isSignedIn() && resource.data.online == true;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidOnlinePlayer(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(userId));
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidOnlinePlayer(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Mark player offline cleanly on logout / close
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'online', 'chatText', 'updatedAtMs', 'updatedAt'
+          ])
+          ||
+          // Action 2: Live position, vehicle, appearance & quick chat broadcast
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'level', 'personalCityId', 'worldMode', 'cityId',
+            'x', 'y', 'z', 'yaw', 'speedKmh', 'vehicleType', 'isMoving',
+            'shirtColor', 'pantsColor', 'skinColor', 'chatText', 'chatAtMs',
+            'online', 'updatedAtMs', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Searchable Personal City Directory (/cityDirectory/{cityId})
+    // -------------------------------------------------------------------------
+    match /cityDirectory/{cityId} {
+      allow get: if isSignedIn() && isValidId(cityId);
+      allow list: if isSignedIn() && resource.data.allowVisitRequests == true;
+      allow create: if isVerified()
+        && isValidId(cityId)
+        && isValidCityDirectory(incoming(), cityId)
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/cities/$(cityId));
+      allow update: if isVerified()
+        && isValidId(cityId)
+        && isValidCityDirectory(incoming(), cityId)
+        && existing().ownerId == request.auth.uid
+        && incoming().cityId == existing().cityId
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerName', 'name', 'nameLower', 'accessMode',
+          'cityLevel', 'buildingCount', 'allowVisitRequests', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Real-Time Personal City Visit Approval Requests (/visitRequests/{requestId})
+    // -------------------------------------------------------------------------
+    match /visitRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (existing().visitorUid == request.auth.uid || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.ownerId == request.auth.uid || resource.data.visitorUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(requestId)
+        && isValidVisitRequest(incoming(), requestId)
+        && incoming().visitorUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/cities/$(incoming().cityId))
+        && get(/databases/$(database)/documents/cities/$(incoming().cityId)).data.ownerId == incoming().ownerId;
+      allow update: if isVerified()
+        && isValidId(requestId)
+        && isValidVisitRequest(incoming(), requestId)
+        && incoming().requestId == existing().requestId
+        && incoming().cityId == existing().cityId
+        && incoming().ownerId == existing().ownerId
+        && incoming().visitorUid == existing().visitorUid
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Visitor re-requests or cancels their pending visit request
+          (
+            existing().visitorUid == request.auth.uid
+            && incoming().status in ['pending', 'cancelled']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'cityName', 'visitorName', 'status', 'updatedAtMs', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: City Owner receives live notification and confirms or declines
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status in ['approved', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'updatedAtMs', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified()
+        && isValidId(requestId)
+        && (existing().visitorUid == request.auth.uid || existing().ownerId == request.auth.uid);
     }
   }
 }

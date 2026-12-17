@@ -27,11 +27,21 @@ export interface VaultPersonalCity {
   objects: VaultCityObject[];
 }
 
+export interface VaultOwnedProperty {
+  propertyId: string;
+  kind: string;
+  purchasedAt: string;
+  lastRentRoll?: number;
+}
+
 export interface VaultRateLimits {
   lastCourierAt: number;
   lastFishSellAt: number;
   lastDeliveryAt: number;
   lastRentAt: number;
+  lastServiceAt?: number;
+  lastPropertyRentAt?: number;
+  lastTimedMissionAt?: number;
 }
 
 export interface EncryptedVaultState {
@@ -45,6 +55,8 @@ export interface EncryptedVaultState {
   completedMissions: string[];
   tutorialStepsClaimed: string[];
   tutorialBonusClaimed: boolean;
+  ownedProperties?: VaultOwnedProperty[];
+  staminaBonusClaimed?: boolean;
   personalCity: VaultPersonalCity;
   rateLimits: VaultRateLimits;
   updatedAt: string;

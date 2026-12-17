@@ -42,6 +42,10 @@ import {
   Search,
   LogIn,
   Landmark,
+  Home,
+  Rocket,
+  Shield,
+  Clock,
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { GameEngine } from './game/GameEngine';
@@ -58,9 +62,21 @@ const TunnelPortalModal = lazy(() =>
 const PersonalCityBuilderDrawer = lazy(() =>
   import('./components/PersonalCityBuilderDrawer').then((m) => ({ default: m.PersonalCityBuilderDrawer }))
 );
+import {
+  IncomingJobOfferBanner,
+  JobsAndQuestsModal,
+  PropertyPortfolioModal,
+  ServiceTaskOverlay,
+} from './components/JobsAndPropertyModals';
+import {
+  MultiplayerOverlay,
+  VisitNotificationBanner,
+} from './components/MultiplayerOverlay';
 import { authManager } from './systems/AuthManager';
 import { playerManager } from './systems/PlayerManager';
 import { cityPortalManager, createOfflineDemoCity } from './systems/CityPortalManager';
+import { multiplayerManager } from './systems/MultiplayerManager';
+import { soundSystem } from './game/SoundSystem';
 import {
   CABLE_CAR_LOOP_POINTS,
   CABLE_CAR_STATIONS,
@@ -80,10 +96,12 @@ import {
 import {
   AppLanguage,
   CityAccessMode,
+  CityVisitRequest,
   FISH_CATALOG,
   FISH_SIZE_TIERS,
   GameHUDState,
   PersonalCityMeta,
+  RemotePlayerState,
   SHOP_CATALOG,
   TRANSIT_FARES,
   VEHICLE_SPECS,
@@ -152,6 +170,16 @@ export default function App() {
   const [otherCities, setOtherCities] = useState<PersonalCityMeta[]>([]);
   const [portalLoading, setPortalLoading] = useState(false);
 
+  // Real-Time Multiplayer & Visit Confirmation State
+  const [onlinePlayers, setOnlinePlayers] = useState<RemotePlayerState[]>([]);
+  const [incomingVisitRequests, setIncomingVisitRequests] = useState<CityVisitRequest[]>([]);
+  const [activeVisitRequest, setActiveVisitRequest] = useState<CityVisitRequest | null>(null);
+  const [visitBusy, setVisitBusy] = useState(false);
+  const [visitResponseBusyId, setVisitResponseBusyId] = useState<string | null>(null);
+  const visitWatchUnsubRef = useRef<(() => void) | null>(null);
+  const prevIncomingReqIdsRef = useRef<Set<string>>(new Set());
+  const hasAutoStartedRef = useRef(false);
+
   const language: AppLanguage = hud?.language ?? settingsState.language ?? 'id';
   const isEn = language === 'en';
   const t = (idText: string, enText: string) => (isEn ? enText : idText);
@@ -216,6 +244,8 @@ export default function App() {
 
       if (!snap.ready) return;
 
+      engineRef.current?.setAuthState(Boolean(user), user?.uid || '');
+
       if (!user) {
         lastHydratedUid = null;
         setIsReturningPlayer(false);
@@ -225,6 +255,10 @@ export default function App() {
         engineRef.current?.setVaultProtected(false);
         engineRef.current?.setVaultCityMetaCallback(null);
         engineRef.current?.setCloudSaveCallback(null);
+        if (!hasAutoStartedRef.current) {
+          hasAutoStartedRef.current = true;
+          engineRef.current?.startGame();
+        }
         return;
       }
 
@@ -239,6 +273,10 @@ export default function App() {
         setIsReturningPlayer(result.isReturningPlayer);
         engineRef.current?.setVaultProtected(result.vaultProtected);
         engineRef.current?.applyCloudProfile(result.saveData, result.isReturningPlayer);
+        if (!hasAutoStartedRef.current) {
+          hasAutoStartedRef.current = true;
+          engineRef.current?.startGame();
+        }
 
         const city = await cityPortalManager.ensureOwnPersonalCity(user);
         if (cancelled) return;
@@ -263,7 +301,12 @@ export default function App() {
         );
 
         engineRef.current?.setVaultCityMetaCallback((metaPatch) => {
-          setOwnCity((prev) => (prev ? { ...prev, ...metaPatch } : prev));
+          setOwnCity((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev, ...metaPatch };
+            void cityPortalManager.syncOwnCityDirectory(user, next);
+            return next;
+          });
         });
 
         engineRef.current?.setCloudSaveCallback((saveSnap, immediate) => {
@@ -287,6 +330,10 @@ export default function App() {
         console.error('[CloudSync] Failed to hydrate player profile:', err);
         if (!cancelled) {
           setCloudSyncStatus(isEn ? 'Sync Retry' : 'Gagal Sinkron');
+          if (!hasAutoStartedRef.current) {
+            hasAutoStartedRef.current = true;
+            engineRef.current?.startGame();
+          }
         }
       }
     });
@@ -294,6 +341,97 @@ export default function App() {
     return () => {
       cancelled = true;
       unsub();
+    };
+  }, []);
+
+  // Persist logged-in player's exact position to localStorage on exit/tab hide so re-entry resumes seamlessly
+  useEffect(() => {
+    if (!authUser) return;
+    const flushLocalPos = () => {
+      engineRef.current?.flushPositionToLocalStorage();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushLocalPos();
+      }
+    };
+    window.addEventListener('pagehide', flushLocalPos);
+    window.addEventListener('beforeunload', flushLocalPos);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushLocalPos);
+      window.removeEventListener('beforeunload', flushLocalPos);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [authUser?.uid]);
+
+  // Subscribe to Real-Time Online Players & Incoming City Visit Notifications
+  useEffect(() => {
+    if (!authUser || !authUser.emailVerified) {
+      setOnlinePlayers([]);
+      setIncomingVisitRequests([]);
+      engineRef.current?.setLocalPlayerUid('');
+      engineRef.current?.setRemotePlayers([]);
+      engineRef.current?.setPresenceTickCallback(null);
+      return;
+    }
+
+    engineRef.current?.setLocalPlayerUid(authUser.uid);
+
+    const unsubOnline = multiplayerManager.subscribeOnlinePlayers(authUser.uid, (players) => {
+      setOnlinePlayers(players);
+      engineRef.current?.setRemotePlayers(players);
+    });
+
+    const unsubVisits = multiplayerManager.subscribeIncomingVisitRequests(authUser.uid, (reqs) => {
+      const hasNew = reqs.some((r) => !prevIncomingReqIdsRef.current.has(r.requestId));
+      prevIncomingReqIdsRef.current = new Set(reqs.map((r) => r.requestId));
+      if (hasNew) {
+        soundSystem.playBikeBell();
+      }
+      setIncomingVisitRequests(reqs);
+    });
+
+    engineRef.current?.setPresenceTickCallback((snap) => {
+      void multiplayerManager.publishPresence(authUser, snap);
+    });
+
+    const initSnap = engineRef.current?.getLocalPresenceSnapshot();
+    if (initSnap) {
+      void multiplayerManager.publishPresence(authUser, initSnap, { force: true });
+    }
+
+    const staleTimer = window.setInterval(() => {
+      setOnlinePlayers((prev) => {
+        const fresh = multiplayerManager.filterFreshPlayers(prev);
+        if (fresh.length !== prev.length) {
+          engineRef.current?.setRemotePlayers(fresh);
+          return fresh;
+        }
+        return prev;
+      });
+    }, 10_000);
+
+    const handleUnload = () => {
+      void multiplayerManager.markOffline(authUser);
+    };
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+
+    return () => {
+      window.clearInterval(staleTimer);
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+      unsubOnline();
+      unsubVisits();
+      engineRef.current?.setLocalPlayerUid('');
+      engineRef.current?.setPresenceTickCallback(null);
+    };
+  }, [authUser?.uid, authUser?.emailVerified]);
+
+  useEffect(() => {
+    return () => {
+      visitWatchUnsubRef.current?.();
     };
   }, []);
 
@@ -341,9 +479,12 @@ export default function App() {
 
   const handleSignOut = async () => {
     if (authUser && engineRef.current) {
+      engineRef.current.flushPositionToLocalStorage();
+      await multiplayerManager.markOffline(authUser);
       await playerManager.flushPendingSave(authUser, engineRef.current.getCloudSaveSnapshot());
     }
     await authManager.logout();
+    engineRef.current?.resetGuestSpawnAfterLogout();
     engineRef.current?.showNotification(t('Berhasil keluar dari akun Google.', 'Signed out of Google account.'));
   };
 
@@ -380,6 +521,106 @@ export default function App() {
     engineRef.current?.showNotification(
       t(`Kota Pribadi "${updatedCity.name}" (${updatedCity.accessMode}) diperbarui!`, `Personal City "${updatedCity.name}" updated!`)
     );
+  };
+
+  const enterCityAndLoadObjects = async (city: PersonalCityMeta) => {
+    const fullMeta = (await cityPortalManager.getCityMetaById(city.cityId)) || city;
+    engineRef.current?.enterPersonalCity(fullMeta);
+    const isOwn = Boolean(
+      (!authUser && fullMeta.cityId === 'city_local_preview') ||
+        (authUser && fullMeta.ownerId === authUser.uid)
+    );
+    if (!isOwn) {
+      const objs = await cityPortalManager.loadCityObjectsForVisitor(fullMeta.cityId);
+      engineRef.current?.applyPersonalCityObjects(objs);
+    }
+    if (authUser) {
+      const snap = engineRef.current?.getLocalPresenceSnapshot();
+      if (snap) void multiplayerManager.publishPresence(authUser, snap, { force: true });
+    }
+  };
+
+  const handleRequestVisit = async (city: PersonalCityMeta) => {
+    if (!authUser) {
+      void handleGoogleSignIn();
+      return;
+    }
+    if (city.ownerId === authUser.uid) {
+      await enterCityAndLoadObjects(city);
+      return;
+    }
+
+    setVisitBusy(true);
+    try {
+      visitWatchUnsubRef.current?.();
+      const req = await multiplayerManager.sendVisitRequest(authUser, city);
+      setActiveVisitRequest(req);
+      engineRef.current?.showNotification(
+        t(
+          `Permintaan berkunjung dikirim ke ${city.ownerName}. Menunggu konfirmasi...`,
+          `Visit request sent to ${city.ownerName}. Waiting for confirmation...`
+        )
+      );
+
+      let handledApproval = false;
+      visitWatchUnsubRef.current = multiplayerManager.watchVisitRequest(req.requestId, (updated) => {
+        if (!updated) return;
+        setActiveVisitRequest(updated);
+        if (updated.status === 'approved' && !handledApproval) {
+          handledApproval = true;
+          visitWatchUnsubRef.current?.();
+          visitWatchUnsubRef.current = null;
+          setActiveVisitRequest(null);
+          soundSystem.playWakeUpChime();
+          void enterCityAndLoadObjects(city);
+        } else if (updated.status === 'rejected') {
+          visitWatchUnsubRef.current?.();
+          visitWatchUnsubRef.current = null;
+          engineRef.current?.showNotification(
+            t(
+              `Permintaan berkunjung ke "${city.name}" ditolak pemilik.`,
+              `Visit request to "${city.name}" was declined.`
+            )
+          );
+        }
+      });
+    } catch {
+      engineRef.current?.showNotification(
+        t('Gagal mengirim permintaan berkunjung. Coba lagi.', 'Failed to send visit request.')
+      );
+    } finally {
+      setVisitBusy(false);
+    }
+  };
+
+  const handleCancelVisitRequest = async (requestId: string) => {
+    visitWatchUnsubRef.current?.();
+    visitWatchUnsubRef.current = null;
+    await multiplayerManager.cancelVisitRequest(requestId);
+    setActiveVisitRequest(null);
+  };
+
+  const handleRespondToVisitRequest = async (requestId: string, decision: 'approved' | 'rejected') => {
+    setVisitResponseBusyId(requestId);
+    try {
+      await multiplayerManager.respondToVisitRequest(requestId, decision);
+      engineRef.current?.showNotification(
+        decision === 'approved'
+          ? t('Permintaan berkunjung disetujui! Temanmu segera masuk.', 'Visit approved! Your friend is entering.')
+          : t('Permintaan berkunjung ditolak.', 'Visit request declined.')
+      );
+    } catch {
+      engineRef.current?.showNotification(t('Gagal memproses konfirmasi.', 'Failed to respond to request.'));
+    } finally {
+      setVisitResponseBusyId(null);
+    }
+  };
+
+  const handleSendMultiplayerChat = (text: string) => {
+    if (!authUser || !engineRef.current) return;
+    const snap = engineRef.current.getLocalPresenceSnapshot();
+    void multiplayerManager.publishPresence(authUser, snap, { chatText: text, force: true });
+    engineRef.current.showNotification(`💬 ${text}`);
   };
 
   // Camera look drag handlers on the 3D viewport (disabled in Character Studio so OrbitControls owns input)
@@ -550,57 +791,147 @@ export default function App() {
               </span>
               <span className="sm:hidden">{hud.hideCharacter ? 'POV' : 'Hide'}</span>
             </button>
+
+            {hud.started && !hud.paused && (
+              <>
+                <button
+                  onClick={() => engineRef.current?.toggleModal('jobs')}
+                  title={t('Tugas, Kurir, Jasa, Misi & Bonus Stamina', 'Tasks, Courier, Home Service, Quests & Stamina Bonuses')}
+                  className={`relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer shrink-0 ${
+                    hud.activeModal === 'jobs'
+                      ? 'bg-emerald-500 border-emerald-300 text-slate-950'
+                      : 'bg-[#090d16]/90 hover:bg-[#111827] border-emerald-400/35 text-emerald-200'
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{t('Tugas & Job', 'Jobs & Quests')}</span>
+                  <span className="sm:hidden">{t('Job', 'Jobs')}</span>
+                  {(hud.pendingJobOffer || hud.activeCourierJob || !hud.staminaBonusClaimed) && (
+                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                  )}
+                </button>
+
+                <button
+                  onClick={() => engineRef.current?.toggleModal('properties')}
+                  title={t('Beli Rumah & Apartemen Sewaan (Pendapatan Variatif)', 'Buy Houses & Apartments for Varied Rental Income')}
+                  className={`relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer shrink-0 ${
+                    hud.activeModal === 'properties'
+                      ? 'bg-cyan-400 border-cyan-200 text-slate-950'
+                      : 'bg-[#090d16]/90 hover:bg-[#111827] border-cyan-400/35 text-cyan-200'
+                  }`}
+                >
+                  <Home className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{t('Properti', 'Property')}</span>
+                  {hud.ownedProperties.length > 0 && (
+                    <span className="px-1.5 py-0.2 rounded bg-cyan-500/25 text-cyan-200 font-mono-num text-[10px]">
+                      {hud.ownedProperties.length}
+                    </span>
+                  )}
+                  {hud.ownedProperties.length > 0 && hud.propertyRentCooldownSec === 0 && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                  )}
+                </button>
+
+                <MultiplayerOverlay
+                  hud={hud}
+                  isSignedIn={Boolean(authUser)}
+                  isVerified={Boolean(authUser?.emailVerified)}
+                  onlinePlayers={onlinePlayers}
+                  isEn={isEn}
+                  onSignIn={() => void handleGoogleSignIn()}
+                  onTeleportToPlayer={(p) => engineRef.current?.teleportNearPlayer(p.x, p.z, p.displayName)}
+                  onSendChat={handleSendMultiplayerChat}
+                />
+              </>
+            )}
           </div>
 
-          {/* Player Stamina Bar (1 meal lasts 5 in-game days) */}
+          {/* Player Stamina Bar + Quick Stamina Packs & Boosters */}
           {hud.started && (
-            <div
-              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#090d16]/90 border shadow-lg text-[11px] ${
-                hud.stamina < 25
-                  ? 'border-rose-500/60'
-                  : hud.stamina < 35
-                  ? 'border-amber-400/50'
-                  : 'border-white/15'
-              }`}
-              title={t('Stamina Pemain · Beli & makan makanan di kedai untuk isi penuh (tahan 5 hari)', 'Player Stamina · Buy food at shops to refill 100% (lasts 5 days)')}
-            >
-              <Zap
-                className={`w-3.5 h-3.5 shrink-0 ${
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#090d16]/90 border shadow-lg text-[11px] ${
                   hud.stamina < 25
-                    ? 'text-rose-400 animate-pulse'
+                    ? 'border-rose-500/60'
                     : hud.stamina < 35
-                    ? 'text-amber-400'
-                    : 'text-emerald-400'
+                    ? 'border-amber-400/50'
+                    : hud.stamina >= 80
+                    ? 'border-emerald-400/40'
+                    : 'border-white/15'
                 }`}
-              />
-              <span className="text-slate-300 font-semibold shrink-0">{t('Stamina', 'Stamina')}</span>
-              <div className="w-24 sm:w-28 h-2 rounded-full bg-slate-800 overflow-hidden border border-white/10">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    hud.stamina < 25
-                      ? 'bg-rose-500'
-                      : hud.stamina < 35
-                      ? 'bg-amber-400'
-                      : 'bg-emerald-400'
-                  }`}
-                  style={{ width: `${Math.max(0, Math.min(100, hud.stamina))}%` }}
-                />
-              </div>
-              <span
-                className={`font-mono-num font-bold shrink-0 ${
-                  hud.stamina < 25
-                    ? 'text-rose-300'
-                    : hud.stamina < 35
-                    ? 'text-amber-300'
-                    : 'text-emerald-300'
-                }`}
+                title={t('Stamina Pemain · Jaga >= 80% agar gerak lebih cepat!', 'Player Stamina · Keep >= 80% for faster speed!')}
               >
-                {hud.stamina}%
-              </span>
-              {hud.stamina < 35 && (
-                <span className="text-[10px] font-semibold text-amber-300 shrink-0">
-                  · {t('Lelah', 'Tired')}
+                <Zap
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    hud.stamina < 25
+                      ? 'text-rose-400 animate-pulse'
+                      : hud.stamina < 35
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
+                  }`}
+                />
+                <span className="text-slate-300 font-semibold shrink-0">{t('Stamina', 'Stamina')}</span>
+                <div className="w-20 sm:w-28 h-2 rounded-full bg-slate-800 overflow-hidden border border-white/10">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      hud.stamina < 25
+                        ? 'bg-rose-500'
+                        : hud.stamina < 35
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'
+                    }`}
+                    style={{ width: `${Math.max(0, Math.min(100, hud.stamina))}%` }}
+                  />
+                </div>
+                <span
+                  className={`font-mono-num font-bold shrink-0 ${
+                    hud.stamina < 25
+                      ? 'text-rose-300'
+                      : hud.stamina < 35
+                      ? 'text-amber-300'
+                      : 'text-emerald-300'
+                  }`}
+                >
+                  {hud.stamina}%
                 </span>
+                {hud.stamina < 35 && (
+                  <span className="text-[10px] font-semibold text-amber-300 shrink-0">
+                    · {t('Lelah', 'Tired')}
+                  </span>
+                )}
+                {hud.stamina >= 80 && (
+                  <span className="hidden sm:inline text-[10px] font-semibold text-emerald-300 shrink-0">
+                    · {t('Prima', 'Prime')}
+                  </span>
+                )}
+              </div>
+
+              {!hud.staminaBonusClaimed && (
+                <button
+                  onClick={() => engineRef.current?.claimStarterStaminaBonus()}
+                  className="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[11px] shadow-lg transition-colors cursor-pointer"
+                >
+                  {t('Klaim Bonus Stamina', 'Claim Stamina Bonus')}
+                </button>
+              )}
+
+              {hud.energyPacks.mealCount > 0 && hud.stamina < 85 && (
+                <button
+                  onClick={() => engineRef.current?.useEnergyPack('meal')}
+                  className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] shadow-lg transition-colors cursor-pointer"
+                >
+                  {t(`Isi Stamina (x${hud.energyPacks.mealCount})`, `Refill Stamina (x${hud.energyPacks.mealCount})`)}
+                </button>
+              )}
+
+              {hud.energyPacks.turboCount > 0 && hud.turboBoostTimer <= 0 && (
+                <button
+                  onClick={() => engineRef.current?.useEnergyPack('turbo')}
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-400/50 text-amber-300 font-bold text-[11px] shadow-lg flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Rocket className="w-3 h-3" />
+                  <span>{t(`Turbo (x${hud.energyPacks.turboCount})`, `Turbo (x${hud.energyPacks.turboCount})`)}</span>
+                </button>
               )}
             </div>
           )}
@@ -672,6 +1003,40 @@ export default function App() {
               >
                 <Fish className="w-4 h-4 text-sky-400 shrink-0" />
                 <span>{t('Inventaris Ikan', 'Fish Inventory')} ({hud.inventory.length})</span>
+              </button>
+              <button
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  engineRef.current?.toggleModal('jobs');
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-800 transition-colors cursor-pointer ${
+                  hud.activeModal === 'jobs' ? 'bg-slate-800 text-emerald-400 font-semibold' : 'text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Briefcase className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>{t('Tugas, Kurir, Jasa & Misi', 'Jobs, Services & Quests')}</span>
+                </span>
+                {(hud.courierJobActive || hud.serviceJobActive) && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                    ON
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={() => {
+                  setTopMenuOpen(false);
+                  engineRef.current?.toggleModal('properties');
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-800 transition-colors cursor-pointer ${
+                  hud.activeModal === 'properties' ? 'bg-slate-800 text-cyan-400 font-semibold' : 'text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Home className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>{t('Properti & Sewa Rumah', 'Houses & Rental Income')}</span>
+                </span>
+                <span className="text-[10px] font-mono text-cyan-300">{hud.ownedProperties.length}</span>
               </button>
               <button
                 onClick={() => {
@@ -768,7 +1133,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Compact Top-Left Active Vehicle / Ride / Delivery / Courier / Energy Boost Chips */}
+      {/* Compact Top-Left Active Vehicle / Ride / Delivery / Courier / Service / Boost / Timed Mission Chips */}
       {hud &&
         hud.started &&
         !hud.paused &&
@@ -779,7 +1144,11 @@ export default function App() {
           hud.inFerrisWheel ||
           Boolean(hud.activeParkRide) ||
           hud.hasDeliveryPackage ||
-          (hud.courierJobActive && hud.activeCourierJob) ||
+          Boolean(hud.activeCourierJob) ||
+          hud.timedRushMission?.status === 'active' ||
+          (hud.missionsActive && hud.activeMissionTimeLeft !== null) ||
+          hud.turboBoostTimer > 0 ||
+          hud.staminaShieldTimer > 0 ||
           hud.speedBoostTimer > 0) && (
           <div className="fixed top-[5.25rem] left-3 z-10 pointer-events-none flex flex-col items-start gap-1.5">
             {hud.inTrain && (
@@ -820,7 +1189,14 @@ export default function App() {
                 <span className="text-slate-300 font-medium">{hud.activeVehicleName}</span>
                 {hud.isPillion && (
                   <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-bold text-[9px]">
-                    {t('BONCENG', 'PILLION')}
+                    {hud.ridingDriverName
+                      ? t(`BONCENG · Supir: ${hud.ridingDriverName}`, `RIDING · Driver: ${hud.ridingDriverName}`)
+                      : t('BONCENG', 'PILLION')}
+                  </span>
+                )}
+                {(hud.maxPassengers ?? 0) > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 font-mono-num font-bold text-sky-200 text-[10px]">
+                    👥 {(hud.passengerCount ?? 0) + 1}/{(hud.maxPassengers ?? 0) + 1}
                   </span>
                 )}
                 <span className="font-mono-num font-bold text-amber-400">{hud.speedKmh} KM/H</span>
@@ -853,6 +1229,22 @@ export default function App() {
                 )}
               </div>
             )}
+            {hud.turboBoostTimer > 0 && (
+              <div className="bg-[#090d16]/90 border border-amber-400/50 text-amber-200 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
+                <Rocket className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>
+                  {t('Turbo Super', 'Super Turbo')} · <strong className="font-mono-num text-white">{hud.turboBoostTimer}s</strong>
+                </span>
+              </div>
+            )}
+            {hud.staminaShieldTimer > 0 && (
+              <div className="bg-[#090d16]/90 border border-cyan-400/50 text-cyan-200 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
+                <Shield className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span>
+                  {t('Perisai Stamina', 'Stamina Shield')} · <strong className="font-mono-num text-white">{hud.staminaShieldTimer}s</strong>
+                </span>
+              </div>
+            )}
             {hud.speedBoostTimer > 0 && (
               <div className="bg-[#090d16]/90 border border-pink-400/50 text-pink-200 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
                 <Zap className="w-3.5 h-3.5 text-pink-400 shrink-0" />
@@ -861,26 +1253,53 @@ export default function App() {
                 </span>
               </div>
             )}
-            {hud.courierJobActive && hud.activeCourierJob && (
-              <div className="bg-[#090d16]/90 border border-emerald-400/50 text-white text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
+            {hud.timedRushMission?.status === 'active' && (
+              <div className="bg-[#090d16]/95 border border-amber-400/60 text-amber-100 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg pointer-events-auto">
+                <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-pulse" />
+                <span>
+                  {hud.timedRushMission.destinationName} ·{' '}
+                  <strong className="font-mono-num text-amber-300">
+                    {Math.ceil(hud.timedRushMission.timeLeftSec)}s
+                  </strong>{' '}
+                  (+${hud.timedRushMission.reward})
+                </span>
+              </div>
+            )}
+            {hud.missionsActive && hud.activeMission && hud.activeMissionTimeLeft !== null && (
+              <div className="bg-[#090d16]/95 border border-yellow-400/50 text-yellow-100 text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
+                <Clock className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+                <span>
+                  {hud.activeMission.title} ·{' '}
+                  <strong className="font-mono-num text-yellow-300">{hud.activeMissionTimeLeft}s</strong>
+                </span>
+              </div>
+            )}
+            {hud.activeCourierJob && (
+              <div className="bg-[#090d16]/95 border border-emerald-400/50 text-white text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg pointer-events-auto">
                 <Briefcase className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span>
-                  {hud.activeCourierJob.pickedUp
-                    ? `${t('Antar ke', 'Deliver to')} ${hud.activeCourierJob.dropoffLabel}`
-                    : `${t('Jemput di', 'Pick up at')} ${hud.activeCourierJob.pickupLabel}`}
+                  {hud.activeCourierJob.jobKind === 'clean_house' || hud.activeCourierJob.jobKind === 'repair_house'
+                    ? `${hud.activeCourierJob.title} · ${hud.activeCourierJob.dropoffLabel}`
+                    : hud.activeCourierJob.pickedUp
+                      ? `${t('Antar ke', 'Deliver to')} ${hud.activeCourierJob.dropoffLabel}`
+                      : hud.activeCourierJob.jobKind === 'food_shop'
+                        ? t(`Beli ${hud.activeCourierJob.requiredItemName} di kedai mana saja`, `Buy ${hud.activeCourierJob.requiredItemName} at any shop`)
+                        : hud.activeCourierJob.jobKind === 'fresh_fish'
+                          ? t(`Cari/Beli Ikan ${hud.activeCourierJob.requiredFishRarity}`, `Catch/Buy ${hud.activeCourierJob.requiredFishRarity} Fish`)
+                          : `${t('Jemput di', 'Pick up at')} ${hud.activeCourierJob.pickupLabel}`}
                   {' · '}
-                <strong className="text-emerald-400">+${hud.activeCourierJob.reward}</strong>
-              </span>
-            </div>
-          )}
-          {hud.hasDeliveryPackage && (
-            <div className="bg-amber-500/95 text-slate-950 font-semibold text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
-              <Package className="w-4 h-4 shrink-0" />
-              <span>{t('Antar Paket ke Bengkel Kota', 'Deliver Package to City Workshop')}</span>
-            </div>
-          )}
-        </div>
-      )}
+                  <strong className="text-emerald-400">+${hud.activeCourierJob.reward}</strong>
+                </span>
+              </div>
+            )}
+            {hud.hasDeliveryPackage && (
+              <div className="bg-amber-500/95 text-slate-950 font-semibold text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 shadow-lg">
+                <Package className="w-4 h-4 shrink-0" />
+                <span>{t('Antar Paket ke Bengkel Kota', 'Deliver Package to City Workshop')}</span>
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Real-Time Infinite Procedural Scrolling Radar Mini-Map (Top-Right Corner) */}
       {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (() => {
@@ -889,15 +1308,17 @@ export default function App() {
         const headingDeg = 180 - (hud.playerPos.rot * 180) / Math.PI;
         const { mx: baseMx, mz: baseMz } = getMacroCellCoords(px, pz);
 
-        // Priority GPS target: active Courier pickup/dropoff if active, else Mission if missionsActive
-        const courierTarget =
-          hud.courierJobActive && hud.activeCourierJob
-            ? hud.activeCourierJob.pickedUp
-              ? hud.activeCourierJob.dropoffPos
-              : hud.activeCourierJob.pickupPos
-            : null;
-        const target = courierTarget || (hud.missionsActive ? hud.activeMission?.targetPos : undefined);
-        const targetColor = courierTarget ? '#10b981' : '#fbbf24';
+        // Priority GPS target: active Courier/Service target, else active Timed Rush, else Story Mission
+        const courierTarget = hud.activeCourierJob
+          ? hud.activeCourierJob.pickedUp
+            ? hud.activeCourierJob.dropoffPos
+            : hud.activeCourierJob.pickupPos
+          : null;
+        const rushTarget =
+          hud.timedRushMission?.status === 'active' ? hud.timedRushMission.targetPos : undefined;
+        const target =
+          courierTarget || rushTarget || (hud.missionsActive ? hud.activeMission?.targetPos : undefined);
+        const targetColor = courierTarget ? '#10b981' : rushTarget ? '#f59e0b' : '#fbbf24';
 
         let pinX = target ? target.x : 0;
         let pinZ = target ? target.z : 0;
@@ -1137,6 +1558,17 @@ export default function App() {
                     </g>
                   )}
 
+                  {/* Remote Online Players Dots on Radar Minimap */}
+                  {onlinePlayers
+                    .filter(
+                      (p) =>
+                        p.worldMode === hud.worldMode &&
+                        (hud.worldMode === 'adventure_city' || p.cityId === (hud.activePersonalCity?.cityId || ''))
+                    )
+                    .map((p) => (
+                      <circle key={p.uid} cx={p.x} cy={p.z} r={6.5} fill="#22c55e" stroke="#ffffff" strokeWidth={2} />
+                    ))}
+
                   {/* Player Marker & Heading Arrow */}
                   <g transform={`translate(${px}, ${pz}) rotate(${headingDeg})`}>
                     <polygon points="0,-10 7,7 0,3.5 -7,7" fill="#38bdf8" stroke="#0f172a" strokeWidth={1.8} />
@@ -1159,6 +1591,16 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* Live Incoming Personal City Visit Notification Banner for City Owner */}
+      {authUser && incomingVisitRequests.length > 0 && (
+        <VisitNotificationBanner
+          requests={incomingVisitRequests}
+          busyRequestId={visitResponseBusyId}
+          isEn={isEn}
+          onRespond={(reqId, decision) => void handleRespondToVisitRequest(reqId, decision)}
+        />
+      )}
 
       {/* Toast Notification Banner (Top-Center) */}
       {hud?.notification && (
@@ -1431,6 +1873,10 @@ export default function App() {
                   Lompat
                 </button>
               </div>
+            ) : hud.inVehicle && hud.ridingDriverName ? (
+              <div className="px-3 py-2 rounded-xl bg-[#090d16]/90 border border-amber-400/40 text-amber-200 text-[11px] font-semibold shadow-lg">
+                {t(`Supir: ${hud.ridingDriverName} · Tekan Keluar (E) untuk turun`, `Driver: ${hud.ridingDriverName} · Press Exit (E) to dismount`)}
+              </div>
             ) : hud.inVehicle && hud.inHelicopter ? (
               <div className="flex flex-col items-end gap-2">
                 <div className="flex items-center gap-2">
@@ -1621,13 +2067,15 @@ export default function App() {
         const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const cableCarPointsStr = CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const worldRivers = buildRiverPolylines(viewCenterX, viewCenterZ, 560);
-        const courierTarget =
-          hud.courierJobActive && hud.activeCourierJob
-            ? hud.activeCourierJob.pickedUp
-              ? hud.activeCourierJob.dropoffPos
-              : hud.activeCourierJob.pickupPos
-            : null;
-        const missionTarget = hud.missionsActive ? hud.activeMission?.targetPos : undefined;
+        const courierTarget = hud.activeCourierJob
+          ? hud.activeCourierJob.pickedUp
+            ? hud.activeCourierJob.dropoffPos
+            : hud.activeCourierJob.pickupPos
+          : null;
+        const rushTarget =
+          hud.timedRushMission?.status === 'active' ? hud.timedRushMission.targetPos : undefined;
+        const missionTarget =
+          rushTarget || (hud.missionsActive ? hud.activeMission?.targetPos : undefined);
 
         // Build searchable catalog of all cities, stations, bus stops, parks, shops, and landmarks
         const searchablePlaces: Array<{
@@ -2395,6 +2843,65 @@ export default function App() {
                 )}
               </div>
 
+              {/* Buy Fresh Fish Directly (Helps Fresh Fish Courier Orders) */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-emerald-300 uppercase tracking-wider">
+                    Beli Ikan Segar (Cocok untuk Pesanan Kurir Ikan)
+                  </h3>
+                  {hud.activeCourierJob?.jobKind === 'fresh_fish' && !hud.activeCourierJob.pickedUp && (
+                    <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-[10px] font-bold">
+                      Order Aktif: Ikan {hud.activeCourierJob.requiredFishRarity}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {FISH_CATALOG.map((fish) => {
+                    const buyPrice = Math.max(10, Math.round(fish.price * 1.18));
+                    const canAfford = hud.money >= buyPrice;
+                    const matchesOrder =
+                      hud.activeCourierJob?.jobKind === 'fresh_fish' &&
+                      !hud.activeCourierJob.pickedUp &&
+                      fish.rarity === hud.activeCourierJob.requiredFishRarity;
+                    return (
+                      <div
+                        key={`buy-${fish.name}`}
+                        className={`bg-[#090d16] rounded-xl p-2.5 border flex flex-col justify-between gap-2 text-xs ${
+                          matchesOrder ? 'border-cyan-400 ring-1 ring-cyan-400/40' : 'border-white/10'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-bold text-white truncate">{fish.name}</span>
+                            {matchesOrder && (
+                              <span className="px-1.5 py-0.5 rounded bg-cyan-400 text-slate-950 font-extrabold text-[9px] shrink-0">
+                                ORDER
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {fish.rarity} · Ukuran Sedang
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => engineRef.current?.buyFreshFish(fish.rarity, 'Sedang')}
+                          disabled={!canAfford}
+                          className={`w-full py-1.5 rounded-lg font-bold text-[11px] transition-colors ${
+                            canAfford
+                              ? matchesOrder
+                                ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950 cursor-pointer'
+                                : 'bg-slate-800 hover:bg-slate-700 text-emerald-300 cursor-pointer'
+                              : 'bg-slate-900 text-slate-600 cursor-not-allowed'
+                          }`}
+                        >
+                          {canAfford ? `Beli $${buyPrice}` : `Kurang ($${buyPrice})`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Full 5x5 Size-Tier Price List */}
               <div className="space-y-2">
                 <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider">
@@ -2455,7 +2962,9 @@ export default function App() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[65vh] overflow-y-auto pr-1">
               {(Object.keys(VEHICLE_SPECS) as VehicleType[]).map((vKey) => {
                 const spec = VEHICLE_SPECS[vKey];
-                const isOwned = hud.ownedVehicles.includes(vKey);
+                const isFree = spec.price === 0;
+                const isOwned = hud.ownedVehicles.includes(vKey) || isFree;
+                const maxPass = spec.maxPassengers ?? 0;
                 return (
                   <div
                     key={spec.id}
@@ -2473,8 +2982,13 @@ export default function App() {
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-slate-400 mt-1 font-mono-num">
-                        Kecepatan Maks: {spec.maxSpeed} KM/H
+                      <div className="text-xs text-slate-400 mt-1 font-mono-num flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                        <span>Kecepatan Maks: {spec.maxSpeed} KM/H</span>
+                        {maxPass > 0 && (
+                          <span className="text-sky-300 font-semibold">
+                            👥 Kapasitas: {maxPass + 1} User (Supir + {maxPass} Bonceng)
+                          </span>
+                        )}
                       </div>
                     </div>
                     <button
@@ -2485,7 +2999,9 @@ export default function App() {
                           : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
                       }`}
                     >
-                      {isOwned ? 'Panggil Kendaraan (Gratis)' : `Beli & Panggil ($${spec.price})`}
+                      {isOwned
+                        ? 'Panggil Kendaraan (Gratis)'
+                        : `Beli & Panggil ($${spec.price}) · Berbayar`}
                     </button>
                   </div>
                 );
@@ -2531,19 +3047,46 @@ export default function App() {
                 <span className="font-mono-num font-bold text-emerald-400 text-sm">${hud.money}</span>
               </div>
 
+              {hud.activeCourierJob?.jobKind === 'food_shop' && !hud.activeCourierJob.pickedUp && (
+                <div className="bg-pink-500/15 border border-pink-400/45 rounded-xl px-3.5 py-2.5 text-xs text-pink-100">
+                  <div className="font-bold text-pink-300">
+                    Order Kurir Aktif: Beli {hud.activeCourierJob.requiredItemName} (+${hud.activeCourierJob.reward})
+                  </div>
+                  <div className="text-[11px] text-pink-200/80 mt-0.5">
+                    Boleh dibeli di kedai mana saja yang menyediakan menu sesuai pesanan!
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[52vh] overflow-y-auto pr-0.5">
                 {shop.items.map((item) => {
                   const canAfford = hud.money >= item.price;
-                  const refillsStamina = item.id !== 'sv_plush';
+                  const refillsStamina =
+                    item.id !== 'sv_plush' && item.id !== 'st_shield' && item.id !== 'st_turbo';
+                  const matchesOrder =
+                    hud.activeCourierJob?.jobKind === 'food_shop' &&
+                    !hud.activeCourierJob.pickedUp &&
+                    Boolean(item.matchTag && item.matchTag === hud.activeCourierJob.requiredItemTag);
                   return (
                     <div
                       key={item.id}
-                      className="bg-[#090d16] border border-white/10 rounded-xl p-3.5 flex flex-col justify-between gap-3"
+                      className={`bg-[#090d16] rounded-xl p-3.5 flex flex-col justify-between gap-3 border ${
+                        matchesOrder
+                          ? 'border-pink-400 ring-1 ring-pink-400/40'
+                          : 'border-white/10'
+                      }`}
                     >
                       <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xl">{item.emoji}</span>
-                          <div className="font-bold text-sm text-white leading-tight">{item.name}</div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xl">{item.emoji}</span>
+                            <div className="font-bold text-sm text-white leading-tight">{item.name}</div>
+                          </div>
+                          {matchesOrder && (
+                            <span className="px-1.5 py-0.5 rounded bg-pink-400 text-slate-950 font-extrabold text-[9px] shrink-0">
+                              COCOK ORDER!
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-slate-400 mt-1.5 leading-snug">{item.description}</p>
                         {refillsStamina && (
@@ -2558,14 +3101,18 @@ export default function App() {
                         disabled={!canAfford}
                         className={`w-full py-2 rounded-lg text-xs font-bold transition-colors ${
                           canAfford
-                            ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer'
+                            ? matchesOrder
+                              ? 'bg-pink-400 hover:bg-pink-300 text-slate-950 cursor-pointer'
+                              : 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer'
                             : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                         }`}
                       >
                         {canAfford
-                          ? refillsStamina
-                            ? t(`Beli & Makan ($${item.price})`, `Buy & Eat ($${item.price})`)
-                            : t(`Beli Sekarang ($${item.price})`, `Buy Now ($${item.price})`)
+                          ? matchesOrder
+                            ? t(`Beli Pesanan ($${item.price})`, `Buy Order ($${item.price})`)
+                            : refillsStamina
+                              ? t(`Beli & Makan ($${item.price})`, `Buy & Eat ($${item.price})`)
+                              : t(`Beli Sekarang ($${item.price})`, `Buy Now ($${item.price})`)
                           : t(`Uang Kurang ($${item.price})`, `Not Enough ($${item.price})`)}
                       </button>
                     </div>
@@ -3141,6 +3688,53 @@ export default function App() {
           </Suspense>
         )}
 
+      {/* Incoming Courier / Home Service Job Offer Notification */}
+      {hud &&
+        hud.started &&
+        !hud.paused &&
+        hud.activeModal === 'none' &&
+        hud.pendingJobOffer && (
+          <IncomingJobOfferBanner
+            offer={hud.pendingJobOffer}
+            onAccept={() => engineRef.current?.acceptPendingJobOffer()}
+            onNext={() => engineRef.current?.declineOrNextJobOffer(false)}
+            onDismiss={() => engineRef.current?.declineOrNextJobOffer(true)}
+          />
+        )}
+
+      {/* Active Home Cleaning / Repair Work Progress Bar */}
+      {hud && hud.started && !hud.paused && hud.activeServiceTask && (
+        <ServiceTaskOverlay task={hud.activeServiceTask} />
+      )}
+
+      {/* Modal: Tasks, Courier Jobs, Home Services, Timed Missions & Stamina Bonuses */}
+      {hud && hud.activeModal === 'jobs' && (
+        <JobsAndQuestsModal
+          hud={hud}
+          onClose={() => engineRef.current?.toggleModal('none')}
+          onToggleCourier={() => engineRef.current?.toggleCourierJob()}
+          onToggleService={() => engineRef.current?.toggleServiceJob()}
+          onToggleMissions={() => engineRef.current?.toggleMissions()}
+          onRequestJob={(cat, scope) => engineRef.current?.requestJobOffer(cat, scope)}
+          onCancelActiveJob={() => engineRef.current?.cancelActiveJob()}
+          onStartRushMission={(scope) => engineRef.current?.startRandomRushMission(scope)}
+          onRestartTimedMission={(id) => engineRef.current?.restartTimedMission(id)}
+          onClaimStaminaBonus={() => engineRef.current?.claimStarterStaminaBonus()}
+          onUseEnergyPack={(kind) => engineRef.current?.useEnergyPack(kind)}
+          onBuyBoostPack={(id) => engineRef.current?.buyRetailItem('souvenir_snack', id)}
+        />
+      )}
+
+      {/* Modal: Buyable Residential Houses & Multi-Floor Apartments + Varied Rent */}
+      {hud && hud.activeModal === 'properties' && (
+        <PropertyPortfolioModal
+          hud={hud}
+          onClose={() => engineRef.current?.toggleModal('none')}
+          onBuyProperty={(kind) => engineRef.current?.buyProperty(kind)}
+          onCollectRent={() => engineRef.current?.collectPropertyRent()}
+        />
+      )}
+
       {/* Dark Valley Tunnel Destination Selector Modal */}
       {hud && hud.activeModal === 'tunnel_portal' && (
         <Suspense fallback={null}>
@@ -3149,22 +3743,29 @@ export default function App() {
             authUser={authUser}
             ownCity={ownCity}
             otherCities={otherCities}
+            onlineOwnerIds={new Set(onlinePlayers.map((p) => p.uid))}
+            activeVisitRequest={activeVisitRequest}
+            visitBusy={visitBusy}
             loading={portalLoading}
             isEn={isEn}
             onRefresh={() => void refreshPortalDestinations()}
             onEnterCity={(city) => {
-              engineRef.current?.enterPersonalCity(city);
-              const isOwn = Boolean(
-                (!authUser && city.cityId === 'city_local_preview') ||
-                  (authUser && city.ownerId === authUser.uid)
-              );
-              if (!isOwn) {
-                void cityPortalManager.loadCityObjectsForVisitor(city.cityId).then((objs) => {
-                  engineRef.current?.applyPersonalCityObjects(objs);
-                });
+              void enterCityAndLoadObjects(city);
+            }}
+            onRequestVisit={(city) => {
+              void handleRequestVisit(city);
+            }}
+            onCancelVisitRequest={(reqId) => {
+              void handleCancelVisitRequest(reqId);
+            }}
+            onClearVisitRequest={() => setActiveVisitRequest(null)}
+            onReturnAdventure={() => {
+              engineRef.current?.returnToAdventureCity();
+              if (authUser) {
+                const snap = engineRef.current?.getLocalPresenceSnapshot();
+                if (snap) void multiplayerManager.publishPresence(authUser, snap, { force: true });
               }
             }}
-            onReturnAdventure={() => engineRef.current?.returnToAdventureCity()}
             onBackOut={() => engineRef.current?.backOutFromTunnel()}
             onSignIn={() => void handleGoogleSignIn()}
           />
@@ -3201,8 +3802,63 @@ export default function App() {
         </Suspense>
       )}
 
+      {/* Initial Auth Checking Splash */}
+      {hud && !authReady && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#090d16]/75 p-4">
+          <div className="px-5 py-3 rounded-2xl bg-[#0f172a] border border-cyan-400/30 text-sm font-semibold text-slate-200 shadow-2xl">
+            {t('Menyiapkan Kota & Akun...', 'Loading City & Account...')}
+          </div>
+        </div>
+      )}
+
+      {/* Guest 1-House-Block Boundary Login Prompt Modal */}
+      {hud && authReady && hud.loginPromptOpen && !authUser && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#090d16]/80 p-4">
+          <div className="max-w-md w-full bg-[#0f172a] border border-cyan-400/35 rounded-2xl p-6 text-center space-y-4 shadow-2xl">
+            <div className="w-12 h-12 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center mx-auto">
+              <LogIn className="w-6 h-6 text-cyan-300" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg md:text-xl font-bold font-display text-white">
+                {t('Login untuk Melanjutkan Penjelajahan', 'Sign In to Keep Exploring')}
+              </h2>
+              <p className="text-xs md:text-sm text-slate-300 leading-relaxed">
+                {t(
+                  'Kamu sudah bergerak sejauh radius 1 blok rumah dari titik awal. Masuk dengan Google untuk menjelajahi seluruh kota dan menyimpan posisi terakhirmu secara otomatis.',
+                  'You moved 1 house block from your starting spot. Sign in with Google to explore the whole city and save your position automatically.'
+                )}
+              </p>
+            </div>
+            {authError && <div className="text-xs text-rose-400 font-medium">{authError}</div>}
+            <div className="flex flex-col gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={() => void handleGoogleSignIn()}
+                className="w-full py-3 px-4 rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-50 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>
+                  {authBusy
+                    ? t('Menghubungkan...', 'Signing in...')
+                    : t('Masuk dengan Google', 'Sign In with Google')}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.dismissGuestLoginPrompt()}
+                className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <MapPin className="w-3.5 h-3.5 text-amber-300" />
+                <span>{t('Kembali ke Area Awal', 'Return Inside Starting Block')}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Start Screen / Login & Pause Overlay */}
-      {hud && (!hud.started || hud.paused) && (
+      {hud && authReady && (!hud.started || hud.paused) && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#090d16]/80 p-4 overflow-y-auto">
           <div className="max-w-lg w-full bg-[#0f172a] border border-white/15 rounded-2xl p-6 md:p-7 text-center space-y-4 shadow-2xl my-auto">
             <div className="flex items-center justify-between gap-2">

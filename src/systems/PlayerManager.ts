@@ -7,7 +7,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { DEFAULT_SAVE_DATA, saveGameData } from '../game/SaveManager';
+import { DEFAULT_SAVE_DATA, loadUserLastPositionLocal, saveGameData } from '../game/SaveManager';
 import { CityBuildObject, SaveData, VehicleType } from '../game/types';
 import {
   cloneStudioCharacterConfig,
@@ -90,12 +90,28 @@ class PlayerManagerImpl {
         : [...STARTER_ALLOWED_VEHICLES];
 
       const safePosRaw = data.lastSafePos;
-      const safePos =
-        safePosRaw &&
-        typeof safePosRaw.x === 'number' &&
-        typeof safePosRaw.y === 'number' &&
-        typeof safePosRaw.z === 'number' &&
-        typeof safePosRaw.yaw === 'number'
+      const cloudUpdatedMs =
+        typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : 0;
+      const localPosRec = loadUserLastPositionLocal(uid);
+      const useLocalPos = Boolean(
+        localPosRec &&
+          (localPosRec.savedAt >= cloudUpdatedMs ||
+            (Math.hypot(safePosRaw?.x ?? 0, (safePosRaw?.z ?? 14) - 14) < 1 &&
+              Math.hypot(localPosRec.x, localPosRec.z - 14) >= 1))
+      );
+
+      const safePos = useLocalPos && localPosRec
+        ? {
+            x: clampNum(localPosRec.x, -99000, 99000, 0),
+            y: clampNum(localPosRec.y, 0, 400, 0),
+            z: clampNum(localPosRec.z, -99000, 99000, 14),
+            yaw: clampNum(localPosRec.yaw, -9, 9, 0),
+          }
+        : safePosRaw &&
+            typeof safePosRaw.x === 'number' &&
+            typeof safePosRaw.y === 'number' &&
+            typeof safePosRaw.z === 'number' &&
+            typeof safePosRaw.yaw === 'number'
           ? {
               x: clampNum(safePosRaw.x, -99000, 99000, 0),
               y: clampNum(safePosRaw.y, 0, 400, 0),
@@ -146,6 +162,17 @@ class PlayerManagerImpl {
       // First-time online player: strictly comply with anti-cheat starter bounds in firestore.rules
       const starterCash = 200;
       const starterBank = 500;
+      const initialSafePos =
+        localFallback?.lastSafePos &&
+        Number.isFinite(localFallback.lastSafePos.x) &&
+        Number.isFinite(localFallback.lastSafePos.z)
+          ? {
+              x: clampNum(localFallback.lastSafePos.x, -99000, 99000, 0),
+              y: clampNum(localFallback.lastSafePos.y, 0, 400, 0),
+              z: clampNum(localFallback.lastSafePos.z, -99000, 99000, 14),
+              yaw: clampNum(localFallback.lastSafePos.yaw, -9, 9, 0),
+            }
+          : { x: 0, y: 0, z: 14, yaw: 0 };
       const mergedNew: SaveData = {
         ...structuredClone(DEFAULT_SAVE_DATA),
         ...localFallback,
@@ -158,7 +185,7 @@ class PlayerManagerImpl {
         personalCityId: defaultCityId,
         personalCityObjects: [],
         lastWorld: 'adventure_city',
-        lastSafePos: { x: 0, y: 0, z: 14, yaw: 0 },
+        lastSafePos: initialSafePos,
       };
       const displayName = sanitizeDisplayName(user);
       const email = (user.email || `${uid}@player.local`).slice(0, 160);
@@ -236,6 +263,10 @@ class PlayerManagerImpl {
           tutorialStepsDone: Array.isArray(v.tutorialStepsClaimed) && v.tutorialStepsClaimed.length > 0
             ? v.tutorialStepsClaimed
             : hydrated.tutorialStepsDone,
+          ownedProperties: Array.isArray(v.ownedProperties)
+            ? v.ownedProperties
+            : hydrated.ownedProperties || [],
+          staminaBonusClaimed: Boolean(v.staminaBonusClaimed || hydrated.staminaBonusClaimed),
           personalCityId: v.personalCity?.cityId || hydrated.personalCityId || defaultCityId,
           personalCityObjects: vaultCityObjects,
         };

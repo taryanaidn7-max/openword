@@ -151,4 +151,25 @@ export const DIRTY_DOZEN_CASES: DirtyDozenTestCase[] = [
     payload: { cityId: 'city_user_a', ownerId: 'user_a', accessMode: 'public' },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 15,
+    name: 'Visitor Self-Approval Exploit on /visitRequests/{requestId}',
+    operation: 'update',
+    path: '/visitRequests/city_user_a_user_b',
+    actorUid: 'user_b',
+    emailVerified: true,
+    payload: { status: 'approved' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 16,
+    name: 'Cross-User Presence Spoofing on /onlinePlayers/{userId}',
+    operation: 'update',
+    path: '/onlinePlayers/user_a',
+    actorUid: 'user_b',
+    emailVerified: true,
+    payload: { x: 0, z: 0, online: true },
+    expected: 'PERMISSION_DENIED',
+  },
 ];
+

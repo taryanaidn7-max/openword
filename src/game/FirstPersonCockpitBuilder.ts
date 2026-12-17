@@ -95,6 +95,7 @@ export function classifyVehicleCockpit(type: VehicleType): CockpitMode {
     type === 'street_naked' ||
     type === 'motorbike' ||
     type === 'motorsport' ||
+    type === 'motor_roda3' ||
     type === 'jetski'
   ) {
     return 'motorbike';
@@ -1385,10 +1386,12 @@ export class FirstPersonCockpitSystem {
 
     const isBus = params.vehicleType === 'bus' || params.vehicleType === 'citybus';
     const isTruck = params.vehicleType === 'boxtruck' || params.vehicleType === 'firetruck';
+    const isColt = params.vehicleType === 'colt_pickup';
     const isTallSuv =
       params.vehicleType === 'suv' ||
       params.vehicleType === 'terios' ||
       params.vehicleType === 'pickup' ||
+      params.vehicleType === 'jeep_open' ||
       params.vehicleType === 'ambulance';
 
     let eyeLocalX = 0;
@@ -1438,8 +1441,8 @@ export class FirstPersonCockpitSystem {
       this.carGaugeMat.emissiveIntensity = params.isNight ? 0.92 : 0.58;
       this.redrawGauge(params.speedKmh, params.fuel, params.isNight, false);
 
-      const deckLift = isBus ? 0.72 : isTruck ? 0.54 : isTallSuv ? 0.16 : 0;
-      const forwardShift = isBus ? 2.15 : isTruck ? 1.05 : 0.12;
+      const deckLift = isBus ? 0.72 : isTruck ? 0.54 : isColt ? 0.22 : isTallSuv ? 0.16 : 0;
+      const forwardShift = isBus ? 2.15 : isTruck ? 1.05 : isColt ? 1.38 : 0.12;
       this.carGroup.position.set(0, deckLift, forwardShift);
       eyeLocalX = -0.30;
       eyeLocalY = 1.38 + deckLift;

@@ -14,6 +14,7 @@ import {
   MapPin,
   Plus,
   RefreshCw,
+  Search,
   Shield,
   Sparkles,
   Trash2,
@@ -25,6 +26,7 @@ import {
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
   CityAccessMode,
+  CityVisitRequest,
   GameHUDState,
   PersonalCityMeta,
   TutorialStepItem,
@@ -132,10 +134,16 @@ interface TunnelPortalModalProps {
   authUser: FirebaseUser | null;
   ownCity: PersonalCityMeta | null;
   otherCities: PersonalCityMeta[];
+  onlineOwnerIds: Set<string>;
+  activeVisitRequest: CityVisitRequest | null;
+  visitBusy: boolean;
   loading: boolean;
   isEn: boolean;
   onRefresh: () => void;
   onEnterCity: (city: PersonalCityMeta) => void;
+  onRequestVisit: (city: PersonalCityMeta) => void;
+  onCancelVisitRequest: (requestId: string) => void;
+  onClearVisitRequest: () => void;
   onReturnAdventure: () => void;
   onBackOut: () => void;
   onSignIn: () => void;
@@ -146,15 +154,38 @@ export const TunnelPortalModal: React.FC<TunnelPortalModalProps> = ({
   authUser,
   ownCity,
   otherCities,
+  onlineOwnerIds,
+  activeVisitRequest,
+  visitBusy,
   loading,
   isEn,
   onRefresh,
   onEnterCity,
+  onRequestVisit,
+  onCancelVisitRequest,
+  onClearVisitRequest,
   onReturnAdventure,
   onBackOut,
   onSignIn,
 }) => {
   const isInPersonal = hud.worldMode === 'personal_city';
+  const [citySearch, setCitySearch] = useState('');
+
+  const q = citySearch.trim().toLowerCase();
+  const filteredCities = otherCities
+    .filter((city) => {
+      if (!q) return true;
+      return (
+        city.name.toLowerCase().includes(q) ||
+        city.ownerName.toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const aOnline = onlineOwnerIds.has(a.ownerId) ? 0 : 1;
+      const bOnline = onlineOwnerIds.has(b.ownerId) ? 0 : 1;
+      if (aOnline !== bOnline) return aOnline - bOnline;
+      return a.name.localeCompare(b.name);
+    });
 
   const accessBadge = (mode: CityAccessMode) => {
     if (mode === 'public') {
@@ -275,19 +306,98 @@ export const TunnelPortalModal: React.FC<TunnelPortalModalProps> = ({
             </div>
           )}
 
-          {/* Other Permitted Players' Cities */}
-          <div className="space-y-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5" />
-              {isEn ? 'Permitted Player Cities' : 'Kota Pemain Lain yang Diizinkan'}
+          {/* Other Players' Cities (Searchable by City Name + Visit Request Approval) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5" />
+                {isEn ? 'Search Personal Cities' : 'Cari & Berkunjung ke Kota Pemain Lain'}
+              </div>
+              {otherCities.length > 0 && (
+                <span className="text-[10px] text-slate-400">
+                  {filteredCities.length} {isEn ? 'cities found' : 'kota ditemukan'}
+                </span>
+              )}
             </div>
+
+            {authUser && (
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={citySearch}
+                  onChange={(e) => setCitySearch(e.target.value)}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  placeholder={
+                    isEn
+                      ? 'Search personal city name or owner name...'
+                      : 'Cari nama kota pribadi atau nama pemilik...'
+                  }
+                  className="w-full pl-9 pr-8 py-2.5 rounded-xl bg-slate-950/90 border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                />
+                {citySearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCitySearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Live Visit Request Waiting / Status Banner */}
+            {activeVisitRequest && activeVisitRequest.status === 'pending' && (
+              <div className="rounded-2xl border border-cyan-400/50 bg-cyan-500/15 p-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Loader2 className="w-4 h-4 text-cyan-300 animate-spin shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-cyan-200 truncate">
+                      {isEn
+                        ? `Waiting for owner confirmation (${activeVisitRequest.cityName})...`
+                        : `Menunggu konfirmasi pemilik (${activeVisitRequest.cityName})...`}
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      {isEn
+                        ? 'Owner has received your visit notification. You will enter automatically once confirmed.'
+                        : 'Pemilik sudah menerima notifikasi kunjunganmu. Kamu akan otomatis masuk begitu pemilik mengkonfirmasi.'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onCancelVisitRequest(activeVisitRequest.requestId)}
+                  className="shrink-0 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-rose-500/30 text-xs font-bold text-slate-200 cursor-pointer"
+                >
+                  {isEn ? 'Cancel' : 'Batalkan'}
+                </button>
+              </div>
+            )}
+
+            {activeVisitRequest && activeVisitRequest.status === 'rejected' && (
+              <div className="rounded-2xl border border-rose-400/50 bg-rose-500/15 p-3 flex items-center justify-between gap-3">
+                <div className="text-xs text-rose-200">
+                  {isEn
+                    ? `Visit request to "${activeVisitRequest.cityName}" was declined by the owner.`
+                    : `Permintaan berkunjung ke "${activeVisitRequest.cityName}" ditolak oleh pemilik kota.`}
+                </div>
+                <button
+                  type="button"
+                  onClick={onClearVisitRequest}
+                  className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             {!authUser ? (
               <div className="rounded-2xl border border-white/10 bg-white/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-xs text-slate-300">
                   {isEn
-                    ? 'Sign in with Google to visit other players’ public/friend cities and save your own Personal City online.'
-                    : 'Login dengan Google untuk mengunjungi kota publik/teman pemain lain serta menyimpan Kota Pribadi secara online.'}
+                    ? 'Sign in with Google to search other players’ cities, send visit requests, and save your own Personal City online.'
+                    : 'Login dengan Google untuk mencari nama kota pemain lain, mengirim permintaan berkunjung, dan menyimpan Kota Pribadi secara online.'}
                 </p>
                 <button
                   type="button"
@@ -300,18 +410,27 @@ export const TunnelPortalModal: React.FC<TunnelPortalModalProps> = ({
               </div>
             ) : loading ? (
               <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-slate-300 text-center">
-                {isEn ? 'Loading permitted cities from cloud...' : 'Memuat daftar kota yang diizinkan...'}
+                {isEn ? 'Loading player cities from directory...' : 'Memuat daftar kota pemain dari direktori...'}
               </div>
-            ) : otherCities.length === 0 ? (
+            ) : filteredCities.length === 0 ? (
               <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-slate-400">
-                {isEn
-                  ? 'No other public or friend-permitted cities are online yet. Invite friends or set your city to Public in Profile!'
-                  : 'Belum ada kota pemain lain berstatus Publik/Teman yang tersedia. Atur izin kotamu di menu Profil agar teman bisa berkunjung!'}
+                {q
+                  ? isEn
+                    ? `No personal city matched "${citySearch}". Ask the owner to log in once so their city is registered in the directory.`
+                    : `Tidak ditemukan kota bernama "${citySearch}". Pastikan pemilik kota sudah pernah login agar kotanya terdaftar.`
+                  : isEn
+                  ? 'No other player cities are registered yet.'
+                  : 'Belum ada kota pemain lain yang terdaftar. Ajak teman login untuk memunculkan kotanya di sini!'}
               </div>
             ) : (
               <div className="space-y-2">
-                {otherCities.map((city) => {
+                {filteredCities.map((city) => {
                   const isCurrent = isInPersonal && hud.activePersonalCity?.cityId === city.cityId;
+                  const isPendingThis =
+                    activeVisitRequest?.cityId === city.cityId &&
+                    activeVisitRequest?.status === 'pending';
+                  const ownerOnline = onlineOwnerIds.has(city.ownerId);
+
                   return (
                     <div
                       key={city.cityId}
@@ -321,20 +440,35 @@ export const TunnelPortalModal: React.FC<TunnelPortalModalProps> = ({
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-sm text-white truncate">{city.name}</span>
                           {accessBadge(city.accessMode)}
+                          {ownerOnline && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                              Online
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-400 mt-0.5">
                           {isEn ? 'Owner' : 'Pemilik'}: {city.ownerName} · Lv.{city.cityLevel} ·{' '}
-                          {Math.round(city.bounds.maxX - city.bounds.minX)}×
-                          {Math.round(city.bounds.maxZ - city.bounds.minZ)}m
+                          {city.buildingCount} {isEn ? 'buildings' : 'bangunan'}
                         </div>
                       </div>
                       <button
                         type="button"
-                        disabled={isCurrent}
-                        onClick={() => onEnterCity(city)}
-                        className="shrink-0 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-bold text-xs transition"
+                        disabled={isCurrent || visitBusy || isPendingThis}
+                        onClick={() => onRequestVisit(city)}
+                        className="shrink-0 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 font-bold text-xs transition cursor-pointer"
                       >
-                        {isCurrent ? (isEn ? 'Here' : 'Di Sini') : isEn ? 'Visit' : 'Kunjungi'}
+                        {isCurrent
+                          ? isEn
+                            ? 'Here'
+                            : 'Di Sini'
+                          : isPendingThis
+                          ? isEn
+                            ? 'Waiting...'
+                            : 'Menunggu...'
+                          : isEn
+                          ? 'Visit'
+                          : 'Berkunjung'}
                       </button>
                     </div>
                   );

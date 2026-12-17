@@ -3,13 +3,17 @@ import type { AnimationId, CharacterConfig } from '../types/character';
 
 export type VehicleType =
   | 'sedan'
+  | 'sedan_cabrio'
   | 'terios'
   | 'sport'
   | 'suv'
+  | 'jeep_open'
   | 'pickup'
+  | 'colt_pickup'
   | 'boxtruck'
   | 'cub'
   | 'scooter'
+  | 'motor_roda3'
   | 'street_naked'
   | 'motorbike'
   | 'motorsport'
@@ -29,7 +33,8 @@ export interface ShopItem {
   emoji: string;
   price: number;
   description: string;
-  boostType: 'speed' | 'joy' | 'energy';
+  boostType: 'speed' | 'joy' | 'energy' | 'shield' | 'turbo';
+  matchTag?: 'donut' | 'coffee' | 'bakso' | 'popcorn' | 'ice_cream' | 'shield' | 'turbo';
 }
 
 export interface ShopDef {
@@ -44,48 +49,53 @@ export const SHOP_CATALOG: Record<string, ShopDef> = {
   ice_cream: {
     id: 'ice_cream',
     name: 'Kedai Es Krim Gelato Ceria',
-    subtitle: 'Es krim dingin segar buatan rumah!',
+    subtitle: 'Es krim dingin segar & donat manis buatan rumah!',
     accentColor: '#ec4899',
     items: [
-      { id: 'ic_choco', name: 'Cone Es Krim Cokelat', emoji: '🍦', price: 8, description: 'Manis lembut bikin semangat!', boostType: 'joy' },
-      { id: 'ic_straw', name: 'Sundae Stroberi Segar', emoji: '🍨', price: 12, description: 'Topping buah stroberi & sirup', boostType: 'speed' },
-      { id: 'ic_matcha', name: 'Gelato Matcha Premium', emoji: '🍧', price: 15, description: 'Bikin langkah makin cepat & segar!', boostType: 'speed' },
+      { id: 'ic_choco', name: 'Cone Es Krim Cokelat', emoji: '🍦', price: 8, description: 'Manis lembut bikin semangat!', boostType: 'joy', matchTag: 'ice_cream' },
+      { id: 'ic_straw', name: 'Sundae Stroberi Segar', emoji: '🍨', price: 12, description: 'Topping buah stroberi & sirup', boostType: 'speed', matchTag: 'ice_cream' },
+      { id: 'ic_matcha', name: 'Gelato Matcha Premium', emoji: '🍧', price: 15, description: 'Bikin langkah makin cepat & segar!', boostType: 'speed', matchTag: 'ice_cream' },
       { id: 'ic_waffle', name: 'Waffle Es Krim Pelangi', emoji: '🧇', price: 18, description: 'Porsi spesial favorit kota', boostType: 'energy' },
+      { id: 'ic_donut', name: 'Donat Glaze Cokelat', emoji: '🍩', price: 9, description: 'Donat lembut berlapis cokelat manis (Cocok untuk order Donat!)', boostType: 'joy', matchTag: 'donut' },
     ],
   },
   cafe_bakery: {
     id: 'cafe_bakery',
     name: 'Kafe Kopi Senja & Bakery',
-    subtitle: 'Kopi hangat & roti panggang fresh dari oven.',
+    subtitle: 'Kopi hangat, donat & roti panggang fresh dari oven.',
     accentColor: '#d97706',
     items: [
-      { id: 'cf_latte', name: 'Es Kopi Susu Gula Aren', emoji: '🧋', price: 10, description: 'Tambah energi & kecepatan lari!', boostType: 'speed' },
+      { id: 'cf_latte', name: 'Es Kopi Susu Gula Aren', emoji: '🧋', price: 10, description: 'Tambah energi & kecepatan lari!', boostType: 'speed', matchTag: 'coffee' },
       { id: 'cf_croissant', name: 'Croissant Mentega Hangat', emoji: '🥐', price: 12, description: 'Renyah wangi baru matang', boostType: 'energy' },
-      { id: 'cf_donut', name: 'Donat Glaze Cokelat', emoji: '🍩', price: 9, description: 'Cemilan manis teman jalan-jalan', boostType: 'joy' },
+      { id: 'cf_donut', name: 'Donat Glaze Cokelat', emoji: '🍩', price: 9, description: 'Cemilan manis favorit pesanan kurir!', boostType: 'joy', matchTag: 'donut' },
       { id: 'cf_cake', name: 'Kue Tart Mini Spesial', emoji: '🍰', price: 16, description: 'Lembut dengan krim vanila', boostType: 'joy' },
     ],
   },
   bakso_noodle: {
     id: 'bakso_noodle',
     name: 'Warung Bakso & Mie Juara',
-    subtitle: 'Kuah kaldu gurih hangat sepanjang hari.',
+    subtitle: 'Kuah kaldu gurih hangat & jajanan manis sepanjang hari.',
     accentColor: '#ef4444',
     items: [
-      { id: 'bk_spesial', name: 'Bakso Urat Komplit', emoji: '🍜', price: 14, description: 'Kenyang mantap, tenaga penuh!', boostType: 'energy' },
-      { id: 'bk_mieayam', name: 'Mie Ayam Pangsit', emoji: '🍝', price: 12, description: 'Gurih manis dengan pangsit renyah', boostType: 'energy' },
+      { id: 'bk_spesial', name: 'Bakso Urat Komplit', emoji: '🍜', price: 14, description: 'Kenyang mantap, tenaga penuh!', boostType: 'energy', matchTag: 'bakso' },
+      { id: 'bk_mieayam', name: 'Mie Ayam Pangsit', emoji: '🍝', price: 12, description: 'Gurih manis dengan pangsit renyah', boostType: 'energy', matchTag: 'bakso' },
       { id: 'bk_esteh', name: 'Es Teh Manis Jumbo', emoji: '🧋', price: 6, description: 'Segar penghilang dahaga', boostType: 'speed' },
       { id: 'bk_sate', name: 'Sate Ayam Bumbu Kacang', emoji: '🍢', price: 15, description: 'Bakar arang wangi menggoda', boostType: 'joy' },
+      { id: 'bk_donut', name: 'Donat Kampung Gula & Cokelat', emoji: '🍩', price: 9, description: 'Donat empuk hangat (Bisa untuk order Donat!)', boostType: 'joy', matchTag: 'donut' },
     ],
   },
   souvenir_snack: {
     id: 'souvenir_snack',
     name: 'Toko Suvenir & Jajanan Taman',
-    subtitle: 'Popcorn, permen kapas & oleh-oleh wahana!',
+    subtitle: 'Popcorn, donat, suplemen stamina & oleh-oleh wahana!',
     accentColor: '#8b5cf6',
     items: [
       { id: 'sv_cotton', name: 'Permen Kapas Awan', emoji: '🍭', price: 8, description: 'Manis lembut khas taman bermain', boostType: 'joy' },
-      { id: 'sv_popcorn', name: 'Popcorn Karamel Besar', emoji: '🍿', price: 10, description: 'Teman asyik naik Bianglala!', boostType: 'joy' },
-      { id: 'sv_energy', name: 'Minuman Isotonik Turbo', emoji: '⚡', price: 14, description: 'Lari lebih kencang sementara!', boostType: 'speed' },
+      { id: 'sv_popcorn', name: 'Popcorn Karamel Besar', emoji: '🍿', price: 10, description: 'Teman asyik naik Bianglala!', boostType: 'joy', matchTag: 'popcorn' },
+      { id: 'sv_energy', name: 'Minuman Isotonik Turbo', emoji: '⚡', price: 14, description: 'Lari & kerja lebih kencang sementara!', boostType: 'speed' },
+      { id: 'sv_donut', name: 'Donat Glaze Warna-Warni', emoji: '🍩', price: 9, description: 'Donat taman manis (Cocok untuk order Donat!)', boostType: 'joy', matchTag: 'donut' },
+      { id: 'st_shield', name: 'Vitamin Penjaga Stamina', emoji: '🛡️', price: 35, description: 'Menjaga stamina 75% lebih awet selama 3 hari!', boostType: 'shield', matchTag: 'shield' },
+      { id: 'st_turbo', name: 'Eliksir Turbo Super (Simpan di Tas)', emoji: '🚀', price: 45, description: '+45% kecepatan jalan, +25% kecepatan kendaraan & 2x jasa lebih cepat!', boostType: 'turbo', matchTag: 'turbo' },
       { id: 'sv_plush', name: 'Boneka Maskot Mini City', emoji: '🧸', price: 25, description: 'Oleh-oleh lucu edisi terbatas', boostType: 'joy' },
     ],
   },
@@ -100,6 +110,7 @@ export interface VehicleSpec {
   handling: number;
   color: number;
   price: number;
+  maxPassengers?: number;
   isWaterVehicle?: boolean;
   isAirVehicle?: boolean;
   tierLabel?: string;
@@ -145,6 +156,7 @@ export interface FishItem {
   price: number;
   color: string;
   weight: number;
+  isPurchased?: boolean;
 }
 
 export interface Mission {
@@ -156,6 +168,9 @@ export interface Mission {
   progress: number;
   goal: number;
   targetPos?: { x: number; z: number };
+  timeLimitSec?: number;
+  timeLeftSec?: number;
+  category?: 'story' | 'timed' | 'service' | 'property';
 }
 
 export type HairStyleId =
@@ -318,6 +333,13 @@ export interface CityBuildCatalogItem {
 export const CITY_BUILD_CATALOG: CityBuildCatalogItem[] = [
   { kind: 'house_cozy', category: 'residential', nameId: 'Rumah Minimalis', nameEn: 'Cozy House', emoji: '🏠', price: 150, npcBonus: 2, roadBonus: 0, rentPerCycle: 18, maxLevel: 5 },
   { kind: 'villa_modern', category: 'residential', nameId: 'Villa Modern', nameEn: 'Modern Villa', emoji: '🏡', price: 380, npcBonus: 4, roadBonus: 0, rentPerCycle: 45, maxLevel: 5 },
+  { kind: 'house_small', category: 'residential', nameId: 'Rumah Kecil (1 Lantai)', nameEn: 'Small House (1F)', emoji: '🏘️', price: 450, npcBonus: 2, roadBonus: 0, rentPerCycle: 45, maxLevel: 5 },
+  { kind: 'house_medium', category: 'residential', nameId: 'Rumah Sedang (1 Lantai)', nameEn: 'Medium House (1F)', emoji: '🏠', price: 950, npcBonus: 4, roadBonus: 0, rentPerCycle: 102, maxLevel: 5 },
+  { kind: 'house_2f', category: 'residential', nameId: 'Rumah Tingkat 2', nameEn: '2-Story House', emoji: '🏡', price: 1800, npcBonus: 6, roadBonus: 0, rentPerCycle: 200, maxLevel: 5 },
+  { kind: 'house_3f', category: 'residential', nameId: 'Rumah Tingkat 3', nameEn: '3-Story House', emoji: '🏛️', price: 3200, npcBonus: 8, roadBonus: 0, rentPerCycle: 370, maxLevel: 5 },
+  { kind: 'apt_4f', category: 'residential', nameId: 'Apartemen 4 Lantai', nameEn: '4-Floor Apartment', emoji: '🏬', price: 5800, npcBonus: 12, roadBonus: 0, rentPerCycle: 700, maxLevel: 5 },
+  { kind: 'apt_6f', category: 'residential', nameId: 'Apartemen 6 Lantai', nameEn: '6-Floor Apartment', emoji: '🏢', price: 9500, npcBonus: 18, roadBonus: 0, rentPerCycle: 1250, maxLevel: 5 },
+  { kind: 'apt_8f', category: 'residential', nameId: 'Apartemen 8 Lantai', nameEn: '8-Floor Apartment', emoji: '🏙️', price: 15000, npcBonus: 26, roadBonus: 0, rentPerCycle: 2150, maxLevel: 5 },
   { kind: 'shop_mini', category: 'commercial', nameId: 'Minimarket Kota', nameEn: 'Mini Market', emoji: '🏪', price: 260, npcBonus: 3, roadBonus: 0, rentPerCycle: 36, maxLevel: 5 },
   { kind: 'cafe_plaza', category: 'commercial', nameId: 'Kafe Taman', nameEn: 'Garden Cafe', emoji: '☕', price: 320, npcBonus: 3, roadBonus: 0, rentPerCycle: 44, maxLevel: 5 },
   { kind: 'office_tower', category: 'commercial', nameId: 'Menara Kantor', nameEn: 'Office Tower', emoji: '🏢', price: 650, npcBonus: 6, roadBonus: 0, rentPerCycle: 90, maxLevel: 5 },
@@ -326,6 +348,128 @@ export const CITY_BUILD_CATALOG: CityBuildCatalogItem[] = [
   { kind: 'road_segment', category: 'infrastructure', nameId: 'Jalan Aspal 12m', nameEn: 'Asphalt Road 12m', emoji: '🛣️', price: 60, npcBonus: 0, roadBonus: 1, rentPerCycle: 0, maxLevel: 3 },
   { kind: 'street_lamp', category: 'infrastructure', nameId: 'Lampu Jalan LED', nameEn: 'LED Street Lamp', emoji: '💡', price: 40, npcBonus: 0, roadBonus: 0, rentPerCycle: 0, maxLevel: 3 },
 ];
+
+export type PropertyKind =
+  | 'house_small'
+  | 'house_medium'
+  | 'house_2f'
+  | 'house_3f'
+  | 'apt_4f'
+  | 'apt_6f'
+  | 'apt_8f';
+
+export interface PropertyTierDef {
+  kind: PropertyKind;
+  nameId: string;
+  nameEn: string;
+  emoji: string;
+  floors: number;
+  price: number;
+  rentMin: number;
+  rentMax: number;
+  descId: string;
+  descEn: string;
+}
+
+export const PROPERTY_CATALOG: PropertyTierDef[] = [
+  {
+    kind: 'house_small',
+    nameId: 'Rumah Kecil',
+    nameEn: 'Small House',
+    emoji: '🏠',
+    floors: 1,
+    price: 450,
+    rentMin: 35,
+    rentMax: 55,
+    descId: 'Hunian 1 lantai nyaman untuk penyewa tunggal atau pekerja baru.',
+    descEn: 'Cozy 1-floor starter home for solo tenants.',
+  },
+  {
+    kind: 'house_medium',
+    nameId: 'Rumah Sedang',
+    nameEn: 'Medium House',
+    emoji: '🏡',
+    floors: 1,
+    price: 950,
+    rentMin: 80,
+    rentMax: 125,
+    descId: 'Rumah keluarga 1 lantai dengan teras luas dan halaman hijau.',
+    descEn: 'Spacious 1-floor family home with front yard.',
+  },
+  {
+    kind: 'house_2f',
+    nameId: 'Rumah Tingkat 2',
+    nameEn: '2-Story House',
+    emoji: '🏘️',
+    floors: 2,
+    price: 1800,
+    rentMin: 160,
+    rentMax: 240,
+    descId: 'Rumah modern 2 lantai dengan balkon atas & harga sewa lebih tinggi.',
+    descEn: 'Modern 2-floor house with balcony & higher rent.',
+  },
+  {
+    kind: 'house_3f',
+    nameId: 'Rumah Tingkat 3',
+    nameEn: '3-Story House',
+    emoji: '🏛️',
+    floors: 3,
+    price: 3200,
+    rentMin: 300,
+    rentMax: 440,
+    descId: 'Townhouse mewah 3 lantai di kawasan elit dengan peminat ramai.',
+    descEn: 'Luxury 3-story townhouse with strong tenant demand.',
+  },
+  {
+    kind: 'apt_4f',
+    nameId: 'Apartemen 4 Lantai',
+    nameEn: '4-Floor Apartment',
+    emoji: '🏬',
+    floors: 4,
+    price: 5800,
+    rentMin: 580,
+    rentMax: 820,
+    descId: 'Gedung apartemen 4 lantai berisi belasan unit sewa aktif.',
+    descEn: '4-floor apartment complex with steady multi-unit rent.',
+  },
+  {
+    kind: 'apt_6f',
+    nameId: 'Apartemen 6 Lantai',
+    nameEn: '6-Floor Apartment',
+    emoji: '🏢',
+    floors: 6,
+    price: 9500,
+    rentMin: 1050,
+    rentMax: 1450,
+    descId: 'Apartemen menengah-tinggi 6 lantai dengan penghasilan sewa besar.',
+    descEn: '6-floor mid-rise apartment generating major rental cash.',
+  },
+  {
+    kind: 'apt_8f',
+    nameId: 'Apartemen 8 Lantai',
+    nameEn: '8-Floor Apartment',
+    emoji: '🏙️',
+    floors: 8,
+    price: 15000,
+    rentMin: 1800,
+    rentMax: 2500,
+    descId: 'Menara Apartemen VIP 8 lantai dengan pemasukan sewa paling besar!',
+    descEn: '8-floor VIP apartment tower delivering top rental income!',
+  },
+];
+
+export interface OwnedProperty {
+  propertyId: string;
+  kind: PropertyKind | string;
+  purchasedAt: string;
+  lastRentRoll?: number;
+}
+
+export interface EnergyInventory {
+  shieldCount: number;
+  turboCount: number;
+  mealCount: number;
+}
 
 export interface PersonalCityMeta {
   cityId: string;
@@ -344,6 +488,74 @@ export interface PersonalCityMeta {
   roadCount: number;
   npcCount: number;
   cityLevel: number;
+}
+
+export interface CityDirectoryEntry {
+  cityId: string;
+  ownerId: string;
+  ownerName: string;
+  name: string;
+  nameLower: string;
+  accessMode: CityAccessMode;
+  cityLevel: number;
+  buildingCount: number;
+  allowVisitRequests: boolean;
+}
+
+export interface CityVisitRequest {
+  requestId: string;
+  cityId: string;
+  cityName: string;
+  ownerId: string;
+  visitorUid: string;
+  visitorName: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface RemotePlayerState {
+  uid: string;
+  displayName: string;
+  level: number;
+  personalCityId: string;
+  worldMode: WorldMode;
+  cityId: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  speedKmh: number;
+  vehicleType: VehicleType | null;
+  passengerOfUid?: string | null;
+  passengerSeatIndex?: number;
+  isMoving: boolean;
+  shirtColor: number;
+  pantsColor: number;
+  skinColor: number;
+  chatText: string;
+  chatAtMs: number;
+  online: boolean;
+  updatedAtMs: number;
+}
+
+export interface LocalPresenceSnapshot {
+  worldMode: WorldMode;
+  cityId: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  speedKmh: number;
+  vehicleType: VehicleType | null;
+  passengerOfUid?: string | null;
+  passengerSeatIndex?: number;
+  isMoving: boolean;
+  shirtColor: number;
+  pantsColor: number;
+  skinColor: number;
+  level: number;
+  personalCityId: string;
 }
 
 export interface TutorialStepItem {
@@ -366,8 +578,17 @@ export interface SaveData {
   lastWorld: WorldMode;
   lastCityId?: string;
   lastSafePos: SafeSpawnPosition;
+  lastSafePosAt?: number;
+  lastSafePosUid?: string;
   personalCityId?: string;
   personalCityObjects?: CityBuildObject[];
+  ownedProperties?: OwnedProperty[];
+  staminaBonusClaimed?: boolean;
+  staminaShieldTimer?: number;
+  turboBoostTimer?: number;
+  energyPacks?: EnergyInventory;
+  jobStreak?: number;
+  purchasedShopTags?: string[];
   inventory: FishItem[];
   ownedVehicles: VehicleType[];
   completedMissions: string[];
@@ -466,15 +687,65 @@ export interface BusStopDestination {
   isTerminal?: boolean;
 }
 
+export type JobCategory =
+  | 'parcel'
+  | 'passenger'
+  | 'food_shop'
+  | 'fresh_fish'
+  | 'clean_house'
+  | 'repair_house';
+
+export type JobScope = 'in_city' | 'inter_city';
+
 export interface CourierJob {
   id: string;
   title: string;
+  jobKind: JobCategory;
+  scope: JobScope;
+  cityLabel: string;
   pickupLabel: string;
   dropoffLabel: string;
   pickupPos: { x: number; z: number };
   dropoffPos: { x: number; z: number };
   pickedUp: boolean;
   reward: number;
+  xpReward: number;
+  requiredItemTag?: string;
+  requiredItemName?: string;
+  requiredFishRarity?: FishItem['rarity'];
+  requiredFishName?: string;
+  serviceDurationSec?: number;
+  hintId: string;
+  hintEn: string;
+}
+
+export interface ActiveServiceTask {
+  jobId: string;
+  title: string;
+  mode: 'clean_house' | 'repair_house';
+  locationLabel: string;
+  progress: number;
+  durationSec: number;
+  reward: number;
+  speedMult: number;
+}
+
+export interface TimedRushMission {
+  id: string;
+  title: string;
+  destinationName: string;
+  targetPos: { x: number; z: number };
+  timeLeftSec: number;
+  timeLimitSec: number;
+  reward: number;
+  status: 'active' | 'expired' | 'completed';
+}
+
+export interface LastRentSummary {
+  total: number;
+  marketLabel: string;
+  collectedAtMs: number;
+  count: number;
 }
 
 export type CameraMode = 'third_person' | 'far_chase' | 'hood';
@@ -482,7 +753,7 @@ export type CameraMode = 'third_person' | 'far_chase' | 'hood';
 export interface NearbyInteractionOption {
   id: string;
   label: string;
-  kind: 'bed' | 'elevator' | 'vehicle' | 'zone' | 'train' | 'courier' | 'fishing';
+  kind: 'bed' | 'elevator' | 'vehicle' | 'zone' | 'train' | 'courier' | 'fishing' | 'service';
   distance: number;
 }
 
@@ -515,8 +786,17 @@ export interface GameHUDState {
   activeElevator: ElevatorDef | null;
   activeElevatorFloorIdx: number;
   speedBoostTimer: number;
+  staminaShieldTimer: number;
+  turboBoostTimer: number;
+  energyPacks: EnergyInventory;
+  staminaBonusClaimed: boolean;
+  jobStreak: number;
+  purchasedShopTags: string[];
   isPillion: boolean;
   activeVehicleName: string;
+  ridingDriverName?: string | null;
+  passengerCount?: number;
+  maxPassengers?: number;
   cameraMode: CameraMode;
   hideCharacter: boolean;
   timeOfDay: number; // 0 to 24
@@ -533,9 +813,17 @@ export interface GameHUDState {
   inventory: FishItem[];
   missions: Mission[];
   activeMission: Mission | null;
+  activeMissionTimeLeft: number | null;
+  timedRushMission: TimedRushMission | null;
   missionsActive: boolean;
   courierJobActive: boolean;
+  serviceJobActive: boolean;
   activeCourierJob: CourierJob | null;
+  pendingJobOffer: CourierJob | null;
+  activeServiceTask: ActiveServiceTask | null;
+  ownedProperties: OwnedProperty[];
+  propertyRentCooldownSec: number;
+  lastRentSummary: LastRentSummary | null;
   notification: string | null;
   hasDeliveryPackage: boolean;
   playerPos: { x: number; z: number; rot: number };
@@ -562,7 +850,9 @@ export interface GameHUDState {
     | 'controls'
     | 'character'
     | 'profile'
-    | 'tunnel_portal';
+    | 'tunnel_portal'
+    | 'jobs'
+    | 'properties';
   dockCollapsed: boolean;
   language: AppLanguage;
   worldMode: WorldMode;
@@ -575,10 +865,65 @@ export interface GameHUDState {
   xpToNextLevel: number;
   tutorialCompleted: boolean;
   tutorialSteps: TutorialStepItem[];
+  onlinePlayerCount: number;
+  loginPromptOpen: boolean;
+  guestDistanceMeters: number;
   webglError: string | null;
 }
 
 export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
+  colt_pickup: {
+    id: 'colt_pickup',
+    name: 'Mobil Colt Bak Terbuka',
+    type: 'colt_pickup',
+    maxSpeed: 98,
+    acceleration: 31,
+    handling: 2.5,
+    color: 0xeab308,
+    price: 0,
+    maxPassengers: 3,
+    tierLabel: 'GRATIS · BAK 4 ORANG',
+    tierBadgeColor: '#22c55e',
+  },
+  motor_roda3: {
+    id: 'motor_roda3',
+    name: 'Motor Roda 3 Bak Terbuka',
+    type: 'motor_roda3',
+    maxSpeed: 84,
+    acceleration: 36,
+    handling: 3.4,
+    color: 0xdc2626,
+    price: 0,
+    maxPassengers: 3,
+    tierLabel: 'GRATIS · RODA 3 BAK',
+    tierBadgeColor: '#10b981',
+  },
+  sedan_cabrio: {
+    id: 'sedan_cabrio',
+    name: 'Sedan Cabrio VIP (Berbayar)',
+    type: 'sedan_cabrio',
+    maxSpeed: 138,
+    acceleration: 42,
+    handling: 3.0,
+    color: 0x7c3aed,
+    price: 550,
+    maxPassengers: 3,
+    tierLabel: 'BERBAYAR · 4 ORANG',
+    tierBadgeColor: '#a855f7',
+  },
+  jeep_open: {
+    id: 'jeep_open',
+    name: 'Mobil Jeep Bak Terbuka 4x4 (Berbayar)',
+    type: 'jeep_open',
+    maxSpeed: 128,
+    acceleration: 39,
+    handling: 2.8,
+    color: 0x15803d,
+    price: 750,
+    maxPassengers: 3,
+    tierLabel: 'BERBAYAR · JEEP 4x4',
+    tierBadgeColor: '#f59e0b',
+  },
   cub: {
     id: 'cub',
     name: 'Motor Cub / Bebek',
@@ -588,7 +933,8 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 4.3,
     color: 0x0e7490,
     price: 90,
-    tierLabel: 'TIER 1 - CUB',
+    maxPassengers: 2,
+    tierLabel: 'TIER 1 - CUB (3 ORANG)',
     tierBadgeColor: '#0284c7',
   },
   scooter: {
@@ -600,7 +946,8 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 4.1,
     color: 0xeab308,
     price: 140,
-    tierLabel: 'TIER 2 - SCOOTER',
+    maxPassengers: 2,
+    tierLabel: 'TIER 2 - SCOOTER (3 ORANG)',
     tierBadgeColor: '#eab308',
   },
   street_naked: {
@@ -612,7 +959,8 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 3.8,
     color: 0xdc2626,
     price: 260,
-    tierLabel: 'TIER 3 - STREET',
+    maxPassengers: 2,
+    tierLabel: 'TIER 3 - STREET (3 ORANG)',
     tierBadgeColor: '#ef4444',
   },
   motorsport: {
@@ -624,7 +972,8 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 3.9,
     color: 0x22c55e,
     price: 390,
-    tierLabel: 'TIER 4 - SPORT',
+    maxPassengers: 2,
+    tierLabel: 'TIER 4 - SPORT (3 ORANG)',
     tierBadgeColor: '#22c55e',
   },
   sedan: {
@@ -684,6 +1033,7 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 3.7,
     color: 0x06b6d4,
     price: 300,
+    maxPassengers: 2,
   },
   sport: {
     id: 'sport',
@@ -714,6 +1064,7 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 2.3,
     color: 0xf59e0b,
     price: 180,
+    maxPassengers: 3,
   },
   bicycle: {
     id: 'bicycle',
@@ -724,6 +1075,7 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     handling: 4.8,
     color: 0x22c55e,
     price: 0,
+    maxPassengers: 2,
   },
   jetski: {
     id: 'jetski',
@@ -910,5 +1262,77 @@ export const INITIAL_MISSIONS: Mission[] = [
     progress: 0,
     goal: 1,
     targetPos: { x: -95, z: -95 },
+    category: 'story',
+  },
+  {
+    id: 'm_timed_lake',
+    title: '11. Tantangan Kilat: Ke Danau Biru (75 dtk)',
+    description: 'Misi Aplikasi Berwaktu! Capai Dermaga Danau Biru (X: 68, Z: 22) dalam waktu 75 detik.',
+    reward: 240,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: 68, z: 22 },
+    timeLimitSec: 75,
+    timeLeftSec: 75,
+    category: 'timed',
+  },
+  {
+    id: 'm_timed_sakura',
+    title: '12. Tantangan Kilat: Taman Sakura (90 dtk)',
+    description: 'Misi Aplikasi Berwaktu! Kendarai kendaraan atau berlari menuju Taman Sakura (X: 217, Z: 196) dalam 90 detik.',
+    reward: 280,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: 217, z: 196 },
+    timeLimitSec: 90,
+    timeLeftSec: 90,
+    category: 'timed',
+  },
+  {
+    id: 'm_service_clean',
+    title: '13. Jasa Bersihkan Rumah Warga',
+    description: 'Aktifkan Layanan Jasa di menu Tugas & Job, lalu selesaikan 1 pesanan membersihkan rumah.',
+    reward: 220,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: -62, z: 20 },
+    category: 'service',
+  },
+  {
+    id: 'm_service_repair',
+    title: '14. Jasa Perbaiki Rumah Warga',
+    description: 'Terima pesanan perbaikan rumah di menu Tugas & Job lalu perbaiki rumah tujuan.',
+    reward: 260,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: -20, z: -57 },
+    category: 'service',
+  },
+  {
+    id: 'm_timed_north',
+    title: '15. Tantangan Antar Kota: Kota Utara (120 dtk)',
+    description: 'Misi Aplikasi Berwaktu! Menuju Stasiun Kota Utara [KU1] (X: 0, Z: -320) dalam 120 detik.',
+    reward: 360,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    targetPos: { x: 0, z: -320 },
+    timeLimitSec: 120,
+    timeLeftSec: 120,
+    category: 'timed',
+  },
+  {
+    id: 'm_buy_property',
+    title: '16. Juragan Properti Pertama',
+    description: 'Kumpulkan uang lalu beli minimal 1 Rumah Kecil atau Apartemen di menu Properti & Sewa.',
+    reward: 350,
+    completed: false,
+    progress: 0,
+    goal: 1,
+    category: 'property',
   },
 ];

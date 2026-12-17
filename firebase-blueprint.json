@@ -426,6 +426,83 @@
         }
       },
       "required": ["alg", "kid", "iv", "tag", "data", "version", "updatedAt"]
+    },
+    "OnlinePlayerPresence": {
+      "title": "OnlinePlayerPresence",
+      "description": "Real-time multiplayer position, vehicle, appearance, and quick-chat state for online players.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "level": { "type": "number" },
+        "personalCityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "worldMode": { "type": "string", "enum": ["adventure_city", "personal_city"] },
+        "cityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "yaw": { "type": "number" },
+        "speedKmh": { "type": "number" },
+        "vehicleType": { "type": "string", "maxLength": 32 },
+        "isMoving": { "type": "boolean" },
+        "shirtColor": { "type": "number" },
+        "pantsColor": { "type": "number" },
+        "skinColor": { "type": "number" },
+        "chatText": { "type": "string", "maxLength": 80 },
+        "chatAtMs": { "type": "number" },
+        "online": { "type": "boolean" },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "displayName", "level", "personalCityId", "worldMode", "cityId",
+        "x", "y", "z", "yaw", "speedKmh", "vehicleType", "isMoving",
+        "shirtColor", "pantsColor", "skinColor", "chatText", "chatAtMs",
+        "online", "updatedAtMs", "updatedAt"
+      ]
+    },
+    "CityDirectoryCard": {
+      "title": "CityDirectoryCard",
+      "description": "Searchable non-PII discovery card for player personal cities.",
+      "type": "object",
+      "properties": {
+        "cityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "nameLower": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "accessMode": { "type": "string", "enum": ["public", "friends", "private"] },
+        "cityLevel": { "type": "number" },
+        "buildingCount": { "type": "number" },
+        "allowVisitRequests": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "cityId", "ownerId", "ownerName", "name", "nameLower",
+        "accessMode", "cityLevel", "buildingCount", "allowVisitRequests", "updatedAt"
+      ]
+    },
+    "CityVisitRequest": {
+      "title": "CityVisitRequest",
+      "description": "Real-time Personal City visit permission request requiring owner confirmation.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cityName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "cancelled"] },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId", "cityId", "cityName", "ownerId", "visitorUid", "visitorName",
+        "status", "createdAtMs", "updatedAtMs", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -470,6 +547,24 @@
         "$ref": "#/entities/CityObject"
       },
       "description": "Buildings, roads, and facilities inside a player's personal city."
+    },
+    "/onlinePlayers/{userId}": {
+      "schema": {
+        "$ref": "#/entities/OnlinePlayerPresence"
+      },
+      "description": "Real-time multiplayer player positions, vehicles, and chat bubbles in Adventure City and Personal Cities."
+    },
+    "/cityDirectory/{cityId}": {
+      "schema": {
+        "$ref": "#/entities/CityDirectoryCard"
+      },
+      "description": "Searchable Personal City directory cards allowing players to look up cities by name."
+    },
+    "/visitRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/CityVisitRequest"
+      },
+      "description": "Real-time visit approval requests between visitor and Personal City owner."
     }
   }
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
+  ActiveServiceTask,
   BackGraphicId,
   BusStopDestination,
   CameraMode,
@@ -17,14 +18,23 @@ import {
   getFishSizePrice,
   HairStyleId,
   InteractZone,
+  JobCategory,
+  JobScope,
+  LastRentSummary,
+  LocalPresenceSnapshot,
   Mission,
   NearbyInteractionOption,
+  OwnedProperty,
   PantsStyleId,
   PersonalCityMeta,
+  PROPERTY_CATALOG,
+  PropertyKind,
+  RemotePlayerState,
   SaveData,
   ShirtPatternId,
   ShoeStyleId,
   SHOP_CATALOG,
+  TimedRushMission,
   TRANSIT_FARES,
   TutorialStepItem,
   VehicleType,
@@ -40,11 +50,14 @@ import {
   createPetAnimalMesh,
   createVehicleMesh,
   disposeCharacterRig,
+  getVehicleMaxPassengers,
   PetAnimalInstance,
+  poseVehicleCharacterRig,
   setWorldNightLighting,
   setWorldSignLanguage,
   updateNightLandmarkLights,
   updateStreetLampGlowEffects,
+  VEHICLE_SEAT_CONFIG,
   VehicleInstance,
 } from './AssetBuilder';
 import {
@@ -104,8 +117,10 @@ import {
 import {
   hydrateMissions,
   loadGameData,
+  loadUserLastPositionLocal,
   resetGameData,
   saveGameData,
+  saveUserLastPositionLocal,
   unlockVehicleInSave,
 } from './SaveManager';
 import { soundSystem } from './SoundSystem';
@@ -120,6 +135,12 @@ const _camTarget = new THREE.Vector3();
 const _desiredCamPos = new THREE.Vector3();
 const _worldRidePos = new THREE.Vector3();
 const _ferrisCabinPos = new THREE.Vector3();
+const _sitBox = new THREE.Box3();
+const _partBox = new THREE.Box3();
+const _partMat = new THREE.Matrix4();
+const _invParentMat = new THREE.Matrix4();
+const GUEST_BLOCK_RADIUS = 22;
+const SAVE_POS_BLOCK_DISTANCE = 66;
 const _nightColor = new THREE.Color(0x0f1a36);
 const _sunsetColor = new THREE.Color(0xf97316);
 const _noonColor = new THREE.Color(0x7dd3fc);
@@ -189,19 +210,87 @@ interface NPCCar {
   lastSpeed?: number;
 }
 
-const COURIER_NODES: { label: string; x: number; z: number }[] = [
+interface RemotePlayerActor {
+  uid: string;
+  root: THREE.Group;
+  rig: CharacterRig;
+  vehicleMesh: VehicleInstance | null;
+  vehicleType: VehicleType | null;
+  labelSprite: THREE.Sprite;
+  labelCanvas: HTMLCanvasElement;
+  labelCtx: CanvasRenderingContext2D | null;
+  labelTex: THREE.CanvasTexture;
+  lastLabelKey: string;
+  targetPos: THREE.Vector3;
+  targetYaw: number;
+  currentPos: THREE.Vector3;
+  currentYaw: number;
+  walkPhase: number;
+  isMoving: boolean;
+  worldMode: WorldMode;
+  cityId: string;
+  shirtColor: number;
+  pantsColor: number;
+  skinColor: number;
+  displayName: string;
+  level: number;
+  chatText: string;
+  chatAtMs: number;
+  passengerOfUid: string | null;
+  passengerSeatIndex: number;
+  speedKmh: number;
+}
+
+const COURIER_IN_CITY_NODES: { label: string; x: number; z: number }[] = [
   { label: 'Minimarket 24 Jam', x: -82, z: -12 },
   { label: 'Mini Life Grand Mall', x: -10, z: 20 },
   { label: 'Skyline Hotel & Apartemen', x: 10, z: -20 },
   { label: 'Bengkel Kota', x: -22, z: 49 },
   { label: 'Stasiun Kota Utama', x: 18, z: -77 },
-  { label: 'Stasiun Kota Timur', x: 320, z: -113 },
-  { label: 'Stasiun Kota Stasiun Timur', x: 409, z: -310 },
-  { label: 'Stasiun Salju Utara', x: 0, z: -733 },
-  { label: 'Stasiun Kota Stasiun Barat', x: -409, z: -310 },
-  { label: 'Stasiun Kota Barat', x: -320, z: -101 },
+  { label: 'Dermaga Danau Biru', x: 68, z: 22 },
   { label: 'Perumahan Barat', x: -54, z: 57 },
-  { label: 'Pasar Ikan Danau', x: 58, z: 45 },
+  { label: 'Taman Bunga Sakura', x: 217, z: 196 },
+];
+
+const COURIER_INTER_CITY_NODES: { label: string; x: number; z: number }[] = [
+  { label: 'Kota Utara [KU1]', x: 0, z: -320 },
+  { label: 'Kota Timur [KT1]', x: 320, z: 0 },
+  { label: 'Kota Selatan [KS1]', x: 0, z: 320 },
+  { label: 'Kota Barat [KB1]', x: -320, z: 0 },
+  { label: 'Distrik Tenggara [DS1]', x: 320, z: 320 },
+  { label: 'Kota Salju Utara [KU2]', x: 0, z: -640 },
+];
+
+const COURIER_NODES = [...COURIER_IN_CITY_NODES, ...COURIER_INTER_CITY_NODES];
+
+const SERVICE_HOUSE_NODES: { label: string; scope: JobScope; x: number; z: number }[] = [
+  { label: 'Rumah Warga #1 (Barat)', scope: 'in_city', x: -62, z: 20 },
+  { label: 'Rumah Warga #2 (Barat)', scope: 'in_city', x: -62, z: 56.5 },
+  { label: 'Rumah Warga #3 (Barat)', scope: 'in_city', x: -62, z: 72.5 },
+  { label: 'Rumah Warga #4 (Utara)', scope: 'in_city', x: -20, z: -57 },
+  { label: 'Rumah Warga #5 (Utara)', scope: 'in_city', x: 20, z: -57 },
+  { label: 'Perumahan Kota Utara [KU1]', scope: 'inter_city', x: -36, z: -305 },
+  { label: 'Perumahan Kota Timur [KT1]', scope: 'inter_city', x: 305, z: 36 },
+  { label: 'Perumahan Kota Selatan [KS1]', scope: 'inter_city', x: 36, z: 305 },
+  { label: 'Perumahan Kota Barat [KB1]', scope: 'inter_city', x: -305, z: -36 },
+];
+
+const RETAIL_SHOP_LOCATIONS: { shopId: string; label: string; x: number; z: number }[] = [
+  { shopId: 'ice_cream', label: 'Kedai Es Krim Gelato', x: 17, z: 86 },
+  { shopId: 'cafe_bakery', label: 'Kafe Kopi Senja & Bakery', x: -17, z: 86 },
+  { shopId: 'bakso_noodle', label: 'Warung Bakso & Mie Juara', x: 56, z: -20 },
+  { shopId: 'souvenir_snack', label: 'Toko Suvenir & Jajanan', x: 56, z: 18 },
+];
+
+const RUSH_DESTINATIONS: { label: string; scope: JobScope; x: number; z: number; sec: number; reward: number }[] = [
+  { label: 'Dermaga Danau Biru', scope: 'in_city', x: 68, z: 22, sec: 65, reward: 160 },
+  { label: 'Taman Bunga Sakura', scope: 'in_city', x: 217, z: 196, sec: 85, reward: 210 },
+  { label: 'Monumen Emas Barat Laut', scope: 'in_city', x: -95, z: -95, sec: 75, reward: 190 },
+  { label: 'Stasiun Kota Utama', scope: 'in_city', x: 18, z: -77, sec: 60, reward: 145 },
+  { label: 'Kota Timur [KT1]', scope: 'inter_city', x: 320, z: 0, sec: 110, reward: 290 },
+  { label: 'Kota Utara [KU1]', scope: 'inter_city', x: 0, z: -320, sec: 110, reward: 290 },
+  { label: 'Kota Selatan [KS1]', scope: 'inter_city', x: 0, z: 320, sec: 110, reward: 290 },
+  { label: 'Kota Salju Utara [KU2]', scope: 'inter_city', x: 0, z: -640, sec: 155, reward: 410 },
 ];
 
 export class GameEngine {
@@ -231,7 +320,20 @@ export class GameEngine {
   private activePersonalCity: PersonalCityMeta | null = null;
   private portalTriggerCooldown = 0;
   private safePosSyncTimer = 0;
+  private presenceTickTimer = 0;
+  private isAuthenticated = false;
+  private authUidForPos = '';
+  private authStateResolved = false;
+  private guestOriginPos = new THREE.Vector3(0, 0, 14);
+  private lastSavedPosTrack = new THREE.Vector3(0, 0, 14);
+  private playerIdleStopTimer = 0;
   private onCloudSaveRequested: ((data: SaveData, immediate?: boolean) => void) | null = null;
+  private onPresenceTick: ((snap: LocalPresenceSnapshot) => void) | null = null;
+  private remotePlayers = new Map<string, RemotePlayerActor>();
+  private localPlayerUid = '';
+  private ridingDriverUid: string | null = null;
+  private ridingDriverName = '';
+  private ridingSeatIndex = 0;
 
   // Player, Vehicles & Train Riding
   private playerRig!: WorldPlayerRig;
@@ -273,9 +375,18 @@ export class GameEngine {
   } | null = null;
   private sleepTimer = 0;
   private speedBoostTimer = 0;
+  private staminaShieldTimer = 0;
+  private turboBoostTimer = 0;
   private stamina = 100;
   private lastSavedStamina = 100;
   private lowStaminaWarned = false;
+  private serviceJobActive = false;
+  private pendingJobOffer: CourierJob | null = null;
+  private activeServiceTask: ActiveServiceTask | null = null;
+  private timedRushMission: TimedRushMission | null = null;
+  private timedStoryNotifiedId: string | null = null;
+  private propertyRentLastAtMs = 0;
+  private lastRentSummary: LastRentSummary | null = null;
 
   // NPCs & Ambient Wildlife
   private pedestrians: NPCPedestrian[] = [];
@@ -412,11 +523,30 @@ export class GameEngine {
     this.stamina = typeof this.saveData.stamina === 'number' ? this.saveData.stamina : 100;
     this.lastSavedStamina = this.stamina;
     this.lowStaminaWarned = this.stamina < 25;
+    this.staminaShieldTimer = this.saveData.staminaShieldTimer ?? 0;
+    this.turboBoostTimer = this.saveData.turboBoostTimer ?? 0;
     this.missions = hydrateMissions(this.saveData);
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
     soundSystem.setVehicleVolume(this.saveData.settings.vehicleVolume ?? 0.5);
     setWorldSignLanguage(this.saveData.settings.language || 'id');
 
+    const savedPos = this.saveData.lastSafePos;
+    if (
+      savedPos &&
+      Number.isFinite(savedPos.x) &&
+      Number.isFinite(savedPos.z) &&
+      Math.abs(savedPos.x) < 12000 &&
+      Math.abs(savedPos.z) < 12000 &&
+      !getWaterSurfaceAndDepth(savedPos.x, savedPos.z).inWater
+    ) {
+      this.playerPos.set(savedPos.x, Math.max(0, Number.isFinite(savedPos.y) ? savedPos.y : 0), savedPos.z);
+      this.playerYaw = Number.isFinite(savedPos.yaw) ? savedPos.yaw : 0;
+      this.camYaw = this.playerYaw;
+    }
+    this.guestOriginPos.copy(this.playerPos);
+    this.lastSavedPosTrack.copy(this.playerPos);
+
+    const initActiveMission = this.saveData.missionsActive ? this.getFirstIncompleteMission() : null;
     this.hudState = {
       started: false,
       paused: false,
@@ -446,8 +576,19 @@ export class GameEngine {
       activeElevator: null,
       activeElevatorFloorIdx: 0,
       speedBoostTimer: 0,
+      staminaShieldTimer: Math.ceil(this.staminaShieldTimer),
+      turboBoostTimer: Math.ceil(this.turboBoostTimer),
+      energyPacks: this.saveData.energyPacks
+        ? { ...this.saveData.energyPacks }
+        : { shieldCount: 0, turboCount: 0, mealCount: 0 },
+      staminaBonusClaimed: Boolean(this.saveData.staminaBonusClaimed),
+      jobStreak: this.saveData.jobStreak ?? 0,
+      purchasedShopTags: Array.isArray(this.saveData.purchasedShopTags) ? [...this.saveData.purchasedShopTags] : [],
       activeVehicleName: '',
       isPillion: false,
+      ridingDriverName: null,
+      passengerCount: 0,
+      maxPassengers: 0,
       cameraMode: 'third_person',
       hideCharacter: false,
       timeOfDay: 10.5,
@@ -463,13 +604,28 @@ export class GameEngine {
       lastCaughtFish: null,
       inventory: this.saveData.inventory,
       missions: this.missions,
-      activeMission: this.saveData.missionsActive ? this.getFirstIncompleteMission() : null,
+      activeMission: initActiveMission,
+      activeMissionTimeLeft:
+        initActiveMission?.timeLimitSec !== undefined
+          ? Math.ceil(initActiveMission.timeLeftSec ?? initActiveMission.timeLimitSec)
+          : null,
+      timedRushMission: null,
       missionsActive: this.saveData.missionsActive,
       courierJobActive: this.saveData.courierJobActive,
+      serviceJobActive: false,
       activeCourierJob: null,
+      pendingJobOffer: null,
+      activeServiceTask: null,
+      ownedProperties: Array.isArray(this.saveData.ownedProperties) ? [...this.saveData.ownedProperties] : [],
+      propertyRentCooldownSec: 0,
+      lastRentSummary: null,
       notification: null,
       hasDeliveryPackage: this.saveData.hasDeliveryPackage,
-      playerPos: { x: 0, z: 14, rot: 0 },
+      playerPos: {
+        x: Number(this.playerPos.x.toFixed(1)),
+        z: Number(this.playerPos.z.toFixed(1)),
+        rot: this.playerYaw,
+      },
       trainPos: { x: 0, z: -70 },
       cableCarPos: { x: -16, z: -12 },
       trainWarning: false,
@@ -494,11 +650,14 @@ export class GameEngine {
       xpToNextLevel: this.getXpToNextLevel(this.saveData.level ?? 1),
       tutorialCompleted: Boolean(this.saveData.tutorialCompleted),
       tutorialSteps: this.buildTutorialStepItems(),
+      onlinePlayerCount: 0,
+      loginPromptOpen: false,
+      guestDistanceMeters: 0,
     };
 
     this.initThree();
     if (this.saveData.courierJobActive) {
-      this.assignNextCourierJob(false);
+      this.assignNextCourierJob(false, { autoAccept: true });
     }
   }
 
@@ -530,6 +689,13 @@ export class GameEngine {
     if (vault.tutorialBonusClaimed) {
       this.saveData.tutorialCompleted = true;
     }
+    if (Array.isArray(vault.ownedProperties)) {
+      this.saveData.ownedProperties = [...vault.ownedProperties];
+    }
+    if (typeof vault.staminaBonusClaimed === 'boolean') {
+      this.saveData.staminaBonusClaimed = vault.staminaBonusClaimed;
+    }
+    this.missions = hydrateMissions(this.saveData);
     if (vault.personalCity && Array.isArray(vault.personalCity.objects)) {
       this.saveData.personalCityObjects = [...vault.personalCity.objects];
       if (
@@ -562,6 +728,12 @@ export class GameEngine {
     this.hudState.xp = this.saveData.xp;
     this.hudState.xpToNextLevel = this.getXpToNextLevel(this.saveData.level);
     this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
+    this.hudState.ownedProperties = Array.isArray(this.saveData.ownedProperties)
+      ? [...this.saveData.ownedProperties]
+      : [];
+    this.hudState.staminaBonusClaimed = Boolean(this.saveData.staminaBonusClaimed);
+    this.hudState.missions = this.missions;
+    this.hudState.activeMission = this.saveData.missionsActive ? this.getFirstIncompleteMission() : null;
     this.hudState.tutorialCompleted = Boolean(this.saveData.tutorialCompleted);
     this.hudState.tutorialSteps = this.buildTutorialStepItems();
     saveGameData(this.saveData);
@@ -672,6 +844,108 @@ export class GameEngine {
     return true;
   }
 
+  public setAuthState(authenticated: boolean, uid = '') {
+    this.isAuthenticated = authenticated;
+    this.authUidForPos = authenticated ? uid : '';
+    this.authStateResolved = true;
+    this.playerIdleStopTimer = 0;
+    if (authenticated) {
+      this.hudState.loginPromptOpen = false;
+      this.hudState.guestDistanceMeters = 0;
+      this.lastSavedPosTrack.copy(this.playerPos);
+    } else {
+      this.guestOriginPos.copy(this.playerPos);
+      this.hudState.loginPromptOpen = false;
+      this.hudState.guestDistanceMeters = 0;
+    }
+    this.emitHUD();
+  }
+
+  public dismissGuestLoginPrompt() {
+    this.hudState.loginPromptOpen = false;
+    const dx = this.playerPos.x - this.guestOriginPos.x;
+    const dz = this.playerPos.z - this.guestOriginPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist >= GUEST_BLOCK_RADIUS - 2.5) {
+      const safeRatio = dist > 0.01 ? (GUEST_BLOCK_RADIUS - 3.5) / dist : 0;
+      const sx = this.guestOriginPos.x + dx * safeRatio;
+      const sz = this.guestOriginPos.z + dz * safeRatio;
+      const sy = this.getActiveGroundHeight(sx, sz, this.playerPos.y);
+      this.playerPos.set(sx, sy, sz);
+      if (this.activeVehicle) {
+        this.activeVehicle.speed = 0;
+        this.activeVehicle.group.position.set(sx, sy, sz);
+      } else {
+        this.playerRig.root.position.copy(this.playerPos);
+      }
+      this.hudState.guestDistanceMeters = Math.round(Math.hypot(sx - this.guestOriginPos.x, sz - this.guestOriginPos.z));
+    }
+    this.emitHUD();
+  }
+
+  public flushPositionToLocalStorage() {
+    if (!this.isAuthenticated || !this.authUidForPos) return;
+    this.saveLastPositionNow(false);
+  }
+
+  public resetGuestSpawnAfterLogout() {
+    this.saveData.lastSafePos = { x: 0, y: 0, z: 14, yaw: 0 };
+    this.saveData.lastSafePosAt = undefined;
+    this.saveData.lastSafePosUid = undefined;
+    saveGameData(this.saveData);
+    this.guestOriginPos.copy(this.playerPos);
+    this.hudState.guestDistanceMeters = 0;
+    this.hudState.loginPromptOpen = false;
+    this.emitHUD();
+  }
+
+  private saveLastPositionNow(triggerCloud = true) {
+    if (
+      !this.isAuthenticated ||
+      !this.authUidForPos ||
+      this.inTrain ||
+      this.inCableCar ||
+      this.inFerrisWheel ||
+      this.activeParkRide ||
+      this.ridingDriverUid
+    ) {
+      return;
+    }
+    if (
+      this.worldMode === 'adventure_city' &&
+      getWaterSurfaceAndDepth(this.playerPos.x, this.playerPos.z).inWater
+    ) {
+      return;
+    }
+    const now = Date.now();
+    const cleanPos = {
+      x: Number(this.playerPos.x.toFixed(1)),
+      y: Number(Math.max(0, this.playerPos.y).toFixed(2)),
+      z: Number(this.playerPos.z.toFixed(1)),
+      yaw: Number(this.playerYaw.toFixed(3)),
+    };
+    this.saveData.lastWorld = this.worldMode;
+    if (this.worldMode === 'adventure_city') {
+      this.saveData.lastSafePos = cleanPos;
+      this.saveData.lastSafePosAt = now;
+      this.saveData.lastSafePosUid = this.authUidForPos;
+    }
+    saveUserLastPositionLocal({
+      uid: this.authUidForPos,
+      x: cleanPos.x,
+      y: cleanPos.y,
+      z: cleanPos.z,
+      yaw: cleanPos.yaw,
+      world: this.worldMode,
+      savedAt: now,
+    });
+    saveGameData(this.saveData);
+    this.lastSavedPosTrack.copy(this.playerPos);
+    if (triggerCloud) {
+      this.onCloudSaveRequested?.(this.getCloudSaveSnapshot(), false);
+    }
+  }
+
   public setCloudSaveCallback(cb: ((data: SaveData, immediate?: boolean) => void) | null) {
     this.onCloudSaveRequested = cb;
   }
@@ -680,11 +954,13 @@ export class GameEngine {
     this.saveData.stamina = Math.round(this.stamina);
     this.saveData.lastWorld = this.worldMode;
     if (
+      this.isAuthenticated &&
       this.worldMode === 'adventure_city' &&
       !this.inTrain &&
       !this.inCableCar &&
       !this.inFerrisWheel &&
       !this.activeParkRide &&
+      !this.ridingDriverUid &&
       !getWaterSurfaceAndDepth(this.playerPos.x, this.playerPos.z).inWater
     ) {
       this.saveData.lastSafePos = {
@@ -716,10 +992,15 @@ export class GameEngine {
 
     this.stamina = typeof this.saveData.stamina === 'number' ? this.saveData.stamina : 100;
     this.lastSavedStamina = this.stamina;
+    this.staminaShieldTimer = this.saveData.staminaShieldTimer ?? this.staminaShieldTimer;
+    this.turboBoostTimer = this.saveData.turboBoostTimer ?? this.turboBoostTimer;
     this.missions = hydrateMissions(this.saveData);
     saveGameData(this.saveData);
 
     // Rebuild character mesh if appearance loaded from cloud differs
+    if (this.sittingBench) {
+      this.standUpFromBench();
+    }
     if (this.playerRig) {
       const oldPos = this.playerRig.root.position.clone();
       const oldRotY = this.playerRig.root.rotation.y;
@@ -735,22 +1016,30 @@ export class GameEngine {
       this.scene.add(this.playerRig.bobber);
     }
 
-    // Restore returning player's safe position in Adventure City (never reset progress or force tutorial)
-    if (isReturningPlayer && this.saveData.lastSafePos && this.worldMode === 'adventure_city') {
-      const sp = this.saveData.lastSafePos;
+    // Restore returning player's safe position (preferring localStorage user record if fresher)
+    const localRec = this.authUidForPos ? loadUserLastPositionLocal(this.authUidForPos) : null;
+    const sp =
+      localRec && localRec.world === 'adventure_city'
+        ? { x: localRec.x, y: localRec.y, z: localRec.z, yaw: localRec.yaw }
+        : isReturningPlayer
+          ? this.saveData.lastSafePos
+          : null;
+    if (sp && this.worldMode === 'adventure_city') {
       if (
         Number.isFinite(sp.x) &&
         Number.isFinite(sp.z) &&
-        Math.abs(sp.x) < 1200 &&
-        Math.abs(sp.z) < 1200 &&
+        Math.abs(sp.x) < 12000 &&
+        Math.abs(sp.z) < 12000 &&
         !getWaterSurfaceAndDepth(sp.x, sp.z).inWater
       ) {
+        this.world.chunkManager.update(sp.x, sp.z, true);
         const safeY = this.world.getGroundHeight(sp.x, sp.z);
         this.playerPos.set(sp.x, safeY, sp.z);
         this.playerYaw = Number.isFinite(sp.yaw) ? sp.yaw : 0;
         this.camYaw = this.playerYaw;
         this.playerRig.root.position.copy(this.playerPos);
         this.playerRig.root.rotation.y = this.playerYaw;
+        this.lastSavedPosTrack.copy(this.playerPos);
       }
     }
 
@@ -760,6 +1049,19 @@ export class GameEngine {
     this.hudState.xp = this.saveData.xp ?? 0;
     this.hudState.xpToNextLevel = this.getXpToNextLevel(this.hudState.level);
     this.hudState.stamina = Math.round(this.stamina);
+    this.hudState.staminaShieldTimer = Math.ceil(this.staminaShieldTimer);
+    this.hudState.turboBoostTimer = Math.ceil(this.turboBoostTimer);
+    this.hudState.energyPacks = this.saveData.energyPacks
+      ? { ...this.saveData.energyPacks }
+      : { shieldCount: 0, turboCount: 0, mealCount: 0 };
+    this.hudState.staminaBonusClaimed = Boolean(this.saveData.staminaBonusClaimed);
+    this.hudState.jobStreak = this.saveData.jobStreak ?? 0;
+    this.hudState.purchasedShopTags = Array.isArray(this.saveData.purchasedShopTags)
+      ? [...this.saveData.purchasedShopTags]
+      : [];
+    this.hudState.ownedProperties = Array.isArray(this.saveData.ownedProperties)
+      ? [...this.saveData.ownedProperties]
+      : [];
     this.hudState.inventory = [...this.saveData.inventory];
     this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
     this.hudState.personalCityObjects = Array.isArray(this.saveData.personalCityObjects)
@@ -925,11 +1227,18 @@ export class GameEngine {
   }
 
   public enterPersonalCity(cityMeta: PersonalCityMeta) {
+    if (!this.isAuthenticated && this.authStateResolved) {
+      this.hudState.loginPromptOpen = true;
+      this.showNotification('Login dengan Google untuk memasuki Kota Pribadi!');
+      this.emitHUD();
+      return;
+    }
     this.cancelFishing();
     if (this.sittingBench) this.standUpFromBench();
     if (this.inTrain) this.exitTrain();
     if (this.inCableCar) this.exitCableCar();
     if (this.inFerrisWheel || this.activeParkRide) this.exitParkRide();
+    if (this.ridingDriverUid) this.exitPassengerRide();
 
     // Water vessels cannot drive on dry valley road — exit neatly before transitioning
     if (this.activeVehicle && (this.activeVehicle.type === 'boat' || this.activeVehicle.type === 'jetski')) {
@@ -1187,6 +1496,7 @@ export class GameEngine {
 
   public returnToAdventureCity() {
     this.cancelFishing();
+    if (this.ridingDriverUid) this.exitPassengerRide();
     this.worldMode = 'adventure_city';
     this.activePersonalCity = null;
     this.adventureRoot.visible = true;
@@ -1224,6 +1534,557 @@ export class GameEngine {
     soundSystem.playBikeBell();
     this.showNotification('Kembali ke Adventure City (Kota Utama) melalui Terowongan Lembah Gelap!');
     this.persistProgress(true);
+    this.emitHUD();
+  }
+
+  public setLocalPlayerUid(uid: string) {
+    this.localPlayerUid = uid;
+  }
+
+  public setPresenceTickCallback(cb: ((snap: LocalPresenceSnapshot) => void) | null) {
+    this.onPresenceTick = cb;
+  }
+
+  private forcePresencePublish() {
+    if (!this.onPresenceTick) return;
+    this.presenceTickTimer = 0;
+    this.onPresenceTick(this.getLocalPresenceSnapshot());
+  }
+
+  private getPassengerSeatsOnDriver(driverUid: string, maxP: number): {
+    count: number;
+    takenSeats: Set<number>;
+    firstFreeSeat: number | null;
+  } {
+    const takenSeats = new Set<number>();
+    if (driverUid && this.ridingDriverUid && this.ridingDriverUid === driverUid) {
+      takenSeats.add(Math.max(0, Math.min(Math.max(0, maxP - 1), this.ridingSeatIndex)));
+    }
+    if (driverUid) {
+      for (const actor of this.remotePlayers.values()) {
+        if (actor.passengerOfUid === driverUid) {
+          takenSeats.add(Math.max(0, Math.min(Math.max(0, maxP - 1), actor.passengerSeatIndex)));
+        }
+      }
+    }
+    let firstFreeSeat: number | null = null;
+    for (let i = 0; i < maxP; i++) {
+      if (!takenSeats.has(i)) {
+        firstFreeSeat = i;
+        break;
+      }
+    }
+    return { count: takenSeats.size, takenSeats, firstFreeSeat };
+  }
+
+  private colorStringToHexNumber(raw: string | undefined, fallback: number): number {
+    if (!raw || typeof raw !== 'string') return fallback;
+    const cleaned = raw.replace('#', '').trim();
+    const parsed = parseInt(cleaned, 16);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+
+  public getLocalPresenceSnapshot(): LocalPresenceSnapshot {
+    const cfg = this.saveData.characterConfig;
+    const shirtColor = cfg?.clothing?.top?.colors?.primary
+      ? this.colorStringToHexNumber(cfg.clothing.top.colors.primary, this.saveData.character.shirtColor)
+      : this.saveData.character.shirtColor;
+    const pantsColor = cfg?.clothing?.bottom?.colors?.primary
+      ? this.colorStringToHexNumber(cfg.clothing.bottom.colors.primary, this.saveData.character.pantsColor)
+      : this.saveData.character.pantsColor;
+    const skinColor = cfg?.skinColor
+      ? this.colorStringToHexNumber(cfg.skinColor, this.saveData.character.skinColor)
+      : this.saveData.character.skinColor;
+
+    if (this.ridingDriverUid) {
+      const driver = this.remotePlayers.get(this.ridingDriverUid);
+      const ridePos = driver ? driver.currentPos : this.playerPos;
+      const rideYaw = driver ? driver.currentYaw : this.playerYaw;
+      return {
+        worldMode: this.worldMode,
+        cityId: this.worldMode === 'personal_city' ? this.activePersonalCity?.cityId || 'personal_city' : 'adventure_city',
+        x: ridePos.x,
+        y: ridePos.y,
+        z: ridePos.z,
+        yaw: rideYaw,
+        speedKmh: driver ? driver.speedKmh : 0,
+        vehicleType: null,
+        passengerOfUid: this.ridingDriverUid,
+        passengerSeatIndex: this.ridingSeatIndex,
+        isMoving: false,
+        shirtColor,
+        pantsColor,
+        skinColor,
+        level: this.saveData.level ?? 1,
+        personalCityId: this.saveData.personalCityId || 'city_local_preview',
+      };
+    }
+
+    const actorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+    const actorYaw = this.activeVehicle ? this.activeVehicle.group.rotation.y : this.playerYaw;
+    const speedKmh = this.activeVehicle ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6) : 0;
+
+    return {
+      worldMode: this.worldMode,
+      cityId: this.worldMode === 'personal_city' ? this.activePersonalCity?.cityId || 'personal_city' : 'adventure_city',
+      x: actorPos.x,
+      y: actorPos.y,
+      z: actorPos.z,
+      yaw: actorYaw,
+      speedKmh,
+      vehicleType: this.activeVehicle ? this.activeVehicle.type : null,
+      passengerOfUid: null,
+      passengerSeatIndex: 0,
+      isMoving: this.playerIsMovingNow || speedKmh > 1,
+      shirtColor,
+      pantsColor,
+      skinColor,
+      level: this.saveData.level ?? 1,
+      personalCityId: this.saveData.personalCityId || 'city_local_preview',
+    };
+  }
+
+  private drawRemoteLabel(actor: RemotePlayerActor) {
+    const ctx = actor.labelCtx;
+    if (!ctx) return;
+    const now = Date.now();
+    const activeChat = actor.chatText && now - actor.chatAtMs < 9000 ? actor.chatText : '';
+    const maxP = actor.vehicleType ? getVehicleMaxPassengers(actor.vehicleType) : 0;
+    const seatsOcc = actor.vehicleType && maxP > 0 ? this.getPassengerSeatsOnDriver(actor.uid, maxP).count : 0;
+    const key = `${actor.level}|${actor.displayName}|${actor.vehicleType || 'foot'}|${actor.passengerOfUid || ''}|${seatsOcc}|${activeChat}`;
+    if (actor.lastLabelKey === key) return;
+    actor.lastLabelKey = key;
+
+    const canvas = actor.labelCanvas;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (activeChat) {
+      ctx.font = 'bold 24px sans-serif';
+      const chatText = activeChat.slice(0, 42);
+      const chatW = Math.min(480, ctx.measureText(chatText).width + 36);
+      const chatX = (canvas.width - chatW) * 0.5;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.beginPath();
+      ctx.roundRect(chatX, 14, chatW, 48, 16);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(14, 165, 233, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(chatText, canvas.width * 0.5, 38, chatW - 20);
+    }
+
+    let vehBadge = '';
+    if (actor.passengerOfUid) {
+      vehBadge = ' · Bonceng';
+    } else if (actor.vehicleType) {
+      const isTwoOrThree =
+        actor.vehicleType === 'cub' ||
+        actor.vehicleType === 'scooter' ||
+        actor.vehicleType === 'street_naked' ||
+        actor.vehicleType === 'motorbike' ||
+        actor.vehicleType === 'motorsport' ||
+        actor.vehicleType === 'bicycle' ||
+        actor.vehicleType === 'motor_roda3';
+      const icon = isTwoOrThree ? '🛵' : '🚗';
+      vehBadge = maxP > 0 ? ` ${icon} ${seatsOcc + 1}/${maxP + 1}` : ` ${icon}`;
+    }
+    const nameText = `[Lv.${actor.level}] ${actor.displayName}${vehBadge}`;
+    ctx.font = 'bold 25px sans-serif';
+    const boxW = Math.min(490, Math.max(180, ctx.measureText(nameText).width + 36));
+    const boxX = (canvas.width - boxW) * 0.5;
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.86)';
+    ctx.beginPath();
+    ctx.roundRect(boxX, 74, boxW, 48, 14);
+    ctx.fill();
+    ctx.strokeStyle = actor.passengerOfUid
+      ? 'rgba(251, 191, 36, 0.9)'
+      : 'rgba(56, 189, 248, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(nameText, canvas.width * 0.5, 98, boxW - 20);
+
+    actor.labelTex.needsUpdate = true;
+    actor.labelSprite.position.y = actor.vehicleType || actor.passengerOfUid ? 3.25 : 2.85;
+  }
+
+  private createRemotePlayerActor(state: RemotePlayerState): RemotePlayerActor {
+    const root = new THREE.Group();
+    const rig = createBlockyCharacter(state.shirtColor, state.pantsColor, state.skinColor, false);
+    root.add(rig.root);
+
+    let vehicleMesh: VehicleInstance | null = null;
+    if (state.vehicleType) {
+      const spec = VEHICLE_SPECS[state.vehicleType];
+      vehicleMesh = createVehicleMesh(
+        state.vehicleType,
+        spec?.color ?? 0x3b82f6,
+        `mp_${state.uid}`,
+        { hasNpcRider: false }
+      );
+      root.add(vehicleMesh.group);
+      rig.root.visible = vehicleMesh.hasOpenCabin;
+    }
+
+    const labelCanvas = document.createElement('canvas');
+    labelCanvas.width = 512;
+    labelCanvas.height = 140;
+    const labelCtx = labelCanvas.getContext('2d');
+    const labelTex = new THREE.CanvasTexture(labelCanvas);
+    labelTex.colorSpace = THREE.SRGBColorSpace;
+    const labelMat = new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthWrite: false });
+    const labelSprite = new THREE.Sprite(labelMat);
+    labelSprite.scale.set(3.8, 1.04, 1);
+    labelSprite.position.set(0, 2.85, 0);
+    root.add(labelSprite);
+
+    root.position.set(state.x, state.y, state.z);
+    root.rotation.y = state.yaw;
+    this.scene.add(root);
+
+    const actor: RemotePlayerActor = {
+      uid: state.uid,
+      root,
+      rig,
+      vehicleMesh,
+      vehicleType: state.vehicleType,
+      labelSprite,
+      labelCanvas,
+      labelCtx,
+      labelTex,
+      lastLabelKey: '',
+      targetPos: new THREE.Vector3(state.x, state.y, state.z),
+      targetYaw: state.yaw,
+      currentPos: new THREE.Vector3(state.x, state.y, state.z),
+      currentYaw: state.yaw,
+      walkPhase: Math.random() * 6,
+      isMoving: state.isMoving,
+      worldMode: state.worldMode,
+      cityId: state.cityId,
+      shirtColor: state.shirtColor,
+      pantsColor: state.pantsColor,
+      skinColor: state.skinColor,
+      displayName: state.displayName,
+      level: state.level,
+      chatText: state.chatText,
+      chatAtMs: state.chatAtMs,
+      passengerOfUid: state.passengerOfUid ?? null,
+      passengerSeatIndex: state.passengerSeatIndex ?? 0,
+      speedKmh: state.speedKmh ?? 0,
+    };
+    this.drawRemoteLabel(actor);
+    return actor;
+  }
+
+  private disposeRemotePlayerActor(actor: RemotePlayerActor) {
+    actor.rig.root.parent?.remove(actor.rig.root);
+    this.scene.remove(actor.root);
+    disposeCharacterRig(actor.rig);
+    actor.labelTex.dispose();
+    actor.labelSprite.material.dispose();
+  }
+
+  public setRemotePlayers(players: RemotePlayerState[]) {
+    const activeIds = new Set<string>();
+    let sameWorldCount = 0;
+    const localCityId = this.activePersonalCity?.cityId || '';
+
+    for (const p of players) {
+      activeIds.add(p.uid);
+      const inSameWorld =
+        p.worldMode === this.worldMode &&
+        (this.worldMode === 'adventure_city' || p.cityId === localCityId);
+      if (inSameWorld) sameWorldCount++;
+
+      let actor = this.remotePlayers.get(p.uid);
+      if (!actor) {
+        actor = this.createRemotePlayerActor(p);
+        this.remotePlayers.set(p.uid, actor);
+      } else {
+        actor.targetPos.set(p.x, p.y, p.z);
+        actor.targetYaw = p.yaw;
+        actor.isMoving = p.isMoving;
+        actor.worldMode = p.worldMode;
+        actor.cityId = p.cityId;
+        actor.displayName = p.displayName;
+        actor.level = p.level;
+        actor.chatText = p.chatText;
+        actor.chatAtMs = p.chatAtMs;
+        actor.passengerOfUid = p.passengerOfUid ?? null;
+        actor.passengerSeatIndex = p.passengerSeatIndex ?? 0;
+        actor.speedKmh = p.speedKmh ?? 0;
+
+        if (actor.vehicleType !== p.vehicleType) {
+          if (actor.rig.root.parent !== actor.root) {
+            actor.rig.root.parent?.remove(actor.rig.root);
+            actor.root.add(actor.rig.root);
+          }
+          if (actor.vehicleMesh) {
+            actor.root.remove(actor.vehicleMesh.group);
+            actor.vehicleMesh = null;
+          }
+          actor.vehicleType = p.vehicleType;
+          if (p.vehicleType) {
+            const spec = VEHICLE_SPECS[p.vehicleType];
+            actor.vehicleMesh = createVehicleMesh(
+              p.vehicleType,
+              spec?.color ?? 0x3b82f6,
+              `mp_${p.uid}`,
+              { hasNpcRider: false }
+            );
+            actor.root.add(actor.vehicleMesh.group);
+            actor.rig.root.visible = actor.vehicleMesh.hasOpenCabin;
+          } else {
+            actor.rig.root.visible = true;
+          }
+        }
+      }
+    }
+
+    for (const [uid, actor] of this.remotePlayers.entries()) {
+      if (!activeIds.has(uid)) {
+        if (this.ridingDriverUid === uid) {
+          this.exitPassengerRide('Pengemudi keluar dari kota.');
+        }
+        this.disposeRemotePlayerActor(actor);
+        this.remotePlayers.delete(uid);
+      }
+    }
+
+    // Refresh labels after all actors are updated so driver seat occupancy counts stay in sync
+    for (const actor of this.remotePlayers.values()) {
+      this.drawRemoteLabel(actor);
+    }
+
+    if (this.hudState.onlinePlayerCount !== sameWorldCount) {
+      this.hudState.onlinePlayerCount = sameWorldCount;
+      this.emitHUD();
+    }
+  }
+
+  private updateRemotePlayersFrame(dt: number) {
+    const smooth = 1 - Math.exp(-9 * dt);
+    const localCityId = this.activePersonalCity?.cityId || '';
+
+    // 1. Update driver & walker transforms and vehicle wheel spin
+    for (const actor of this.remotePlayers.values()) {
+      const visible =
+        actor.worldMode === this.worldMode &&
+        (this.worldMode === 'adventure_city' || actor.cityId === localCityId);
+      actor.root.visible = visible;
+      if (!visible) continue;
+
+      if (actor.currentPos.distanceToSquared(actor.targetPos) > 900) {
+        actor.currentPos.copy(actor.targetPos);
+      } else {
+        actor.currentPos.lerp(actor.targetPos, smooth);
+      }
+
+      let diffYaw = actor.targetYaw - actor.currentYaw;
+      while (diffYaw > Math.PI) diffYaw -= Math.PI * 2;
+      while (diffYaw < -Math.PI) diffYaw += Math.PI * 2;
+      actor.currentYaw += diffYaw * smooth;
+
+      actor.root.position.copy(actor.currentPos);
+      actor.root.rotation.y = actor.currentYaw;
+
+      if (actor.vehicleMesh && actor.vehicleType) {
+        if (actor.isMoving) {
+          const spinRate = Math.max(4, (actor.speedKmh || 24) * 0.32) * dt;
+          for (const w of actor.vehicleMesh.wheels) {
+            w.rotation.x += spinRate;
+          }
+        }
+        if (actor.vehicleType === 'helicopter' && actor.vehicleMesh.mainRotorPivot) {
+          actor.vehicleMesh.mainRotorPivot.rotation.y += 18 * dt;
+          if (actor.vehicleMesh.tailRotorPivot) {
+            actor.vehicleMesh.tailRotorPivot.rotation.x += 28 * dt;
+          }
+        }
+      }
+    }
+
+    // 2. Position every remote player rig (riding passenger, open-cabin driver, or walking)
+    for (const actor of this.remotePlayers.values()) {
+      if (!actor.root.visible) continue;
+
+      if (actor.passengerOfUid) {
+        let hostBodyGroup: THREE.Group | null = null;
+        let hostType: VehicleType | null = null;
+        let hostPos: THREE.Vector3 | null = null;
+        let hostYaw = 0;
+
+        if (this.localPlayerUid && actor.passengerOfUid === this.localPlayerUid && this.activeVehicle) {
+          hostBodyGroup = this.activeVehicle.bodyGroup;
+          hostType = this.activeVehicle.type;
+          hostPos = this.activeVehicle.group.position;
+          hostYaw = this.activeVehicle.group.rotation.y;
+        } else {
+          const hostActor = this.remotePlayers.get(actor.passengerOfUid);
+          if (hostActor && hostActor.root.visible && hostActor.vehicleType && hostActor.vehicleMesh) {
+            hostBodyGroup = hostActor.vehicleMesh.bodyGroup;
+            hostType = hostActor.vehicleType;
+            hostPos = hostActor.currentPos;
+            hostYaw = hostActor.currentYaw;
+          }
+        }
+
+        const seatCfg = hostType ? VEHICLE_SEAT_CONFIG[hostType] : null;
+        if (hostBodyGroup && hostPos && seatCfg && seatCfg.passengers.length > 0) {
+          const sIdx = Math.max(0, Math.min(seatCfg.passengers.length - 1, actor.passengerSeatIndex));
+          const slot = seatCfg.passengers[sIdx];
+          if (actor.rig.root.parent !== hostBodyGroup) {
+            actor.rig.root.parent?.remove(actor.rig.root);
+            hostBodyGroup.add(actor.rig.root);
+          }
+          actor.rig.root.visible = true;
+          actor.rig.root.scale.setScalar(1.0);
+          actor.rig.root.position.set(slot.x, slot.y - 0.12, slot.z);
+          actor.rig.root.rotation.set(0, slot.yaw ?? 0, 0);
+          poseVehicleCharacterRig(actor.rig, slot.pose);
+
+          actor.root.position.copy(hostPos);
+          actor.root.rotation.y = hostYaw;
+          actor.labelSprite.position.set(slot.x, slot.y + 2.45, slot.z);
+          if (actor.chatText && Date.now() - actor.chatAtMs >= 9000) {
+            this.drawRemoteLabel(actor);
+          }
+          continue;
+        }
+      }
+
+      if (actor.vehicleType && actor.vehicleMesh) {
+        const seatCfg = VEHICLE_SEAT_CONFIG[actor.vehicleType];
+        if (actor.vehicleMesh.hasOpenCabin && seatCfg) {
+          const slot = seatCfg.driver;
+          if (actor.rig.root.parent !== actor.vehicleMesh.bodyGroup) {
+            actor.rig.root.parent?.remove(actor.rig.root);
+            actor.vehicleMesh.bodyGroup.add(actor.rig.root);
+          }
+          actor.rig.root.visible = true;
+          actor.rig.root.scale.setScalar(1.0);
+          actor.rig.root.position.set(slot.x, slot.y - 0.12, slot.z);
+          actor.rig.root.rotation.set(0, slot.yaw ?? 0, 0);
+          poseVehicleCharacterRig(actor.rig, slot.pose);
+          actor.labelSprite.position.set(0, 3.25, 0);
+        } else {
+          actor.rig.root.visible = false;
+          actor.labelSprite.position.set(0, 3.25, 0);
+        }
+      } else {
+        if (actor.rig.root.parent !== actor.root) {
+          actor.rig.root.parent?.remove(actor.rig.root);
+          actor.root.add(actor.rig.root);
+        }
+        actor.rig.root.visible = true;
+        actor.rig.root.scale.setScalar(1.0);
+        actor.rig.root.position.set(0, 0, 0);
+        actor.rig.root.rotation.set(0, 0, 0);
+        actor.labelSprite.position.set(0, 2.85, 0);
+        if (actor.isMoving) {
+          actor.walkPhase += dt * 9;
+          const sw = Math.sin(actor.walkPhase) * 0.55;
+          actor.rig.leftLegPivot.rotation.x = sw;
+          actor.rig.rightLegPivot.rotation.x = -sw;
+          actor.rig.leftArmPivot.rotation.x = -sw * 0.72;
+          actor.rig.rightArmPivot.rotation.x = sw * 0.72;
+        } else {
+          actor.rig.leftLegPivot.rotation.x *= 0.85;
+          actor.rig.rightLegPivot.rotation.x *= 0.85;
+          actor.rig.leftArmPivot.rotation.x *= 0.85;
+          actor.rig.rightArmPivot.rotation.x *= 0.85;
+        }
+      }
+
+      if (actor.chatText && Date.now() - actor.chatAtMs >= 9000) {
+        this.drawRemoteLabel(actor);
+      }
+    }
+
+    // 3. Keep local player rig & position locked onto driver's vehicle while riding as passenger
+    if (this.ridingDriverUid) {
+      const driverActor = this.remotePlayers.get(this.ridingDriverUid);
+      const validDriver =
+        driverActor &&
+        driverActor.root.visible &&
+        driverActor.vehicleType &&
+        driverActor.vehicleMesh &&
+        !driverActor.passengerOfUid &&
+        getVehicleMaxPassengers(driverActor.vehicleType) > 0;
+
+      if (!validDriver) {
+        this.exitPassengerRide('Pengemudi turun dari kendaraan — kamu turun dengan aman.');
+        return;
+      }
+
+      const seatCfg = VEHICLE_SEAT_CONFIG[driverActor.vehicleType!];
+      if (!seatCfg || seatCfg.passengers.length === 0) {
+        this.exitPassengerRide('Kursi boncengan tidak tersedia.');
+        return;
+      }
+      const slotIdx = Math.max(0, Math.min(seatCfg.passengers.length - 1, this.ridingSeatIndex));
+      const slot = seatCfg.passengers[slotIdx];
+      this.playerPos.copy(driverActor.currentPos);
+      this.playerYaw = driverActor.currentYaw;
+      this.playerVelY = 0;
+      this.isGrounded = true;
+
+      if (this.playerRig.root.parent !== driverActor.vehicleMesh!.bodyGroup) {
+        this.playerRig.root.parent?.remove(this.playerRig.root);
+        driverActor.vehicleMesh!.bodyGroup.add(this.playerRig.root);
+      }
+      this.playerRig.contactShadow.visible = false;
+      this.playerRig.root.scale.setScalar(1.48);
+      this.playerRig.root.position.set(slot.x, slot.y, slot.z);
+      this.playerRig.root.rotation.set(0, slot.yaw ?? 0, 0);
+      this.playerRig.root.visible = !this.hideCharacter;
+      poseVehicleCharacterRig(this.playerRig, slot.pose);
+
+      const maxP = getVehicleMaxPassengers(driverActor.vehicleType!);
+      const { count } = this.getPassengerSeatsOnDriver(driverActor.uid, maxP);
+      this.hudState.speedKmh = driverActor.speedKmh;
+      this.hudState.activeVehicleName = VEHICLE_SPECS[driverActor.vehicleType!]?.name || driverActor.vehicleType!;
+      this.hudState.passengerCount = count;
+      this.hudState.maxPassengers = maxP;
+    }
+  }
+
+  public teleportNearPlayer(targetX: number, targetZ: number, targetName?: string) {
+    if (this.inTrain) this.exitTrain();
+    if (this.inCableCar) this.exitCableCar();
+    if (this.inFerrisWheel || this.activeParkRide) this.exitParkRide();
+    if (this.sittingBench) this.standUpFromBench();
+    if (this.ridingDriverUid) this.exitPassengerRide();
+
+    const destX = targetX + 3.2;
+    const destZ = targetZ + 3.2;
+    const destY =
+      this.worldMode === 'personal_city'
+        ? this.personalCity.getGroundHeight(destX, destZ)
+        : this.world.getGroundHeight(destX, destZ);
+
+    if (this.activeVehicle) {
+      this.activeVehicle.speed = 0;
+      this.activeVehicle.group.position.set(destX, destY, destZ);
+    }
+    this.playerPos.set(destX, destY, destZ);
+    this.playerVelY = 0;
+    this.isGrounded = true;
+    this.playerRig.root.position.copy(this.playerPos);
+    if (this.worldMode === 'adventure_city') {
+      this.world.chunkManager.update(destX, destZ, true);
+    }
+    soundSystem.playBikeBell();
+    this.showNotification(
+      targetName
+        ? `Berpindah ke dekat ${targetName}!`
+        : 'Berpindah ke dekat teman!'
+    );
     this.emitHUD();
   }
 
@@ -1419,11 +2280,15 @@ export class GameEngine {
       this.playerPos.z,
       this.saveData.settings.graphicsQuality
     );
+    this.playerPos.y = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z, this.playerPos.y + 0.5);
+    this.lastSavedPosTrack.copy(this.playerPos);
+    this.guestOriginPos.copy(this.playerPos);
 
     this.playerRig = buildWorldPlayerRig(this.saveData.characterConfig, true);
     this.hudState.characterTriangles = this.playerRig.triangleCount;
     this.hudState.characterMaterials = this.playerRig.materialCount;
     this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
     this.scene.add(this.playerRig.root);
     this.scene.add(this.playerRig.bobber);
 
@@ -1467,6 +2332,9 @@ export class GameEngine {
       { type: 'sport', x: 22, z: 49.0, rot: Math.PI / 2, color: 0xef4444 },
       { type: 'suv', x: 49.4, z: 16, rot: Math.PI, color: 0x10b981 },
       { type: 'pickup', x: -82, z: -9.2, rot: -Math.PI / 2, color: 0xf59e0b },
+      { type: 'colt_pickup', x: -24, z: -9.2, rot: -Math.PI / 2, color: 0x0284c7 },
+      { type: 'sedan_cabrio', x: 28, z: 9.2, rot: Math.PI / 2, color: 0xe11d48 },
+      { type: 'jeep_open', x: 36, z: 9.2, rot: Math.PI / 2, color: 0x15803d },
       { type: 'boxtruck', x: 21, z: -9.2, rot: -Math.PI / 2, color: 0xeab308 },
       { type: 'citybus', x: 82, z: -49.6, rot: -Math.PI / 2, color: 0xdc2626 },
       { type: 'bus', x: 68, z: -49.6, rot: -Math.PI / 2, color: 0x0ea5e9 },
@@ -1474,7 +2342,8 @@ export class GameEngine {
       { type: 'bus', x: 0, z: -338.6, rot: Math.PI / 2, color: 0x0ea5e9 },
       { type: 'bus', x: 320, z: -38.6, rot: Math.PI / 2, color: 0x0284c7 },
 
-      // Core City Parked Motorbikes, Scooters & Bicycles (all on green lawn edges beside white sidewalks)
+      // Core City Parked Motorbikes, Motor Roda 3, Scooters & Bicycles (all on green lawn edges beside white sidewalks)
+      { type: 'motor_roda3', x: -10.5, z: -9.2, rot: -Math.PI / 2, color: 0x16a34a },
       { type: 'cub', x: -13.5, z: 9.2, rot: Math.PI / 2, color: 0x0e7490 },
       { type: 'motorbike', x: 8.8, z: 15, rot: 0, color: 0x06b6d4 },
       { type: 'scooter', x: -31.8, z: -10.5, rot: 0.4, color: 0xeab308 },
@@ -1492,8 +2361,10 @@ export class GameEngine {
 
       // Parked Cars & Motorbikes at Satellite City Stations
       { type: 'terios', x: 318, z: -226, rot: Math.PI / 2, color: 0xf8fafc },
+      { type: 'colt_pickup', x: 326, z: -226, rot: Math.PI / 2, color: 0x0284c7 },
       { type: 'street_naked', x: 322, z: -252, rot: 0, color: 0xdc2626 },
       { type: 'suv', x: 14, z: -535, rot: 0, color: 0x22c55e },
+      { type: 'motor_roda3', x: -18, z: -536, rot: Math.PI / 2, color: 0x16a34a },
       { type: 'cub', x: -12, z: -536, rot: Math.PI / 2, color: 0x0e7490 },
       { type: 'pickup', x: -318, z: -226, rot: -Math.PI / 2, color: 0xeab308 },
       { type: 'motorsport', x: -322, z: -252, rot: 0.4, color: 0x22c55e },
@@ -2324,7 +3195,9 @@ export class GameEngine {
     } else if (e.code === 'KeyH') {
       this.toggleDockCollapse();
     } else if (e.code === 'Escape') {
-      if (this.hudState.interactionMenuOpen) {
+      if (this.hudState.loginPromptOpen) {
+        this.dismissGuestLoginPrompt();
+      } else if (this.hudState.interactionMenuOpen) {
         this.closeInteractionMenu();
       } else if (this.hudState.activeModal !== 'none') {
         this.toggleModal('none');
@@ -2523,6 +3396,9 @@ export class GameEngine {
         this.showNotification('Turun dari wahana bermain (E) terlebih dahulu untuk membuka Studio Karakter.');
         return;
       }
+      if (this.ridingDriverUid) {
+        this.exitPassengerRide();
+      }
       if (this.activeVehicle) {
         this.exitVehicle();
       }
@@ -2585,6 +3461,42 @@ export class GameEngine {
     this.hudState.money = this.saveData.money;
     this.syncVaultInBackground({ action: 'buy_retail_item', shopId, itemId });
 
+    const packs = this.saveData.energyPacks || { shieldCount: 0, turboCount: 0, mealCount: 0 };
+
+    if (item.boostType === 'shield') {
+      packs.shieldCount += 1;
+      this.saveData.energyPacks = packs;
+      this.stamina = 100;
+      this.staminaShieldTimer = Math.max(this.staminaShieldTimer, 180);
+      this.saveData.staminaShieldTimer = Math.ceil(this.staminaShieldTimer);
+      this.lastSavedStamina = 100;
+      this.lowStaminaWarned = false;
+      this.saveData.stamina = 100;
+      this.hudState.stamina = 100;
+      this.hudState.staminaShieldTimer = Math.ceil(this.staminaShieldTimer);
+      this.hudState.energyPacks = { ...packs };
+      saveGameData(this.saveData);
+      soundSystem.playCashRegister();
+      this.showNotification(
+        `Membeli ${item.emoji} ${item.name} (-$${item.price})! Stamina 100% + Perisai Stamina Aktif (75% lebih hemat tenaga)!`
+      );
+      this.emitHUD();
+      return;
+    }
+
+    if (item.boostType === 'turbo') {
+      packs.turboCount += 1;
+      this.saveData.energyPacks = packs;
+      this.hudState.energyPacks = { ...packs };
+      saveGameData(this.saveData);
+      soundSystem.playCashRegister();
+      this.showNotification(
+        `${item.emoji} ${item.name} disimpan di Tas Stamina! Aktifkan lewat HUD atau menu Tugas & Job -> Bonus Stamina.`
+      );
+      this.emitHUD();
+      return;
+    }
+
     // Eating any food or drink from shops refills stamina to 100% (lasts 5 full in-game days)
     const isFoodOrDrink = item.id !== 'sv_plush';
     if (isFoodOrDrink) {
@@ -2595,16 +3507,44 @@ export class GameEngine {
       this.hudState.stamina = 100;
     }
 
+    // Check active food_shop courier order (e.g. buy Donut from ANY kedai!)
+    let fulfilledFoodOrder = false;
+    if (
+      item.matchTag &&
+      this.activeCourierJob &&
+      this.activeCourierJob.jobKind === 'food_shop' &&
+      !this.activeCourierJob.pickedUp &&
+      this.activeCourierJob.requiredItemTag === item.matchTag
+    ) {
+      this.activeCourierJob.pickedUp = true;
+      this.hudState.activeCourierJob = { ...this.activeCourierJob };
+      fulfilledFoodOrder = true;
+    } else if (item.matchTag) {
+      const tags = Array.isArray(this.saveData.purchasedShopTags) ? [...this.saveData.purchasedShopTags] : [];
+      if (tags.length < 10) {
+        tags.push(item.matchTag);
+        this.saveData.purchasedShopTags = tags;
+        this.hudState.purchasedShopTags = [...tags];
+      }
+    }
+
     saveGameData(this.saveData);
     soundSystem.playCashRegister();
 
-    if (item.boostType === 'speed') {
+    if (fulfilledFoodOrder && this.activeCourierJob) {
+      soundSystem.playBikeBell();
+      this.hudState.activeModal = 'none';
+      this.hudState.activeRetailShopId = null;
+      this.showNotification(
+        `Pesanan ${item.emoji} ${item.name} cocok dengan order kurir! Antar ke ${this.activeCourierJob.dropoffLabel} (+$${this.activeCourierJob.reward}).`
+      );
+    } else if (item.boostType === 'speed') {
       this.speedBoostTimer = Math.max(this.speedBoostTimer, 30);
       this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);
       this.showNotification(
         isEn
-          ? `Ate ${item.emoji} ${item.name}! (-$${item.price}) · Stamina 100% (5 days) + Sprint Boost 30s!`
-          : `Menikmati ${item.emoji} ${item.name}! (-$${item.price}) · Stamina Penuh 100% (5 hari) + Lari Cepat 30 dtk!`
+          ? `Ate ${item.emoji} ${item.name}! (-$${item.price}) · Stamina 100% + Sprint Boost 30s!`
+          : `Menikmati ${item.emoji} ${item.name}! (-$${item.price}) · Stamina 100% + Lari Cepat 30 dtk!`
       );
     } else if (isFoodOrDrink) {
       if (item.boostType === 'energy') {
@@ -2613,8 +3553,8 @@ export class GameEngine {
       }
       this.showNotification(
         isEn
-          ? `Delicious ${item.emoji} ${item.name}! (-$${item.price}) · Stamina restored to 100% (lasts 5 days)!`
-          : `Nikmatnya ${item.emoji} ${item.name}! (-$${item.price}) · Stamina Penuh 100% (bertahan 5 hari)!`
+          ? `Delicious ${item.emoji} ${item.name}! (-$${item.price}) · Stamina restored to 100%!`
+          : `Nikmatnya ${item.emoji} ${item.name}! (-$${item.price}) · Stamina Penuh 100%!`
       );
     } else {
       this.showNotification(
@@ -2829,7 +3769,7 @@ export class GameEngine {
           this.inTrain ||
           this.inCableCar ||
           this.inFerrisWheel ||
-          (this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
+          (!this.ridingDriverUid && this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
         this.playerRig.root.visible = !shouldHideRig;
       }
       this.camPitch = 0.34;
@@ -2846,7 +3786,10 @@ export class GameEngine {
     const next = !this.saveData.missionsActive;
     this.saveData.missionsActive = next;
     this.hudState.missionsActive = next;
-    this.hudState.activeMission = next ? this.getFirstIncompleteMission() : null;
+    const am = next ? this.getFirstIncompleteMission() : null;
+    this.hudState.activeMission = am;
+    this.hudState.activeMissionTimeLeft =
+      am?.timeLimitSec !== undefined ? Math.ceil(am.timeLeftSec ?? am.timeLimitSec) : null;
     saveGameData(this.saveData);
     this.showNotification(next ? 'Mode Misi Diaktifkan!' : 'Mode Misi Dinonaktifkan (Jelajah Bebas).');
     this.emitHUD();
@@ -2859,48 +3802,644 @@ export class GameEngine {
     saveGameData(this.saveData);
 
     if (next) {
-      this.assignNextCourierJob(true);
+      this.assignNextCourierJob(true, { autoAccept: false });
     } else {
-      this.activeCourierJob = null;
-      this.hudState.activeCourierJob = null;
-      this.showNotification('Mode Kurir / Driver Dinonaktifkan.');
+      if (
+        this.activeCourierJob &&
+        this.activeCourierJob.jobKind !== 'clean_house' &&
+        this.activeCourierJob.jobKind !== 'repair_house'
+      ) {
+        this.activeCourierJob = null;
+        this.hudState.activeCourierJob = null;
+      }
+      if (
+        this.pendingJobOffer &&
+        this.pendingJobOffer.jobKind !== 'clean_house' &&
+        this.pendingJobOffer.jobKind !== 'repair_house'
+      ) {
+        this.pendingJobOffer = null;
+        this.hudState.pendingJobOffer = null;
+      }
+      this.showNotification('Notifikasi Job Kurir / Driver Dinonaktifkan.');
       this.emitHUD();
     }
   }
 
-  private assignNextCourierJob(announce: boolean) {
-    this.courierSeed += 1;
-    const actorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+  public toggleServiceJob() {
+    const next = !this.serviceJobActive;
+    this.serviceJobActive = next;
+    this.hudState.serviceJobActive = next;
+    if (next) {
+      this.requestJobOffer(this.courierSeed % 2 === 0 ? 'clean_house' : 'repair_house');
+    } else {
+      if (
+        this.activeCourierJob &&
+        (this.activeCourierJob.jobKind === 'clean_house' || this.activeCourierJob.jobKind === 'repair_house')
+      ) {
+        this.activeCourierJob = null;
+        this.hudState.activeCourierJob = null;
+      }
+      if (
+        this.pendingJobOffer &&
+        (this.pendingJobOffer.jobKind === 'clean_house' || this.pendingJobOffer.jobKind === 'repair_house')
+      ) {
+        this.pendingJobOffer = null;
+        this.hudState.pendingJobOffer = null;
+      }
+      this.showNotification('Notifikasi Layanan Jasa Rumah Dinonaktifkan.');
+      this.emitHUD();
+    }
+  }
 
-    // Pick a pickup near current region or from city/station nodes
-    const roadPt = sampleNearbyRoadPoint(actorPos.x, actorPos.z, 70, 220);
-    const pickupNode = COURIER_NODES[(this.courierSeed * 3) % COURIER_NODES.length];
-    let dropoffNode = COURIER_NODES[(this.courierSeed * 5 + 2) % COURIER_NODES.length];
-    if (dropoffNode.label === pickupNode.label) {
-      dropoffNode = COURIER_NODES[(this.courierSeed + 1) % COURIER_NODES.length];
+  private buildJobOffer(preferredCategory?: JobCategory, preferredScope?: JobScope): CourierJob {
+    this.courierSeed += 1;
+    const categoryPool: JobCategory[] = ['food_shop', 'fresh_fish', 'parcel', 'passenger'];
+    const jobKind: JobCategory =
+      preferredCategory ?? categoryPool[this.courierSeed % categoryPool.length];
+    const scope: JobScope =
+      preferredScope ?? (this.courierSeed % 3 === 0 ? 'inter_city' : 'in_city');
+    const variance = 0.88 + Math.random() * 0.28; // natural varied earnings
+
+    if (jobKind === 'clean_house' || jobKind === 'repair_house') {
+      const candidates = SERVICE_HOUSE_NODES.filter((n) => n.scope === scope);
+      const node =
+        candidates[Math.floor(Math.random() * candidates.length)] ||
+        SERVICE_HOUSE_NODES[this.courierSeed % SERVICE_HOUSE_NODES.length];
+      const basePay =
+        jobKind === 'repair_house'
+          ? scope === 'inter_city'
+            ? 340
+            : 215
+          : scope === 'inter_city'
+            ? 280
+            : 165;
+      const reward = Math.max(110, Math.min(520, Math.round(basePay * variance)));
+      const durationSec = jobKind === 'repair_house' ? 7 : 5;
+      const isClean = jobKind === 'clean_house';
+      return {
+        id: `svc_${Date.now()}_${this.courierSeed}`,
+        title: isClean ? 'Jasa Bersihkan Rumah' : 'Jasa Perbaiki Rumah',
+        jobKind,
+        scope,
+        cityLabel: scope === 'inter_city' ? 'Antar Kota' : 'Dalam Kota',
+        pickupLabel: node.label,
+        dropoffLabel: node.label,
+        pickupPos: { x: node.x, z: node.z },
+        dropoffPos: { x: node.x, z: node.z },
+        pickedUp: false,
+        reward,
+        xpReward: scope === 'inter_city' ? 42 : 28,
+        serviceDurationSec: durationSec,
+        hintId: isClean
+          ? `Datang ke ${node.label} lalu tekan (E) untuk mulai membersihkan rumah!`
+          : `Datang ke ${node.label} lalu tekan (E) untuk memperbaiki rumah!`,
+        hintEn: isClean
+          ? `Go to ${node.label} and press (E) to clean the house!`
+          : `Go to ${node.label} and press (E) to repair the house!`,
+      };
     }
 
-    const useLocalRoad = Math.hypot(actorPos.x, actorPos.z) > 450 && roadPt !== null;
-    const pickupPos = useLocalRoad && roadPt ? { x: Math.round(roadPt.x), z: Math.round(roadPt.z) } : { x: pickupNode.x, z: pickupNode.z };
-    const pickupLabel = useLocalRoad ? 'Titik Jemput Kota Baru' : pickupNode.label;
+    const dropPool = scope === 'inter_city' ? COURIER_INTER_CITY_NODES : COURIER_IN_CITY_NODES;
+    const dropNode =
+      dropPool[(this.courierSeed * 3 + Math.floor(Math.random() * dropPool.length)) % dropPool.length];
 
-    const dist = Math.hypot(dropoffNode.x - pickupPos.x, dropoffNode.z - pickupPos.z);
-    const reward = Math.min(420, Math.max(150, Math.round(120 + dist * 0.4)));
+    if (jobKind === 'food_shop') {
+      const foodSpecs: Array<{
+        tag: 'donut' | 'coffee' | 'bakso' | 'popcorn';
+        name: string;
+        shopLabel: string;
+        shopPos: { x: number; z: number };
+        tipBase: number;
+      }> = [
+        {
+          tag: 'donut',
+          name: 'Donat Glaze Manis 🍩',
+          shopLabel: 'Kedai Mana Saja (Donat tersedia di semua kedai)',
+          shopPos: RETAIL_SHOP_LOCATIONS[1],
+          tipBase: 145,
+        },
+        {
+          tag: 'coffee',
+          name: 'Es Kopi Susu Gula Aren 🧋',
+          shopLabel: 'Kafe Kopi Senja & Bakery',
+          shopPos: RETAIL_SHOP_LOCATIONS[1],
+          tipBase: 135,
+        },
+        {
+          tag: 'bakso',
+          name: 'Bakso / Mie Ayam Hangat 🍜',
+          shopLabel: 'Warung Bakso & Mie Juara',
+          shopPos: RETAIL_SHOP_LOCATIONS[2],
+          tipBase: 155,
+        },
+        {
+          tag: 'popcorn',
+          name: 'Popcorn Karamel Besar 🍿',
+          shopLabel: 'Toko Suvenir & Jajanan Taman',
+          shopPos: RETAIL_SHOP_LOCATIONS[3],
+          tipBase: 140,
+        },
+      ];
+      // Bias slightly toward donut so user's explicit donut delivery scenario shines frequently
+      const spec = this.courierSeed % 2 === 1 ? foodSpecs[0] : foodSpecs[this.courierSeed % foodSpecs.length];
+      const dist = Math.hypot(dropNode.x - spec.shopPos.x, dropNode.z - spec.shopPos.z);
+      const reward = Math.max(
+        110,
+        Math.min(680, Math.round((spec.tipBase + dist * 0.42 + (scope === 'inter_city' ? 90 : 0)) * variance))
+      );
+      return {
+        id: `food_${Date.now()}_${this.courierSeed}`,
+        title: `Antar Makanan: ${spec.name}`,
+        jobKind: 'food_shop',
+        scope,
+        cityLabel: scope === 'inter_city' ? 'Antar Kota' : 'Dalam Kota',
+        pickupLabel: spec.shopLabel,
+        dropoffLabel: dropNode.label,
+        pickupPos: { x: spec.shopPos.x, z: spec.shopPos.z },
+        dropoffPos: { x: dropNode.x, z: dropNode.z },
+        pickedUp: false,
+        reward,
+        xpReward: scope === 'inter_city' ? 40 : 25,
+        requiredItemTag: spec.tag,
+        requiredItemName: spec.name,
+        hintId: `Beli ${spec.name} di ${spec.shopLabel}, lalu antarkan ke ${dropNode.label}!`,
+        hintEn: `Buy ${spec.name} at ${spec.shopLabel}, then deliver to ${dropNode.label}!`,
+      };
+    }
 
-    this.activeCourierJob = {
-      id: `job_${Date.now()}`,
-      title: `Job Kurir / Driver #${this.courierSeed}`,
-      pickupLabel,
-      dropoffLabel: dropoffNode.label,
-      pickupPos,
-      dropoffPos: { x: dropoffNode.x, z: dropoffNode.z },
+    if (jobKind === 'fresh_fish') {
+      const fishPool = FISH_CATALOG.slice(0, 4); // Common..Epic
+      const fishTpl = fishPool[this.courierSeed % fishPool.length];
+      const dist = Math.hypot(dropNode.x - 58, dropNode.z - 45);
+      const baseCostCompensation = Math.round(fishTpl.price * 1.25);
+      const reward = Math.max(
+        140,
+        Math.min(
+          740,
+          Math.round((baseCostCompensation + 95 + dist * 0.45 + (scope === 'inter_city' ? 110 : 0)) * variance)
+        )
+      );
+      return {
+        id: `fishjob_${Date.now()}_${this.courierSeed}`,
+        title: `Pesanan Ikan Segar: ${fishTpl.name}`,
+        jobKind: 'fresh_fish',
+        scope,
+        cityLabel: scope === 'inter_city' ? 'Antar Kota' : 'Dalam Kota',
+        pickupLabel: 'Mancing di Danau / Beli di Pasar Ikan (X:58, Z:45)',
+        dropoffLabel: dropNode.label,
+        pickupPos: { x: 58, z: 45 },
+        dropoffPos: { x: dropNode.x, z: dropNode.z },
+        pickedUp: false,
+        reward,
+        xpReward: scope === 'inter_city' ? 45 : 30,
+        requiredFishRarity: fishTpl.rarity,
+        requiredFishName: fishTpl.name,
+        hintId: `Pancing ${fishTpl.name} (${fishTpl.rarity}) atau beli langsung di Pasar Ikan, lalu antar ke ${dropNode.label}!`,
+        hintEn: `Catch ${fishTpl.name} (${fishTpl.rarity}) or buy it at Fish Market, then deliver to ${dropNode.label}!`,
+      };
+    }
+
+    // parcel or passenger
+    const pickPool = COURIER_IN_CITY_NODES;
+    let pickupNode = pickPool[(this.courierSeed * 3) % pickPool.length];
+    let finalDrop = dropNode;
+    if (finalDrop.label === pickupNode.label) {
+      finalDrop = dropPool[(this.courierSeed + 1) % dropPool.length];
+    }
+    const dist = Math.hypot(finalDrop.x - pickupNode.x, finalDrop.z - pickupNode.z);
+    const baseFee = jobKind === 'passenger' ? 135 : 115;
+    const reward = Math.max(
+      110,
+      Math.min(720, Math.round((baseFee + dist * 0.46 + (scope === 'inter_city' ? 85 : 0)) * variance))
+    );
+    return {
+      id: `${jobKind}_${Date.now()}_${this.courierSeed}`,
+      title: jobKind === 'passenger' ? 'Antar Penumpang (Driver)' : 'Antar Barang / Paket',
+      jobKind,
+      scope,
+      cityLabel: scope === 'inter_city' ? 'Antar Kota' : 'Dalam Kota',
+      pickupLabel: pickupNode.label,
+      dropoffLabel: finalDrop.label,
+      pickupPos: { x: pickupNode.x, z: pickupNode.z },
+      dropoffPos: { x: finalDrop.x, z: finalDrop.z },
       pickedUp: false,
       reward,
+      xpReward: scope === 'inter_city' ? 40 : 25,
+      hintId:
+        jobKind === 'passenger'
+          ? `Jemput penumpang di ${pickupNode.label}, lalu antarkan ke ${finalDrop.label}!`
+          : `Ambil paket di ${pickupNode.label}, lalu antarkan ke ${finalDrop.label}!`,
+      hintEn:
+        jobKind === 'passenger'
+          ? `Pick up passenger at ${pickupNode.label}, then drop off at ${finalDrop.label}!`
+          : `Pick up parcel at ${pickupNode.label}, then deliver to ${finalDrop.label}!`,
     };
-    this.hudState.activeCourierJob = { ...this.activeCourierJob };
-    if (announce) {
-      this.showNotification(`Order Kurir Baru: Jemput di ${pickupLabel} → Antar ke ${dropoffNode.label} (+$${reward})`);
+  }
+
+  private assignNextCourierJob(announce: boolean, opts?: { autoAccept?: boolean; category?: JobCategory; scope?: JobScope }) {
+    const offer = this.buildJobOffer(opts?.category, opts?.scope);
+    if (opts?.autoAccept) {
+      this.acceptJobOfferObject(offer, announce);
+      return;
     }
+    this.pendingJobOffer = offer;
+    this.hudState.pendingJobOffer = { ...offer };
+    if (announce) {
+      soundSystem.playBikeBell();
+      this.showNotification(
+        `🔔 Order Masuk [${offer.cityLabel}]: ${offer.title} (+$${offer.reward})! Tekan Terima Tugas.`
+      );
+    }
+    this.emitHUD();
+  }
+
+  public requestJobOffer(preferredCategory?: JobCategory, preferredScope?: JobScope) {
+    if (preferredCategory === 'clean_house' || preferredCategory === 'repair_house') {
+      this.serviceJobActive = true;
+      this.hudState.serviceJobActive = true;
+    } else {
+      this.saveData.courierJobActive = true;
+      this.hudState.courierJobActive = true;
+      saveGameData(this.saveData);
+    }
+    this.assignNextCourierJob(true, { category: preferredCategory, scope: preferredScope });
+  }
+
+  private acceptJobOfferObject(offer: CourierJob, announce: boolean) {
+    const accepted = { ...offer };
+
+    // Auto-check if player ALREADY holds required donut/food tag or fresh fish in bag!
+    if (accepted.jobKind === 'food_shop' && accepted.requiredItemTag) {
+      const tags = Array.isArray(this.saveData.purchasedShopTags) ? this.saveData.purchasedShopTags : [];
+      const tagIdx = tags.indexOf(accepted.requiredItemTag);
+      if (tagIdx !== -1) {
+        tags.splice(tagIdx, 1);
+        this.saveData.purchasedShopTags = tags;
+        this.hudState.purchasedShopTags = [...tags];
+        accepted.pickedUp = true;
+        saveGameData(this.saveData);
+      }
+    } else if (accepted.jobKind === 'fresh_fish' && accepted.requiredFishRarity) {
+      const hasFish = this.saveData.inventory.some((f) => f.rarity === accepted.requiredFishRarity);
+      if (hasFish) {
+        accepted.pickedUp = true;
+      }
+    }
+
+    this.activeCourierJob = accepted;
+    this.pendingJobOffer = null;
+    this.hudState.activeCourierJob = { ...accepted };
+    this.hudState.pendingJobOffer = null;
+    if (accepted.jobKind === 'clean_house' || accepted.jobKind === 'repair_house') {
+      this.serviceJobActive = true;
+      this.hudState.serviceJobActive = true;
+    } else {
+      this.saveData.courierJobActive = true;
+      this.hudState.courierJobActive = true;
+      saveGameData(this.saveData);
+    }
+
+    if (announce) {
+      soundSystem.playBikeBell();
+      if (accepted.pickedUp) {
+        this.showNotification(
+          `Tugas Diterima! Pesanan sudah ada di tasmu — langsung antar ke ${accepted.dropoffLabel} (+$${accepted.reward})!`
+        );
+      } else {
+        this.showNotification(`Tugas Diterima [${accepted.cityLabel}]: ${accepted.hintId}`);
+      }
+    }
+    this.emitHUD();
+  }
+
+  public acceptPendingJobOffer() {
+    if (!this.pendingJobOffer) return;
+    this.acceptJobOfferObject(this.pendingJobOffer, true);
+  }
+
+  public declineOrNextJobOffer(closeOnly = false) {
+    if (closeOnly) {
+      this.pendingJobOffer = null;
+      this.hudState.pendingJobOffer = null;
+      this.emitHUD();
+      return;
+    }
+    const prevKind = this.pendingJobOffer?.jobKind;
+    const isService = prevKind === 'clean_house' || prevKind === 'repair_house';
+    this.assignNextCourierJob(true, {
+      category: isService ? (prevKind === 'clean_house' ? 'repair_house' : 'clean_house') : undefined,
+    });
+  }
+
+  public cancelActiveJob() {
+    this.activeCourierJob = null;
+    this.activeServiceTask = null;
+    this.hudState.activeCourierJob = null;
+    this.hudState.activeServiceTask = null;
+    this.showNotification('Tugas aktif dibatalkan.');
+    this.emitHUD();
+  }
+
+  private startServiceWork(job: CourierJob) {
+    if (this.activeServiceTask) return;
+    if (this.activeVehicle) this.exitVehicle();
+    const speedMult = this.turboBoostTimer > 0 ? 2.0 : this.stamina >= 80 ? 1.25 : 1.0;
+    const durationSec = job.serviceDurationSec ?? (job.jobKind === 'repair_house' ? 7 : 5);
+    this.activeServiceTask = {
+      jobId: job.id,
+      title: job.title,
+      mode: job.jobKind === 'repair_house' ? 'repair_house' : 'clean_house',
+      locationLabel: job.pickupLabel,
+      progress: 0,
+      durationSec,
+      reward: job.reward,
+      speedMult,
+    };
+    this.hudState.activeServiceTask = { ...this.activeServiceTask };
+    soundSystem.playBikeBell();
+    this.showNotification(
+      job.jobKind === 'repair_house'
+        ? `Memulai perbaikan rumah di ${job.pickupLabel}...`
+        : `Memulai pembersihan rumah di ${job.pickupLabel}...`
+    );
+    this.emitHUD();
+  }
+
+  private completeActiveServiceTask() {
+    const task = this.activeServiceTask;
+    const job = this.activeCourierJob;
+    if (!task) return;
+    this.activeServiceTask = null;
+    this.hudState.activeServiceTask = null;
+
+    const reward = task.reward;
+    this.saveData.money += reward;
+    const nextStreak = (this.saveData.jobStreak ?? 0) + 1;
+    this.saveData.jobStreak = nextStreak;
+    let streakMsg = '';
+    if (nextStreak % 3 === 0) {
+      const packs = this.saveData.energyPacks || { shieldCount: 0, turboCount: 0, mealCount: 0 };
+      packs.mealCount += 1;
+      this.saveData.energyPacks = packs;
+      this.hudState.energyPacks = { ...packs };
+      streakMsg = ' · 🔥 Streak x3: Bonus +1 Paket Makan Stamina!';
+    }
+    this.hudState.jobStreak = nextStreak;
+    this.hudState.money = this.saveData.money;
+    this.syncVaultInBackground({ action: 'claim_service_reward', amount: reward });
+    this.gainXp(job?.xpReward ?? 32);
+    this.advanceMission(task.mode === 'clean_house' ? 'm_service_clean' : 'm_service_repair', 1);
+    this.completeTutorialStep('work');
+    this.completeTutorialStep('earn');
+    this.persistProgress(true);
+    soundSystem.playMissionComplete();
+    this.showNotification(`${task.title} selesai! Bayaran +$${reward}${streakMsg}`);
+
+    this.activeCourierJob = null;
+    this.hudState.activeCourierJob = null;
+    if (this.serviceJobActive) {
+      this.assignNextCourierJob(true, {
+        category: task.mode === 'clean_house' ? 'repair_house' : 'clean_house',
+      });
+    } else {
+      this.emitHUD();
+    }
+  }
+
+  public startRandomRushMission(scope: JobScope = 'in_city') {
+    const pool = RUSH_DESTINATIONS.filter((d) => d.scope === scope);
+    const chosen = pool[Math.floor(Math.random() * pool.length)] || RUSH_DESTINATIONS[0];
+    this.timedRushMission = {
+      id: `rush_${Date.now()}`,
+      title: `Misi Kilat [${scope === 'inter_city' ? 'Antar Kota' : 'Dalam Kota'}]`,
+      destinationName: chosen.label,
+      targetPos: { x: chosen.x, z: chosen.z },
+      timeLeftSec: chosen.sec,
+      timeLimitSec: chosen.sec,
+      reward: chosen.reward,
+      status: 'active',
+    };
+    this.hudState.timedRushMission = { ...this.timedRushMission };
+    soundSystem.playBikeBell();
+    this.showNotification(
+      `⏱️ Misi Kilat Dimulai: Pergi ke ${chosen.label} dalam ${chosen.sec} detik (+$${chosen.reward})!`
+    );
+    this.emitHUD();
+  }
+
+  public restartTimedMission(missionId: string) {
+    const m = this.missions.find((item) => item.id === missionId);
+    if (!m || m.completed || !m.timeLimitSec) return;
+    m.timeLeftSec = m.timeLimitSec;
+    this.saveData.missionsActive = true;
+    this.hudState.missionsActive = true;
+    // Move this mission to active slot focus if user restarted it
+    this.hudState.activeMission = { ...m };
+    this.hudState.activeMissionTimeLeft = m.timeLimitSec;
+    this.timedStoryNotifiedId = null;
+    soundSystem.playBikeBell();
+    this.showNotification(`⏱️ Timer diulang: ${m.title} (${m.timeLimitSec} detik)!`);
+    this.emitHUD();
+  }
+
+  public claimStarterStaminaBonus() {
+    if (this.saveData.staminaBonusClaimed) {
+      this.showNotification('Bonus Modal Stamina sudah pernah diklaim!');
+      return;
+    }
+    this.saveData.staminaBonusClaimed = true;
+    this.saveData.money += 150;
+    const packs = this.saveData.energyPacks || { shieldCount: 0, turboCount: 0, mealCount: 0 };
+    packs.shieldCount += 1;
+    packs.turboCount += 2;
+    packs.mealCount += 2;
+    this.saveData.energyPacks = packs;
+    this.stamina = 100;
+    this.staminaShieldTimer = Math.max(this.staminaShieldTimer, 60);
+    this.saveData.stamina = 100;
+    this.saveData.staminaShieldTimer = Math.ceil(this.staminaShieldTimer);
+    this.lastSavedStamina = 100;
+    this.lowStaminaWarned = false;
+
+    this.hudState.staminaBonusClaimed = true;
+    this.hudState.money = this.saveData.money;
+    this.hudState.stamina = 100;
+    this.hudState.staminaShieldTimer = Math.ceil(this.staminaShieldTimer);
+    this.hudState.energyPacks = { ...packs };
+    this.syncVaultInBackground({ action: 'claim_stamina_bonus' });
+    this.persistProgress(true);
+    soundSystem.playMissionComplete();
+    this.showNotification(
+      '🎁 Bonus Modal Stamina Diklaim! +$150, +2x Eliksir Turbo, +1x Penjaga Stamina, +2x Paket Makan!'
+    );
+    this.emitHUD();
+  }
+
+  public useEnergyPack(kind: 'meal' | 'shield' | 'turbo') {
+    const packs = this.saveData.energyPacks || { shieldCount: 0, turboCount: 0, mealCount: 0 };
+    if (kind === 'meal') {
+      if (packs.mealCount <= 0) {
+        this.showNotification('Paket Makan kosong! Beli makanan di kedai atau selesaikan 3 job untuk bonus.');
+        return;
+      }
+      packs.mealCount -= 1;
+      this.stamina = 100;
+      this.lowStaminaWarned = false;
+      this.lastSavedStamina = 100;
+      this.saveData.stamina = 100;
+      this.hudState.stamina = 100;
+      this.showNotification('🍱 Paket Makan digunakan! Stamina kembali 100%.');
+    } else if (kind === 'shield') {
+      if (packs.shieldCount <= 0) {
+        this.showNotification('Vitamin Penjaga Stamina kosong!');
+        return;
+      }
+      packs.shieldCount -= 1;
+      this.staminaShieldTimer = Math.max(this.staminaShieldTimer, 180);
+      this.saveData.staminaShieldTimer = Math.ceil(this.staminaShieldTimer);
+      this.hudState.staminaShieldTimer = Math.ceil(this.staminaShieldTimer);
+      this.showNotification('🛡️ Penjaga Stamina Aktif (3 menit)! Stamina berkurang 75% lebih lambat.');
+    } else if (kind === 'turbo') {
+      if (packs.turboCount <= 0) {
+        this.showNotification('Eliksir Turbo kosong!');
+        return;
+      }
+      packs.turboCount -= 1;
+      this.stamina = Math.min(100, Math.max(this.stamina, 90));
+      this.saveData.stamina = Math.round(this.stamina);
+      this.turboBoostTimer = Math.max(this.turboBoostTimer, 60);
+      this.saveData.turboBoostTimer = Math.ceil(this.turboBoostTimer);
+      this.hudState.stamina = Math.round(this.stamina);
+      this.hudState.turboBoostTimer = Math.ceil(this.turboBoostTimer);
+      this.showNotification('🚀 Mode Turbo Aktif (60 detik)! Jalan +45%, Kendaraan +25%, Kerja Jasa 2x Lebih Cepat!');
+    }
+    this.saveData.energyPacks = packs;
+    this.hudState.energyPacks = { ...packs };
+    soundSystem.playBikeBell();
+    saveGameData(this.saveData);
+    this.emitHUD();
+  }
+
+  public buyFreshFish(rarity: FishItem['rarity'], size: FishItem['size'] = 'Sedang') {
+    const template = FISH_CATALOG.find((f) => f.rarity === rarity) || FISH_CATALOG[0];
+    const baseSell = getFishSizePrice(template.price, size || 'Sedang');
+    const buyPrice = Math.max(10, Math.round(baseSell * 1.18));
+    if (this.saveData.money < buyPrice) {
+      this.showNotification(`Uang tidak cukup untuk membeli ${template.name} ($${buyPrice})!`);
+      return;
+    }
+    this.saveData.money -= buyPrice;
+    this.hudState.money = this.saveData.money;
+    const boughtFish: FishItem = {
+      id: `fish_buy_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      name: template.name,
+      rarity: template.rarity,
+      size: size || 'Sedang',
+      price: Math.max(5, Math.round(baseSell * 0.7)),
+      color: template.color,
+      weight: 1.2,
+      isPurchased: true,
+    };
+    this.saveData.inventory.push(boughtFish);
+    this.hudState.inventory = [...this.saveData.inventory];
+    this.syncVaultInBackground({ action: 'buy_fish_item', rarity, size: size || 'Sedang' });
+    soundSystem.playCashRegister();
+
+    if (
+      this.activeCourierJob &&
+      this.activeCourierJob.jobKind === 'fresh_fish' &&
+      !this.activeCourierJob.pickedUp &&
+      this.activeCourierJob.requiredFishRarity === rarity
+    ) {
+      this.activeCourierJob.pickedUp = true;
+      this.hudState.activeCourierJob = { ...this.activeCourierJob };
+      soundSystem.playBikeBell();
+      this.showNotification(
+        `Ikan segar ${template.name} dibeli (-$${buyPrice}) & siap diantar ke ${this.activeCourierJob.dropoffLabel}!`
+      );
+    } else {
+      this.showNotification(`Membeli ${template.name} [${size}] (-$${buyPrice}) ke tas.`);
+    }
+    saveGameData(this.saveData);
+    this.emitHUD();
+  }
+
+  public buyProperty(kind: PropertyKind) {
+    const def = PROPERTY_CATALOG.find((p) => p.kind === kind);
+    if (!def) return;
+    if (this.saveData.money < def.price) {
+      this.showNotification(`Saldo tidak cukup untuk membeli ${def.nameId} ($${def.price})!`);
+      return;
+    }
+    const list = Array.isArray(this.saveData.ownedProperties) ? [...this.saveData.ownedProperties] : [];
+    if (list.length >= 60) {
+      this.showNotification('Batas maksimal kepemilikan 60 properti tercapai.');
+      return;
+    }
+    this.saveData.money -= def.price;
+    const prop: OwnedProperty = {
+      propertyId: `prop_${kind}_${Date.now()}`,
+      kind,
+      purchasedAt: new Date().toISOString(),
+    };
+    list.push(prop);
+    this.saveData.ownedProperties = list;
+    this.hudState.money = this.saveData.money;
+    this.hudState.ownedProperties = [...list];
+    this.syncVaultInBackground({ action: 'buy_property', kind });
+    this.advanceMission('m_buy_property', 1);
+    this.gainXp(55);
+    this.persistProgress(true);
+    soundSystem.playMissionComplete();
+    this.showNotification(
+      `🏠 Berhasil membeli ${def.nameId} (-$${def.price})! Potensi sewa $${def.rentMin}–$${def.rentMax}/panen.`
+    );
+    this.emitHUD();
+  }
+
+  public collectPropertyRent() {
+    const owned = Array.isArray(this.saveData.ownedProperties) ? this.saveData.ownedProperties : [];
+    if (owned.length === 0) {
+      this.showNotification('Belum punya rumah/apartemen! Beli properti dulu untuk mendapat pemasukan sewa.');
+      return;
+    }
+    const now = Date.now();
+    const elapsedMs = now - this.propertyRentLastAtMs;
+    if (elapsedMs < 45_000) {
+      const wait = Math.ceil((45_000 - elapsedMs) / 1000);
+      this.showNotification(`Panen uang sewa properti siap lagi dalam ${wait} detik.`);
+      return;
+    }
+    const marketRoll = 0.85 + Math.random() * 0.4; // 0.85..1.25
+    const marketLabel =
+      marketRoll >= 1.15 ? 'Ramai Puncak' : marketRoll >= 1.0 ? 'Ramai' : marketRoll >= 0.92 ? 'Normal' : 'Sepi';
+    let total = 0;
+    const updated = owned.map((p) => {
+      const def = PROPERTY_CATALOG.find((d) => d.kind === p.kind);
+      if (!def) return p;
+      const baseRoll = def.rentMin + Math.floor(Math.random() * (def.rentMax - def.rentMin + 1));
+      const varied = Math.max(def.rentMin, Math.min(Math.round(def.rentMax * 1.15), Math.round(baseRoll * marketRoll)));
+      total += varied;
+      return { ...p, lastRentRoll: varied };
+    });
+    this.propertyRentLastAtMs = now;
+    this.saveData.ownedProperties = updated;
+    this.saveData.money += total;
+    this.lastRentSummary = {
+      total,
+      marketLabel,
+      collectedAtMs: now,
+      count: updated.length,
+    };
+    this.hudState.ownedProperties = [...updated];
+    this.hudState.money = this.saveData.money;
+    this.hudState.propertyRentCooldownSec = 45;
+    this.hudState.lastRentSummary = { ...this.lastRentSummary };
+    this.syncVaultInBackground({ action: 'collect_property_rent' });
+    this.gainXp(25);
+    this.persistProgress(true);
+    soundSystem.playCashRegister();
+    this.showNotification(`💰 Sewa ${updated.length} Properti Terkumpul: +$${total} (Pasar: ${marketLabel})!`);
     this.emitHUD();
   }
 
@@ -3066,6 +4605,7 @@ export class GameEngine {
   }
 
   public resetAllProgress() {
+    if (this.ridingDriverUid) this.exitPassengerRide();
     this.saveData = resetGameData();
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
     soundSystem.setVehicleVolume(this.saveData.settings.vehicleVolume ?? 0.5);
@@ -3074,11 +4614,25 @@ export class GameEngine {
     this.applyGraphicsQuality(this.saveData.settings.graphicsQuality);
     this.missions = hydrateMissions(this.saveData);
     this.activeCourierJob = null;
+    this.pendingJobOffer = null;
+    this.activeServiceTask = null;
+    this.timedRushMission = null;
+    this.serviceJobActive = false;
     this.stamina = 100;
+    this.staminaShieldTimer = 0;
+    this.turboBoostTimer = 0;
     this.lastSavedStamina = 100;
     this.lowStaminaWarned = false;
     this.hudState.money = this.saveData.money;
     this.hudState.stamina = 100;
+    this.hudState.staminaShieldTimer = 0;
+    this.hudState.turboBoostTimer = 0;
+    this.hudState.energyPacks = { shieldCount: 0, turboCount: 0, mealCount: 0 };
+    this.hudState.staminaBonusClaimed = false;
+    this.hudState.jobStreak = 0;
+    this.hudState.purchasedShopTags = [];
+    this.hudState.ownedProperties = [];
+    this.hudState.lastRentSummary = null;
     this.hudState.inventory = this.saveData.inventory;
     this.hudState.ownedVehicles = this.saveData.ownedVehicles;
     this.hudState.character = { ...this.saveData.character };
@@ -3087,8 +4641,13 @@ export class GameEngine {
     this.hudState.missions = this.missions;
     this.hudState.missionsActive = this.saveData.missionsActive;
     this.hudState.courierJobActive = this.saveData.courierJobActive;
+    this.hudState.serviceJobActive = false;
     this.hudState.activeCourierJob = null;
+    this.hudState.pendingJobOffer = null;
+    this.hudState.activeServiceTask = null;
+    this.hudState.timedRushMission = null;
     this.hudState.activeMission = this.saveData.missionsActive ? this.getFirstIncompleteMission() : null;
+    this.hudState.activeMissionTimeLeft = null;
     this.hudState.hasDeliveryPackage = false;
     this.showNotification(
       this.saveData.settings.language === 'en'
@@ -3100,7 +4659,7 @@ export class GameEngine {
 
   public buyOrSpawnVehicle(type: VehicleType) {
     const spec = VEHICLE_SPECS[type];
-    const owned = this.saveData.ownedVehicles.includes(type);
+    const owned = this.saveData.ownedVehicles.includes(type) || spec.price === 0;
     if (!owned) {
       if (this.saveData.money < spec.price) {
         this.showNotification(`Uang tidak cukup! Butuh $${spec.price}`);
@@ -3110,6 +4669,8 @@ export class GameEngine {
       this.saveData = unlockVehicleInSave(this.saveData, type);
       this.syncVaultInBackground({ action: 'buy_vehicle', vehicleType: type });
       soundSystem.playCashRegister();
+    } else if (!this.saveData.ownedVehicles.includes(type)) {
+      this.saveData = unlockVehicleInSave(this.saveData, type);
     }
 
     const targetWorldRoot = this.worldMode === 'personal_city' ? this.personalCityRoot : this.adventureRoot;
@@ -3261,43 +4822,118 @@ export class GameEngine {
     const actorY = this.activeVehicle ? this.activeVehicle.group.position.y : this.playerPos.y;
     const options: Array<NearbyInteractionOption & { execute: () => void }> = [];
 
-    // 1. Active Courier / Driver Job Pickup or Dropoff
-    if (this.saveData.courierJobActive && this.activeCourierJob) {
-      const target = this.activeCourierJob.pickedUp ? this.activeCourierJob.dropoffPos : this.activeCourierJob.pickupPos;
+    // 1. Active Courier / Driver / Food / Fish / House Service Pickup, Work or Dropoff
+    if (this.activeCourierJob && !this.activeServiceTask) {
+      const job = this.activeCourierJob;
+      const isService = job.jobKind === 'clean_house' || job.jobKind === 'repair_house';
+      const target = job.pickedUp ? job.dropoffPos : job.pickupPos;
       const dist = Math.hypot(actorPos.x - target.x, actorPos.z - target.z);
-      if (dist <= 13) {
-        const job = this.activeCourierJob;
+
+      if (isService && dist <= 13) {
         options.push({
-          id: 'courier_action',
-          label: job.pickedUp
-            ? isEn
-              ? `Deliver Cargo to ${job.dropoffLabel} (+$${job.reward})`
-              : `Serahkan Muatan di ${job.dropoffLabel} (+$${job.reward})`
-            : isEn
-            ? `Pick Up Cargo at ${job.pickupLabel}`
-            : `Ambil Muatan Kurir di ${job.pickupLabel}`,
-          kind: 'courier',
+          id: 'service_action',
+          label:
+            job.jobKind === 'clean_house'
+              ? isEn
+                ? `Start Cleaning House (${job.pickupLabel})`
+                : `Mulai Bersihkan Rumah (${job.pickupLabel})`
+              : isEn
+                ? `Start Repairing House (${job.pickupLabel})`
+                : `Mulai Perbaiki Rumah (${job.pickupLabel})`,
+          kind: 'service',
           distance: dist,
-          execute: () => {
-            if (!this.activeCourierJob) return;
-            if (!this.activeCourierJob.pickedUp) {
-              this.activeCourierJob.pickedUp = true;
-              this.hudState.activeCourierJob = { ...this.activeCourierJob };
-              soundSystem.playCashRegister();
-              this.showNotification(`Muatan diambil! Antar ke ${this.activeCourierJob.dropoffLabel}.`);
-            } else {
-              const reward = this.activeCourierJob.reward;
-              this.saveData.money += reward;
-              this.hudState.money = this.saveData.money;
-              this.syncVaultInBackground({ action: 'claim_courier_reward', amount: reward });
-              saveGameData(this.saveData);
-              soundSystem.playMissionComplete();
-              this.showNotification(`Pengantaran Selesai! Bayaran Kurir +$${reward}`);
-              this.assignNextCourierJob(true);
-            }
-            this.emitHUD();
-          },
+          execute: () => this.startServiceWork(job),
         });
+      } else if (!isService && dist <= 13) {
+        let canDeliverOrPick = true;
+        let actionLabel = job.pickedUp
+          ? isEn
+            ? `Deliver Order to ${job.dropoffLabel} (+$${job.reward})`
+            : `Serahkan Pesanan ke ${job.dropoffLabel} (+$${job.reward})`
+          : isEn
+            ? `Pick Up Cargo at ${job.pickupLabel}`
+            : `Ambil Muatan di ${job.pickupLabel}`;
+
+        if (!job.pickedUp && job.jobKind === 'food_shop') {
+          const tags = Array.isArray(this.saveData.purchasedShopTags) ? this.saveData.purchasedShopTags : [];
+          if (job.requiredItemTag && tags.includes(job.requiredItemTag)) {
+            actionLabel = `Siapkan ${job.requiredItemName} dari Tas`;
+          } else {
+            canDeliverOrPick = false;
+          }
+        } else if (!job.pickedUp && job.jobKind === 'fresh_fish') {
+          const hasFish = this.saveData.inventory.some((f) => f.rarity === job.requiredFishRarity);
+          if (hasFish) {
+            actionLabel = `Kemas ${job.requiredFishName} untuk Diantar`;
+          } else {
+            canDeliverOrPick = false;
+          }
+        }
+
+        if (canDeliverOrPick) {
+          options.push({
+            id: 'courier_action',
+            label: actionLabel,
+            kind: 'courier',
+            distance: dist,
+            execute: () => {
+              if (!this.activeCourierJob) return;
+              if (!this.activeCourierJob.pickedUp) {
+                if (this.activeCourierJob.jobKind === 'food_shop' && this.activeCourierJob.requiredItemTag) {
+                  const tags = Array.isArray(this.saveData.purchasedShopTags)
+                    ? [...this.saveData.purchasedShopTags]
+                    : [];
+                  const idx = tags.indexOf(this.activeCourierJob.requiredItemTag);
+                  if (idx !== -1) tags.splice(idx, 1);
+                  this.saveData.purchasedShopTags = tags;
+                  this.hudState.purchasedShopTags = [...tags];
+                }
+                this.activeCourierJob.pickedUp = true;
+                this.hudState.activeCourierJob = { ...this.activeCourierJob };
+                soundSystem.playCashRegister();
+                this.showNotification(`Siap diantar! Menuju ke ${this.activeCourierJob.dropoffLabel}.`);
+              } else {
+                const completedJob = this.activeCourierJob;
+                if (completedJob.jobKind === 'fresh_fish' && completedJob.requiredFishRarity) {
+                  const fishIdx = this.saveData.inventory.findIndex(
+                    (f) => f.rarity === completedJob.requiredFishRarity
+                  );
+                  if (fishIdx !== -1) {
+                    this.saveData.inventory.splice(fishIdx, 1);
+                    this.hudState.inventory = [...this.saveData.inventory];
+                  }
+                }
+                const reward = completedJob.reward;
+                this.saveData.money += reward;
+                const nextStreak = (this.saveData.jobStreak ?? 0) + 1;
+                this.saveData.jobStreak = nextStreak;
+                let streakNote = '';
+                if (nextStreak % 3 === 0) {
+                  const packs = this.saveData.energyPacks || { shieldCount: 0, turboCount: 0, mealCount: 0 };
+                  packs.mealCount += 1;
+                  this.saveData.energyPacks = packs;
+                  this.hudState.energyPacks = { ...packs };
+                  streakNote = ' · 🔥 Streak x3: +1 Paket Makan Stamina!';
+                }
+                this.hudState.jobStreak = nextStreak;
+                this.hudState.money = this.saveData.money;
+                this.syncVaultInBackground({ action: 'claim_courier_reward', amount: reward });
+                this.gainXp(completedJob.xpReward ?? 25);
+                this.completeTutorialStep('work');
+                this.completeTutorialStep('earn');
+                saveGameData(this.saveData);
+                soundSystem.playMissionComplete();
+                this.showNotification(`Pengantaran Selesai! Bayaran +$${reward}${streakNote}`);
+                this.activeCourierJob = null;
+                this.hudState.activeCourierJob = null;
+                if (this.saveData.courierJobActive) {
+                  this.assignNextCourierJob(true);
+                }
+              }
+              this.emitHUD();
+            },
+          });
+        }
       }
     }
 
@@ -3384,8 +5020,18 @@ export class GameEngine {
       });
     }
 
-    // 5. Enter nearby vehicles (on foot) OR Exit current vehicle
-    if (this.activeVehicle) {
+    // 5. Disembark passenger ride OR Exit current vehicle OR Enter nearby vehicles / remote bonceng
+    if (this.ridingDriverUid) {
+      options.push({
+        id: 'exit_passenger_ride',
+        label: isEn
+          ? `Get Off ${this.hudState.activeVehicleName}`
+          : `Turun dari Boncengan (${this.ridingDriverName})`,
+        kind: 'vehicle',
+        distance: 0.1,
+        execute: () => this.exitPassengerRide(),
+      });
+    } else if (this.activeVehicle) {
       const av = this.activeVehicle;
       options.push({
         id: 'exit_vehicle',
@@ -3395,6 +5041,41 @@ export class GameEngine {
         execute: () => this.exitVehicle(),
       });
     } else {
+      // 5a. Nearby remote multiplayer drivers accepting passengers (first-aboard drives, others bonceng!)
+      const localCityId = this.activePersonalCity?.cityId || '';
+      const remoteHosts: Array<{ actor: RemotePlayerActor; dist: number; maxP: number; occ: number }> = [];
+      for (const actor of this.remotePlayers.values()) {
+        const sameWorld =
+          actor.worldMode === this.worldMode &&
+          (this.worldMode === 'adventure_city' || actor.cityId === localCityId);
+        if (!sameWorld || !actor.vehicleType || !actor.vehicleMesh || actor.passengerOfUid) continue;
+        const maxP = getVehicleMaxPassengers(actor.vehicleType);
+        if (maxP <= 0) continue;
+        const d = Math.hypot(actor.currentPos.x - this.playerPos.x, actor.currentPos.z - this.playerPos.z);
+        if (d < 6.5) {
+          const { count } = this.getPassengerSeatsOnDriver(actor.uid, maxP);
+          remoteHosts.push({ actor, dist: d, maxP, occ: count });
+        }
+      }
+      remoteHosts.sort((a, b) => a.dist - b.dist);
+      for (let i = 0; i < Math.min(2, remoteHosts.length); i++) {
+        const { actor, dist, maxP, occ } = remoteHosts[i];
+        const vName = VEHICLE_SPECS[actor.vehicleType!]?.name || actor.vehicleType!;
+        const isFull = occ >= maxP;
+        options.push({
+          id: `bonceng_${actor.uid}`,
+          label: isFull
+            ? `${vName} (${actor.displayName}) Penuh (${occ + 1}/${maxP + 1})`
+            : isEn
+            ? `Hop on ${vName} w/ ${actor.displayName} (${occ + 1}/${maxP + 1})`
+            : `Bonceng ${actor.displayName} (${vName} · ${occ + 1}/${maxP + 1})`,
+          kind: 'vehicle',
+          distance: dist,
+          execute: () => this.enterRemotePassenger(actor),
+        });
+      }
+
+      // 5b. Nearby unoccupied parked vehicles (drive/control)
       const nearCars: Array<{ v: VehicleInstance; dist: number }> = [];
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
@@ -3408,27 +5089,29 @@ export class GameEngine {
       nearCars.sort((a, b) => a.dist - b.dist);
       for (let i = 0; i < Math.min(2, nearCars.length); i++) {
         const { v, dist } = nearCars[i];
-        const heliOwned = v.type !== 'helicopter' || this.saveData.ownedVehicles.includes('helicopter');
-        const vLabel =
-          v.type === 'helicopter'
-            ? heliOwned
-              ? isEn
-                ? `Fly ${v.name}`
-                : `Terbangkan ${v.name}`
-              : isEn
-              ? `Buy & Fly Helicopter ($${VEHICLE_SPECS.helicopter.price})`
-              : `Beli & Naik Helikopter ($${VEHICLE_SPECS.helicopter.price})`
-            : v.hasOpenCabin && v.hasNpcRider
-            ? isEn
-              ? `Ride Pillion on ${v.name}`
-              : `Bonceng ${v.name}`
-            : v.hasOpenCabin
-            ? isEn
-              ? `Ride ${v.name}`
-              : `Naik ${v.name}`
-            : isEn
-            ? `Drive ${v.name}`
-            : `Mengemudi ${v.name}`;
+        const spec = VEHICLE_SPECS[v.type];
+        const needsPurchase = spec.price > 0 && !this.saveData.ownedVehicles.includes(v.type);
+        const maxP = getVehicleMaxPassengers(v.type);
+        const capTag = maxP > 0 ? ` (1+${maxP})` : '';
+        const vLabel = needsPurchase
+          ? isEn
+            ? `Buy & Drive ${v.name} ($${spec.price})`
+            : `Beli & Naik ${v.name} ($${spec.price})`
+          : v.type === 'helicopter'
+          ? isEn
+            ? `Fly ${v.name}`
+            : `Terbangkan ${v.name}`
+          : v.hasOpenCabin && v.hasNpcRider
+          ? isEn
+            ? `Ride Pillion on ${v.name}`
+            : `Bonceng ${v.name}`
+          : v.hasOpenCabin
+          ? isEn
+            ? `Ride ${v.name}${capTag}`
+            : `Naik ${v.name}${capTag}`
+          : isEn
+          ? `Drive ${v.name}${capTag}`
+          : `Mengemudi ${v.name}${capTag}`;
         options.push({
           id: `veh_${v.group.id}`,
           label: vLabel,
@@ -3481,7 +5164,12 @@ export class GameEngine {
       return;
     }
 
-    // 0b. If currently riding the train, suspended monorail, or any Amusement Park ride, disembark cleanly!
+    // 0b. If currently riding as multiplayer passenger, train, suspended monorail, or park ride, disembark cleanly!
+    if (this.ridingDriverUid) {
+      this.hudState.interactionMenuOpen = false;
+      this.exitPassengerRide();
+      return;
+    }
     if (this.inTrain) {
       this.hudState.interactionMenuOpen = false;
       this.exitTrain();
@@ -3631,7 +5319,7 @@ export class GameEngine {
         rig.root.visible = true;
         rig.contactShadow.visible = false;
         rig.root.scale.setScalar(1.36);
-        rig.root.position.set(0, 0.24, -0.04);
+        rig.root.position.set(0, 0.30, -0.04);
         rig.root.rotation.set(0, 0, 0);
         rig.leftLegPivot.rotation.set(-1.12, 0, -0.22);
         rig.rightLegPivot.rotation.set(-1.12, 0, 0.22);
@@ -3641,6 +5329,7 @@ export class GameEngine {
         rig.rightArmPivot.rotation.set(-0.68, 0, 0.14);
         rig.leftElbowPivot.rotation.set(-0.48, 0, 0);
         rig.rightElbowPivot.rotation.set(-0.48, 0, 0);
+        this.alignRigSeatedBottomToLocalY(rig, 0.30, false);
       }
       this.showNotification(`Naik Komidi Putar (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
     } else if (rideType === 'swing') {
@@ -3651,16 +5340,17 @@ export class GameEngine {
         rig.root.visible = true;
         rig.contactShadow.visible = false;
         rig.root.scale.setScalar(1.36);
-        rig.root.position.set(0, -2.84, 0);
+        rig.root.position.set(0, -2.79, 0);
         rig.root.rotation.set(0, 0, 0);
-        rig.leftLegPivot.rotation.set(-1.15, 0, -0.06);
-        rig.rightLegPivot.rotation.set(-1.15, 0, 0.06);
-        rig.leftKneePivot.rotation.set(1.05, 0, 0);
-        rig.rightKneePivot.rotation.set(1.05, 0, 0);
+        rig.leftLegPivot.rotation.set(-1.38, 0, -0.06);
+        rig.rightLegPivot.rotation.set(-1.38, 0, 0.06);
+        rig.leftKneePivot.rotation.set(1.18, 0, 0);
+        rig.rightKneePivot.rotation.set(1.18, 0, 0);
         rig.leftArmPivot.rotation.set(-0.72, 0, -0.22);
         rig.rightArmPivot.rotation.set(-0.72, 0, 0.22);
         rig.leftElbowPivot.rotation.set(-0.55, 0, 0);
         rig.rightElbowPivot.rotation.set(-0.55, 0, 0);
+        this.alignRigSeatedBottomToLocalY(rig, -2.79, true);
       }
       this.showNotification(`Naik Ayunan Taman (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
     } else {
@@ -3669,16 +5359,17 @@ export class GameEngine {
       rig.root.visible = true;
       rig.contactShadow.visible = false;
       rig.root.scale.setScalar(1.36);
-      rig.root.position.set(0, -4.10, 0);
+      rig.root.position.set(0, -3.94, 0);
       rig.root.rotation.set(0, Math.PI / 2, 0);
-      rig.leftLegPivot.rotation.set(-0.52, 0, -0.08);
-      rig.rightLegPivot.rotation.set(-0.52, 0, 0.08);
-      rig.leftKneePivot.rotation.set(0.65, 0, 0);
-      rig.rightKneePivot.rotation.set(0.65, 0, 0);
+      rig.leftLegPivot.rotation.set(-1.46, 0, -0.08);
+      rig.rightLegPivot.rotation.set(-1.46, 0, 0.08);
+      rig.leftKneePivot.rotation.set(0.24, 0, 0);
+      rig.rightKneePivot.rotation.set(0.24, 0, 0);
       rig.leftArmPivot.rotation.set(-0.62, 0, -0.14);
       rig.rightArmPivot.rotation.set(-0.62, 0, 0.14);
       rig.leftElbowPivot.rotation.set(-0.45, 0, 0);
       rig.rightElbowPivot.rotation.set(-0.45, 0, 0);
+      this.alignRigSeatedBottomToLocalY(rig, -3.94, true);
       this.showNotification(`Naik Kapal Kora-Kora (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
     }
 
@@ -3747,6 +5438,12 @@ export class GameEngine {
 
   public openBusTransportModal() {
     if (!this.hudState.started || this.hudState.paused) return;
+    if (!this.isAuthenticated && this.authStateResolved) {
+      this.hudState.loginPromptOpen = true;
+      this.showNotification('Login dengan Google untuk memakai Bus Kota keluar area awal!');
+      this.emitHUD();
+      return;
+    }
     this.cancelFishing();
     this.hudState.busDestinations = this.world.getAllActiveBusStops();
     this.hudState.activeModal = 'bus_transport';
@@ -3832,12 +5529,21 @@ export class GameEngine {
   }
 
   private boardTrain(stationLoopDist?: number, stationName?: string) {
+    if (!this.isAuthenticated && this.authStateResolved) {
+      this.hudState.loginPromptOpen = true;
+      this.showNotification('Login dengan Google untuk naik Kereta Wisata!');
+      this.emitHUD();
+      return;
+    }
     if (!this.tryPayTransitFare(TRANSIT_FARES.train, 'Kereta Wisata')) {
       return;
     }
     this.cancelFishing();
     if (this.sittingBench) {
       this.standUpFromBench();
+    }
+    if (this.ridingDriverUid) {
+      this.exitPassengerRide();
     }
     if (this.activeVehicle) {
       this.exitVehicle();
@@ -3896,12 +5602,21 @@ export class GameEngine {
   }
 
   private boardCableCar(stationLoopDist?: number, stationName?: string) {
+    if (!this.isAuthenticated && this.authStateResolved) {
+      this.hudState.loginPromptOpen = true;
+      this.showNotification('Login dengan Google untuk naik KRL Gantung / Monorel!');
+      this.emitHUD();
+      return;
+    }
     if (!this.tryPayTransitFare(TRANSIT_FARES.cable_car, 'KRL Gantung / Monorel')) {
       return;
     }
     this.cancelFishing();
     if (this.sittingBench) {
       this.standUpFromBench();
+    }
+    if (this.ridingDriverUid) {
+      this.exitPassengerRide();
     }
     if (this.activeVehicle) {
       this.exitVehicle();
@@ -4123,8 +5838,47 @@ export class GameEngine {
     }
   }
 
+  private alignRigSeatedBottomToLocalY(
+    rig: WorldPlayerRig,
+    targetSeatY: number,
+    includeThighs = true
+  ) {
+    const parent = rig.root.parent || this.scene;
+    parent.updateMatrixWorld(true);
+    _invParentMat.copy(parent.matrixWorld).invert();
+    _sitBox.makeEmpty();
+    const visit = (obj: THREE.Object3D) => {
+      if (obj.name === 'KneeLeftPivot' || obj.name === 'KneeRightPivot' || obj.name === 'TorsoPivot') {
+        return;
+      }
+      if (
+        (obj as THREE.Mesh).isMesh &&
+        (obj.name === 'WaistBand' || (includeThighs && obj.name === 'Thigh'))
+      ) {
+        const m = obj as THREE.Mesh;
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+        if (m.geometry.boundingBox) {
+          _partBox.copy(m.geometry.boundingBox);
+          _partMat.multiplyMatrices(_invParentMat, m.matrixWorld);
+          _partBox.applyMatrix4(_partMat);
+          _sitBox.union(_partBox);
+        }
+      }
+      for (let i = 0; i < obj.children.length; i++) {
+        visit(obj.children[i]);
+      }
+    };
+    visit(rig.baseRig.pelvis);
+    if (!_sitBox.isEmpty() && Number.isFinite(_sitBox.min.y)) {
+      rig.root.position.y += targetSeatY - _sitBox.min.y;
+    }
+  }
+
   private sitOnParkBench(zone: InteractZone) {
     this.cancelFishing();
+    if (this.ridingDriverUid) {
+      this.exitPassengerRide();
+    }
     if (this.activeVehicle) {
       this.exitVehicle();
     }
@@ -4132,31 +5886,12 @@ export class GameEngine {
     const preSitY = this.playerPos.y;
     const preSitZ = this.playerPos.z;
     const yaw = zone.seatYaw ?? 0;
-    // zone.y stores the exact visual top surface height (seatTopY) of the bench/log.
-    // Modular character seated thighs rest at rig.root.y + ~0.61m -> place root at seatTopY - 0.61m for flush seating!
     const seatTopY = zone.y ?? 0.70;
-    const scaleRatio = this.playerRig.root.scale.y || CHARACTER_WORLD_SCALE;
-    const seatedBottomLocalY = Math.max(0.08, this.playerRig.baseRig.basePelvisY - 0.32);
-    const rootSitY = seatTopY - seatedBottomLocalY * scaleRatio;
     const sx = zone.x + Math.sin(yaw) * 0.05;
     const sz = zone.z + Math.cos(yaw) * 0.05;
-    this.sittingBench = {
-      x: zone.x,
-      y: seatTopY,
-      z: zone.z,
-      yaw,
-      preSitX,
-      preSitY,
-      preSitZ,
-    };
-    this.playerPos.set(sx, rootSitY, sz);
-    this.playerYaw = yaw;
-    this.playerVelY = 0;
-    this.isGrounded = true;
-    this.playerBlockedTimer = 0;
 
     const rig = this.playerRig;
-    rig.root.position.set(sx, rootSitY, sz);
+    rig.root.position.set(sx, seatTopY, sz);
     rig.root.rotation.set(0, yaw, 0);
     rig.root.visible = true;
     rig.leftLegPivot.rotation.set(-1.46, 0, -0.05);
@@ -4167,6 +5902,22 @@ export class GameEngine {
     rig.rightArmPivot.rotation.set(-0.24, 0, 0.15);
     rig.leftElbowPivot.rotation.set(-0.52, 0, 0);
     rig.rightElbowPivot.rotation.set(-0.52, 0, 0);
+    this.alignRigSeatedBottomToLocalY(rig, seatTopY, true);
+
+    this.sittingBench = {
+      x: zone.x,
+      y: seatTopY,
+      z: zone.z,
+      yaw,
+      preSitX,
+      preSitY,
+      preSitZ,
+    };
+    this.playerPos.copy(rig.root.position);
+    this.playerYaw = yaw;
+    this.playerVelY = 0;
+    this.isGrounded = true;
+    this.playerBlockedTimer = 0;
     const isEn = (this.saveData.settings.language ?? 'id') === 'en';
     let sitMsg = isEn
       ? 'Relaxing on the park bench. Press E or move to stand up.'
@@ -4245,15 +5996,19 @@ export class GameEngine {
   }
 
   private getStaminaSpeedMultiplier(isVehicle: boolean): number {
-    if (this.stamina >= 35) return 1.0;
+    const turboMult = this.turboBoostTimer > 0 ? (isVehicle ? 1.25 : 1.45) : 1.0;
+    const primaMult = this.stamina >= 80 ? (isVehicle ? 1.08 : 1.12) : 1.0;
+    if (this.stamina >= 35) return primaMult * turboMult;
     const t = THREE.MathUtils.clamp(this.stamina / 35, 0, 1);
-    return isVehicle ? THREE.MathUtils.lerp(0.74, 1.0, t) : THREE.MathUtils.lerp(0.68, 1.0, t);
+    const lowMult = isVehicle ? THREE.MathUtils.lerp(0.74, 1.0, t) : THREE.MathUtils.lerp(0.68, 1.0, t);
+    return lowMult * turboMult;
   }
 
   private consumeStaminaHours(deltaHours: number) {
     if (deltaHours <= 0) return;
-    // 1 full meal (100% stamina) lasts 5 full in-game days = 120 in-game hours
-    this.stamina = Math.max(0, this.stamina - (deltaHours / 120) * 100);
+    // 1 full meal (100% stamina) lasts 5 full in-game days = 120 in-game hours; Shield slows drain by 75%
+    const shieldFactor = this.staminaShieldTimer > 0 ? 0.25 : 1.0;
+    this.stamina = Math.max(0, this.stamina - (deltaHours / 120) * 100 * shieldFactor);
     if (Math.abs(this.stamina - this.lastSavedStamina) >= 2 || (this.stamina === 0 && this.lastSavedStamina > 0)) {
       this.saveData.stamina = Math.round(this.stamina);
       this.lastSavedStamina = this.stamina;
@@ -4264,8 +6019,8 @@ export class GameEngine {
       const isEn = (this.saveData.settings.language ?? 'id') === 'en';
       this.showNotification(
         isEn
-          ? 'Stamina is running low! Movement is slower — buy food at any shop to refill for 5 days.'
-          : 'Stamina mulai habis! Gerakan & kendaraan melambat — beli makanan di kedai untuk mengisi penuh (tahan 5 hari).'
+          ? 'Stamina is running low! Eat a food pack or buy food at any shop.'
+          : 'Stamina mulai habis! Gunakan Paket Makan / Klaim Bonus Stamina / beli makanan di kedai.'
       );
     }
   }
@@ -4274,76 +6029,18 @@ export class GameEngine {
     const rig = this.playerRig;
     rig.root.parent?.remove(rig.root);
     vehicle.bodyGroup.add(rig.root);
-    rig.root.visible = true;
+    rig.root.visible = !this.hideCharacter;
     rig.contactShadow.visible = false;
     rig.root.scale.setScalar(1.48);
-    rig.root.rotation.set(0, 0, 0);
 
-    const isPillion = vehicle.hasNpcRider;
-    if (vehicle.type === 'motorbike' || vehicle.type === 'street_naked') {
-      rig.root.position.set(0, isPillion ? 0.30 : 0.27, isPillion ? -0.58 : -0.06);
-    } else if (vehicle.type === 'motorsport') {
-      rig.root.position.set(0, isPillion ? 0.31 : 0.26, isPillion ? -0.58 : -0.03);
-    } else if (vehicle.type === 'cub') {
-      rig.root.position.set(0, isPillion ? 0.30 : 0.28, isPillion ? -0.56 : -0.10);
-    } else if (vehicle.type === 'scooter') {
-      rig.root.position.set(0, isPillion ? 0.31 : 0.30, isPillion ? -0.56 : -0.14);
-    } else if (vehicle.type === 'bicycle') {
-      rig.root.position.set(0, isPillion ? 0.19 : 0.29, isPillion ? -0.62 : -0.22);
-    } else if (vehicle.type === 'boat') {
-      rig.root.position.set(0, 0.17, 0.02);
-    } else {
-      // jetski
-      rig.root.position.set(0, 0.13, -0.16);
-    }
-
-    // Natural seated riding pose (arms gripping handlebars / waist / boat helm with bent elbows & knees!)
-    if (isPillion) {
-      rig.leftArmPivot.rotation.set(-0.58, 0, -0.12);
-      rig.rightArmPivot.rotation.set(-0.58, 0, 0.12);
-      rig.leftElbowPivot.rotation.set(-0.48, 0, 0);
-      rig.rightElbowPivot.rotation.set(-0.48, 0, 0);
-      rig.leftLegPivot.rotation.set(-0.92, 0, -0.24);
-      rig.rightLegPivot.rotation.set(-0.92, 0, 0.24);
-      rig.leftKneePivot.rotation.set(1.12, 0, 0);
-      rig.rightKneePivot.rotation.set(1.12, 0, 0);
-    } else if (vehicle.type === 'bicycle') {
-      rig.leftArmPivot.rotation.set(-0.82, 0, -0.12);
-      rig.rightArmPivot.rotation.set(-0.82, 0, 0.12);
-      rig.leftElbowPivot.rotation.set(-0.42, 0, 0);
-      rig.rightElbowPivot.rotation.set(-0.42, 0, 0);
-      rig.leftLegPivot.rotation.set(-0.72, 0, -0.16);
-      rig.rightLegPivot.rotation.set(-0.72, 0, 0.16);
-      rig.leftKneePivot.rotation.set(0.82, 0, 0);
-      rig.rightKneePivot.rotation.set(0.82, 0, 0);
-    } else if (vehicle.type === 'boat') {
-      rig.leftArmPivot.rotation.set(-0.52, 0, -0.12);
-      rig.rightArmPivot.rotation.set(-0.52, 0, 0.12);
-      rig.leftElbowPivot.rotation.set(-0.45, 0, 0);
-      rig.rightElbowPivot.rotation.set(-0.45, 0, 0);
-      rig.leftLegPivot.rotation.set(-1.15, 0, -0.12);
-      rig.rightLegPivot.rotation.set(-1.15, 0, 0.12);
-      rig.leftKneePivot.rotation.set(1.18, 0, 0);
-      rig.rightKneePivot.rotation.set(1.18, 0, 0);
-    } else if (vehicle.type === 'motorsport') {
-      rig.leftArmPivot.rotation.set(-0.96, 0, -0.12);
-      rig.rightArmPivot.rotation.set(-0.96, 0, 0.12);
-      rig.leftElbowPivot.rotation.set(-0.42, 0, 0);
-      rig.rightElbowPivot.rotation.set(-0.42, 0, 0);
-      rig.leftLegPivot.rotation.set(-0.98, 0, -0.22);
-      rig.rightLegPivot.rotation.set(-0.98, 0, 0.22);
-      rig.leftKneePivot.rotation.set(1.14, 0, 0);
-      rig.rightKneePivot.rotation.set(1.14, 0, 0);
-    } else {
-      rig.leftArmPivot.rotation.set(-0.88, 0, -0.12);
-      rig.rightArmPivot.rotation.set(-0.88, 0, 0.12);
-      rig.leftElbowPivot.rotation.set(-0.45, 0, 0);
-      rig.rightElbowPivot.rotation.set(-0.45, 0, 0);
-      rig.leftLegPivot.rotation.set(-0.94, 0, -0.22);
-      rig.rightLegPivot.rotation.set(-0.94, 0, 0.22);
-      rig.leftKneePivot.rotation.set(1.08, 0, 0);
-      rig.rightKneePivot.rotation.set(1.08, 0, 0);
-    }
+    const cfg = VEHICLE_SEAT_CONFIG[vehicle.type];
+    const isPillion = vehicle.hasNpcRider && Boolean(cfg && cfg.passengers.length > 0);
+    const slot = isPillion
+      ? cfg!.passengers[0]
+      : cfg?.driver ?? { x: 0, y: 0.27, z: -0.06, yaw: 0, pose: 'moto_driver' as const };
+    rig.root.position.set(slot.x, slot.y, slot.z);
+    rig.root.rotation.set(0, slot.yaw ?? 0, 0);
+    poseVehicleCharacterRig(rig, slot.pose);
   }
 
   private detachPlayerRigFromVehicle() {
@@ -4363,20 +6060,129 @@ export class GameEngine {
     rig.rightKneePivot.rotation.set(0, 0, 0);
   }
 
+  public enterRemotePassenger(driverActor: RemotePlayerActor) {
+    if (!driverActor.vehicleType || !driverActor.vehicleMesh || driverActor.passengerOfUid) {
+      this.showNotification('Kendaraan teman sudah tidak aktif.');
+      return;
+    }
+    const maxP = getVehicleMaxPassengers(driverActor.vehicleType);
+    if (maxP <= 0) {
+      this.showNotification('Kendaraan ini hanya untuk 1 pengemudi.');
+      return;
+    }
+    const { firstFreeSeat } = this.getPassengerSeatsOnDriver(driverActor.uid, maxP);
+    if (firstFreeSeat === null) {
+      this.showNotification(`Kendaraan penuh! Maksimal ${maxP} penumpang bonceng (${maxP + 1} orang total).`);
+      return;
+    }
+
+    this.cancelFishing();
+    if (this.sittingBench) this.standUpFromBench();
+    if (this.inTrain) this.exitTrain();
+    if (this.inCableCar) this.exitCableCar();
+    if (this.inFerrisWheel || this.activeParkRide) this.exitParkRide();
+    if (this.activeVehicle) this.exitVehicle();
+
+    this.ridingDriverUid = driverActor.uid;
+    this.ridingDriverName = driverActor.displayName;
+    this.ridingSeatIndex = firstFreeSeat;
+
+    const seatCfg = VEHICLE_SEAT_CONFIG[driverActor.vehicleType];
+    if (!seatCfg || seatCfg.passengers.length === 0) {
+      this.ridingDriverUid = null;
+      this.showNotification('Kursi penumpang tidak tersedia pada kendaraan ini.');
+      return;
+    }
+    const slot = seatCfg.passengers[Math.min(seatCfg.passengers.length - 1, firstFreeSeat)];
+    const rig = this.playerRig;
+    rig.root.parent?.remove(rig.root);
+    driverActor.vehicleMesh.bodyGroup.add(rig.root);
+    rig.contactShadow.visible = false;
+    rig.root.scale.setScalar(1.48);
+    rig.root.position.set(slot.x, slot.y, slot.z);
+    rig.root.rotation.set(0, slot.yaw ?? 0, 0);
+    rig.root.visible = !this.hideCharacter;
+    poseVehicleCharacterRig(rig, slot.pose);
+
+    const vName = VEHICLE_SPECS[driverActor.vehicleType]?.name || driverActor.vehicleType;
+    this.playerPos.copy(driverActor.currentPos);
+    this.playerYaw = driverActor.currentYaw;
+    this.camYaw = driverActor.currentYaw;
+
+    this.hudState.inVehicle = true;
+    this.hudState.inBoat = false;
+    this.hudState.inHelicopter = driverActor.vehicleType === 'helicopter';
+    this.hudState.inBus = driverActor.vehicleType === 'bus' || driverActor.vehicleType === 'citybus';
+    this.hudState.isPillion = true;
+    this.hudState.ridingDriverName = driverActor.displayName;
+    this.hudState.activeVehicleName = vName;
+    this.hudState.passengerCount = firstFreeSeat + 1;
+    this.hudState.maxPassengers = maxP;
+    this.hudState.speedKmh = driverActor.speedKmh;
+
+    soundSystem.playBikeBell();
+    this.forcePresencePublish();
+    this.showNotification(
+      `Ikut bonceng ${driverActor.displayName} di ${vName} (Kursi #${firstFreeSeat + 1})! Supir: ${driverActor.displayName}. Tekan E untuk turun.`
+    );
+    this.emitHUD();
+  }
+
+  public exitPassengerRide(customNote?: string) {
+    if (!this.ridingDriverUid) return;
+    const driverActor = this.remotePlayers.get(this.ridingDriverUid);
+    const vName = this.hudState.activeVehicleName || 'kendaraan';
+    const basePos = driverActor ? driverActor.currentPos : this.playerPos;
+    const yaw = driverActor ? driverActor.currentYaw : this.playerYaw;
+
+    this.ridingDriverUid = null;
+    this.ridingDriverName = '';
+    this.ridingSeatIndex = 0;
+
+    this.detachPlayerRigFromVehicle();
+    const exitX = basePos.x + Math.cos(yaw) * 2.1;
+    const exitZ = basePos.z - Math.sin(yaw) * 2.1;
+    const groundY = this.getActiveGroundHeight(exitX, exitZ, basePos.y);
+    this.playerPos.set(exitX, groundY, exitZ);
+    this.playerYaw = yaw;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.playerRig.root.visible = !this.hideCharacter;
+
+    this.hudState.inVehicle = false;
+    this.hudState.inBoat = false;
+    this.hudState.inHelicopter = false;
+    this.hudState.inBus = false;
+    this.hudState.isPillion = false;
+    this.hudState.ridingDriverName = null;
+    this.hudState.activeVehicleName = '';
+    this.hudState.passengerCount = 0;
+    this.hudState.maxPassengers = 0;
+    this.hudState.speedKmh = 0;
+
+    this.forcePresencePublish();
+    this.showNotification(customNote || `Turun dari boncengan ${vName}.`);
+    this.emitHUD();
+  }
+
   public enterVehicle(vehicle: VehicleInstance, options?: { skipFare?: boolean }) {
-    if (vehicle.type === 'helicopter' && !this.saveData.ownedVehicles.includes('helicopter')) {
-      const heliPrice = VEHICLE_SPECS.helicopter.price;
-      if (this.saveData.money < heliPrice) {
+    if (this.ridingDriverUid) {
+      this.exitPassengerRide();
+    }
+
+    const spec = VEHICLE_SPECS[vehicle.type];
+    if (spec.price > 0 && !this.saveData.ownedVehicles.includes(vehicle.type)) {
+      if (this.saveData.money < spec.price) {
         this.showNotification(
-          `Helikopter VIP mahal! Butuh $${heliPrice} untuk membeli & menerbangkannya (Uangmu: $${this.saveData.money}).`
+          `${spec.name} kendaraan berbayar! Butuh $${spec.price} untuk membeli & mengendarainya (Uangmu: $${this.saveData.money}).`
         );
         return;
       }
-      this.saveData.money -= heliPrice;
-      this.saveData = unlockVehicleInSave(this.saveData, 'helicopter');
+      this.saveData.money -= spec.price;
+      this.saveData = unlockVehicleInSave(this.saveData, vehicle.type);
       this.hudState.money = this.saveData.money;
       this.hudState.ownedVehicles = [...this.saveData.ownedVehicles];
-      this.syncVaultInBackground({ action: 'buy_vehicle', vehicleType: 'helicopter' });
+      this.syncVaultInBackground({ action: 'buy_vehicle', vehicleType: vehicle.type });
       soundSystem.playCashRegister();
       this.persistProgress(true);
     }
@@ -4424,7 +6230,7 @@ export class GameEngine {
       const vehKind = vehicle.type === 'bicycle' ? 'sepeda' : 'motor';
       this.showNotification(`Bonceng ${vehicle.name}! Kamu yang mengendalikan ${vehKind}.`);
     } else {
-      // Mount player's exact customized character directly onto the motorbike / scooter / bicycle / jetski!
+      // Mount player's exact customized character directly onto the open vehicle / cargo pickup / cabrio / jeep!
       vehicle.driverDummy.visible = false;
       vehicle.passengerDummy.visible = false;
       this.attachPlayerRigToVehicle(vehicle);
@@ -4432,6 +6238,7 @@ export class GameEngine {
     }
 
     const isHeli = vehicle.type === 'helicopter';
+    const maxP = getVehicleMaxPassengers(vehicle.type);
     this.hudState.inVehicle = true;
     this.hudState.inBoat = vehicle.type === 'boat';
     this.hudState.inHelicopter = isHeli;
@@ -4445,6 +6252,11 @@ export class GameEngine {
         )
       : 0;
     this.hudState.inBus = vehicle.type === 'bus';
+    this.hudState.ridingDriverName = null;
+    this.hudState.maxPassengers = maxP;
+    this.hudState.passengerCount = this.localPlayerUid
+      ? this.getPassengerSeatsOnDriver(this.localPlayerUid, maxP).count
+      : 0;
     this.hudState.activeVehicleName = vehicle.name;
     this.hudState.fuel = vehicle.type === 'bicycle' ? 100 : Math.round(vehicle.fuel);
     this.hudState.vehicleHealth = Math.round(vehicle.health);
@@ -4466,12 +6278,17 @@ export class GameEngine {
       this.showNotification('Naik Perahu Mancing (Gratis)! Tekan F kapan saja di atas air.');
     } else if (vehicle.type === 'bus' && !options?.skipFare) {
       this.showNotification(`Naik Bus Kota (-$${TRANSIT_FARES.bus})! Tekan tombol Tujuan Bus untuk langsung ke kota/lokasi tujuan.`);
+    } else if (maxP > 0 && !vehicle.hasNpcRider) {
+      this.showNotification(
+        `Mengemudikan ${vehicle.name}! Kamu supir pertama · Hingga ${maxP} teman bisa ikut naik bonceng (Tekan E dekat kendaraanmu).`
+      );
     }
     if (vehicle.group.parent !== this.scene) {
       this.scene.add(vehicle.group);
     }
     this.advanceMission('m_drive', 1);
     this.completeTutorialStep('drive');
+    this.forcePresencePublish();
     this.emitHUD();
   }
 
@@ -4588,7 +6405,11 @@ export class GameEngine {
     this.hudState.altitude = 0;
     this.hudState.inBus = false;
     this.hudState.isPillion = false;
+    this.hudState.ridingDriverName = null;
+    this.hudState.passengerCount = 0;
+    this.hudState.maxPassengers = 0;
     this.hudState.speedKmh = 0;
+    this.forcePresencePublish();
     this.emitHUD();
   }
 
@@ -4786,8 +6607,23 @@ export class GameEngine {
     this.hudState.lastCaughtFish = caught;
     this.hudState.inventory = [...this.saveData.inventory];
 
-    soundSystem.playMissionComplete();
-    this.showNotification(`Berhasil menangkap ${caught.name} [${tier.size}] (${weight} kg) senilai $${finalPrice}!`);
+    if (
+      this.activeCourierJob &&
+      this.activeCourierJob.jobKind === 'fresh_fish' &&
+      !this.activeCourierJob.pickedUp &&
+      this.activeCourierJob.requiredFishRarity === caught.rarity
+    ) {
+      this.activeCourierJob.pickedUp = true;
+      this.hudState.activeCourierJob = { ...this.activeCourierJob };
+      soundSystem.playBikeBell();
+      this.showNotification(
+        `🐟 Tangkapan ${caught.name} cocok dengan pesanan kurir! Antar ke ${this.activeCourierJob.dropoffLabel} (+$${this.activeCourierJob.reward}).`
+      );
+    } else {
+      soundSystem.playMissionComplete();
+      this.showNotification(`Berhasil menangkap ${caught.name} [${tier.size}] (${weight} kg) senilai $${finalPrice}!`);
+    }
+
     this.advanceMission('m_fish3', 1);
     this.gainXp(18);
     this.completeTutorialStep('work');
@@ -4863,9 +6699,10 @@ export class GameEngine {
   }
 
   private advanceMission(missionId: string, amount: number) {
-    if (!this.saveData.missionsActive) return;
     const m = this.missions.find((item) => item.id === missionId);
     if (!m || m.completed) return;
+    const isSpecialCat = m.category === 'service' || m.category === 'property';
+    if (!this.saveData.missionsActive && !isSpecialCat) return;
 
     m.progress = Math.min(m.goal, m.progress + amount);
     if (m.progress >= m.goal) {
@@ -4875,7 +6712,12 @@ export class GameEngine {
       }
       this.saveData.money += m.reward;
       this.hudState.money = this.saveData.money;
-      this.hudState.activeMission = this.getFirstIncompleteMission();
+      const nextActive = this.saveData.missionsActive ? this.getFirstIncompleteMission() : null;
+      this.hudState.activeMission = nextActive;
+      this.hudState.activeMissionTimeLeft =
+        nextActive?.timeLimitSec !== undefined
+          ? Math.ceil(nextActive.timeLeftSec ?? nextActive.timeLimitSec)
+          : null;
       this.syncVaultInBackground({ action: 'claim_mission', missionId: m.id });
       this.gainXp(45);
       this.completeTutorialStep('work');
@@ -5373,10 +7215,12 @@ export class GameEngine {
       const yawRate = isAirborne ? v.handling * 0.82 : 0.72;
       v.group.rotation.y += v.steering * yawRate * dt;
 
-      // Forward / reverse flight airspeed
+      // Forward / reverse flight airspeed (boosted by stamina Prima / Turbo Elixir)
+      const heliBoost = this.getStaminaSpeedMultiplier(true);
+      const heliMax = v.maxSpeed * heliBoost;
       const targetAirSpeed = canFly && isAirborne
         ? throttle > 0
-          ? throttle * v.maxSpeed
+          ? throttle * heliMax
           : throttle * 16
         : 0;
       const dragRate = Math.abs(throttle) > 0.08 ? 2.4 : 1.7;
@@ -5479,11 +7323,12 @@ export class GameEngine {
     const canAccelerate = isBicycle || v.fuel > 0;
     const vehicleStaminaMult = this.getStaminaSpeedMultiplier(true);
     const effectiveMaxSpeed = (isSubmerged ? v.maxSpeed * 0.62 : v.maxSpeed) * vehicleStaminaMult;
+    const turboAccelMult = this.turboBoostTimer > 0 ? 1.35 : 1.0;
     if (this.effectiveBrake) {
       v.speed = THREE.MathUtils.damp(v.speed, 0, 5.5, dt);
     } else if (Math.abs(throttle) > 0.05 && canAccelerate) {
       const targetMax = throttle > 0 ? effectiveMaxSpeed : -effectiveMaxSpeed * 0.45;
-      v.speed = THREE.MathUtils.damp(v.speed, targetMax * Math.abs(throttle), v.acceleration * 0.08, dt);
+      v.speed = THREE.MathUtils.damp(v.speed, targetMax * Math.abs(throttle), v.acceleration * 0.08 * turboAccelMult, dt);
     } else {
       v.speed = THREE.MathUtils.damp(v.speed, 0, 1.8, dt);
     }
@@ -6007,7 +7852,15 @@ export class GameEngine {
 
     this.restoreHiddenFerrisCabin();
 
-    const targetObjPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+    const ridingDriver = this.ridingDriverUid ? this.remotePlayers.get(this.ridingDriverUid) : undefined;
+    const ridingValid =
+      Boolean(ridingDriver && ridingDriver.root.visible && ridingDriver.vehicleType && ridingDriver.vehicleMesh);
+
+    const targetObjPos = this.activeVehicle
+      ? this.activeVehicle.group.position
+      : ridingValid
+      ? ridingDriver!.currentPos
+      : this.playerPos;
 
     // First-Person Cockpit POV when Hide Karakter is ON while driving any vehicle
     if (this.activeVehicle && this.hideCharacter) {
@@ -6067,7 +7920,7 @@ export class GameEngine {
     this.cockpitSystem?.hide();
 
     // First-Person On-Foot / Bench / Fishing POV when Hide Karakter is ON
-    if (!this.activeVehicle && this.hideCharacter) {
+    if (!this.activeVehicle && !ridingValid && this.hideCharacter) {
       this.playerRig.root.visible = false;
       const walkBob =
         this.playerIsMovingNow && this.isGrounded && !this.sittingBench
@@ -6089,7 +7942,9 @@ export class GameEngine {
     }
 
     if (this.playerRig) {
-      const shouldShowRig = !this.activeVehicle || this.activeVehicle.hasOpenCabin;
+      const shouldShowRig = ridingValid
+        ? !this.hideCharacter
+        : !this.activeVehicle || this.activeVehicle.hasOpenCabin;
       this.playerRig.root.visible = shouldShowRig;
     }
 
@@ -6126,9 +7981,10 @@ export class GameEngine {
         targetObjPos.y < room.ceilingY - 0.1
     );
 
-    const isBus = this.activeVehicle?.type === 'bus' || this.activeVehicle?.type === 'citybus';
-    const isHeli = this.activeVehicle?.type === 'helicopter';
-    const baseDist = this.activeVehicle
+    const camVehType = this.activeVehicle?.type ?? ridingDriver?.vehicleType;
+    const isBus = camVehType === 'bus' || camVehType === 'citybus';
+    const isHeli = camVehType === 'helicopter';
+    const baseDist = camVehType
       ? this.cameraMode === 'far_chase'
         ? isHeli
           ? 18.2
@@ -6139,7 +7995,7 @@ export class GameEngine {
         ? 13.2
         : isBus
         ? 11.8
-        : this.activeVehicle.type === 'boxtruck'
+        : camVehType === 'boxtruck'
         ? 10.4
         : 9.2
       : this.cameraMode === 'far_chase'
@@ -8210,8 +10066,24 @@ export class GameEngine {
     }
 
     if (this.saveData.missionsActive) {
-      if (Math.hypot(this.playerPos.x - 68, this.playerPos.z - 22) < 14) {
+      if (Math.hypot(this.playerPos.x - 68, this.playerPos.z - 22) < 18) {
         this.advanceMission('m_lake', 1);
+        const ml = this.missions.find((ms) => ms.id === 'm_timed_lake');
+        if (ml && !ml.completed && (ml.timeLeftSec ?? 1) > 0) {
+          this.advanceMission('m_timed_lake', 1);
+        }
+      }
+      if (Math.hypot(this.playerPos.x - 217, this.playerPos.z - 196) < 26) {
+        const ms = this.missions.find((it) => it.id === 'm_timed_sakura');
+        if (ms && !ms.completed && (ms.timeLeftSec ?? 1) > 0) {
+          this.advanceMission('m_timed_sakura', 1);
+        }
+      }
+      if (Math.hypot(this.playerPos.x - 0, this.playerPos.z - -320) < 30) {
+        const mn = this.missions.find((it) => it.id === 'm_timed_north');
+        if (mn && !mn.completed && (mn.timeLeftSec ?? 1) > 0) {
+          this.advanceMission('m_timed_north', 1);
+        }
       }
       if (
         (Math.abs(this.playerPos.x) < 7 && Math.abs(this.playerPos.z - -70) < 14 && this.playerPos.y > 3.2) ||
@@ -8236,6 +10108,18 @@ export class GameEngine {
       this.hudState.nearbyPrompt = prompt;
       this.hudState.nearbyActionType = actionType;
       this.hudState.canEnterVehicle = false;
+      this.hudState.canFish = false;
+      return;
+    }
+
+    if (this.ridingDriverUid) {
+      const occ = this.hudState.passengerCount ?? 1;
+      const maxP = this.hudState.maxPassengers ?? 3;
+      prompt = `Bonceng ${this.ridingDriverName} (${this.hudState.activeVehicleName} · ${occ + 1}/${maxP + 1}) · Tekan E untuk Turun`;
+      actionType = 'vehicle';
+      this.hudState.nearbyPrompt = prompt;
+      this.hudState.nearbyActionType = actionType;
+      this.hudState.canEnterVehicle = true;
       this.hudState.canFish = false;
       return;
     }
@@ -8277,14 +10161,40 @@ export class GameEngine {
       return;
     }
 
-    // Check active Courier / Driver pickup or dropoff target first
-    if (this.saveData.courierJobActive && this.activeCourierJob) {
-      const target = this.activeCourierJob.pickedUp ? this.activeCourierJob.dropoffPos : this.activeCourierJob.pickupPos;
+    // Check active Courier / Driver / House Service pickup or dropoff target first
+    if (this.activeCourierJob && !this.activeServiceTask) {
+      const job = this.activeCourierJob;
+      const isService = job.jobKind === 'clean_house' || job.jobKind === 'repair_house';
+      const target = job.pickedUp ? job.dropoffPos : job.pickupPos;
       if (Math.hypot(this.playerPos.x - target.x, this.playerPos.z - target.z) <= 13) {
-        prompt = this.activeCourierJob.pickedUp
-          ? `Tekan (E) Selesaikan Pengantaran di ${this.activeCourierJob.dropoffLabel} (+$${this.activeCourierJob.reward})`
-          : `Tekan (E) Ambil Muatan Kurir di ${this.activeCourierJob.pickupLabel}`;
-        actionType = 'courier';
+        if (isService) {
+          prompt =
+            job.jobKind === 'clean_house'
+              ? `Tekan (E) Bersihkan Rumah (${job.pickupLabel}) (+$${job.reward})`
+              : `Tekan (E) Perbaiki Rumah (${job.pickupLabel}) (+$${job.reward})`;
+          actionType = 'service';
+        } else if (job.pickedUp) {
+          prompt = `Tekan (E) Serahkan Pesanan ke ${job.dropoffLabel} (+$${job.reward})`;
+          actionType = 'courier';
+        } else if (job.jobKind === 'food_shop') {
+          const hasTag =
+            job.requiredItemTag &&
+            Array.isArray(this.saveData.purchasedShopTags) &&
+            this.saveData.purchasedShopTags.includes(job.requiredItemTag);
+          prompt = hasTag
+            ? `Tekan (E) Siapkan ${job.requiredItemName} dari Tas`
+            : `Masuk Kedai & Beli ${job.requiredItemName} (Bebas kedai mana saja!)`;
+          actionType = 'courier';
+        } else if (job.jobKind === 'fresh_fish') {
+          const hasFish = this.saveData.inventory.some((f) => f.rarity === job.requiredFishRarity);
+          prompt = hasFish
+            ? `Tekan (E) Kemas ${job.requiredFishName} untuk Diantar`
+            : `Pancing atau Beli ${job.requiredFishName} di Pasar Ikan (E)`;
+          actionType = 'courier';
+        } else {
+          prompt = `Tekan (E) Ambil Muatan di ${job.pickupLabel}`;
+          actionType = 'courier';
+        }
       }
     }
 
@@ -8326,16 +10236,56 @@ export class GameEngine {
     }
 
     if (!this.activeVehicle) {
+      const localCityId = this.activePersonalCity?.cityId || '';
+      let nearestRemoteHost: { actor: RemotePlayerActor; dist: number; maxP: number; occ: number } | null = null;
+      for (const actor of this.remotePlayers.values()) {
+        const sameWorld =
+          actor.worldMode === this.worldMode &&
+          (this.worldMode === 'adventure_city' || actor.cityId === localCityId);
+        if (!sameWorld || !actor.vehicleType || !actor.vehicleMesh || actor.passengerOfUid) continue;
+        const maxP = getVehicleMaxPassengers(actor.vehicleType);
+        if (maxP <= 0) continue;
+        const d = Math.hypot(actor.currentPos.x - this.playerPos.x, actor.currentPos.z - this.playerPos.z);
+        if (d < 6.5 && (!nearestRemoteHost || d < nearestRemoteHost.dist)) {
+          nearestRemoteHost = {
+            actor,
+            dist: d,
+            maxP,
+            occ: this.getPassengerSeatsOnDriver(actor.uid, maxP).count,
+          };
+        }
+      }
+      if (nearestRemoteHost) {
+        canEnter = true;
+        if (!prompt) {
+          const vName = VEHICLE_SPECS[nearestRemoteHost.actor.vehicleType!]?.name || nearestRemoteHost.actor.vehicleType!;
+          prompt =
+            nearestRemoteHost.occ >= nearestRemoteHost.maxP
+              ? `${vName} (${nearestRemoteHost.actor.displayName}) Penuh (${nearestRemoteHost.occ + 1}/${nearestRemoteHost.maxP + 1})`
+              : `Tekan INTERAKSI (E) untuk Bonceng ${nearestRemoteHost.actor.displayName} (${vName} · ${nearestRemoteHost.occ + 1}/${nearestRemoteHost.maxP + 1})`;
+          actionType = 'vehicle';
+        }
+      }
+
       const car = this.findNearestVehicle(this.playerPos.x, this.playerPos.z, 5.2);
       if (car) {
         canEnter = true;
         if (!prompt) {
-          if (car.hasOpenCabin && car.hasNpcRider) {
+          const spec = VEHICLE_SPECS[car.type];
+          const needsPurchase = spec.price > 0 && !this.saveData.ownedVehicles.includes(car.type);
+          const maxP = getVehicleMaxPassengers(car.type);
+          if (needsPurchase) {
+            prompt = `Tekan INTERAKSI (E) untuk Beli & Naik ${car.name} ($${spec.price})`;
+          } else if (car.hasOpenCabin && car.hasNpcRider) {
             prompt = `Tekan INTERAKSI (E) untuk Bonceng ${car.name} (Kamu yang Kontrol)`;
           } else if (car.hasOpenCabin) {
-            prompt = `Tekan INTERAKSI (E) untuk Naik ${car.name}`;
+            prompt = maxP > 0
+              ? `Tekan INTERAKSI (E) untuk Naik ${car.name} (Supir + ${maxP} Bonceng)`
+              : `Tekan INTERAKSI (E) untuk Naik ${car.name}`;
           } else {
-            prompt = `Tekan INTERAKSI (E) untuk Mengemudi ${car.name}`;
+            prompt = maxP > 0
+              ? `Tekan INTERAKSI (E) untuk Mengemudi ${car.name} (Supir + ${maxP} Bonceng)`
+              : `Tekan INTERAKSI (E) untuk Mengemudi ${car.name}`;
           }
           actionType = 'vehicle';
         }
@@ -8441,6 +10391,67 @@ export class GameEngine {
         if (this.speedBoostTimer > 0) {
           this.speedBoostTimer = Math.max(0, this.speedBoostTimer - dt);
         }
+        if (this.staminaShieldTimer > 0) {
+          this.staminaShieldTimer = Math.max(0, this.staminaShieldTimer - dt);
+          this.saveData.staminaShieldTimer = Math.ceil(this.staminaShieldTimer);
+        }
+        if (this.turboBoostTimer > 0) {
+          this.turboBoostTimer = Math.max(0, this.turboBoostTimer - dt);
+          this.saveData.turboBoostTimer = Math.ceil(this.turboBoostTimer);
+        }
+        if (this.activeServiceTask && this.sleepTimer <= 0) {
+          const mult = this.turboBoostTimer > 0 ? 2.0 : this.stamina >= 80 ? 1.25 : 1.0;
+          this.activeServiceTask.speedMult = mult;
+          this.activeServiceTask.progress = Math.min(
+            1,
+            this.activeServiceTask.progress + (dt * mult) / Math.max(1, this.activeServiceTask.durationSec)
+          );
+          this.hudState.activeServiceTask = { ...this.activeServiceTask };
+          if (this.activeServiceTask.progress >= 1) {
+            this.completeActiveServiceTask();
+          }
+        }
+        if (this.sleepTimer <= 0) {
+          // Tick timed story mission countdown
+          if (this.saveData.missionsActive) {
+            const am = this.hudState.activeMission?.id
+              ? this.missions.find((m) => m.id === this.hudState.activeMission!.id)
+              : this.getFirstIncompleteMission();
+            if (am && !am.completed && am.timeLimitSec) {
+              const prevLeft = am.timeLeftSec ?? am.timeLimitSec;
+              const nextLeft = Math.max(0, prevLeft - dt);
+              am.timeLeftSec = nextLeft;
+              if (nextLeft <= 0 && prevLeft > 0 && this.timedStoryNotifiedId !== am.id) {
+                this.timedStoryNotifiedId = am.id;
+                this.showNotification(`⏱️ Waktu habis untuk ${am.title}! Buka Tugas & Job untuk mengulang.`);
+              }
+            }
+          }
+          // Tick repeatable Timed Rush Mission
+          if (this.timedRushMission && this.timedRushMission.status === 'active') {
+            this.timedRushMission.timeLeftSec = Math.max(0, this.timedRushMission.timeLeftSec - dt);
+            const distRush = Math.hypot(
+              this.playerPos.x - this.timedRushMission.targetPos.x,
+              this.playerPos.z - this.timedRushMission.targetPos.z
+            );
+            if (distRush <= 24) {
+              const r = this.timedRushMission.reward;
+              const dest = this.timedRushMission.destinationName;
+              this.timedRushMission.status = 'completed';
+              this.saveData.money += r;
+              this.hudState.money = this.saveData.money;
+              this.syncVaultInBackground({ action: 'claim_timed_mission', amount: r });
+              this.gainXp(35);
+              this.persistProgress(true);
+              soundSystem.playMissionComplete();
+              this.showNotification(`🏆 Misi Kilat Berhasil ke ${dest}! Hadiah +$${r}!`);
+            } else if (this.timedRushMission.timeLeftSec <= 0) {
+              this.timedRushMission.status = 'expired';
+              this.showNotification(`⏱️ Waktu Misi Kilat ke ${this.timedRushMission.destinationName} habis!`);
+            }
+            this.hudState.timedRushMission = { ...this.timedRushMission };
+          }
+        }
         if (this.sleepTimer > 0) {
           this.sleepTimer -= dt;
           if (this.sleepTimer <= 0) {
@@ -8456,24 +10467,83 @@ export class GameEngine {
           }
         }
         if (
+          !this.ridingDriverUid &&
           !this.inTrain &&
           !this.inCableCar &&
           !this.inFerrisWheel &&
           !this.activeParkRide &&
+          !this.activeServiceTask &&
           this.sleepTimer <= 0 &&
+          !this.hudState.loginPromptOpen &&
           this.hudState.activeModal !== 'character' &&
           this.hudState.activeModal !== 'retail_shop' &&
           this.hudState.activeModal !== 'elevator' &&
           this.hudState.activeModal !== 'bus_transport' &&
           this.hudState.activeModal !== 'fish_market' &&
           this.hudState.activeModal !== 'tunnel_portal' &&
-          this.hudState.activeModal !== 'profile'
+          this.hudState.activeModal !== 'profile' &&
+          this.hudState.activeModal !== 'jobs' &&
+          this.hudState.activeModal !== 'properties'
         ) {
           if (this.activeVehicle) {
             this.playerIsMovingNow = false;
             this.updateActiveVehicle(dt);
           } else {
             this.updatePlayer(dt);
+          }
+
+          // Unauthenticated guest: allow walking up to 1 house block radius from starting stand point, then require login
+          if (!this.isAuthenticated && this.authStateResolved) {
+            const gDx = this.playerPos.x - this.guestOriginPos.x;
+            const gDz = this.playerPos.z - this.guestOriginPos.z;
+            const guestDist = Math.hypot(gDx, gDz);
+            this.hudState.guestDistanceMeters = Math.round(guestDist);
+            if (guestDist >= GUEST_BLOCK_RADIUS) {
+              const clampRatio = (GUEST_BLOCK_RADIUS - 0.6) / guestDist;
+              const cx = this.guestOriginPos.x + gDx * clampRatio;
+              const cz = this.guestOriginPos.z + gDz * clampRatio;
+              const cy = this.getActiveGroundHeight(cx, cz, this.playerPos.y);
+              this.playerPos.set(cx, cy, cz);
+              if (this.activeVehicle) {
+                this.activeVehicle.speed = 0;
+                this.activeVehicle.group.position.set(cx, cy, cz);
+              } else {
+                this.playerRig.root.position.copy(this.playerPos);
+              }
+              this.playerIsMovingNow = false;
+              this.hudState.loginPromptOpen = true;
+              soundSystem.playRailwayBell();
+              this.emitHUD();
+            }
+          } else if (this.isAuthenticated && this.authUidForPos) {
+            // Logged-in user: whenever player stops after moving >= 3 building blocks, save position to localStorage
+            const inTransientRide =
+              this.inTrain ||
+              this.inCableCar ||
+              this.inFerrisWheel ||
+              !!this.activeParkRide ||
+              !!this.ridingDriverUid;
+            const isWaterSpot =
+              this.worldMode === 'adventure_city' &&
+              getWaterSurfaceAndDepth(this.playerPos.x, this.playerPos.z).inWater;
+            const isStoppedOnFoot = !this.activeVehicle && !this.playerIsMovingNow && this.isGrounded;
+            const isStoppedInVeh =
+              !!this.activeVehicle &&
+              Math.abs(this.activeVehicle.speed) < 0.45 &&
+              Math.abs(this.effectiveForward) < 0.05;
+            if (!inTransientRide && !isWaterSpot && (isStoppedOnFoot || isStoppedInVeh)) {
+              this.playerIdleStopTimer += dt;
+              const movedSinceSave = Math.hypot(
+                this.playerPos.x - this.lastSavedPosTrack.x,
+                this.playerPos.z - this.lastSavedPosTrack.z
+              );
+              if (movedSinceSave >= SAVE_POS_BLOCK_DISTANCE && this.playerIdleStopTimer >= 0.25) {
+                this.playerIdleStopTimer = 0;
+                this.saveLastPositionNow(true);
+              }
+            } else {
+              this.playerIdleStopTimer = 0;
+            }
           }
         } else {
           this.playerIsMovingNow = false;
@@ -8497,6 +10567,7 @@ export class GameEngine {
             this.hudState.fishingState === 'waiting' || this.hudState.fishingState === 'biting';
           const isInAnyRide =
             !!this.activeVehicle ||
+            !!this.ridingDriverUid ||
             this.inTrain ||
             this.inCableCar ||
             this.inFerrisWheel ||
@@ -8529,10 +10600,21 @@ export class GameEngine {
         }
 
         this.updateCamera(dt);
+        this.updateRemotePlayersFrame(dt);
         this.updateDayNightAndWater(dt, elapsed);
         this.updateWeather(dt, elapsed);
         this.checkLocationMissionsAndPrompts(dt);
         this.checkDarkValleyTunnelTrigger(dt);
+
+        // Broadcast local player coordinates/state to real-time Firestore presence (faster when driving/riding)
+        if (this.onPresenceTick) {
+          this.presenceTickTimer += dt;
+          const presenceInterval = this.activeVehicle || this.ridingDriverUid ? 0.36 : 0.9;
+          if (this.presenceTickTimer >= presenceInterval) {
+            this.presenceTickTimer = 0;
+            this.onPresenceTick(this.getLocalPresenceSnapshot());
+          }
+        }
 
         // Periodic safe-position snapshot every 12s so returning players resume where they left off
         this.safePosSyncTimer += dt;
@@ -8547,12 +10629,31 @@ export class GameEngine {
           this.hudSyncTimer = 0;
           this.hudState.stamina = Math.round(this.stamina);
           this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);
-          if (!this.inTrain && !this.inCableCar) {
+          this.hudState.staminaShieldTimer = Math.ceil(this.staminaShieldTimer);
+          this.hudState.turboBoostTimer = Math.ceil(this.turboBoostTimer);
+          this.hudState.propertyRentCooldownSec = Math.max(
+            0,
+            Math.ceil((45_000 - (Date.now() - this.propertyRentLastAtMs)) / 1000)
+          );
+          const curActiveMission = this.hudState.activeMission?.id
+            ? this.missions.find((m) => m.id === this.hudState.activeMission!.id)
+            : null;
+          this.hudState.activeMissionTimeLeft =
+            curActiveMission && !curActiveMission.completed && curActiveMission.timeLimitSec
+              ? Math.ceil(curActiveMission.timeLeftSec ?? curActiveMission.timeLimitSec)
+              : null;
+          if (!this.inTrain && !this.inCableCar && !this.ridingDriverUid) {
             this.hudState.speedKmh = this.activeVehicle ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6) : 0;
           }
           if (this.activeVehicle) {
             this.hudState.fuel = Math.round(this.activeVehicle.fuel);
             this.hudState.vehicleHealth = Math.round(this.activeVehicle.health);
+            const maxP = getVehicleMaxPassengers(this.activeVehicle.type);
+            this.hudState.maxPassengers = maxP;
+            this.hudState.passengerCount =
+              maxP > 0 && this.localPlayerUid
+                ? this.getPassengerSeatsOnDriver(this.localPlayerUid, maxP).count
+                : 0;
           }
           if (this.worldMode === 'personal_city') {
             this.hudState.currentCityCode = 'KP';
@@ -8662,6 +10763,10 @@ export class GameEngine {
       disposeWorldPlayerRig(this.studioRig);
       this.studioRig = null;
     }
+    for (const actor of this.remotePlayers.values()) {
+      this.disposeRemotePlayerActor(actor);
+    }
+    this.remotePlayers.clear();
     if (this.playerRig) {
       disposeWorldPlayerRig(this.playerRig);
     }
