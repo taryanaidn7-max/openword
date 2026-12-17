@@ -548,16 +548,14 @@ export default function App() {
       });
     }, 10_000);
 
-    const handleResumeVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        forcePublishNow();
-      }
+    const handleVisibilityChange = () => {
+      forcePublishNow();
     };
     const handleUnload = () => {
       void multiplayerManager.markOffline(authUser);
     };
     window.addEventListener('pageshow', forcePublishNow);
-    document.addEventListener('visibilitychange', handleResumeVisibility);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handleUnload);
     window.addEventListener('beforeunload', handleUnload);
 
@@ -565,7 +563,7 @@ export default function App() {
       window.clearInterval(heartbeatTimer);
       window.clearInterval(staleTimer);
       window.removeEventListener('pageshow', forcePublishNow);
-      document.removeEventListener('visibilitychange', handleResumeVisibility);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handleUnload);
       window.removeEventListener('beforeunload', handleUnload);
       multiplayerManager.setSyncErrorListener(null);

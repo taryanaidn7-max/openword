@@ -24,7 +24,7 @@ import {
 } from '../game/types';
 import { buildPersonalCityId } from './PlayerManager';
 
-const PRESENCE_STALE_MS = 95_000;
+const PRESENCE_STALE_MS = 10 * 60_000;
 const CHAT_TTL_MS = 9_000;
 const WS_WRITE_INTERVAL_MS = 180;
 const WS_WALK_WRITE_INTERVAL_MS = 320;
@@ -756,12 +756,15 @@ class MultiplayerManagerImpl {
               this.remoteSeenLocal.set(state.uid, { sig: signature, localMs: now });
               effectiveAgeMs = 0;
             } else {
-              const refMs =
-                serverUpdatedMs > 0
-                  ? serverUpdatedMs - (this.serverClockOffsetMs ?? 0)
-                  : state.updatedAtMs;
-              const rawAge = refMs > 0 ? now - refMs : 0;
-              effectiveAgeMs = Math.max(0, rawAge);
+              // On initial load, only filter genuinely ancient orphaned docs if clock offset is known or within 1 hour
+              if (this.serverClockOffsetMs !== null && serverUpdatedMs > 0) {
+                const refMs = serverUpdatedMs - this.serverClockOffsetMs;
+                effectiveAgeMs = Math.max(0, now - refMs);
+              } else {
+                const refMs = serverUpdatedMs > 0 ? serverUpdatedMs : state.updatedAtMs;
+                const rawAge = refMs > 0 ? now - refMs : 0;
+                effectiveAgeMs = rawAge > 0 && rawAge < 3_600_000 ? rawAge : 0;
+              }
               if (effectiveAgeMs <= PRESENCE_STALE_MS) {
                 this.remoteSeenLocal.set(state.uid, {
                   sig: signature,
@@ -918,7 +921,7 @@ class MultiplayerManagerImpl {
     // Start immediate HTTP sync + WebSocket connection in parallel for low-latency same-origin play
     void this.syncViaHttpOnce(user, this.latestOutgoingPayload).then((ok) => {
       if (disposed) return;
-      if (ok && this.latestOutgoingPayload && this.lastFsWriteMs === 0) {
+      if (this.latestOutgoingPayload && this.lastFsWriteMs === 0) {
         void this.writeFirestorePresence(user, this.latestOutgoingPayload, this.latestOutgoingPayload.vehicleType);
       }
       if (ok && (!this.ws || !this.wsAuthed)) {
@@ -972,8 +975,13 @@ class MultiplayerManagerImpl {
       if (seen) {
         return now - seen.localMs <= PRESENCE_STALE_MS;
       }
-      const refMs = p.updatedAtMs > 0 ? p.updatedAtMs - (this.serverClockOffsetMs ?? 0) : 0;
-      return refMs === 0 || now - refMs <= PRESENCE_STALE_MS;
+      if (this.serverClockOffsetMs !== null && p.updatedAtMs > 0) {
+        const refMs = p.updatedAtMs - this.serverClockOffsetMs;
+        return now - refMs <= PRESENCE_STALE_MS;
+      }
+      const rawAge = p.updatedAtMs > 0 ? now - p.updatedAtMs : 0;
+      const effectiveAge = rawAge > 0 && rawAge < 3_600_000 ? rawAge : 0;
+      return effectiveAge <= PRESENCE_STALE_MS;
     });
   }
 
