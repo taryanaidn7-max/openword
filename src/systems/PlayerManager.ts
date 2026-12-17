@@ -310,7 +310,7 @@ class PlayerManagerImpl {
     saveGameData(hydrated);
     this.profileInitializedForUid = uid;
     if (isReturningPlayer && user.emailVerified) {
-      void this.syncPublicProfile(user, hydrated);
+      await this.syncPublicProfile(user, hydrated);
     }
     return {
       isReturningPlayer,

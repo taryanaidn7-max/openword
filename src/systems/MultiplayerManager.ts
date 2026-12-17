@@ -290,7 +290,8 @@ class MultiplayerManagerImpl {
     if (!uid || this.publicProfileInflight.has(uid)) return;
     const now = Date.now();
     const cached = this.publicProfileCache.get(uid);
-    if (cached && cached.colorSig === colorSig && now - cached.fetchedAtMs < 30_000) {
+    const cacheTtl = cached?.avatarCode ? 30_000 : 3_000;
+    if (cached && cached.colorSig === colorSig && now - cached.fetchedAtMs < cacheTtl) {
       return;
     }
     this.publicProfileInflight.add(uid);

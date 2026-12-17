@@ -135,6 +135,8 @@ export function encodeCompactAvatarCode(cfg: CharacterConfig | null | undefined)
   return out;
 }
 
+const DEFAULT_AVATAR_CODE = encodeCompactAvatarCode(DEFAULT_CHARACTER_CONFIG);
+
 export function decodeCompactAvatarCode(
   code: string | null | undefined,
   colors: { shirtColor: number; pantsColor: number; skinColor: number }
@@ -144,19 +146,31 @@ export function decodeCompactAvatarCode(
   const topPrimaryCss = hexNumberToCss(colors.shirtColor, base.clothing.top.colors.primary);
   const bottomPrimaryCss = hexNumberToCss(colors.pantsColor, base.clothing.bottom.colors.primary);
 
-  base.skinColor = skinCss;
-  base.clothing.top.colors = {
-    ...base.clothing.top.colors,
-    primary: topPrimaryCss,
-    secondary: shadeCssColor(topPrimaryCss, 0.8),
-  };
-  base.clothing.bottom.colors = {
-    ...base.clothing.bottom.colors,
-    primary: bottomPrimaryCss,
-    secondary: shadeCssColor(bottomPrimaryCss, 0.78),
-  };
+  const defaultTopPrimary = DEFAULT_CHARACTER_CONFIG.clothing.top.colors.primary.toUpperCase();
+  const defaultBottomPrimary = DEFAULT_CHARACTER_CONFIG.clothing.bottom.colors.primary.toUpperCase();
 
-  if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{16}$/.test(code)) {
+  base.skinColor = skinCss;
+  if (topPrimaryCss !== defaultTopPrimary) {
+    base.clothing.top.colors = {
+      ...base.clothing.top.colors,
+      primary: topPrimaryCss,
+      secondary: shadeCssColor(topPrimaryCss, 0.8),
+      patternColor: shadeCssColor(topPrimaryCss, 0.85),
+      pattern: 'solid',
+    };
+  }
+  if (bottomPrimaryCss !== defaultBottomPrimary) {
+    base.clothing.bottom.colors = {
+      ...base.clothing.bottom.colors,
+      primary: bottomPrimaryCss,
+      secondary: shadeCssColor(bottomPrimaryCss, 0.78),
+      accent: shadeCssColor(bottomPrimaryCss, 1.35),
+      patternColor: shadeCssColor(bottomPrimaryCss, 0.65),
+      pattern: 'solid',
+    };
+  }
+
+  if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{16}$/.test(code) || code === DEFAULT_AVATAR_CODE) {
     return base;
   }
 
@@ -202,10 +216,22 @@ export function decodeCompactAvatarCode(
   const bottomId = BOTTOM_IDS[bottomIdx] ?? base.clothing.bottom.assetId;
   const shoesId = SHOES_IDS[shoesIdx] ?? base.clothing.shoes.assetId;
 
-  const hairCss = unpackColor9(hairColor9);
+  const defaultHairColor9 = packColor9(DEFAULT_CHARACTER_CONFIG.hair.colors.primary, '#3D3430');
+  const hairCss =
+    hairColor9 === defaultHairColor9
+      ? DEFAULT_CHARACTER_CONFIG.hair.colors.primary
+      : unpackColor9(hairColor9);
   const headwearCss = unpackColor9(headwearColor9);
-  const topSecCss = unpackColor9(topSecColor9);
-  const shoesCss = unpackColor9(shoesColor9);
+  const defaultTopSec9 = packColor9(DEFAULT_CHARACTER_CONFIG.clothing.top.colors.secondary, '#74AC2B');
+  const topSecCss =
+    topId === DEFAULT_CHARACTER_CONFIG.clothing.top.assetId && topSecColor9 === defaultTopSec9
+      ? DEFAULT_CHARACTER_CONFIG.clothing.top.colors.secondary
+      : unpackColor9(topSecColor9);
+  const defaultShoes9 = packColor9(DEFAULT_CHARACTER_CONFIG.clothing.shoes.colors.primary, '#74DE96');
+  const shoesCss =
+    shoesId === DEFAULT_CHARACTER_CONFIG.clothing.shoes.assetId && shoesColor9 === defaultShoes9
+      ? DEFAULT_CHARACTER_CONFIG.clothing.shoes.colors.primary
+      : unpackColor9(shoesColor9);
 
   const topAsset = ASSET_BY_ID.get(topId);
   const bottomAsset = ASSET_BY_ID.get(bottomId);
@@ -216,18 +242,29 @@ export function decodeCompactAvatarCode(
   const mouth = MOUTH_OPTIONS[mouthIdx]?.id ?? base.face.mouth;
   const eyebrows = EYEBROW_OPTIONS[browsIdx]?.id ?? base.face.eyebrows;
 
+  const useAssetTopDefaults =
+    topAsset && topPrimaryCss === topAsset.defaultColors.primary.toUpperCase();
+  const useAssetBottomDefaults =
+    bottomAsset && bottomPrimaryCss === bottomAsset.defaultColors.primary.toUpperCase();
+  const useDefaultShoes =
+    shoesId === DEFAULT_CHARACTER_CONFIG.clothing.shoes.assetId &&
+    shoesColor9 === defaultShoes9;
+
   base.baseModel = baseModel;
   base.headModel = headModel;
   base.proportions = { ...DEFAULT_BODY_PROPORTIONS };
   base.hair = {
     assetId: hairId,
-    colors: {
-      primary: hairCss,
-      secondary: shadeCssColor(hairCss, 0.78),
-      accent: shadeCssColor(hairCss, 1.15),
-      patternColor: shadeCssColor(hairCss, 0.65),
-      pattern: 'solid',
-    },
+    colors:
+      hairColor9 === defaultHairColor9
+        ? { ...DEFAULT_CHARACTER_CONFIG.hair.colors }
+        : {
+            primary: hairCss,
+            secondary: shadeCssColor(hairCss, 0.78),
+            accent: shadeCssColor(hairCss, 1.15),
+            patternColor: shadeCssColor(hairCss, 0.65),
+            pattern: 'solid',
+          },
     transform: { ...DEFAULT_TRANSFORM },
   };
   base.clothing = {
@@ -241,27 +278,46 @@ export function decodeCompactAvatarCode(
     },
     top: {
       assetId: topId,
-      colors: {
-        ...(topAsset?.defaultColors ?? base.clothing.top.colors),
-        primary: topPrimaryCss,
-        secondary: topSecCss,
-      },
+      colors:
+        topId === DEFAULT_CHARACTER_CONFIG.clothing.top.assetId && topPrimaryCss === defaultTopPrimary
+          ? { ...DEFAULT_CHARACTER_CONFIG.clothing.top.colors }
+          : useAssetTopDefaults
+            ? { ...topAsset.defaultColors, primary: topPrimaryCss, secondary: topSecCss }
+            : {
+                primary: topPrimaryCss,
+                secondary: topSecCss,
+                accent: '#FFFFFF',
+                patternColor: shadeCssColor(topPrimaryCss, 0.8),
+                pattern: 'solid',
+              },
       transform: { ...DEFAULT_TRANSFORM },
     },
     bottom: {
       assetId: bottomId,
-      colors: {
-        ...(bottomAsset?.defaultColors ?? base.clothing.bottom.colors),
-        primary: bottomPrimaryCss,
-      },
+      colors:
+        bottomId === DEFAULT_CHARACTER_CONFIG.clothing.bottom.assetId &&
+        bottomPrimaryCss === defaultBottomPrimary
+          ? { ...DEFAULT_CHARACTER_CONFIG.clothing.bottom.colors }
+          : useAssetBottomDefaults
+            ? { ...bottomAsset.defaultColors, primary: bottomPrimaryCss }
+            : {
+                primary: bottomPrimaryCss,
+                secondary: shadeCssColor(bottomPrimaryCss, 0.78),
+                accent: shadeCssColor(bottomPrimaryCss, 1.35),
+                patternColor: shadeCssColor(bottomPrimaryCss, 0.65),
+                pattern: 'solid',
+              },
       transform: { ...DEFAULT_TRANSFORM },
     },
     shoes: {
       assetId: shoesId,
-      colors: {
-        ...(shoesAsset?.defaultColors ?? base.clothing.shoes.colors),
-        primary: shoesCss,
-      },
+      colors: useDefaultShoes
+        ? { ...DEFAULT_CHARACTER_CONFIG.clothing.shoes.colors }
+        : {
+            ...(shoesAsset?.defaultColors ?? base.clothing.shoes.colors),
+            primary: shoesCss,
+            patternColor: shadeCssColor(shoesCss, 0.65),
+          },
       transform: { ...DEFAULT_TRANSFORM },
     },
   };
