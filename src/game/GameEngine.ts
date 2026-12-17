@@ -74,7 +74,6 @@ import {
   subscribeCustomHeads,
   WorldPlayerRig,
 } from '../character/caract2WorldAdapter';
-import { exportGroupToGLB } from '../engine/characterApi';
 import {
   dispatchVaultAction,
   isVaultBackendConfigured,
@@ -3715,6 +3714,7 @@ export class GameEngine {
   public async exportStudioCharacterGLB(): Promise<void> {
     if (!this.playerRig) return;
     const safe = (this.saveData.characterConfig.name || 'character').replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
+    const { exportGroupToGLB } = await import('../engine/characterApi');
     await exportGroupToGLB(this.playerRig.baseRig.root, `${safe}.glb`);
     this.showNotification('Model 3D karakter berhasil diekspor ke format GLB!');
   }

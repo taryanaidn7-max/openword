@@ -14,9 +14,59 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: #090d16;
+        color: #f8fafc;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      }
+      @keyframes mlc-spin {
+        to { transform: rotate(360deg); }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="mlc-boot-splash" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#090d16;color:#f8fafc;padding:24px;text-align:center;">
+        <div style="width:42px;height:42px;border-radius:9999px;border:3px solid rgba(56,189,248,0.22);border-top-color:#38bdf8;animation:mlc-spin 0.85s linear infinite;"></div>
+        <div style="font-size:17px;font-weight:700;letter-spacing:0.02em;">Mini Life City: Adventure City</div>
+        <div id="mlc-boot-status" style="font-size:12px;color:#94a3b8;max-width:360px;">Memuat dunia 3D &amp; aset permainan...</div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        function showBootError(msg) {
+          if (window.__MLC_APP_MOUNTED__) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          root.innerHTML =
+            '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#090d16;color:#f8fafc;padding:24px;font-family:system-ui,sans-serif;">' +
+            '<div style="max-width:460px;width:100%;background:#0f172a;border:1px solid rgba(248,113,113,0.45);border-radius:16px;padding:20px;text-align:center;">' +
+            '<div style="font-size:16px;font-weight:700;color:#fca5a5;margin-bottom:8px;">Gagal Memuat Aplikasi</div>' +
+            '<div style="font-size:12px;color:#cbd5e1;background:#090d16;border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:10px;margin-bottom:14px;word-break:break-word;text-align:left;font-family:monospace;">' +
+            String(msg || 'Terjadi gangguan saat memuat modul game.').replace(/</g, '&lt;') +
+            '</div>' +
+            '<button onclick="window.location.reload()" style="width:100%;padding:10px 14px;border:0;border-radius:10px;background:#fbbf24;color:#020617;font-weight:700;font-size:13px;cursor:pointer;">Muat Ulang Game</button>' +
+            '</div></div>';
+        }
+        window.addEventListener('error', function (e) {
+          if (!window.__MLC_APP_MOUNTED__) {
+            showBootError((e && (e.message || (e.error && e.error.message))) || 'Script load error');
+          }
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          if (!window.__MLC_APP_MOUNTED__) {
+            var r = e && e.reason;
+            showBootError((r && (r.message || String(r))) || 'Module load rejected');
+          }
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

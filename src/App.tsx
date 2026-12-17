@@ -82,7 +82,10 @@ import { playerManager } from './systems/PlayerManager';
 import { cityPortalManager, createOfflineDemoCity } from './systems/CityPortalManager';
 import { multiplayerManager } from './systems/MultiplayerManager';
 import { soundSystem } from './game/SoundSystem';
-import { MapNavTarget, WorldMapModal } from './components/WorldMapModal';
+import type { MapNavTarget } from './components/WorldMapModal';
+const WorldMapModal = lazy(() =>
+  import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal }))
+);
 import {
   CABLE_CAR_LOOP_POINTS,
   CABLE_CAR_STATIONS,
@@ -254,16 +257,27 @@ export default function App() {
   const camPointerId = useRef<number | null>(null);
   const lastCamPos = useRef({ x: 0, y: 0 });
 
+  const [engineBootError, setEngineBootError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!canvasMountRef.current) return;
-    const engine = new GameEngine(canvasMountRef.current, (newState) => {
-      setHud(newState);
-    });
-    engineRef.current = engine;
+    let engine: GameEngine | null = null;
+    try {
+      engine = new GameEngine(canvasMountRef.current, (newState) => {
+        setHud(newState);
+      });
+      engineRef.current = engine;
+    } catch (err) {
+      console.error('GameEngine initialization failed:', err);
+      setEngineBootError(
+        err instanceof Error ? err.message : 'Gagal menginisialisasi engine 3D.'
+      );
+      return;
+    }
 
     return () => {
-      engine.setCloudSaveCallback(null);
-      engine.dispose();
+      engine?.setCloudSaveCallback(null);
+      engine?.dispose();
       engineRef.current = null;
     };
   }, []);
@@ -744,6 +758,29 @@ export default function App() {
           <AlertTriangle className="w-12 h-12 text-red-400 mx-auto" />
           <h1 className="text-xl font-bold font-display text-white">WebGL Tidak Tersedia</h1>
           <p className="text-sm text-slate-300">{hud.webglError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (engineBootError) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-[#090d16] p-6 text-center">
+        <div className="max-w-md w-full bg-[#111827] border border-red-500/40 rounded-2xl p-6 space-y-4">
+          <AlertTriangle className="w-12 h-12 text-amber-400 mx-auto" />
+          <h1 className="text-xl font-bold font-display text-white">
+            {t('Gagal Memuat Dunia 3D', 'Failed to Load 3D World')}
+          </h1>
+          <p className="text-xs text-slate-300 font-mono bg-[#090d16] p-3 rounded-xl border border-white/10 break-words text-left">
+            {engineBootError}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm cursor-pointer"
+          >
+            {t('Muat Ulang Game', 'Reload Game')}
+          </button>
         </div>
       </div>
     );
@@ -2469,35 +2506,37 @@ export default function App() {
 
       {/* Modal: Full-Screen Interactive Zoom & Pan World Map with "Mulai Pandu" Navigation */}
       {hud && hud.activeModal === 'map' && (
-        <WorldMapModal
-          hud={hud}
-          onlinePlayers={onlinePlayers}
-          language={language}
-          initialFocusPlace={mapFocusPlace}
-          activeNavTarget={activeNavTarget}
-          onStartNavigation={(target) => {
-            setActiveNavTarget(target);
-            setMapFocusPlace(target);
-            soundSystem.playBikeBell();
-            engineRef.current?.toggleModal('none');
-            engineRef.current?.showNotification(
-              t(
-                `Mulai pandu menuju ${target.name} — ikuti garis navigasi di peta kanan atas!`,
-                `Guidance started to ${target.name} — follow the route line on the top-right minimap!`
-              )
-            );
-          }}
-          onStopNavigation={() => {
-            setActiveNavTarget(null);
-            engineRef.current?.showNotification(t('Panduan navigasi dihentikan.', 'Navigation guidance stopped.'));
-          }}
-          onToggleCourierJob={() => engineRef.current?.toggleCourierJob()}
-          onToggleMissions={() => engineRef.current?.toggleMissions()}
-          onClose={() => {
-            setMapFocusPlace(null);
-            engineRef.current?.toggleModal('none');
-          }}
-        />
+        <Suspense fallback={null}>
+          <WorldMapModal
+            hud={hud}
+            onlinePlayers={onlinePlayers}
+            language={language}
+            initialFocusPlace={mapFocusPlace}
+            activeNavTarget={activeNavTarget}
+            onStartNavigation={(target) => {
+              setActiveNavTarget(target);
+              setMapFocusPlace(target);
+              soundSystem.playBikeBell();
+              engineRef.current?.toggleModal('none');
+              engineRef.current?.showNotification(
+                t(
+                  `Mulai pandu menuju ${target.name} — ikuti garis navigasi di peta kanan atas!`,
+                  `Guidance started to ${target.name} — follow the route line on the top-right minimap!`
+                )
+              );
+            }}
+            onStopNavigation={() => {
+              setActiveNavTarget(null);
+              engineRef.current?.showNotification(t('Panduan navigasi dihentikan.', 'Navigation guidance stopped.'));
+            }}
+            onToggleCourierJob={() => engineRef.current?.toggleCourierJob()}
+            onToggleMissions={() => engineRef.current?.toggleMissions()}
+            onClose={() => {
+              setMapFocusPlace(null);
+              engineRef.current?.toggleModal('none');
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Modal: Fish Inventory */}

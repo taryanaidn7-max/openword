@@ -28,15 +28,42 @@ class AuthManagerImpl {
   public init() {
     if (this.initialized) return;
     this.initialized = true;
-    onAuthStateChanged(auth, (user) => {
-      this.snapshot = {
-        ...this.snapshot,
-        ready: true,
-        user,
-        signingIn: false,
-      };
-      this.emit();
-    });
+
+    const readyFallbackTimer = window.setTimeout(() => {
+      if (!this.snapshot.ready) {
+        this.snapshot = {
+          ...this.snapshot,
+          ready: true,
+          user: auth.currentUser ?? null,
+          signingIn: false,
+        };
+        this.emit();
+      }
+    }, 3500);
+
+    onAuthStateChanged(
+      auth,
+      (user) => {
+        window.clearTimeout(readyFallbackTimer);
+        this.snapshot = {
+          ...this.snapshot,
+          ready: true,
+          user,
+          signingIn: false,
+        };
+        this.emit();
+      },
+      () => {
+        window.clearTimeout(readyFallbackTimer);
+        this.snapshot = {
+          ...this.snapshot,
+          ready: true,
+          user: auth.currentUser ?? null,
+          signingIn: false,
+        };
+        this.emit();
+      }
+    );
   }
 
   public getSnapshot(): AuthSnapshot {
