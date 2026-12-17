@@ -31,12 +31,16 @@ import { buildPersonalCityId } from './PlayerManager';
 
 const PRESENCE_STALE_MS = 10 * 60_000;
 const CHAT_TTL_MS = 9_000;
-const WS_WRITE_INTERVAL_MS = 180;
-const WS_WALK_WRITE_INTERVAL_MS = 320;
-const FIRESTORE_WRITE_INTERVAL_MS = 1_200;
-const FIRESTORE_VEHICLE_WRITE_INTERVAL_MS = 450;
-const FIRESTORE_MIRROR_WALK_MS = 2_800;
-const FIRESTORE_MIRROR_VEHICLE_MS = 1_600;
+const WS_WRITE_INTERVAL_MS = 75;
+const WS_WALK_WRITE_INTERVAL_MS = 100;
+const FIRESTORE_ACTIVE_WALK_MS = 340;
+const FIRESTORE_ACTIVE_VEHICLE_MS = 230;
+const FIRESTORE_SOLO_WALK_MS = 2_400;
+const FIRESTORE_SOLO_VEHICLE_MS = 1_400;
+const FIRESTORE_MIRROR_ACTIVE_WALK_MS = 450;
+const FIRESTORE_MIRROR_ACTIVE_VEHICLE_MS = 300;
+const FIRESTORE_MIRROR_SOLO_WALK_MS = 2_800;
+const FIRESTORE_MIRROR_SOLO_VEHICLE_MS = 1_600;
 const HEARTBEAT_INTERVAL_MS = 12_000;
 
 function sanitizeShortText(raw: string, fallback: string, maxLen: number): string {
@@ -497,13 +501,14 @@ class MultiplayerManagerImpl {
     const verticalMove = prev ? Math.abs(payload.y - prev.y) : 999;
     const yawDiff = prev ? Math.abs(payload.yaw - prev.yaw) : 999;
 
-    // 1. Real-time Shared Server WebSocket publish (sub-200ms same-origin updates)
+    // 1. Real-time Shared Server WebSocket publish (65-100ms low-latency updates)
     if (this.ws && this.ws.readyState === WebSocket.OPEN && this.wsAuthed) {
       const wsInterval = snap.vehicleType || snap.passengerOfUid ? WS_WRITE_INTERVAL_MS : WS_WALK_WRITE_INTERVAL_MS;
       const wsElapsed = nowMs - this.lastWsWriteMs;
       const shouldSendWs =
         force ||
-        (wsElapsed >= wsInterval && (movedDist >= 0.25 || verticalMove >= 0.25 || yawDiff >= 0.1 || wsElapsed >= HEARTBEAT_INTERVAL_MS));
+        (wsElapsed >= wsInterval &&
+          (movedDist >= 0.08 || verticalMove >= 0.08 || yawDiff >= 0.035 || wsElapsed >= HEARTBEAT_INTERVAL_MS));
 
       if (shouldSendWs) {
         try {
@@ -544,7 +549,7 @@ class MultiplayerManagerImpl {
       }
     }
 
-    // 3. Cross-origin Firestore bridge (syncs ais-dev <-> ais-pre <-> city7-adv.web.app cleanly within quota)
+    // 3. Cross-origin Firestore bridge (adaptive fast rate when peers are online, low-quota rate when solo)
     if (!this.serverProbeSettled && !this.serverTransportUnavailable) {
       return;
     }
@@ -562,13 +567,25 @@ class MultiplayerManagerImpl {
     const fsYawDiff = fsPrev ? Math.abs(payload.yaw - fsPrev.yaw) : 999;
 
     const hasVehicle = Boolean(snap.vehicleType || snap.passengerOfUid);
+    const hasPeers = this.serverPlayers.size > 0 || this.firestorePlayers.size > 0;
     const fsInterval = this.serverTransportActive
-      ? hasVehicle
-        ? FIRESTORE_MIRROR_VEHICLE_MS
-        : FIRESTORE_MIRROR_WALK_MS
-      : hasVehicle
-        ? FIRESTORE_VEHICLE_WRITE_INTERVAL_MS
-        : FIRESTORE_WRITE_INTERVAL_MS;
+      ? hasPeers
+        ? hasVehicle
+          ? FIRESTORE_MIRROR_ACTIVE_VEHICLE_MS
+          : FIRESTORE_MIRROR_ACTIVE_WALK_MS
+        : hasVehicle
+          ? FIRESTORE_MIRROR_SOLO_VEHICLE_MS
+          : FIRESTORE_MIRROR_SOLO_WALK_MS
+      : hasPeers
+        ? hasVehicle
+          ? FIRESTORE_ACTIVE_VEHICLE_MS
+          : FIRESTORE_ACTIVE_WALK_MS
+        : hasVehicle
+          ? FIRESTORE_SOLO_VEHICLE_MS
+          : FIRESTORE_SOLO_WALK_MS;
+    const minDist = hasPeers ? 0.2 : 0.8;
+    const minVert = hasPeers ? 0.18 : 0.6;
+    const minYaw = hasPeers ? 0.08 : 0.25;
     const fsForce = Boolean(options?.force || options?.chatText !== undefined || fsStateChanged);
     const fsElapsed = nowMs - this.lastFsWriteMs;
 
@@ -576,9 +593,9 @@ class MultiplayerManagerImpl {
     if (
       !fsForce &&
       !fsStateChanged &&
-      fsMovedDist < 0.8 &&
-      fsVerticalMove < 0.6 &&
-      fsYawDiff < 0.25 &&
+      fsMovedDist < minDist &&
+      fsVerticalMove < minVert &&
+      fsYawDiff < minYaw &&
       fsElapsed < HEARTBEAT_INTERVAL_MS
     ) {
       return;
@@ -923,7 +940,7 @@ class MultiplayerManagerImpl {
           return;
         }
         void this.syncViaHttpOnce(user, this.latestOutgoingPayload);
-      }, 900);
+      }, 240);
     };
 
     const connectWebSocket = async () => {

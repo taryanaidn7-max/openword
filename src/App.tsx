@@ -501,9 +501,20 @@ export default function App() {
       authUser.displayName || authUser.email?.split('@')[0] || 'Pemain';
     engineRef.current.setLocalPlayerIdentity(authUser.uid, localDisplayName);
 
+    let lastUiSyncMs = 0;
+    let lastUiSig = '';
     const unsubOnline = multiplayerManager.subscribeOnlinePlayers(authUser, (players) => {
-      setOnlinePlayers(players);
       engineRef.current?.setRemotePlayers(players);
+
+      const nowMs = Date.now();
+      const structuralSig = players
+        .map((p) => `${p.uid}:${p.worldMode}:${p.cityId}:${p.vehicleType || ''}:${p.chatAtMs}`)
+        .join('|');
+      if (structuralSig !== lastUiSig || nowMs - lastUiSyncMs >= 420) {
+        lastUiSig = structuralSig;
+        lastUiSyncMs = nowMs;
+        setOnlinePlayers(players);
+      }
     });
 
     const unsubVisits = multiplayerManager.subscribeIncomingVisitRequests(authUser.uid, (reqs) => {

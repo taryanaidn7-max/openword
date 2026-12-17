@@ -237,6 +237,12 @@ interface RemotePlayerActor {
   labelTex: THREE.CanvasTexture;
   lastLabelKey: string;
   targetPos: THREE.Vector3;
+  rawTargetPos: THREE.Vector3;
+  predictedPos: THREE.Vector3;
+  estVel: THREE.Vector3;
+  lastPacketLocalMs: number;
+  lastPacketSig: string;
+  packetIntervalMs: number;
   targetYaw: number;
   currentPos: THREE.Vector3;
   currentYaw: number;
@@ -373,6 +379,8 @@ export class GameEngine {
   private elapsedTime = 0;
   private walkAnimTime = 0;
   private playerIsMovingNow = false;
+  private playerMoveSpeedMs = 0;
+  private prevPresenceMoving = false;
   private distanceWalked = 0;
   private playerBlockedTimer = 0;
   private vehicleBlockedTimer = 0;
@@ -1791,7 +1799,11 @@ export class GameEngine {
 
     const actorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
     const actorYaw = this.activeVehicle ? this.activeVehicle.group.rotation.y : this.playerYaw;
-    const speedKmh = this.activeVehicle ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6) : 0;
+    const speedKmh = this.activeVehicle
+      ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6)
+      : this.playerIsMovingNow
+        ? Math.max(8, Math.round(this.playerMoveSpeedMs * 3.6))
+        : 0;
 
     return {
       displayName,
@@ -1931,6 +1943,8 @@ export class GameEngine {
     root.rotation.y = state.yaw;
     this.scene.add(root);
 
+    const nowMs = performance.now();
+    const packetSig = `${state.x}|${state.y}|${state.z}|${state.yaw}|${state.isMoving ? 1 : 0}|${state.speedKmh}|${state.vehicleType || ''}|${state.worldMode}|${state.cityId}`;
     const actor: RemotePlayerActor = {
       uid: state.uid,
       root,
@@ -1944,6 +1958,16 @@ export class GameEngine {
       labelTex,
       lastLabelKey: '',
       targetPos: new THREE.Vector3(state.x, state.y, state.z),
+      rawTargetPos: new THREE.Vector3(state.x, state.y, state.z),
+      predictedPos: new THREE.Vector3(state.x, state.y, state.z),
+      estVel: new THREE.Vector3(
+        state.isMoving ? Math.sin(state.yaw) * Math.min(20, (state.speedKmh || 18) / 3.6) : 0,
+        0,
+        state.isMoving ? Math.cos(state.yaw) * Math.min(20, (state.speedKmh || 18) / 3.6) : 0
+      ),
+      lastPacketLocalMs: nowMs,
+      lastPacketSig: packetSig,
+      packetIntervalMs: 250,
       targetYaw: state.yaw,
       currentPos: new THREE.Vector3(state.x, state.y, state.z),
       currentYaw: state.yaw,
@@ -1983,6 +2007,7 @@ export class GameEngine {
     const activeIds = new Set<string>();
     let sameWorldCount = 0;
     const localCityId = this.activePersonalCity?.cityId || '';
+    const nowMs = performance.now();
 
     for (const p of players) {
       activeIds.add(p.uid);
@@ -1994,9 +2019,64 @@ export class GameEngine {
       let actor = this.remotePlayers.get(p.uid);
       if (!actor) {
         actor = this.createRemotePlayerActor(p);
+        actor.lastPacketLocalMs = nowMs;
         this.remotePlayers.set(p.uid, actor);
       } else {
-        actor.targetPos.set(p.x, p.y, p.z);
+        const nextSig = `${p.x}|${p.y}|${p.z}|${p.yaw}|${p.isMoving ? 1 : 0}|${p.speedKmh}|${p.vehicleType || ''}|${p.worldMode}|${p.cityId}`;
+        if (nextSig !== actor.lastPacketSig) {
+          const prevRawX = actor.rawTargetPos.x;
+          const prevRawY = actor.rawTargetPos.y;
+          const prevRawZ = actor.rawTargetPos.z;
+          const dx = p.x - prevRawX;
+          const dy = p.y - prevRawY;
+          const dz = p.z - prevRawZ;
+          const jumpDistSq = dx * dx + dy * dy + dz * dz;
+          const elapsedSec = Math.max(0.06, Math.min(2.0, (nowMs - actor.lastPacketLocalMs) / 1000));
+
+          if (jumpDistSq > 900 || actor.worldMode !== p.worldMode || actor.cityId !== p.cityId) {
+            actor.currentPos.set(p.x, p.y, p.z);
+            actor.predictedPos.set(p.x, p.y, p.z);
+            actor.estVel.set(0, 0, 0);
+            actor.currentYaw = p.yaw;
+          } else {
+            const maxExpectedSpeed = p.vehicleType ? 55 : 22;
+            const invT = 1 / elapsedSec;
+            let vx = dx * invT;
+            let vy = dy * invT;
+            let vz = dz * invT;
+            const horizMag = Math.hypot(vx, vz);
+            if (horizMag > maxExpectedSpeed) {
+              const s = maxExpectedSpeed / horizMag;
+              vx *= s;
+              vz *= s;
+            }
+            if (Math.abs(vy) > 18) vy = Math.sign(vy) * 18;
+
+            if (!p.isMoving && horizMag < 0.4) {
+              actor.estVel.multiplyScalar(0.15);
+            } else if (horizMag < 0.2 && p.isMoving && p.speedKmh > 2) {
+              const fallbackSpeed = Math.min(maxExpectedSpeed, p.speedKmh / 3.6);
+              actor.estVel.set(Math.sin(p.yaw) * fallbackSpeed, 0, Math.cos(p.yaw) * fallbackSpeed);
+            } else {
+              actor.estVel.x = THREE.MathUtils.lerp(actor.estVel.x, vx, 0.72);
+              actor.estVel.y = THREE.MathUtils.lerp(actor.estVel.y, vy, 0.5);
+              actor.estVel.z = THREE.MathUtils.lerp(actor.estVel.z, vz, 0.72);
+            }
+
+            if (jumpDistSq > 0.002) {
+              actor.packetIntervalMs = THREE.MathUtils.clamp(
+                THREE.MathUtils.lerp(actor.packetIntervalMs, elapsedSec * 1000, 0.35),
+                75,
+                1100
+              );
+            }
+          }
+
+          actor.rawTargetPos.set(p.x, p.y, p.z);
+          actor.targetPos.set(p.x, p.y, p.z);
+          actor.lastPacketLocalMs = nowMs;
+          actor.lastPacketSig = nextSig;
+        }
         actor.targetYaw = p.yaw;
         actor.isMoving = p.isMoving;
         actor.worldMode = p.worldMode;
@@ -2087,10 +2167,12 @@ export class GameEngine {
       }
     }
 
-    const smooth = 1 - Math.exp(-9 * dt);
+    const frameNowMs = performance.now();
+    const posSmooth = 1 - Math.exp(-15 * dt);
+    const rotSmooth = 1 - Math.exp(-16 * dt);
     const localCityId = this.activePersonalCity?.cityId || '';
 
-    // 1. Update driver & walker transforms and vehicle wheel spin
+    // 1. Dead-reckon & smoothly interpolate remote drivers/walkers at full render FPS
     for (const actor of this.remotePlayers.values()) {
       const visible =
         actor.worldMode === this.worldMode &&
@@ -2098,16 +2180,32 @@ export class GameEngine {
       actor.root.visible = visible;
       if (!visible) continue;
 
-      if (actor.currentPos.distanceToSquared(actor.targetPos) > 900) {
-        actor.currentPos.copy(actor.targetPos);
+      const timeSincePacketSec = Math.max(0, (frameNowMs - actor.lastPacketLocalMs) / 1000);
+      const maxLeadSec = actor.isMoving
+        ? Math.min(0.65, Math.max(0.16, (actor.packetIntervalMs / 1000) * 1.15))
+        : 0;
+      const leadSec = Math.min(timeSincePacketSec, maxLeadSec);
+
+      actor.predictedPos.set(
+        actor.rawTargetPos.x + actor.estVel.x * leadSec,
+        actor.rawTargetPos.y + actor.estVel.y * leadSec,
+        actor.rawTargetPos.z + actor.estVel.z * leadSec
+      );
+
+      if (actor.currentPos.distanceToSquared(actor.predictedPos) > 900) {
+        actor.currentPos.copy(actor.predictedPos);
       } else {
-        actor.currentPos.lerp(actor.targetPos, smooth);
+        actor.currentPos.lerp(actor.predictedPos, posSmooth);
+      }
+
+      if (timeSincePacketSec > maxLeadSec + 0.15) {
+        actor.estVel.multiplyScalar(Math.exp(-8 * dt));
       }
 
       let diffYaw = actor.targetYaw - actor.currentYaw;
       while (diffYaw > Math.PI) diffYaw -= Math.PI * 2;
       while (diffYaw < -Math.PI) diffYaw += Math.PI * 2;
-      actor.currentYaw += diffYaw * smooth;
+      actor.currentYaw += diffYaw * rotSmooth;
 
       actor.root.position.copy(actor.currentPos);
       actor.root.rotation.y = actor.currentYaw;
@@ -2234,9 +2332,11 @@ export class GameEngine {
         actor.rig.root.position.set(0, 0, 0);
         actor.rig.root.rotation.set(0, 0, 0);
         actor.labelSprite.position.set(0, 2.55, 0);
+        const activeVisualSpeed = Math.hypot(actor.estVel.x, actor.estVel.z);
+        const visuallyMoving = actor.isMoving || activeVisualSpeed > 0.45;
         actor.rig.controller.update(dt, this.remoteAnimElapsed, {
-          isMoving: actor.isMoving,
-          isSprinting: actor.isMoving && actor.speedKmh > 14,
+          isMoving: visuallyMoving,
+          isSprinting: visuallyMoving && (actor.speedKmh > 32 || activeVisualSpeed > 9.5),
           isGrounded: true,
           velY: 0,
           isSitting: false,
@@ -2244,7 +2344,7 @@ export class GameEngine {
           isCarrying: false,
           isInVehicle: false,
           isFishing: false,
-          speedRatio: actor.isMoving ? 0.75 : 0,
+          speedRatio: visuallyMoving ? Math.max(0.45, Math.min(1, (actor.speedKmh || 20) / 50)) : 0,
           inStudio: false,
         });
       }
@@ -7871,6 +7971,7 @@ export class GameEngine {
 
       const wantDist = Math.hypot(stepX, stepZ);
       const actualMoveDist = Math.hypot(this.playerPos.x - prevX, this.playerPos.z - prevZ);
+      this.playerMoveSpeedMs = actualMoveDist / Math.max(dt, 1e-3);
       const isBlockedOnFoot =
         (!canStepX && Math.abs(stepX) > 1e-4) ||
         (!canStepZ && Math.abs(stepZ) > 1e-4) ||
@@ -7921,6 +8022,7 @@ export class GameEngine {
       }
     } else {
       this.playerBlockedTimer = 0;
+      this.playerMoveSpeedMs = 0;
     }
 
     const updatedGroundY = this.getActiveGroundHeight(this.playerPos.x, this.playerPos.z, this.playerPos.y);
@@ -11904,11 +12006,14 @@ export class GameEngine {
         this.checkLocationMissionsAndPrompts(dt);
         this.checkDarkValleyTunnelTrigger(dt);
 
-        // Broadcast local player coordinates/state to real-time multiplayer server (faster when driving/riding)
+        // Broadcast local player coordinates/state to real-time multiplayer server (instant edge + 75-100ms stream)
         if (this.onPresenceTick) {
+          const movingNow = this.playerIsMovingNow || Boolean(this.activeVehicle && Math.abs(this.activeVehicle.speed) > 0.35);
+          const motionChanged = movingNow !== this.prevPresenceMoving;
+          this.prevPresenceMoving = movingNow;
           this.presenceTickTimer += dt;
-          const presenceInterval = this.activeVehicle || this.ridingDriverUid ? 0.2 : 0.36;
-          if (this.presenceTickTimer >= presenceInterval) {
+          const presenceInterval = this.activeVehicle || this.ridingDriverUid ? 0.075 : 0.1;
+          if (motionChanged || this.presenceTickTimer >= presenceInterval) {
             this.presenceTickTimer = 0;
             this.onPresenceTick(this.getLocalPresenceSnapshot());
           }
