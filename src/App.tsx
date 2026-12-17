@@ -47,7 +47,7 @@ import {
   Clock,
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
-import { GameEngine } from './game/GameEngine';
+import type { GameEngine } from './game/GameEngine';
 import {
   attachLiveStartToRoute,
   computeShortestRoadRoute,
@@ -67,16 +67,24 @@ const TunnelPortalModal = lazy(() =>
 const PersonalCityBuilderDrawer = lazy(() =>
   import('./components/PersonalCityBuilderDrawer').then((m) => ({ default: m.PersonalCityBuilderDrawer }))
 );
-import {
-  IncomingJobOfferBanner,
-  JobsAndQuestsModal,
-  PropertyPortfolioModal,
-  ServiceTaskOverlay,
-} from './components/JobsAndPropertyModals';
-import {
-  MultiplayerOverlay,
-  VisitNotificationBanner,
-} from './components/MultiplayerOverlay';
+const IncomingJobOfferBanner = lazy(() =>
+  import('./components/JobsAndPropertyModals').then((m) => ({ default: m.IncomingJobOfferBanner }))
+);
+const JobsAndQuestsModal = lazy(() =>
+  import('./components/JobsAndPropertyModals').then((m) => ({ default: m.JobsAndQuestsModal }))
+);
+const PropertyPortfolioModal = lazy(() =>
+  import('./components/JobsAndPropertyModals').then((m) => ({ default: m.PropertyPortfolioModal }))
+);
+const ServiceTaskOverlay = lazy(() =>
+  import('./components/JobsAndPropertyModals').then((m) => ({ default: m.ServiceTaskOverlay }))
+);
+const MultiplayerOverlay = lazy(() =>
+  import('./components/MultiplayerOverlay').then((m) => ({ default: m.MultiplayerOverlay }))
+);
+const VisitNotificationBanner = lazy(() =>
+  import('./components/MultiplayerOverlay').then((m) => ({ default: m.VisitNotificationBanner }))
+);
 import { authManager } from './systems/AuthManager';
 import { playerManager } from './systems/PlayerManager';
 import { cityPortalManager, createOfflineDemoCity } from './systems/CityPortalManager';
@@ -261,21 +269,56 @@ export default function App() {
 
   useEffect(() => {
     if (!canvasMountRef.current) return;
+    let disposed = false;
     let engine: GameEngine | null = null;
-    try {
-      engine = new GameEngine(canvasMountRef.current, (newState) => {
-        setHud(newState);
-      });
-      engineRef.current = engine;
-    } catch (err) {
-      console.error('GameEngine initialization failed:', err);
-      setEngineBootError(
-        err instanceof Error ? err.message : 'Gagal menginisialisasi engine 3D.'
-      );
-      return;
-    }
+
+    const loadAndStartEngine = async () => {
+      const delays = [1500, 3000, 5000];
+      let EngineCtor: typeof GameEngine | null = null;
+      let lastErr: unknown;
+
+      for (let attempt = 0; attempt <= delays.length; attempt++) {
+        try {
+          const mod =
+            attempt === 0 || !import.meta.env.DEV
+              ? await import('./game/GameEngine')
+              : await import(/* @vite-ignore */ `/src/game/GameEngine.ts?retry=${attempt}&t=${Date.now()}`);
+          EngineCtor = mod.GameEngine;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < delays.length) {
+            await new Promise((resolve) => window.setTimeout(resolve, delays[attempt]));
+            if (disposed) return;
+          }
+        }
+      }
+
+      if (disposed) return;
+      if (!EngineCtor || !canvasMountRef.current) {
+        setEngineBootError(
+          lastErr instanceof Error ? lastErr.message : 'Gagal memuat modul dunia 3D.'
+        );
+        return;
+      }
+
+      try {
+        engine = new EngineCtor(canvasMountRef.current, (newState) => {
+          setHud(newState);
+        });
+        engineRef.current = engine;
+      } catch (err) {
+        console.error('GameEngine initialization failed:', err);
+        setEngineBootError(
+          err instanceof Error ? err.message : 'Gagal menginisialisasi engine 3D.'
+        );
+      }
+    };
+
+    void loadAndStartEngine();
 
     return () => {
+      disposed = true;
       engine?.setCloudSaveCallback(null);
       engine?.dispose();
       engineRef.current = null;
@@ -801,6 +844,19 @@ export default function App() {
         className="w-full h-full touch-none cursor-grab active:cursor-grabbing"
       />
 
+      {/* Initial 3D Engine Loading Indicator before first HUD frame */}
+      {!hud && (
+        <div className="fixed inset-0 z-30 flex flex-col items-center justify-center gap-3.5 bg-[#090d16] text-slate-100 p-6 text-center">
+          <div className="w-10 h-10 rounded-full border-[3px] border-sky-400/25 border-t-sky-400 animate-spin" />
+          <div className="text-base font-bold font-display tracking-wide">
+            Mini Life City: Adventure City
+          </div>
+          <div className="text-xs text-slate-400">
+            {t('Membangun kota 3D...', 'Building 3D world...')}
+          </div>
+        </div>
+      )}
+
       {/* Compact Top-Left Corner Dropdown Menu + Clock + Location Badge */}
       {hud && hud.activeModal !== 'character' && (
         <div className="fixed top-3 left-3 z-30 flex flex-col items-start gap-1.5 max-w-[calc(100vw-160px)]">
@@ -907,16 +963,18 @@ export default function App() {
                   )}
                 </button>
 
-                <MultiplayerOverlay
-                  hud={hud}
-                  isSignedIn={Boolean(authUser)}
-                  isVerified={Boolean(authUser?.emailVerified)}
-                  onlinePlayers={onlinePlayers}
-                  isEn={isEn}
-                  onSignIn={() => void handleGoogleSignIn()}
-                  onTeleportToPlayer={(p) => engineRef.current?.teleportNearPlayer(p.x, p.z, p.displayName)}
-                  onSendChat={handleSendMultiplayerChat}
-                />
+                <Suspense fallback={null}>
+                  <MultiplayerOverlay
+                    hud={hud}
+                    isSignedIn={Boolean(authUser)}
+                    isVerified={Boolean(authUser?.emailVerified)}
+                    onlinePlayers={onlinePlayers}
+                    isEn={isEn}
+                    onSignIn={() => void handleGoogleSignIn()}
+                    onTeleportToPlayer={(p) => engineRef.current?.teleportNearPlayer(p.x, p.z, p.displayName)}
+                    onSendChat={handleSendMultiplayerChat}
+                  />
+                </Suspense>
               </>
             )}
           </div>
@@ -1918,12 +1976,14 @@ export default function App() {
 
       {/* Live Incoming Personal City Visit Notification Banner for City Owner */}
       {authUser && incomingVisitRequests.length > 0 && (
-        <VisitNotificationBanner
-          requests={incomingVisitRequests}
-          busyRequestId={visitResponseBusyId}
-          isEn={isEn}
-          onRespond={(reqId, decision) => void handleRespondToVisitRequest(reqId, decision)}
-        />
+        <Suspense fallback={null}>
+          <VisitNotificationBanner
+            requests={incomingVisitRequests}
+            busyRequestId={visitResponseBusyId}
+            isEn={isEn}
+            onRespond={(reqId, decision) => void handleRespondToVisitRequest(reqId, decision)}
+          />
+        </Suspense>
       )}
 
       {/* Toast Notification Banner (Top-Center) */}
@@ -3559,45 +3619,53 @@ export default function App() {
         !hud.paused &&
         hud.activeModal === 'none' &&
         hud.pendingJobOffer && (
-          <IncomingJobOfferBanner
-            offer={hud.pendingJobOffer}
-            onAccept={() => engineRef.current?.acceptPendingJobOffer()}
-            onNext={() => engineRef.current?.declineOrNextJobOffer(false)}
-            onDismiss={() => engineRef.current?.declineOrNextJobOffer(true)}
-          />
+          <Suspense fallback={null}>
+            <IncomingJobOfferBanner
+              offer={hud.pendingJobOffer}
+              onAccept={() => engineRef.current?.acceptPendingJobOffer()}
+              onNext={() => engineRef.current?.declineOrNextJobOffer(false)}
+              onDismiss={() => engineRef.current?.declineOrNextJobOffer(true)}
+            />
+          </Suspense>
         )}
 
       {/* Active Home Cleaning / Repair Work Progress Bar */}
       {hud && hud.started && !hud.paused && hud.activeServiceTask && (
-        <ServiceTaskOverlay task={hud.activeServiceTask} />
+        <Suspense fallback={null}>
+          <ServiceTaskOverlay task={hud.activeServiceTask} />
+        </Suspense>
       )}
 
       {/* Modal: Tasks, Courier Jobs, Home Services, Timed Missions & Stamina Bonuses */}
       {hud && hud.activeModal === 'jobs' && (
-        <JobsAndQuestsModal
-          hud={hud}
-          onClose={() => engineRef.current?.toggleModal('none')}
-          onToggleCourier={() => engineRef.current?.toggleCourierJob()}
-          onToggleService={() => engineRef.current?.toggleServiceJob()}
-          onToggleMissions={() => engineRef.current?.toggleMissions()}
-          onRequestJob={(cat, scope) => engineRef.current?.requestJobOffer(cat, scope)}
-          onCancelActiveJob={() => engineRef.current?.cancelActiveJob()}
-          onStartRushMission={(scope) => engineRef.current?.startRandomRushMission(scope)}
-          onRestartTimedMission={(id) => engineRef.current?.restartTimedMission(id)}
-          onClaimStaminaBonus={() => engineRef.current?.claimStarterStaminaBonus()}
-          onUseEnergyPack={(kind) => engineRef.current?.useEnergyPack(kind)}
-          onBuyBoostPack={(id) => engineRef.current?.buyRetailItem('souvenir_snack', id)}
-        />
+        <Suspense fallback={null}>
+          <JobsAndQuestsModal
+            hud={hud}
+            onClose={() => engineRef.current?.toggleModal('none')}
+            onToggleCourier={() => engineRef.current?.toggleCourierJob()}
+            onToggleService={() => engineRef.current?.toggleServiceJob()}
+            onToggleMissions={() => engineRef.current?.toggleMissions()}
+            onRequestJob={(cat, scope) => engineRef.current?.requestJobOffer(cat, scope)}
+            onCancelActiveJob={() => engineRef.current?.cancelActiveJob()}
+            onStartRushMission={(scope) => engineRef.current?.startRandomRushMission(scope)}
+            onRestartTimedMission={(id) => engineRef.current?.restartTimedMission(id)}
+            onClaimStaminaBonus={() => engineRef.current?.claimStarterStaminaBonus()}
+            onUseEnergyPack={(kind) => engineRef.current?.useEnergyPack(kind)}
+            onBuyBoostPack={(id) => engineRef.current?.buyRetailItem('souvenir_snack', id)}
+          />
+        </Suspense>
       )}
 
       {/* Modal: Buyable Residential Houses & Multi-Floor Apartments + Varied Rent */}
       {hud && hud.activeModal === 'properties' && (
-        <PropertyPortfolioModal
-          hud={hud}
-          onClose={() => engineRef.current?.toggleModal('none')}
-          onBuyProperty={(kind) => engineRef.current?.buyProperty(kind)}
-          onCollectRent={() => engineRef.current?.collectPropertyRent()}
-        />
+        <Suspense fallback={null}>
+          <PropertyPortfolioModal
+            hud={hud}
+            onClose={() => engineRef.current?.toggleModal('none')}
+            onBuyProperty={(kind) => engineRef.current?.buyProperty(kind)}
+            onCollectRent={() => engineRef.current?.collectPropertyRent()}
+          />
+        </Suspense>
       )}
 
       {/* Dark Valley Tunnel Destination Selector Modal */}

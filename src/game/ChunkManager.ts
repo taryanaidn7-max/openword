@@ -289,9 +289,9 @@ export function getHighlandCoverage(x: number, z: number): number {
   const fz = z / CELL_SIZE;
   const mx0 = Math.floor(fx);
   const mz0 = Math.floor(fz);
-  // 0.32..0.72 keeps each city's +/-84m street grid completely level at 12.5m while creating smooth ~128m uphill climbs
-  const tx = smoothstep(0.32, 0.72, fx - mx0);
-  const tz = smoothstep(0.32, 0.72, fz - mz0);
+  // 0.34..0.66 keeps each city's +/-84m street grid (+ hub jitter) completely level at 12.5m while creating smooth ~102m uphill climbs
+  const tx = smoothstep(0.34, 0.66, fx - mx0);
+  const tz = smoothstep(0.34, 0.66, fz - mz0);
 
   const h00 = isHighlandMacroCell(mx0, mz0) ? 1 : 0;
   const h10 = isHighlandMacroCell(mx0 + 1, mz0) ? 1 : 0;
@@ -317,13 +317,19 @@ export function getHighlandCoverage(x: number, z: number): number {
     cov *= smoothstep(12, 36, railDist);
   }
 
-  // Protect fixed coastal sea-lakes from highland uplift
+  // Protect fixed coastal sea-lakes from highland uplift using true directional shoreline radius
   for (let i = 0; i < FIXED_ORGANIC_SEA_LAKES.length; i++) {
     const sea = FIXED_ORGANIC_SEA_LAKES[i];
-    const dist = Math.hypot(x - sea.cx, z - sea.cz);
-    const guard = sea.maxBoundRadius + 46;
-    if (dist < guard) {
-      cov *= smoothstep(sea.maxBoundRadius + 4, guard, dist);
+    const dx = x - sea.cx;
+    const dz = z - sea.cz;
+    const dist = Math.hypot(dx, dz);
+    if (dist < sea.maxBoundRadius + 28) {
+      const shoreR = getSeaLakeRadiusAtAngle(sea, Math.atan2(dz, dx));
+      const inner = shoreR + sea.beachWidth + 4;
+      const guard = inner + 28;
+      if (dist < guard) {
+        cov *= smoothstep(inner, guard, dist);
+      }
     }
   }
   return cov;
@@ -1375,10 +1381,10 @@ function createSeaLakeDef(
 // Curated-random near-world coastal bays & sea-lakes placed in scenic open spots around the cities
 const FIXED_ORGANIC_SEA_LAKES: SeaLakeDef[] = [
   createSeaLakeDef('sea_west_bay', 'Pantai Teluk Barat', -615, 290, 134, 28, 17, 41),
-  createSeaLakeDef('sea_east_gold', 'Pantai Pasir Emas', 645, 315, 148, 30, 29, 63),
-  createSeaLakeDef('sea_ne_ocean', 'Teluk Samudra Timur', 705, -295, 140, 28, 53, 19),
+  createSeaLakeDef('sea_east_gold', 'Pantai Pasir Emas', 645, 355, 136, 28, 29, 63),
+  createSeaLakeDef('sea_ne_ocean', 'Teluk Samudra Timur', 705, -355, 132, 26, 53, 19),
   createSeaLakeDef('sea_nw_coral', 'Pantai Karang Indah', -690, -310, 136, 26, 71, 37),
-  createSeaLakeDef('sea_south_lagoon', 'Pantai Laguna Selatan', 375, 685, 126, 26, 83, 47),
+  createSeaLakeDef('sea_south_lagoon', 'Pantai Laguna Selatan', 375, 635, 124, 26, 83, 47),
   createSeaLakeDef('sea_north_frost', 'Teluk Salju Utara', 85, -985, 144, 28, 97, 13),
 ];
 
@@ -2264,12 +2270,15 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
       const adjHighland =
         isCellHighland ||
         isHighlandMacroCell(mx - pt.inX, mz - pt.inZ);
-      const ctrlX = pt.x + pt.inX * 36;
-      const ctrlZ = pt.z + pt.inZ * 36;
-      const steps = adjHighland ? 12 : 4;
+      const fwdDist = Math.abs((targetX - pt.x) * pt.inX + (targetZ - pt.z) * pt.inZ);
+      const ctrlDist = Math.min(36, fwdDist * 0.45);
+      const ctrlX = pt.x + pt.inX * ctrlDist;
+      const ctrlZ = pt.z + pt.inZ * ctrlDist;
+      const steps = adjHighland ? 8 : 4;
       const dirSign = (idx + mx + mz) % 2 === 0 ? 1 : -1;
       const perpX = -pt.inZ;
       const perpZ = pt.inX;
+      const waveAmp = Math.min(11, Math.max(0, (fwdDist - 36) * 0.18));
       let prevX = pt.x;
       let prevZ = pt.z;
       for (let s = 1; s <= steps; s++) {
@@ -2277,9 +2286,9 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
         const omt = 1 - t;
         let nx = omt * omt * pt.x + 2 * omt * t * ctrlX + t * t * targetX;
         let nz = omt * omt * pt.z + 2 * omt * t * ctrlZ + t * t * targetZ;
-        if (adjHighland) {
-          // Graceful uphill serpentine switchback wiggle (0 at endpoints t=0 & t=1)
-          const wave = Math.sin(t * Math.PI * 3.0) * Math.sin(t * Math.PI) * 26 * dirSign;
+        if (adjHighland && waveAmp > 0.5) {
+          // Gentle, non-overlapping mountain S-curve (0 at endpoints t=0 & t=1)
+          const wave = Math.sin(t * Math.PI * 2.0) * Math.sin(t * Math.PI) * waveAmp * dirSign;
           nx += perpX * wave;
           nz += perpZ * wave;
         }
@@ -2289,19 +2298,23 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
       }
     });
   } else {
-    // Build smooth quadratic Bezier curves (plus serpentine mountain switchbacks in highlands!)
+    // Build smooth quadratic Bezier curves (plus gentle mountain S-curves in highlands!)
     ports.forEach((pt, idx) => {
       const adjHighland =
         isCellHighland ||
         isHighlandMacroCell(mx - pt.inX, mz - pt.inZ);
-      const curveSwirl = (hash2D(mx, mz, 90 + idx) - 0.5) * 70;
-      const ctrlX = pt.x + pt.inX * 82 + (pt.inX === 0 ? curveSwirl : 0);
-      const ctrlZ = pt.z + pt.inZ * 82 + (pt.inZ === 0 ? curveSwirl : 0);
+      const spanLen = Math.hypot(hubX - pt.x, hubZ - pt.z);
+      const swirlScale = adjHighland ? 28 : 70;
+      const curveSwirl = (hash2D(mx, mz, 90 + idx) - 0.5) * swirlScale;
+      const ctrlDist = Math.min(82, spanLen * 0.48);
+      const ctrlX = pt.x + pt.inX * ctrlDist + (pt.inX === 0 ? curveSwirl : 0);
+      const ctrlZ = pt.z + pt.inZ * ctrlDist + (pt.inZ === 0 ? curveSwirl : 0);
 
-      const steps = adjHighland ? 12 : 8;
+      const steps = adjHighland ? 10 : 8;
       const dirSign = (idx + mx + mz) % 2 === 0 ? 1 : -1;
       const perpX = -pt.inZ;
       const perpZ = pt.inX;
+      const waveAmp = Math.min(14, spanLen * 0.09);
       let prevX = pt.x;
       let prevZ = pt.z;
       for (let s = 1; s <= steps; s++) {
@@ -2310,7 +2323,7 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
         let nx = omt * omt * pt.x + 2 * omt * t * ctrlX + t * t * hubX;
         let nz = omt * omt * pt.z + 2 * omt * t * ctrlZ + t * t * hubZ;
         if (adjHighland) {
-          const wave = Math.sin(t * Math.PI * 2.5) * Math.sin(t * Math.PI) * 28 * dirSign;
+          const wave = Math.sin(t * Math.PI * 2.0) * Math.sin(t * Math.PI) * waveAmp * dirSign;
           nx += perpX * wave;
           nz += perpZ * wave;
         }
@@ -3628,6 +3641,15 @@ export function getDynamicBusStopForCell(mx: number, mz: number): BusStopDestina
   let bYaw = Math.PI / 2;
   let validSpot = false;
 
+  const isFlatHighlandSpot = (px: number, pz: number): boolean => {
+    const y0 = getHighlandBaseY(px, pz);
+    const y1 = getHighlandBaseY(px + 6.5, pz);
+    const y2 = getHighlandBaseY(px - 6.5, pz);
+    const y3 = getHighlandBaseY(px, pz + 6.5);
+    const y4 = getHighlandBaseY(px, pz - 6.5);
+    return Math.max(y0, y1, y2, y3, y4) - Math.min(y0, y1, y2, y3, y4) < 0.35;
+  };
+
   if (cell.biome === 'city') {
     validSpot =
       getInterCityRiverDepth(hx, hz) < 0.02 &&
@@ -3635,28 +3657,41 @@ export function getDynamicBusStopForCell(mx: number, mz: number): BusStopDestina
       getMinDistToRailLoop(hx, hz) > 14 &&
       getProceduralRoadAndLakeMask(hx, hz).roadDist >= 7.8 &&
       getProceduralRoadAndLakeMask(hx - 4.5, hz).roadDist >= 7.6 &&
-      getProceduralRoadAndLakeMask(hx + 4.5, hz).roadDist >= 7.6;
+      getProceduralRoadAndLakeMask(hx + 4.5, hz).roadDist >= 7.6 &&
+      isFlatHighlandSpot(hx, hz) &&
+      isFlatHighlandSpot(bx, bz);
   } else {
-    const roadPt = sampleNearbyRoadPoint(cell.hubX, cell.hubZ, 4, 85, mx * 31 + mz * 17, false);
-    if (roadPt && getInterCityRiverDepth(roadPt.x, roadPt.z) < 0.02) {
-      const rx = Math.cos(roadPt.yaw);
-      const rz = -Math.sin(roadPt.yaw);
-      hx = roadPt.x + rx * 11.4;
-      hz = roadPt.z + rz * 11.4;
-      bx = roadPt.x + rx * 8.1;
-      bz = roadPt.z + rz * 8.1;
-      bYaw = roadPt.yaw;
-      const hMask = getProceduralRoadAndLakeMask(hx, hz);
-      const hDelta = getTerrainHeight(hx, hz) - getHighlandBaseY(hx, hz);
-      validSpot =
-        getInterCityRiverDepth(hx, hz) < 0.02 &&
-        getInterCityRiverDepth(bx, bz) < 0.02 &&
-        getMinDistToRailLoop(hx, hz) > 13.5 &&
-        hMask.roadDist >= 8.8 &&
-        hMask.lakeDepth < 0.02 &&
-        getWaterSurfaceAndDepth(hx, hz).depth === 0 &&
-        hDelta >= -0.04 &&
-        hDelta <= 1.25;
+    for (let attempt = 0; attempt < 4 && !validSpot; attempt++) {
+      const roadPt = sampleNearbyRoadPoint(cell.hubX, cell.hubZ, 4, 85, mx * 31 + mz * 17 + attempt * 53, false);
+      if (roadPt && getInterCityRiverDepth(roadPt.x, roadPt.z) < 0.02) {
+        const rx = Math.cos(roadPt.yaw);
+        const rz = -Math.sin(roadPt.yaw);
+        const candHx = roadPt.x + rx * 11.4;
+        const candHz = roadPt.z + rz * 11.4;
+        const candBx = roadPt.x + rx * 8.1;
+        const candBz = roadPt.z + rz * 8.1;
+        const hMask = getProceduralRoadAndLakeMask(candHx, candHz);
+        const hDelta = getTerrainHeight(candHx, candHz) - getHighlandBaseY(candHx, candHz);
+        const isOk =
+          getInterCityRiverDepth(candHx, candHz) < 0.02 &&
+          getInterCityRiverDepth(candBx, candBz) < 0.02 &&
+          getMinDistToRailLoop(candHx, candHz) > 13.5 &&
+          hMask.roadDist >= 8.8 &&
+          hMask.lakeDepth < 0.02 &&
+          getWaterSurfaceAndDepth(candHx, candHz).depth === 0 &&
+          hDelta >= -0.04 &&
+          hDelta <= 1.25 &&
+          isFlatHighlandSpot(candHx, candHz) &&
+          isFlatHighlandSpot(candBx, candBz);
+        if (isOk) {
+          hx = candHx;
+          hz = candHz;
+          bx = candBx;
+          bz = candBz;
+          bYaw = roadPt.yaw;
+          validSpot = true;
+        }
+      }
     }
   }
 
@@ -3862,7 +3897,8 @@ function prepPartKeepUv(geo: THREE.BufferGeometry): THREE.BufferGeometry {
 
 /**
  * Builds a watertight sloped 3D ribbon along (ax, az) -> (bx, bz) whose top surface tracks
- * getTopY(x, z) smoothly across slices. Eliminates vertical steps between land roads and bridges.
+ * getTopY(wx, wz, t) smoothly across BOTH longitudinal slices AND cross-section width (left, center, right).
+ * Eliminates cross-slope mismatches with circular road joints, terrain mesh, and vehicle ground height.
  */
 function createSlopedRibbonGeo(
   ax: number,
@@ -3886,24 +3922,42 @@ function createSlopedRibbonGeo(
   const rings: {
     tlx: number;
     tlz: number;
+    cx: number;
+    cz: number;
     trx: number;
     trz: number;
-    topY: number;
-    botY: number;
+    topYL: number;
+    topYC: number;
+    topYR: number;
+    botYL: number;
+    botYC: number;
+    botYR: number;
   }[] = [];
 
   for (let i = 0; i <= slices; i++) {
     const t = i / slices;
     const cx = ax + dx * t;
     const cz = az + dz * t;
-    const topY = getTopY(cx, cz, t);
+    const tlx = cx - rx * hw;
+    const tlz = cz - rz * hw;
+    const trx = cx + rx * hw;
+    const trz = cz + rz * hw;
+    const topYL = getTopY(tlx, tlz, t);
+    const topYC = getTopY(cx, cz, t);
+    const topYR = getTopY(trx, trz, t);
     rings.push({
-      tlx: cx - rx * hw,
-      tlz: cz - rz * hw,
-      trx: cx + rx * hw,
-      trz: cz + rz * hw,
-      topY,
-      botY: topY - thickness,
+      tlx,
+      tlz,
+      cx,
+      cz,
+      trx,
+      trz,
+      topYL,
+      topYC,
+      topYR,
+      botYL: topYL - thickness,
+      botYC: topYC - thickness,
+      botYR: topYR - thickness,
     });
   }
 
@@ -3919,28 +3973,37 @@ function createSlopedRibbonGeo(
   for (let i = 0; i < slices; i++) {
     const a = rings[i];
     const b = rings[i + 1];
-    // Top face (+Y normal)
-    pushTri(a.tlx, a.topY, a.tlz, a.trx, a.topY, a.trz, b.tlx, b.topY, b.tlz);
-    pushTri(a.trx, a.topY, a.trz, b.trx, b.topY, b.trz, b.tlx, b.topY, b.tlz);
+    // Top face Left -> Center (+Y normal)
+    pushTri(a.tlx, a.topYL, a.tlz, a.cx, a.topYC, a.cz, b.tlx, b.topYL, b.tlz);
+    pushTri(a.cx, a.topYC, a.cz, b.cx, b.topYC, b.cz, b.tlx, b.topYL, b.tlz);
+    // Top face Center -> Right (+Y normal)
+    pushTri(a.cx, a.topYC, a.cz, a.trx, a.topYR, a.trz, b.cx, b.topYC, b.cz);
+    pushTri(a.trx, a.topYR, a.trz, b.trx, b.topYR, b.trz, b.cx, b.topYC, b.cz);
     // Right face (+R normal)
-    pushTri(a.trx, a.topY, a.trz, a.trx, a.botY, a.trz, b.trx, b.topY, b.trz);
-    pushTri(a.trx, a.botY, a.trz, b.trx, b.botY, b.trz, b.trx, b.topY, b.trz);
+    pushTri(a.trx, a.topYR, a.trz, a.trx, a.botYR, a.trz, b.trx, b.topYR, b.trz);
+    pushTri(a.trx, a.botYR, a.trz, b.trx, b.botYR, b.trz, b.trx, b.topYR, b.trz);
     // Left face (-R normal)
-    pushTri(a.tlx, a.topY, a.tlz, b.tlx, b.topY, b.tlz, a.tlx, a.botY, a.tlz);
-    pushTri(a.tlx, a.botY, a.tlz, b.tlx, b.topY, b.tlz, b.tlx, b.botY, b.tlz);
-    // Bottom face (-Y normal)
-    pushTri(a.tlx, a.botY, a.tlz, b.tlx, b.botY, b.tlz, a.trx, a.botY, a.trz);
-    pushTri(a.trx, a.botY, a.trz, b.tlx, b.botY, b.tlz, b.trx, b.botY, b.trz);
+    pushTri(a.tlx, a.topYL, a.tlz, b.tlx, b.topYL, b.tlz, a.tlx, a.botYL, a.tlz);
+    pushTri(a.tlx, a.botYL, a.tlz, b.tlx, b.topYL, b.tlz, b.tlx, b.botYL, b.tlz);
+    // Bottom face Left -> Center & Center -> Right (-Y normal)
+    pushTri(a.tlx, a.botYL, a.tlz, b.tlx, b.botYL, b.tlz, a.cx, a.botYC, a.cz);
+    pushTri(a.cx, a.botYC, a.cz, b.tlx, b.botYL, b.tlz, b.cx, b.botYC, b.cz);
+    pushTri(a.cx, a.botYC, a.cz, b.cx, b.botYC, b.cz, a.trx, a.botYR, a.trz);
+    pushTri(a.trx, a.botYR, a.trz, b.cx, b.botYC, b.cz, b.trx, b.botYR, b.trz);
   }
 
   // Start cap (-U normal) & End cap (+U normal)
   const first = rings[0];
-  pushTri(first.tlx, first.topY, first.tlz, first.tlx, first.botY, first.tlz, first.trx, first.topY, first.trz);
-  pushTri(first.tlx, first.botY, first.tlz, first.trx, first.botY, first.trz, first.trx, first.topY, first.trz);
+  pushTri(first.tlx, first.topYL, first.tlz, first.tlx, first.botYL, first.tlz, first.cx, first.topYC, first.cz);
+  pushTri(first.tlx, first.botYL, first.tlz, first.cx, first.botYC, first.cz, first.cx, first.topYC, first.cz);
+  pushTri(first.cx, first.topYC, first.cz, first.cx, first.botYC, first.cz, first.trx, first.topYR, first.trz);
+  pushTri(first.cx, first.botYC, first.cz, first.trx, first.botYR, first.trz, first.trx, first.topYR, first.trz);
 
   const last = rings[slices];
-  pushTri(last.trx, last.topY, last.trz, last.trx, last.botY, last.trz, last.tlx, last.topY, last.tlz);
-  pushTri(last.trx, last.botY, last.trz, last.tlx, last.botY, last.tlz, last.tlx, last.topY, last.tlz);
+  pushTri(last.trx, last.topYR, last.trz, last.trx, last.botYR, last.trz, last.cx, last.topYC, last.cz);
+  pushTri(last.trx, last.botYR, last.trz, last.cx, last.botYC, last.cz, last.cx, last.topYC, last.cz);
+  pushTri(last.cx, last.topYC, last.cz, last.cx, last.botYC, last.cz, last.tlx, last.topYL, last.tlz);
+  pushTri(last.cx, last.botYC, last.cz, last.tlx, last.botYL, last.tlz, last.tlx, last.topYL, last.tlz);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -5412,7 +5475,8 @@ export class ChunkManager {
       const maxEdgeLift = Math.max(centerLift, eL1, eL2, eL3, eL4);
       const minEdgeLift = Math.min(centerLift, eL1, eL2, eL3, eL4);
       const isBridge = bridgeLift > 0.14;
-      const deckH = bridgeLift > 0.04 ? 0.42 : 0.16;
+      const isSlopedJoint = maxEdgeLift - minEdgeLift > 0.02;
+      const deckH = bridgeLift > 0.04 ? 0.42 : isSlopedJoint ? 0.36 : 0.16;
 
       const swDiscGeo = new THREE.CylinderGeometry(6.95, 6.95, deckH, 14);
       const rDiscGeo = new THREE.CylinderGeometry(5.72, 5.72, 0.07, 14);
@@ -5423,7 +5487,7 @@ export class ChunkManager {
             const lx = p.getX(i);
             const lz = p.getZ(i);
             const dLift =
-              getProceduralRoadAndLakeMask(vx + lx, vz + lz).bridgeHeight +
+              getProceduralLakeLiftAt(vx + lx, vz + lz).bridgeLift +
               getHighlandBaseY(vx + lx, vz + lz) -
               centerLift;
             p.setY(i, p.getY(i) + dLift);
@@ -5491,9 +5555,14 @@ export class ChunkManager {
       const high0 = getHighlandBaseY(s.ax, s.az);
       const highM = getHighlandBaseY(s.mx, s.mz);
       const high1 = getHighlandBaseY(s.bx, s.bz);
+      const highML = getHighlandBaseY(s.mx - rx * 6.9, s.mz - rz * 6.9);
+      const highMR = getHighlandBaseY(s.mx + rx * 6.9, s.mz + rz * 6.9);
       const maxLift = Math.max(lift0, lift25, liftM, lift75, lift1);
       const hasBridge = maxLift > 0.002;
-      const isSlope = Math.abs(high1 - high0) > 0.08 || Math.abs((high0 + high1) * 0.5 - highM) > 0.08;
+      const isSlope =
+        Math.abs(high1 - high0) > 0.05 ||
+        Math.abs((high0 + high1) * 0.5 - highM) > 0.05 ||
+        Math.abs(highMR - highML) > 0.05;
       const isBridgeDeck = liftM > 0.14 || (lift0 > 0.14 && lift1 > 0.14);
       const slices = hasBridge ? 20 : isSlope ? 14 : 1;
       const segBias = (Math.abs(Math.round(s.mx * 3 + s.mz * 7)) % 5) * 0.002;
@@ -5571,17 +5640,17 @@ export class ChunkManager {
             const c1x = s.ax + (s.bx - s.ax) * t1;
             const c1z = s.az + (s.bz - s.az) * t1;
 
-            const l0 = getProceduralLakeLiftAt(c0x, c0z).bridgeLift + getHighlandBaseY(c0x, c0z);
-            const lm = getProceduralLakeLiftAt(cmx, cmz).bridgeLift;
-            const l1 = getProceduralLakeLiftAt(c1x, c1z).bridgeLift + getHighlandBaseY(c1x, c1z);
-            if (lm < 0.12) continue;
-
             const x0 = c0x + rx * side;
             const z0 = c0z + rz * side;
             const xm = cmx + rx * side;
             const zm = cmz + rz * side;
             const x1 = c1x + rx * side;
             const z1 = c1z + rz * side;
+
+            const l0 = getProceduralLakeLiftAt(x0, z0).bridgeLift + getHighlandBaseY(x0, z0);
+            const lm = getProceduralLakeLiftAt(cmx, cmz).bridgeLift;
+            const l1 = getProceduralLakeLiftAt(x1, z1).bridgeLift + getHighlandBaseY(x1, z1);
+            if (lm < 0.12) continue;
 
             const chkAX = x0 + (x1 - x0) * 0.18;
             const chkAZ = z0 + (z1 - z0) * 0.18;
@@ -5620,7 +5689,7 @@ export class ChunkManager {
           getProceduralRoadAndLakeMask(lx, lz).roadDist >= 6.7 &&
           !isBlockedByAnyBusStop(lx, lz)
         ) {
-          const roadY = 0.16 + liftM + highM;
+          const roadY = 0.16 + getProceduralLakeLiftAt(lx, lz).bridgeLift + getHighlandBaseY(lx, lz);
           const poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 4.8, 6);
           const bulbGeo = new THREE.BoxGeometry(0.55, 0.2, 0.38);
           disposables.push(poleGeo, bulbGeo);
