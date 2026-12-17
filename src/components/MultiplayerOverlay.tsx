@@ -85,6 +85,7 @@ interface MultiplayerOverlayProps {
   isSignedIn: boolean;
   isVerified: boolean;
   onlinePlayers: RemotePlayerState[];
+  syncError?: string | null;
   isEn: boolean;
   onSignIn: () => void;
   onTeleportToPlayer: (player: RemotePlayerState) => void;
@@ -103,6 +104,7 @@ export const MultiplayerOverlay: React.FC<MultiplayerOverlayProps> = ({
   isSignedIn,
   isVerified,
   onlinePlayers,
+  syncError,
   isEn,
   onSignIn,
   onTeleportToPlayer,
@@ -195,6 +197,12 @@ export const MultiplayerOverlay: React.FC<MultiplayerOverlayProps> = ({
             </div>
           ) : (
             <>
+              {syncError && (
+                <div className="rounded-xl bg-rose-500/15 border border-rose-400/40 p-2.5 text-[11px] text-rose-200 leading-snug">
+                  {syncError}
+                </div>
+              )}
+
               {/* Online Player List */}
               <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
                 {onlinePlayers.length === 0 ? (

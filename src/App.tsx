@@ -266,6 +266,9 @@ export default function App() {
   const lastCamPos = useRef({ x: 0, y: 0 });
 
   const [engineBootError, setEngineBootError] = useState<string | null>(null);
+  const [engineReady, setEngineReady] = useState(false);
+  const [profileSyncedUid, setProfileSyncedUid] = useState<string | null>(null);
+  const [mpSyncError, setMpSyncError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!canvasMountRef.current) return;
@@ -307,6 +310,7 @@ export default function App() {
           setHud(newState);
         });
         engineRef.current = engine;
+        setEngineReady(true);
       } catch (err) {
         console.error('GameEngine initialization failed:', err);
         setEngineBootError(
@@ -319,52 +323,58 @@ export default function App() {
 
     return () => {
       disposed = true;
+      setEngineReady(false);
       engine?.setCloudSaveCallback(null);
+      engine?.setPresenceTickCallback(null);
       engine?.dispose();
       engineRef.current = null;
     };
   }, []);
 
-  // Subscribe to Firebase Auth & hydrate Cloud Profile + Personal City
+  // Subscribe to Firebase Auth state changes immediately
   useEffect(() => {
-    let cancelled = false;
-    let lastHydratedUid: string | null = null;
-    const unsub = authManager.subscribe(async (snap) => {
-      if (cancelled) return;
-      const user = snap.user;
-      setAuthUser(user);
+    const unsub = authManager.subscribe((snap) => {
+      setAuthUser(snap.user);
       setAuthReady(snap.ready);
       setAuthBusy(snap.signingIn);
       setAuthError(snap.error);
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
 
-      if (!snap.ready) return;
+  // Hydrate Cloud Profile + Personal City ONLY once BOTH Firebase Auth and GameEngine are ready
+  useEffect(() => {
+    if (!engineReady || !authReady || !engineRef.current) return;
+    let cancelled = false;
+    const user = authUser;
 
-      engineRef.current?.setAuthState(Boolean(user), user?.uid || '');
+    engineRef.current.setAuthState(Boolean(user), user?.uid || '');
 
-      if (!user) {
-        lastHydratedUid = null;
-        setIsReturningPlayer(false);
-        setCloudSyncStatus(isEn ? 'Local Only' : 'Lokal');
-        setOwnCity(createOfflineDemoCity());
-        setOtherCities([]);
-        engineRef.current?.setVaultProtected(false);
-        engineRef.current?.setVaultCityMetaCallback(null);
-        engineRef.current?.setCloudSaveCallback(null);
-        if (!hasAutoStartedRef.current) {
-          hasAutoStartedRef.current = true;
-          engineRef.current?.startGame();
-        }
-        return;
+    if (!user) {
+      setProfileSyncedUid(null);
+      setIsReturningPlayer(false);
+      setCloudSyncStatus(isEn ? 'Local Only' : 'Lokal');
+      setOwnCity(createOfflineDemoCity());
+      setOtherCities([]);
+      engineRef.current.setVaultProtected(false);
+      engineRef.current.setVaultCityMetaCallback(null);
+      engineRef.current.setCloudSaveCallback(null);
+      if (!hasAutoStartedRef.current) {
+        hasAutoStartedRef.current = true;
+        engineRef.current.startGame();
       }
+      return;
+    }
 
-      if (lastHydratedUid === user.uid) return;
-      lastHydratedUid = user.uid;
-
+    const hydrateAccount = async () => {
       setCloudSyncStatus(isEn ? 'Syncing...' : 'Menyinkronkan...');
       try {
         const localSeed = engineRef.current?.getCloudSaveSnapshot() ?? loadGameData();
         const result = await playerManager.loadOrCreateCloudProfile(user, localSeed);
         if (cancelled) return;
+        setProfileSyncedUid(user.uid);
         setIsReturningPlayer(result.isReturningPlayer);
         engineRef.current?.setVaultProtected(result.vaultProtected);
         engineRef.current?.applyCloudProfile(result.saveData, result.isReturningPlayer);
@@ -431,13 +441,14 @@ export default function App() {
           }
         }
       }
-    });
+    };
+
+    void hydrateAccount();
 
     return () => {
       cancelled = true;
-      unsub();
     };
-  }, []);
+  }, [engineReady, authReady, authUser?.uid]);
 
   // Persist logged-in player's exact position to localStorage on exit/tab hide so re-entry resumes seamlessly
   useEffect(() => {
@@ -460,18 +471,33 @@ export default function App() {
     };
   }, [authUser?.uid]);
 
+  // Keep 3D engine's remote players strictly synchronized with React state once engine is mounted
+  useEffect(() => {
+    if (engineReady && engineRef.current) {
+      engineRef.current.setRemotePlayers(onlinePlayers);
+    }
+  }, [engineReady, onlinePlayers]);
+
   // Subscribe to Real-Time Online Players & Incoming City Visit Notifications
   useEffect(() => {
+    if (!engineReady || !engineRef.current) return;
+
     if (!authUser || !authUser.emailVerified) {
       setOnlinePlayers([]);
       setIncomingVisitRequests([]);
-      engineRef.current?.setLocalPlayerUid('');
-      engineRef.current?.setRemotePlayers([]);
-      engineRef.current?.setPresenceTickCallback(null);
+      setMpSyncError(null);
+      multiplayerManager.setSyncErrorListener(null);
+      engineRef.current.setLocalPlayerUid('');
+      engineRef.current.setRemotePlayers([]);
+      engineRef.current.setPresenceTickCallback(null);
       return;
     }
 
-    engineRef.current?.setLocalPlayerUid(authUser.uid);
+    multiplayerManager.setSyncErrorListener((errMsg) => {
+      setMpSyncError(errMsg);
+    });
+
+    engineRef.current.setLocalPlayerUid(authUser.uid);
 
     const unsubOnline = multiplayerManager.subscribeOnlinePlayers(authUser.uid, (players) => {
       setOnlinePlayers(players);
@@ -487,14 +513,27 @@ export default function App() {
       setIncomingVisitRequests(reqs);
     });
 
-    engineRef.current?.setPresenceTickCallback((snap) => {
+    engineRef.current.setPresenceTickCallback((snap) => {
       void multiplayerManager.publishPresence(authUser, snap);
     });
 
-    const initSnap = engineRef.current?.getLocalPresenceSnapshot();
-    if (initSnap) {
-      void multiplayerManager.publishPresence(authUser, initSnap, { force: true });
-    }
+    const forcePublishNow = () => {
+      const snap = engineRef.current?.getLocalPresenceSnapshot();
+      if (snap) {
+        void multiplayerManager.publishPresence(authUser, snap, { force: true });
+      }
+    };
+
+    // Publish immediately if user profile already exists (and re-publish once profileSyncedUid confirms creation)
+    forcePublishNow();
+
+    // Keep live presence active even while idle, paused, or browsing modals (10s heartbeat)
+    const heartbeatTimer = window.setInterval(() => {
+      const snap = engineRef.current?.getLocalPresenceSnapshot();
+      if (snap) {
+        void multiplayerManager.publishPresence(authUser, snap);
+      }
+    }, 10_000);
 
     const staleTimer = window.setInterval(() => {
       setOnlinePlayers((prev) => {
@@ -507,22 +546,42 @@ export default function App() {
       });
     }, 10_000);
 
+    const handleResumeVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        forcePublishNow();
+      }
+    };
     const handleUnload = () => {
       void multiplayerManager.markOffline(authUser);
     };
+    window.addEventListener('pageshow', forcePublishNow);
+    document.addEventListener('visibilitychange', handleResumeVisibility);
     window.addEventListener('pagehide', handleUnload);
     window.addEventListener('beforeunload', handleUnload);
 
     return () => {
+      window.clearInterval(heartbeatTimer);
       window.clearInterval(staleTimer);
+      window.removeEventListener('pageshow', forcePublishNow);
+      document.removeEventListener('visibilitychange', handleResumeVisibility);
       window.removeEventListener('pagehide', handleUnload);
       window.removeEventListener('beforeunload', handleUnload);
+      multiplayerManager.setSyncErrorListener(null);
       unsubOnline();
       unsubVisits();
       engineRef.current?.setLocalPlayerUid('');
       engineRef.current?.setPresenceTickCallback(null);
     };
-  }, [authUser?.uid, authUser?.emailVerified]);
+  }, [engineReady, authUser?.uid, authUser?.emailVerified]);
+
+  // Immediately publish presence right after first-time account profile (users/{uid}) is created/loaded
+  useEffect(() => {
+    if (!engineReady || !authUser || !authUser.emailVerified || profileSyncedUid !== authUser.uid) return;
+    const snap = engineRef.current?.getLocalPresenceSnapshot();
+    if (snap) {
+      void multiplayerManager.publishPresence(authUser, snap, { force: true });
+    }
+  }, [engineReady, authUser?.uid, authUser?.emailVerified, profileSyncedUid]);
 
   useEffect(() => {
     return () => {
@@ -969,6 +1028,7 @@ export default function App() {
                     isSignedIn={Boolean(authUser)}
                     isVerified={Boolean(authUser?.emailVerified)}
                     onlinePlayers={onlinePlayers}
+                    syncError={mpSyncError}
                     isEn={isEn}
                     onSignIn={() => void handleGoogleSignIn()}
                     onTeleportToPlayer={(p) => engineRef.current?.teleportNearPlayer(p.x, p.z, p.displayName)}

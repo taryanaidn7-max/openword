@@ -24,15 +24,25 @@ import {
 } from '../game/types';
 import { buildPersonalCityId } from './PlayerManager';
 
-const PRESENCE_STALE_MS = 48_000;
+const PRESENCE_STALE_MS = 95_000;
 const CHAT_TTL_MS = 9_000;
-const MIN_WRITE_INTERVAL_MS = 950;
+const MIN_WRITE_INTERVAL_MS = 850;
 const VEHICLE_WRITE_INTERVAL_MS = 350;
-const HEARTBEAT_INTERVAL_MS = 14_000;
+const HEARTBEAT_INTERVAL_MS = 12_000;
 
 function sanitizeShortText(raw: string, fallback: string, maxLen: number): string {
   const clean = raw.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen);
   return clean.length > 0 ? clean : fallback;
+}
+
+function sanitizeSafeId(raw: string | undefined, fallback: string): string {
+  const clean = (raw || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  return clean.length > 0 ? clean : fallback;
+}
+
+function normalizeYaw(raw: number): number {
+  if (!Number.isFinite(raw)) return 0;
+  return Number(Math.atan2(Math.sin(raw), Math.cos(raw)).toFixed(3));
 }
 
 function isValidVehicleType(v: unknown): v is VehicleType {
@@ -60,25 +70,43 @@ function decodeVehicleField(raw: unknown): {
   return { vehicleType: null, passengerOfUid: null, passengerSeatIndex: 0 };
 }
 
-function parseRemotePlayerDoc(id: string, data: Record<string, unknown>): RemotePlayerState | null {
+function extractServerTimestampMs(raw: unknown): number {
+  if (raw && typeof raw === 'object' && typeof (raw as { toMillis?: unknown }).toMillis === 'function') {
+    const ms = (raw as { toMillis: () => number }).toMillis();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  return 0;
+}
+
+function parseRemotePlayerDoc(
+  id: string,
+  data: Record<string, unknown>
+): { state: RemotePlayerState; serverUpdatedMs: number; signature: string } | null {
   if (data.online !== true) return null;
   const uid = typeof data.uid === 'string' ? data.uid : id;
   if (!uid) return null;
   const updatedAtMs = typeof data.updatedAtMs === 'number' && Number.isFinite(data.updatedAtMs) ? data.updatedAtMs : 0;
+  const serverUpdatedMs = extractServerTimestampMs(data.updatedAt);
   const worldMode: WorldMode = data.worldMode === 'personal_city' ? 'personal_city' : 'adventure_city';
   const decoded = decodeVehicleField(data.vehicleType);
+  const x = typeof data.x === 'number' && Number.isFinite(data.x) ? data.x : 0;
+  const y = typeof data.y === 'number' && Number.isFinite(data.y) ? data.y : 0;
+  const z = typeof data.z === 'number' && Number.isFinite(data.z) ? data.z : 14;
+  const yaw = typeof data.yaw === 'number' && Number.isFinite(data.yaw) ? data.yaw : 0;
+  const chatAtMs = typeof data.chatAtMs === 'number' ? data.chatAtMs : 0;
+  const cityId = typeof data.cityId === 'string' ? data.cityId : 'adventure_city';
 
-  return {
+  const state: RemotePlayerState = {
     uid,
     displayName: typeof data.displayName === 'string' ? data.displayName : 'Pemain',
     level: typeof data.level === 'number' ? Math.max(1, Math.min(999, Math.round(data.level))) : 1,
     personalCityId: typeof data.personalCityId === 'string' ? data.personalCityId : buildPersonalCityId(uid),
     worldMode,
-    cityId: typeof data.cityId === 'string' ? data.cityId : 'adventure_city',
-    x: typeof data.x === 'number' && Number.isFinite(data.x) ? data.x : 0,
-    y: typeof data.y === 'number' && Number.isFinite(data.y) ? data.y : 0,
-    z: typeof data.z === 'number' && Number.isFinite(data.z) ? data.z : 14,
-    yaw: typeof data.yaw === 'number' && Number.isFinite(data.yaw) ? data.yaw : 0,
+    cityId,
+    x,
+    y,
+    z,
+    yaw,
     speedKmh: typeof data.speedKmh === 'number' && Number.isFinite(data.speedKmh) ? Math.max(0, Math.round(data.speedKmh)) : 0,
     vehicleType: decoded.vehicleType,
     passengerOfUid: decoded.passengerOfUid,
@@ -88,10 +116,13 @@ function parseRemotePlayerDoc(id: string, data: Record<string, unknown>): Remote
     pantsColor: typeof data.pantsColor === 'number' ? data.pantsColor : 0x1e293b,
     skinColor: typeof data.skinColor === 'number' ? data.skinColor : 0xfcd34d,
     chatText: typeof data.chatText === 'string' ? data.chatText : '',
-    chatAtMs: typeof data.chatAtMs === 'number' ? data.chatAtMs : 0,
+    chatAtMs,
     online: true,
-    updatedAtMs,
+    updatedAtMs: serverUpdatedMs > 0 ? serverUpdatedMs : updatedAtMs,
   };
+
+  const signature = `${serverUpdatedMs}|${updatedAtMs}|${x}|${y}|${z}|${yaw}|${worldMode}|${cityId}|${String(data.vehicleType ?? '')}|${chatAtMs}`;
+  return { state, serverUpdatedMs, signature };
 }
 
 function parseVisitRequestDoc(id: string, data: Record<string, unknown>): CityVisitRequest | null {
@@ -122,6 +153,18 @@ export function buildVisitRequestId(cityId: string, visitorUid: string): string 
   return `${cityId}_${visitorUid}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
 }
 
+function formatSyncError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    return 'Izin Firestore ditolak untuk onlinePlayers. Pastikan Firestore Rules terbaru sudah dipublikasikan.';
+  }
+  if (lower.includes('resource-exhausted') || lower.includes('quota')) {
+    return 'Kuota harian Firestore tercapai. Coba lagi setelah reset kuota.';
+  }
+  return 'Koneksi sinkronisasi multiplayer terganggu. Mencoba menyambung ulang...';
+}
+
 class MultiplayerManagerImpl {
   private lastWriteMs = 0;
   private lastWrittenSnap: {
@@ -137,6 +180,20 @@ class MultiplayerManagerImpl {
   private activeChatText = '';
   private activeChatAtMs = 0;
   private writingPresence = false;
+  private queuedForcePublish: {
+    user: User;
+    snap: LocalPresenceSnapshot;
+    options?: { chatText?: string; force?: boolean };
+  } | null = null;
+
+  // Clock-skew-immune freshness tracker (all timestamps stored in THIS device's local clock)
+  private serverClockOffsetMs: number | null = null;
+  private remoteSeenLocal = new Map<string, { sig: string; localMs: number }>();
+  private syncErrorListener: ((err: string | null) => void) | null = null;
+
+  public setSyncErrorListener(cb: ((err: string | null) => void) | null) {
+    this.syncErrorListener = cb;
+  }
 
   public resetSession() {
     this.lastWriteMs = 0;
@@ -144,6 +201,9 @@ class MultiplayerManagerImpl {
     this.activeChatText = '';
     this.activeChatAtMs = 0;
     this.writingPresence = false;
+    this.queuedForcePublish = null;
+    this.serverClockOffsetMs = null;
+    this.remoteSeenLocal.clear();
   }
 
   public async publishPresence(
@@ -151,7 +211,7 @@ class MultiplayerManagerImpl {
     snap: LocalPresenceSnapshot,
     options?: { chatText?: string; force?: boolean }
   ): Promise<void> {
-    if (!user.emailVerified || this.writingPresence) return;
+    if (!user.emailVerified) return;
 
     const nowMs = Date.now();
     if (options?.chatText !== undefined) {
@@ -163,15 +223,27 @@ class MultiplayerManagerImpl {
       this.activeChatAtMs = 0;
     }
 
+    if (this.writingPresence) {
+      if (options?.force || options?.chatText !== undefined) {
+        this.queuedForcePublish = { user, snap, options: { ...options, force: true } };
+      }
+      return;
+    }
+
     const encodedVehicle = snap.passengerOfUid
       ? `r${Math.max(0, Math.min(5, Math.floor(snap.passengerSeatIndex ?? 0)))}:${snap.passengerOfUid.slice(0, 28)}`
       : snap.vehicleType ?? 'none';
+
+    const safeCityId =
+      snap.worldMode === 'personal_city'
+        ? sanitizeSafeId(snap.cityId, buildPersonalCityId(user.uid))
+        : 'adventure_city';
 
     const prev = this.lastWrittenSnap;
     const stateChanged =
       !prev ||
       prev.worldMode !== snap.worldMode ||
-      prev.cityId !== snap.cityId ||
+      prev.cityId !== safeCityId ||
       prev.encodedVehicle !== encodedVehicle ||
       prev.isMoving !== snap.isMoving;
 
@@ -180,9 +252,14 @@ class MultiplayerManagerImpl {
     const elapsed = nowMs - this.lastWriteMs;
     if (!force && elapsed < minInterval) return;
 
-    const movedDist = prev ? Math.hypot(snap.x - prev.x, snap.z - prev.z) : 999;
-    const verticalMove = prev ? Math.abs(snap.y - prev.y) : 999;
-    const yawDiff = prev ? Math.abs(snap.yaw - prev.yaw) : 999;
+    const safeX = Number.isFinite(snap.x) ? Math.max(-99999, Math.min(99999, Number(snap.x.toFixed(2)))) : 0;
+    const safeY = Number.isFinite(snap.y) ? Math.max(-50, Math.min(500, Number(snap.y.toFixed(2)))) : 0;
+    const safeZ = Number.isFinite(snap.z) ? Math.max(-99999, Math.min(99999, Number(snap.z.toFixed(2)))) : 14;
+    const safeYaw = normalizeYaw(snap.yaw);
+
+    const movedDist = prev ? Math.hypot(safeX - prev.x, safeZ - prev.z) : 999;
+    const verticalMove = prev ? Math.abs(safeY - prev.y) : 999;
+    const yawDiff = prev ? Math.abs(safeYaw - prev.yaw) : 999;
 
     if (!force && !stateChanged && movedDist < 0.7 && verticalMove < 0.6 && yawDiff < 0.22 && elapsed < HEARTBEAT_INTERVAL_MS) {
       return;
@@ -193,8 +270,13 @@ class MultiplayerManagerImpl {
       'Pemain',
       60
     );
-    const cityId = (snap.worldMode === 'personal_city' ? snap.cityId : 'adventure_city').slice(0, 128) || 'adventure_city';
-    const personalCityId = (snap.personalCityId || buildPersonalCityId(user.uid)).slice(0, 128);
+    const fallbackPersonalCity = buildPersonalCityId(user.uid);
+    const personalCityId = sanitizeSafeId(
+      snap.personalCityId && snap.personalCityId !== 'city_local_preview'
+        ? snap.personalCityId
+        : fallbackPersonalCity,
+      fallbackPersonalCity
+    );
 
     const payload = {
       uid: user.uid,
@@ -202,11 +284,11 @@ class MultiplayerManagerImpl {
       level: Math.max(1, Math.min(999, Math.round(snap.level || 1))),
       personalCityId,
       worldMode: snap.worldMode,
-      cityId,
-      x: Math.max(-99999, Math.min(99999, Number(snap.x.toFixed(2)))),
-      y: Math.max(-50, Math.min(500, Number(snap.y.toFixed(2)))),
-      z: Math.max(-99999, Math.min(99999, Number(snap.z.toFixed(2)))),
-      yaw: Math.max(-10, Math.min(10, Number(snap.yaw.toFixed(3)))),
+      cityId: safeCityId,
+      x: safeX,
+      y: safeY,
+      z: safeZ,
+      yaw: safeYaw,
       speedKmh: Math.max(0, Math.min(500, Math.round(snap.speedKmh || 0))),
       vehicleType: encodedVehicle,
       isMoving: Boolean(snap.isMoving),
@@ -225,20 +307,26 @@ class MultiplayerManagerImpl {
       await setDoc(doc(db, 'onlinePlayers', user.uid), payload);
       this.lastWriteMs = nowMs;
       this.lastWrittenSnap = {
-        x: snap.x,
-        y: snap.y,
-        z: snap.z,
-        yaw: snap.yaw,
+        x: safeX,
+        y: safeY,
+        z: safeZ,
+        yaw: safeYaw,
         worldMode: snap.worldMode,
-        cityId,
+        cityId: safeCityId,
         encodedVehicle,
         isMoving: snap.isMoving,
       };
+      this.syncErrorListener?.(null);
     } catch (err) {
-      // Presence sync is best-effort; avoid crashing game loop on transient network drops
       console.warn('[Multiplayer] Presence update failed:', err);
+      this.syncErrorListener?.(formatSyncError(err));
     } finally {
       this.writingPresence = false;
+      const queued = this.queuedForcePublish;
+      if (queued) {
+        this.queuedForcePublish = null;
+        void this.publishPresence(queued.user, queued.snap, queued.options);
+      }
     }
   }
 
@@ -268,21 +356,81 @@ class MultiplayerManagerImpl {
     const q = query(
       collection(db, 'onlinePlayers'),
       where('online', '==', true),
-      limit(25)
+      limit(50)
     );
+
+    let initialSnapshotDone = false;
 
     return onSnapshot(
       q,
       (snapshot) => {
         const now = Date.now();
+        this.syncErrorListener?.(null);
+
+        // Pass 1: calibrate server clock offset from our own authoritative serverTimestamp when available
+        snapshot.forEach((docSnap) => {
+          if (docSnap.id === currentUid && !docSnap.metadata.hasPendingWrites) {
+            const serverMs = extractServerTimestampMs(docSnap.data().updatedAt);
+            if (serverMs > 0) {
+              this.serverClockOffsetMs = serverMs - now;
+            }
+          }
+        });
+
+        const seenIds = new Set<string>();
         const out: RemotePlayerState[] = [];
+
         snapshot.forEach((docSnap) => {
           if (docSnap.id === currentUid) return;
           const parsed = parseRemotePlayerDoc(docSnap.id, docSnap.data());
           if (!parsed) return;
-          if (parsed.updatedAtMs > 0 && now - parsed.updatedAtMs > PRESENCE_STALE_MS) return;
-          out.push(parsed);
+
+          const { state, serverUpdatedMs, signature } = parsed;
+          seenIds.add(state.uid);
+
+          const prevSeen = this.remoteSeenLocal.get(state.uid);
+          let effectiveAgeMs = 0;
+
+          if (prevSeen && prevSeen.sig !== signature) {
+            // Live update arrived right now -> guaranteed active regardless of device clock skew!
+            this.remoteSeenLocal.set(state.uid, { sig: signature, localMs: now });
+            effectiveAgeMs = 0;
+          } else if (prevSeen) {
+            effectiveAgeMs = now - prevSeen.localMs;
+          } else if (initialSnapshotDone) {
+            // Newly appeared online player after initial load -> guaranteed fresh right now!
+            this.remoteSeenLocal.set(state.uid, { sig: signature, localMs: now });
+            effectiveAgeMs = 0;
+          } else {
+            // Initial snapshot: use server timestamp adjusted for local clock offset when available
+            const refMs =
+              serverUpdatedMs > 0
+                ? serverUpdatedMs - (this.serverClockOffsetMs ?? 0)
+                : state.updatedAtMs;
+            const rawAge = refMs > 0 ? now - refMs : 0;
+            // If clock offset wasn't calibrated yet and rawAge is negative (other device ahead), treat as fresh (0)
+            effectiveAgeMs = Math.max(0, rawAge);
+            if (effectiveAgeMs <= PRESENCE_STALE_MS) {
+              this.remoteSeenLocal.set(state.uid, {
+                sig: signature,
+                localMs: now - effectiveAgeMs,
+              });
+            }
+          }
+
+          if (effectiveAgeMs > PRESENCE_STALE_MS) return;
+          out.push(state);
         });
+
+        // Prune tracker entries for players who went offline
+        for (const uid of this.remoteSeenLocal.keys()) {
+          if (!seenIds.has(uid)) {
+            this.remoteSeenLocal.delete(uid);
+          }
+        }
+
+        initialSnapshotDone = true;
+
         for (const p of out) {
           if (p.passengerOfUid) {
             if (currentUid.startsWith(p.passengerOfUid)) {
@@ -298,13 +446,22 @@ class MultiplayerManagerImpl {
       },
       (err) => {
         console.warn('[Multiplayer] Online players listener error:', err);
+        this.syncErrorListener?.(formatSyncError(err));
       }
     );
   }
 
   public filterFreshPlayers(players: RemotePlayerState[]): RemotePlayerState[] {
     const now = Date.now();
-    return players.filter((p) => p.online && (p.updatedAtMs === 0 || now - p.updatedAtMs <= PRESENCE_STALE_MS));
+    return players.filter((p) => {
+      if (!p.online) return false;
+      const seen = this.remoteSeenLocal.get(p.uid);
+      if (seen) {
+        return now - seen.localMs <= PRESENCE_STALE_MS;
+      }
+      const refMs = p.updatedAtMs > 0 ? p.updatedAtMs - (this.serverClockOffsetMs ?? 0) : 0;
+      return refMs === 0 || now - refMs <= PRESENCE_STALE_MS;
+    });
   }
 
   public async sendVisitRequest(user: User, city: PersonalCityMeta): Promise<CityVisitRequest> {
