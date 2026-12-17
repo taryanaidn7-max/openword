@@ -157,16 +157,21 @@ export function buildVisitRequestId(cityId: string, visitorUid: string): string 
   return `${cityId}_${visitorUid}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
 }
 
-function formatSyncError(err: unknown): string {
+function formatSyncError(err: unknown, stage: 'list' | 'write', serverStatus?: number | null): string {
   const raw = err instanceof Error ? err.message : String(err);
-  const lower = raw.toLowerCase();
+  const code =
+    err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+      ? (err as { code: string }).code
+      : '';
+  const lower = `${code} ${raw}`.toLowerCase();
+  const serverNote = serverStatus ? ` · server:${serverStatus}` : '';
   if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
-    return 'Izin Firestore ditolak untuk onlinePlayers. Pastikan Firestore Rules terbaru sudah dipublikasikan.';
+    return `Izin Firestore ditolak untuk onlinePlayers (${stage}${serverNote}). Pastikan isi terbaru firestore.rules (bagian onlinePlayers) sudah di-Publish di Firebase Console project city7-adv.`;
   }
   if (lower.includes('resource-exhausted') || lower.includes('quota')) {
     return 'Kuota harian Firestore tercapai. Coba lagi setelah reset kuota.';
   }
-  return 'Koneksi sinkronisasi multiplayer terganggu. Mencoba menyambung ulang...';
+  return `Koneksi sinkronisasi multiplayer terganggu (${stage}: ${code || 'network'}). Mencoba menyambung ulang...`;
 }
 
 interface OutgoingPresencePayload {
@@ -202,6 +207,7 @@ class MultiplayerManagerImpl {
   private serverTransportActive = false;
   private serverTransportUnavailable = false;
   private useExternalBackendSync = false;
+  private lastServerStatus: number | null = null;
   private serverPlayers = new Map<string, { state: RemotePlayerState; localSeenMs: number }>();
   private firestorePlayers = new Map<string, RemotePlayerState>();
   private recentWsLeaves = new Map<string, number>();
@@ -533,7 +539,7 @@ class MultiplayerManagerImpl {
     } catch (err) {
       if (!this.serverTransportActive) {
         console.warn('[Multiplayer] Firestore presence update failed:', err);
-        this.firestoreSyncError = formatSyncError(err);
+        this.firestoreSyncError = formatSyncError(err, 'write', this.lastServerStatus);
         this.emitSyncError();
       }
     } finally {
@@ -590,6 +596,7 @@ class MultiplayerManagerImpl {
       }
 
       if (resp.status === 404 || resp.status === 405 || resp.status === 503) {
+        this.lastServerStatus = resp.status;
         this.serverProbeSettled = true;
         this.serverTransportUnavailable = true;
         this.serverTransportActive = false;
@@ -598,8 +605,11 @@ class MultiplayerManagerImpl {
       }
 
       if (!resp.ok) {
+        this.lastServerStatus = resp.status;
         return false;
       }
+
+      this.lastServerStatus = resp.status;
 
       const data = (await resp.json()) as { ok?: boolean; players?: Record<string, unknown>[] };
       if (!data.ok || !Array.isArray(data.players)) return false;
@@ -777,7 +787,7 @@ class MultiplayerManagerImpl {
           if (disposed) return;
           if (!this.serverTransportActive) {
             console.warn('[Multiplayer] Firestore listener error:', err);
-            this.firestoreSyncError = formatSyncError(err);
+            this.firestoreSyncError = formatSyncError(err, 'list', this.lastServerStatus);
             this.emitSyncError();
           }
         }
