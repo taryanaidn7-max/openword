@@ -10,6 +10,7 @@ import {
   createBusStopMesh,
   createEnterableSkyscraper,
   SkyscraperModelVariant,
+  createStaticParkedCarMesh,
   createFishMarketStallGroup,
   createOuterFoliageLeafMaterial,
   createParkBenchMesh,
@@ -2619,12 +2620,13 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
   };
 
   if (biome === 'city') {
-    // True dense 3x3 Urban Street Grid (4 N-S avenues x 4 E-W avenues = 9 city blocks!)
-    const gridOffsets = [-84, -28, 28, 84];
+    // Metropolitan hubs use an ultra-dense 6x6 avenue grid (46m block spacing across 25 interior city blocks!)
+    // Standard cities keep the 4x4 grid (56m spacing).
+    const gridOffsets = isMetro ? [-115, -69, -23, 23, 69, 115] : [-84, -28, 28, 84];
     for (let r = 0; r < gridOffsets.length; r++) {
       const oz = hubZ + gridOffsets[r];
       for (let c = 0; c < gridOffsets.length - 1; c++) {
-        // Split each 56m block into 2 clean 28m segments for smooth chunk culling & traffic turns
+        // Split each block into 2 clean segments for smooth chunk culling & lively traffic intersections
         const x0 = hubX + gridOffsets[c];
         const x1 = hubX + gridOffsets[c + 1];
         const xm = (x0 + x1) * 0.5;
@@ -2643,22 +2645,24 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
       }
     }
 
-    // Connect each outer highway border port smoothly into the nearest perimeter city intersection (winding S-curves on highland climbs!)
+    // Connect each outer highway border port smoothly into the nearest perimeter city intersection
+    const outerRing = isMetro ? 115 : 84;
+    const innerAlign = isMetro ? 23 : 28;
     ports.forEach((pt, idx) => {
       let targetX = hubX;
       let targetZ = hubZ;
       if (pt.inZ === 1) {
-        targetZ = hubZ - 84;
-        targetX = hubX + (pt.x < hubX ? -28 : 28);
+        targetZ = hubZ - outerRing;
+        targetX = hubX + (pt.x < hubX ? -innerAlign : innerAlign);
       } else if (pt.inZ === -1) {
-        targetZ = hubZ + 84;
-        targetX = hubX + (pt.x < hubX ? -28 : 28);
+        targetZ = hubZ + outerRing;
+        targetX = hubX + (pt.x < hubX ? -innerAlign : innerAlign);
       } else if (pt.inX === 1) {
-        targetX = hubX - 84;
-        targetZ = hubZ + (pt.z < hubZ ? -28 : 28);
+        targetX = hubX - outerRing;
+        targetZ = hubZ + (pt.z < hubZ ? -innerAlign : innerAlign);
       } else {
-        targetX = hubX + 84;
-        targetZ = hubZ + (pt.z < hubZ ? -28 : 28);
+        targetX = hubX + outerRing;
+        targetZ = hubZ + (pt.z < hubZ ? -innerAlign : innerAlign);
       }
 
       const adjHighland =
@@ -2909,6 +2913,17 @@ const CITY_BLOCK_SLOTS = [
   { ox: 0, oz: -56 },   // N middle
 ] as const;
 
+const METRO_BLOCK_SLOTS = [
+  { ox: 46, oz: -46 },
+  { ox: -46, oz: 46 },
+  { ox: 46, oz: 46 },
+  { ox: -46, oz: -46 },
+  { ox: 0, oz: 46 },
+  { ox: 46, oz: 0 },
+  { ox: -46, oz: 0 },
+  { ox: 0, oz: -46 },
+] as const;
+
 function getCityBlockSlotsAssignment(mx: number, mz: number): {
   skySlot: { x: number; z: number } | null;
   parkSlot: { x: number; z: number } | null;
@@ -2930,6 +2945,8 @@ function getCityBlockSlotsAssignment(mx: number, mz: number): {
       agriSlot: null,
     };
   }
+  const isMetro = isMetropolitanMacroCell(mx, mz);
+  const blockPool = isMetro ? METRO_BLOCK_SLOTS : CITY_BLOCK_SLOTS;
   const used: { x: number; z: number }[] = [];
   const checkBox = (bx: number, bz: number, hw: number, hd: number): boolean => {
     const pts: [number, number][] = [
@@ -2946,13 +2963,13 @@ function getCityBlockSlotsAssignment(mx: number, mz: number): {
     for (const [lx, lz] of pts) {
       const wx = bx + lx;
       const wz = bz + lz;
-      if (!isPointClearOfInfraStatic(wx, wz, 7.8)) return false;
+      if (!isPointClearOfInfraStatic(wx, wz, isMetro ? 7.2 : 7.8)) return false;
       if (Math.hypot(wx - cell.hubX, wz - (cell.hubZ - 14.2)) < 11.5) return false;
     }
     return true;
   };
   const pickSlot = (hw: number, hd: number): { x: number; z: number } | null => {
-    for (const s of CITY_BLOCK_SLOTS) {
+    for (const s of blockPool) {
       const sx = cell.hubX + s.ox;
       const sz = cell.hubZ + s.oz;
       if (used.some((u) => Math.abs(u.x - sx) < 4 && Math.abs(u.z - sz) < 4)) continue;
@@ -2965,13 +2982,13 @@ function getCityBlockSlotsAssignment(mx: number, mz: number): {
     return null;
   };
 
-  const isMetro = isMetropolitanMacroCell(mx, mz);
   const skySlot = pickSlot(9.2, 10.2);
   const parkSlot = isMetro ? null : pickSlot(18.2, 16.0);
-  const shopSlot = pickSlot(13.2, 7.2);
+  // In Metropolis hubs, skip dedicated horizontal plaza lots (shop/fish) that break wall-to-wall skyscrapers
+  const shopSlot = isMetro ? null : pickSlot(13.2, 7.2);
   const warehouseSlot = !isMetro && !isSnowMacroCell(mx, mz) ? pickSlot(12.2, 11.5) : null;
   const agriSlot = !isMetro && !isSnowMacroCell(mx, mz) ? pickSlot(7.2, 7.2) : null;
-  const fishSlot1 = pickSlot(5.8, 5.2);
+  const fishSlot1 = isMetro ? null : pickSlot(5.8, 5.2);
   const fishSlot2 = isMetro ? null : pickSlot(5.8, 5.2);
   return { skySlot, parkSlot, shopSlot, fishSlot1, fishSlot2, warehouseSlot, agriSlot };
 }
@@ -3459,7 +3476,8 @@ export function isUrbanOrResidentialArea(x: number, z: number): boolean {
   const { mx, mz } = getMacroCellCoords(x, z);
   const cell = getMacroCellData(mx, mz);
   if (cell.biome === 'city') {
-    return Math.hypot(x - cell.hubX, z - cell.hubZ) <= 122;
+    const urbanSpan = isMetropolitanMacroCell(mx, mz) ? 152 : 122;
+    return Math.hypot(x - cell.hubX, z - cell.hubZ) <= urbanSpan;
   }
   if (cell.biome === 'village') {
     return Math.hypot(x - cell.hubX, z - cell.hubZ) <= 84;
@@ -3498,7 +3516,8 @@ export function sampleNearbyRoadPoint(
     if (urbanOnly && cell.biome !== 'city' && cell.biome !== 'village') continue;
     const len = cell.roadSegs.length;
     if (len === 0) continue;
-    const maxHubRadius = cell.biome === 'city' ? 112 : 76;
+    const isMetroCell = isMetropolitanMacroCell(mx + dx, mz + dz);
+    const maxHubRadius = isMetroCell ? 152 : cell.biome === 'city' ? 112 : 76;
     const seedInt = Number.isFinite(seedOffset) ? Math.floor(Math.abs(seedOffset)) : 0;
     const startIdx = Math.abs(seedInt + mx * 13 + mz * 29) % len;
     for (let i = 0; i < len; i++) {
@@ -3965,7 +3984,8 @@ export function getTerrainHeight(x: number, z: number): number {
   const { mx, mz } = getMacroCellCoords(x, z);
   if (biome === 'city') {
     const cityCell = getMacroCellData(mx, mz);
-    if (Math.abs(x - cityCell.hubX) < 112 && Math.abs(z - cityCell.hubZ) < 112) {
+    const flatSpan = isMetropolitanMacroCell(mx, mz) ? 148 : 112;
+    if (Math.abs(x - cityCell.hubX) < flatSpan && Math.abs(z - cityCell.hubZ) < flatSpan) {
       return highlandBaseY;
     }
   }
@@ -5349,7 +5369,20 @@ export class ChunkManager {
           tmpCol.lerp(snowTmp, snowCov * 0.96);
         }
       } else {
-        tmpCol.copy(colGrass);
+        const { mx: vMx, mz: vMz } = getMacroCellCoords(wx, wz);
+        if (isMetropolitanMacroCell(vMx, vMz)) {
+          const mDist = Math.max(Math.abs(wx - vMx * CELL_SIZE), Math.abs(wz - vMz * CELL_SIZE));
+          if (mDist <= 146) {
+            const concMix = mDist <= 136 ? 1 : 1 - smoothstep(136, 146, mDist);
+            const checkerNoise = ((Math.floor(wx * 0.25) + Math.floor(wz * 0.25)) & 1) === 0 ? 0x8994a3 : 0x7c8797;
+            snowTmp.setHex(checkerNoise);
+            tmpCol.copy(colGrass).lerp(snowTmp, concMix);
+          } else {
+            tmpCol.copy(colGrass);
+          }
+        } else {
+          tmpCol.copy(colGrass);
+        }
         if (
           wx >= SAKURA_PARK_BOUNDS.minX &&
           wx <= SAKURA_PARK_BOUNDS.maxX &&
@@ -5364,7 +5397,7 @@ export class ChunkManager {
           }
         }
         if (snowCov > 0.01) {
-          tmpCol.lerp(colSnow, snowCov * 0.96);
+          tmpCol.lerp(colSnow, snowCov * (isMetropolitanMacroCell(vMx, vMz) ? 0.36 : 0.96));
         }
       }
       colors[i * 3] = tmpCol.r;
@@ -5952,6 +5985,28 @@ export class ChunkManager {
 
       group.add(swDisc, rDisc);
 
+      // Zebra crosswalk stripes at every flat Metropolis intersection
+      const jCoords = getMacroCellCoords(vx, vz);
+      if (
+        !isBridge &&
+        isMetropolitanMacroCell(jCoords.mx, jCoords.mz) &&
+        Math.abs(vx - jCoords.mx * CELL_SIZE) <= 122 &&
+        Math.abs(vz - jCoords.mz * CELL_SIZE) <= 122
+      ) {
+        const zebraGeo = new THREE.BoxGeometry(0.46, 0.025, 2.1);
+        disposables.push(zebraGeo);
+        for (const side of [-1, 1]) {
+          for (let zi = -4; zi <= 4; zi++) {
+            const zBarNS = new THREE.Mesh(zebraGeo, this.frameWhiteMat);
+            zBarNS.position.set(vx + zi * 0.95, 0.198 + centerLift, vz + side * 6.0);
+            const zBarEW = new THREE.Mesh(zebraGeo, this.frameWhiteMat);
+            zBarEW.rotation.y = Math.PI / 2;
+            zBarEW.position.set(vx + side * 6.0, 0.198 + centerLift, vz + zi * 0.95);
+            group.add(zBarNS, zBarEW);
+          }
+        }
+      }
+
       // Grounded bridge pier underneath elevated over-water junctions (skip navigable river channels so boats glide freely!)
       if (
         bridgeLift > 0.45 &&
@@ -6511,7 +6566,13 @@ export class ChunkManager {
         const accPalette = [0xf59e0b, 0x38bdf8, 0x10b981, 0xf43f5e, 0x22d3ee, 0xfbbf24];
         const pIdx = Math.floor(hash2D(mx, mz, 901) * skyPalette.length);
         const skyStyle = (['grid', 'tall_narrow', 'panoramic'] as const)[Math.floor(hash2D(mx, mz, 919) * 3)];
-        const metroVariants: SkyscraperModelVariant[] = ['stepped_spire', 'twin_crown', 'chamfer_prism', 'cantilever_modern'];
+        const metroVariants: SkyscraperModelVariant[] = [
+          'stepped_spire',
+          'art_deco_dome',
+          'twin_crown',
+          'chamfer_prism',
+          'cantilever_modern',
+        ];
         const chosenVariant: SkyscraperModelVariant = isMetroSky
           ? metroVariants[Math.floor(hash2D(mx, mz, 927) * metroVariants.length)]
           : 'standard';
@@ -6522,14 +6583,15 @@ export class ChunkManager {
           y: Math.max(0, getTerrainHeight(skySlot.x, skySlot.z)),
           z: skySlot.z,
           rotY: 0,
-          width: isMetroSky ? 17 : 16,
-          depth: isMetroSky ? 17 : 16,
-          numFloors: isMetroSky ? 13 + Math.floor(hash2D(mx, mz, 931) * 2) : 5,
-          floorHeight: isMetroSky ? 4.7 : 4.6,
+          width: isMetroSky ? 18 : 16,
+          depth: isMetroSky ? 18 : 16,
+          numFloors: isMetroSky ? 19 + Math.floor(hash2D(mx, mz, 931) * 4) : 5,
+          floorHeight: isMetroSky ? 4.75 : 4.6,
           bodyColor: skyPalette[pIdx],
           accentColor: accPalette[pIdx],
           windowStyle: skyStyle,
           modelVariant: chosenVariant,
+          sparseUpperFloors: isMetroSky,
         });
         skyRes.group.traverse((obj) => {
           if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
@@ -7478,45 +7540,8 @@ export class ChunkManager {
     if (!isCoreChunk && (cell.biome === 'city' || cell.biome === 'village')) {
       const isDenseCity = cell.biome === 'city';
       const isMetroChunk = isDenseCity && isMetropolitanMacroCell(mx, mz);
-      const candidates: { bx: number; bz: number; idx: number }[] = [];
-      if (isMetroChunk) {
-        // Ultra-dense downtown metropolitan grid: tightly packed small buildings + soaring 2x mega-skyscrapers!
-        const metroSlots = [6.5, 15.5, 24.5, 33.5, 42.5, 51.5, 58.5];
-        let idx = 0;
-        for (const ox of metroSlots) {
-          for (const oz of metroSlots) {
-            const jx = (hash2D(cx, cz, 100 + idx * 7) - 0.5) * 1.6;
-            const jz = (hash2D(cx, cz, 101 + idx * 7) - 0.5) * 1.6;
-            candidates.push({ bx: startX + ox + jx, bz: startZ + oz + jz, idx });
-            idx++;
-          }
-        }
-      } else if (isDenseCity) {
-        const slots = [8, 20, 32, 44, 56];
-        let idx = 0;
-        for (const ox of slots) {
-          for (const oz of slots) {
-            const jx = (hash2D(cx, cz, 100 + idx * 7) - 0.5) * 3.0;
-            const jz = (hash2D(cx, cz, 101 + idx * 7) - 0.5) * 3.0;
-            candidates.push({ bx: startX + ox + jx, bz: startZ + oz + jz, idx });
-            idx++;
-          }
-        }
-      } else {
-        const count = 8;
-        for (let b = 0; b < count; b++) {
-          const bx = startX + 10 + hash2D(cx, cz, 102 + b * 20) * (CHUNK_SIZE - 20);
-          const bz = startZ + 10 + hash2D(cx, cz, 103 + b * 20) * (CHUNK_SIZE - 20);
-          candidates.push({ bx, bz, idx: b });
-        }
-      }
 
-      const maxBuildings = isMetroChunk ? 16 : isDenseCity ? 6 : 3;
-      let builtCount = 0;
-      const neighborMargin = isDenseCity ? 8.0 : 9.2;
-      const placedFootprints: { minX: number; maxX: number; minZ: number; maxZ: number }[] = landmarkBoxes.map(
-        (lb) => ({ ...lb })
-      );
+      // Helper for AABB of a rotated building footprint
       const getRotatedAABB = (
         px: number,
         pz: number,
@@ -7549,11 +7574,234 @@ export class ChunkManager {
         return { minX, maxX, minZ, maxZ };
       };
 
-      for (const cand of candidates) {
-        if (builtCount >= maxBuildings) break;
-        const { bx, bz, idx: b } = cand;
+      if (isMetroChunk) {
+        // =========================================================================
+        // ULTRA-DENSE WALL-TO-WALL METROPOLITAN BLOCK PACKING + CURBSIDE PARKED CARS
+        // =========================================================================
+        interface MetroLotSpec {
+          bx: number;
+          bz: number;
+          rotY: number;
+          width: number;
+          depth: number;
+          tier: 'mega' | 'high' | 'mid' | 'townhouse' | 'small';
+          seedKey: number;
+        }
+        const metroLots: MetroLotSpec[] = [];
+        const blockCenters = [-92, -46, 0, 46, 92];
 
-        if (!isMetroChunk) {
+        // 1) All 25 interior city blocks packed shoulder-to-shoulder
+        for (let bi = 0; bi < blockCenters.length; bi++) {
+          for (let bj = 0; bj < blockCenters.length; bj++) {
+            const bcx = cell.hubX + blockCenters[bi];
+            const bcz = cell.hubZ + blockCenters[bj];
+            // Quick intersection culling with this chunk
+            if (bcx + 20 < startX || bcx - 20 > endX || bcz + 20 < startZ || bcz - 20 > endZ) continue;
+
+            const patRoll = hash2D(bi + mx * 7, bj + mz * 11, 511);
+            const seedBase = (bi * 17 + bj * 31 + mx * 53 + mz * 97) & 0x7fffffff;
+
+            if (patRoll < 0.36) {
+              // Pattern B (Image 2 streetwall canyon!): narrow colorful townhouse wedged between 2 towering skyscrapers + 2 back towers
+              metroLots.push(
+                { bx: bcx - 9.2, bz: bcz + 7.4, rotY: 0, width: 10.6, depth: 11.4, tier: 'mega', seedKey: seedBase + 1 },
+                { bx: bcx, bz: bcz + 7.8, rotY: 0, width: 6.0, depth: 10.4, tier: 'townhouse', seedKey: seedBase + 2 },
+                { bx: bcx + 9.2, bz: bcz + 7.4, rotY: 0, width: 10.6, depth: 11.4, tier: 'high', seedKey: seedBase + 3 },
+                { bx: bcx - 7.6, bz: bcz - 7.4, rotY: Math.PI, width: 13.4, depth: 11.4, tier: 'high', seedKey: seedBase + 4 },
+                { bx: bcx + 7.6, bz: bcz - 7.4, rotY: Math.PI, width: 13.4, depth: 11.4, tier: 'mega', seedKey: seedBase + 5 }
+              );
+            } else if (patRoll < 0.72) {
+              // Pattern A (4 dense corner high-rises / mega-skyscrapers facing outward toward surrounding avenues)
+              metroLots.push(
+                { bx: bcx - 7.6, bz: bcz - 7.4, rotY: Math.PI, width: 13.6, depth: 11.6, tier: 'mega', seedKey: seedBase + 11 },
+                { bx: bcx + 7.6, bz: bcz - 7.4, rotY: Math.PI, width: 13.6, depth: 11.6, tier: 'high', seedKey: seedBase + 12 },
+                { bx: bcx - 7.6, bz: bcz + 7.4, rotY: 0, width: 13.6, depth: 11.6, tier: 'high', seedKey: seedBase + 13 },
+                { bx: bcx + 7.6, bz: bcz + 7.4, rotY: 0, width: 13.6, depth: 11.6, tier: 'mid', seedKey: seedBase + 14 }
+              );
+            } else {
+              // Pattern C (Staggered brick watertower / glass towers / compact studios facing side avenues)
+              metroLots.push(
+                { bx: bcx - 7.4, bz: bcz - 7.6, rotY: -Math.PI / 2, width: 13.4, depth: 11.4, tier: 'high', seedKey: seedBase + 21 },
+                { bx: bcx + 7.4, bz: bcz - 7.6, rotY: Math.PI / 2, width: 13.4, depth: 11.4, tier: 'mega', seedKey: seedBase + 22 },
+                { bx: bcx - 7.4, bz: bcz + 7.6, rotY: -Math.PI / 2, width: 13.4, depth: 11.4, tier: 'mid', seedKey: seedBase + 23 },
+                { bx: bcx + 7.4, bz: bcz + 7.6, rotY: Math.PI / 2, width: 13.4, depth: 11.4, tier: 'small', seedKey: seedBase + 24 }
+              );
+            }
+          }
+        }
+
+        // 2) Outer perimeter skyline flanking outside the +/-115 ring avenues (no abrupt empty green edges!)
+        for (let k = 0; k < blockCenters.length; k++) {
+          const offset = blockCenters[k];
+          for (const sub of [-7.8, 7.8]) {
+            const coord = offset + sub;
+            const ringCandidates: MetroLotSpec[] = [
+              { bx: cell.hubX + coord, bz: cell.hubZ - 130.5, rotY: 0, width: 13.2, depth: 11.2, tier: k % 2 === 0 ? 'high' : 'mega', seedKey: 800 + k * 7 },
+              { bx: cell.hubX + coord, bz: cell.hubZ + 130.5, rotY: Math.PI, width: 13.2, depth: 11.2, tier: k % 2 === 1 ? 'high' : 'mid', seedKey: 900 + k * 7 },
+              { bx: cell.hubX - 130.5, bz: cell.hubZ + coord, rotY: Math.PI / 2, width: 13.2, depth: 11.2, tier: k % 3 === 0 ? 'mega' : 'high', seedKey: 1000 + k * 7 },
+              { bx: cell.hubX + 130.5, bz: cell.hubZ + coord, rotY: -Math.PI / 2, width: 13.2, depth: 11.2, tier: k % 2 === 0 ? 'mid' : 'high', seedKey: 1100 + k * 7 },
+            ];
+            for (const rc of ringCandidates) {
+              metroLots.push(rc);
+            }
+          }
+        }
+
+        const placedFootprints: { minX: number; maxX: number; minZ: number; maxZ: number }[] = landmarkBoxes.map(
+          (lb) => ({ ...lb })
+        );
+
+        for (let li = 0; li < metroLots.length; li++) {
+          const lot = metroLots[li];
+          if (lot.bx < startX || lot.bx >= endX || lot.bz < startZ || lot.bz >= endZ) continue;
+
+          const halfW = lot.width * 0.5;
+          const halfD = lot.depth * 0.5;
+          // Ensure ground & doorway apron stay strictly off roads, rivers, rail viaducts & subway stairs
+          if (!isRotatedBoxClear(lot.bx, lot.bz, lot.rotY, -halfW, halfW, -halfD, halfD + 2.4, 7.1, false)) {
+            continue;
+          }
+
+          const lotBox = getRotatedAABB(lot.bx, lot.bz, lot.rotY, -halfW, halfW, -halfD, halfD + 0.5);
+          if (
+            placedFootprints.some(
+              (pf) =>
+                lotBox.maxX + 0.25 > pf.minX &&
+                lotBox.minX - 0.25 < pf.maxX &&
+                lotBox.maxZ + 0.25 > pf.minZ &&
+                lotBox.minZ - 0.25 < pf.maxZ
+            ) ||
+            colliders.some(
+              (c) =>
+                c.tag !== 'tree' &&
+                c.tag !== 'street_lamp' &&
+                lotBox.maxX + 0.4 > c.minX &&
+                lotBox.minX - 0.4 < c.maxX &&
+                lotBox.maxZ + 0.4 > c.minZ &&
+                lotBox.minZ - 0.4 < c.maxZ
+            )
+          ) {
+            continue;
+          }
+
+          const by = Math.max(0, getTerrainHeight(lot.bx, lot.bz));
+          const styleSeed = hash2D(Math.round(lot.bx), Math.round(lot.bz), lot.seedKey + 13);
+          const wSeed = hash2D(Math.round(lot.bx), Math.round(lot.bz), lot.seedKey + 23);
+          const dSeed = hash2D(Math.round(lot.bx), Math.round(lot.bz), lot.seedKey + 33);
+          const hSeed = hash2D(Math.round(lot.bx), Math.round(lot.bz), lot.seedKey + 43);
+          const cSeed = hash2D(Math.round(lot.bx), Math.round(lot.bz), lot.seedKey + 53);
+
+          this.buildMetroVarietyBuilding(
+            group,
+            colliders,
+            interiors,
+            walkables,
+            interactZones,
+            elevators,
+            disposables,
+            lot.bx,
+            by,
+            lot.bz,
+            lot.tier,
+            styleSeed,
+            wSeed,
+            dSeed,
+            hSeed,
+            cSeed,
+            lot.rotY,
+            lot.width,
+            lot.depth
+          );
+          placedFootprints.push(lotBox);
+        }
+
+        // 3) Curbside Parked Cars lining Metropolis Avenues (busy street canyons!)
+        const avenues = [-115, -69, -23, 23, 69, 115];
+        const blockMids = [-92, -46, 0, 46, 92];
+        const parkCarColors = [0xfacc15, 0xf8fafc, 0x94a3b8, 0x2563eb, 0xdc2626, 0x0f172a, 0x0d9488, 0xea580c];
+        const parkStyles: ('sedan' | 'taxi' | 'suv' | 'van')[] = ['sedan', 'taxi', 'suv', 'sedan', 'van', 'taxi'];
+
+        const trySpawnParkedCar = (px: number, pz: number, rotY: number, seed: number) => {
+          if (px < startX || px >= endX || pz < startZ || pz >= endZ) return;
+          if (getMinDistToExpressRail(px, pz) < 6.5) return;
+          if (isBlockedByAnyBusStop(px, pz)) return;
+          for (const est of EXPRESS_RAIL_STATIONS) {
+            if (est.isUnderground && Math.hypot(px - est.x, pz - est.z) < 16.5) return;
+          }
+          if (colliders.some((c) => px > c.minX - 1.5 && px < c.maxX + 1.5 && pz > c.minZ - 1.5 && pz < c.maxZ + 1.5)) {
+            return;
+          }
+          const roll = hash2D(Math.round(px), Math.round(pz), seed);
+          if (roll < 0.18) return; // natural realistic spacing variation along curb
+          const cIdx = Math.floor(hash2D(Math.round(px), Math.round(pz), seed + 7) * parkCarColors.length);
+          const sIdx = Math.floor(hash2D(Math.round(px), Math.round(pz), seed + 13) * parkStyles.length);
+          const py = Math.max(0.18, getTerrainHeight(px, pz) + 0.24);
+          const carMesh = createStaticParkedCarMesh(parkCarColors[cIdx], parkStyles[sIdx]);
+          carMesh.position.set(px, py, pz);
+          carMesh.rotation.y = rotY;
+          carMesh.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+          });
+          group.add(carMesh);
+
+          const isAlongZ = Math.abs(Math.cos(rotY)) > 0.7;
+          const hw = isAlongZ ? 0.92 : 2.05;
+          const hd = isAlongZ ? 2.05 : 0.92;
+          colliders.push({
+            minX: px - hw,
+            maxX: px + hw,
+            minZ: pz - hd,
+            maxZ: pz + hd,
+            minY: py,
+            maxY: py + 1.85,
+            tag: 'parked_car',
+          });
+        };
+
+        for (let ai = 0; ai < avenues.length; ai++) {
+          const av = avenues[ai];
+          for (let mi = 0; mi < blockMids.length; mi++) {
+            const bm = blockMids[mi];
+            for (const alongOff of [-10.0, -2.5, 5.0, 11.5]) {
+              // North-South avenue curbs (parked parallel to Z axis at x = av ± 4.82)
+              trySpawnParkedCar(cell.hubX + av - 4.82, cell.hubZ + bm + alongOff, Math.PI, ai * 31 + mi * 7);
+              trySpawnParkedCar(cell.hubX + av + 4.82, cell.hubZ + bm + alongOff, 0, ai * 37 + mi * 11);
+              // East-West avenue curbs (parked parallel to X axis at z = av ± 4.82)
+              trySpawnParkedCar(cell.hubX + bm + alongOff, cell.hubZ + av - 4.82, Math.PI / 2, ai * 41 + mi * 13);
+              trySpawnParkedCar(cell.hubX + bm + alongOff, cell.hubZ + av + 4.82, -Math.PI / 2, ai * 43 + mi * 17);
+            }
+          }
+        }
+      } else {
+        const candidates: { bx: number; bz: number; idx: number }[] = [];
+        if (isDenseCity) {
+          const slots = [8, 20, 32, 44, 56];
+          let idx = 0;
+          for (const ox of slots) {
+            for (const oz of slots) {
+              const jx = (hash2D(cx, cz, 100 + idx * 7) - 0.5) * 3.0;
+              const jz = (hash2D(cx, cz, 101 + idx * 7) - 0.5) * 3.0;
+              candidates.push({ bx: startX + ox + jx, bz: startZ + oz + jz, idx });
+              idx++;
+            }
+          }
+        } else {
+          const count = 8;
+          for (let b = 0; b < count; b++) {
+            const bx = startX + 10 + hash2D(cx, cz, 102 + b * 20) * (CHUNK_SIZE - 20);
+            const bz = startZ + 10 + hash2D(cx, cz, 103 + b * 20) * (CHUNK_SIZE - 20);
+            candidates.push({ bx, bz, idx: b });
+          }
+        }
+
+        const maxBuildings = isDenseCity ? 6 : 3;
+        let builtCount = 0;
+        const neighborMargin = isDenseCity ? 8.0 : 9.2;
+
+        for (const cand of candidates) {
+          if (builtCount >= maxBuildings) break;
+          const { bx, bz, idx: b } = cand;
+
           if (
             landmarkBoxes.some(
               (lb) => bx > lb.minX - 9.0 && bx < lb.maxX + 9.0 && bz > lb.minZ - 9.0 && bz < lb.maxZ + 9.0
@@ -7568,86 +7816,21 @@ export class ChunkManager {
           ) {
             continue;
           }
-        }
 
-        const roadInfo = getNearestRoadInfo(bx, bz);
-        const minRoadCenterDist = isMetroChunk ? 11.8 : 14.0;
-        const maxRoadDist = isMetroChunk ? 29.0 : isDenseCity ? 26 : 24;
-        if (roadInfo.dist < minRoadCenterDist || roadInfo.dist > maxRoadDist) continue;
+          const roadInfo = getNearestRoadInfo(bx, bz);
+          const minRoadCenterDist = 14.0;
+          const maxRoadDist = isDenseCity ? 26 : 24;
+          if (roadInfo.dist < minRoadCenterDist || roadInfo.dist > maxRoadDist) continue;
 
-        const rotY = roadInfo.rotY;
+          const rotY = roadInfo.rotY;
+          const isEnterableHouse = !isDenseCity
+            ? b % 3 !== 2
+            : hash2D(cx, cz, 108 + b * 11) > 0.44;
 
-        if (isMetroChunk) {
-          // Determine building scale/model mix inside dense metropolitan block:
-          // ~24% soaring 2x mega-skyscrapers (12-14 floors), ~18% mid-rise towers (5-8 floors), ~58% compact small buildings (1-3 floors)!
-          const roleRoll = hash2D(cx, cz, 108 + b * 13);
-          const styleSeed = hash2D(cx, cz, 109 + b * 17);
-          const wSeed = hash2D(cx, cz, 104 + b * 20);
-          const dSeed = hash2D(cx, cz, 105 + b * 20);
-          const hSeed = hash2D(cx, cz, 106 + b * 20);
-          const cSeed = hash2D(cx, cz, 107 + b * 20);
+          if (isEnterableHouse) {
+            if (!isRotatedBoxClear(bx, bz, rotY, -6.2, 6.2, -5.4, 9.0, 7.8, true)) continue;
 
-          const isSmallHouseModel = roleRoll >= 0.85; // 15% urban 2-story gabled house
-          const isSmallUrbanBuilding = roleRoll >= 0.42 && roleRoll < 0.85; // 43% compact shop/cafe/ruko/studio
-          const isMidTower = roleRoll >= 0.24 && roleRoll < 0.42; // 18% mid-rise
-          const isMegaSkyscraper = roleRoll < 0.24; // 24% towering 2x-tall mega-skyscrapers!
-
-          let minLX = -4.6;
-          let maxLX = 4.6;
-          let minLZ = -4.4;
-          let maxLZ = 7.2; // includes entrance apron so doors NEVER get blocked!
-          let boxMinLZ = -4.4;
-          let boxMaxLZ = 6.8;
-
-          if (isSmallHouseModel) {
-            minLX = -5.6;
-            maxLX = 5.6;
-            minLZ = -5.0;
-            maxLZ = 9.0;
-            boxMinLZ = -5.0;
-            boxMaxLZ = 9.0;
-          } else if (isMegaSkyscraper) {
-            const halfW = 7.4;
-            minLX = -halfW;
-            maxLX = halfW;
-            minLZ = -halfW;
-            maxLZ = halfW + 3.6;
-            boxMinLZ = -halfW;
-            boxMaxLZ = halfW + 2.4;
-          } else if (isMidTower) {
-            minLX = -6.0;
-            maxLX = 6.0;
-            minLZ = -6.0;
-            maxLZ = 8.8;
-            boxMinLZ = -6.0;
-            boxMaxLZ = 8.2;
-          }
-
-          if (!isRotatedBoxClear(bx, bz, rotY, minLX, maxLX, boxMinLZ, boxMaxLZ, 7.6, true)) continue;
-          const lotBox = getRotatedAABB(bx, bz, rotY, minLX, maxLX, minLZ, maxLZ);
-          const alleyGap = 1.7;
-          if (
-            placedFootprints.some(
-              (pf) =>
-                lotBox.maxX + alleyGap > pf.minX &&
-                lotBox.minX - alleyGap < pf.maxX &&
-                lotBox.maxZ + alleyGap > pf.minZ &&
-                lotBox.minZ - alleyGap < pf.maxZ
-            ) ||
-            colliders.some(
-              (c) =>
-                c.tag !== 'tree' &&
-                lotBox.maxX + 1.4 > c.minX &&
-                lotBox.minX - 1.4 < c.maxX &&
-                lotBox.maxZ + 1.4 > c.minZ &&
-                lotBox.minZ - 1.4 < c.maxZ
-            )
-          ) {
-            continue;
-          }
-
-          const by = getTerrainHeight(bx, bz);
-          if (isSmallHouseModel) {
+            const by = getTerrainHeight(bx, bz);
             this.buildEnterableChunkHouse(
               group,
               colliders,
@@ -7658,12 +7841,16 @@ export class ChunkManager {
               bx,
               by,
               bz,
-              true,
-              cSeed,
+              isDenseCity,
+              hash2D(cx, cz, 107 + b * 20),
               rotY
             );
           } else {
-            this.buildMetroVarietyBuilding(
+            const halfT = isDenseCity ? 6.6 : 6.0;
+            if (!isRotatedBoxClear(bx, bz, rotY, -halfT, halfT, -halfT, halfT + 2.2, 7.8, true)) continue;
+
+            const by = getTerrainHeight(bx, bz);
+            this.buildDetailedCityTower(
               group,
               colliders,
               interiors,
@@ -7674,75 +7861,22 @@ export class ChunkManager {
               bx,
               by,
               bz,
-              isMegaSkyscraper ? 'mega' : isMidTower ? 'mid' : 'small',
-              styleSeed,
-              wSeed,
-              dSeed,
-              hSeed,
-              cSeed,
+              isDenseCity,
+              hash2D(cx, cz, 104 + b * 20),
+              hash2D(cx, cz, 105 + b * 20),
+              hash2D(cx, cz, 106 + b * 20),
+              hash2D(cx, cz, 107 + b * 20),
               rotY
             );
           }
-          placedFootprints.push(lotBox);
           builtCount++;
-          void isSmallUrbanBuilding;
-          continue;
         }
-
-        const isEnterableHouse = !isDenseCity
-          ? b % 3 !== 2
-          : hash2D(cx, cz, 108 + b * 11) > 0.44;
-
-        if (isEnterableHouse) {
-          // Verify FULL house + porch + yard fence footprint ([-6.2..6.2] x [-5.4..9.0]) stays off ALL roads & inside chunk!
-          if (!isRotatedBoxClear(bx, bz, rotY, -6.2, 6.2, -5.4, 9.0, 7.8, true)) continue;
-
-          const by = getTerrainHeight(bx, bz);
-          this.buildEnterableChunkHouse(
-            group,
-            colliders,
-            interiors,
-            walkables,
-            interactZones,
-            disposables,
-            bx,
-            by,
-            bz,
-            isDenseCity,
-            hash2D(cx, cz, 107 + b * 20),
-            rotY
-          );
-        } else {
-          // Verify FULL tower footprint (with entrance canopy) stays off ALL roads & inside chunk!
-          const halfT = isDenseCity ? 6.6 : 6.0;
-          if (!isRotatedBoxClear(bx, bz, rotY, -halfT, halfT, -halfT, halfT + 2.2, 7.8, true)) continue;
-
-          const by = getTerrainHeight(bx, bz);
-          this.buildDetailedCityTower(
-            group,
-            colliders,
-            interiors,
-            walkables,
-            interactZones,
-            elevators,
-            disposables,
-            bx,
-            by,
-            bz,
-            isDenseCity,
-            hash2D(cx, cz, 104 + b * 20),
-            hash2D(cx, cz, 105 + b * 20),
-            hash2D(cx, cz, 106 + b * 20),
-            hash2D(cx, cz, 107 + b * 20),
-            rotY
-          );
-        }
-        builtCount++;
       }
     }
 
-    // 6. Varied Tall Lush Random Trees (6 Organic Multi-Branched Archetypes + High-Res Outer Leaf Edges + Snow Caps)
-    const maxTrees = isCoreChunk ? 7 : cell.biome === 'city' ? 9 : 18;
+    // 6. Varied Tall Lush Random Trees (strictly sparse street-side trees inside Metropolis so zero open parks appear)
+    const isMetroTerrain = !isCoreChunk && cell.biome === 'city' && isMetropolitanMacroCell(mx, mz);
+    const maxTrees = isCoreChunk ? 7 : isMetroTerrain ? 3 : cell.biome === 'city' ? 9 : 18;
     const placements: {
       tx: number;
       tz: number;
@@ -8189,10 +8323,12 @@ export class ChunkManager {
   }
 
   /**
-   * Builds diverse enterable buildings for dense metropolitan districts:
-   * - 'mega': 12-14 story towering 2x mega-skyscrapers (~55m-65m roof, ~75-80m spire) with 4 distinct skyscraper models
-   * - 'mid': 5-8 story mid-rise modern office/apartment towers
-   * - 'small': compact 1-3 story boutique cafes, shophouses (ruko), and modern cubic studios
+   * Builds diverse enterable buildings for dense metropolitan districts matching our reference skyline:
+   * - 'mega': 15-21 story towering mega-skyscrapers (glass/stone/domed/spired 70m-115m!)
+   * - 'high': 9-14 story high-rise skyscrapers (glass curtain wall, brick watertank towers, art-deco domes)
+   * - 'mid': 5-8 story mid-rise apartment & office blocks
+   * - 'townhouse': 2-3 story narrow colorful townhouses wedged snugly between skyscrapers
+   * - 'small': compact 2-3 story urban shophouses, cafes & studios
    */
   private buildMetroVarietyBuilding(
     group: THREE.Group,
@@ -8205,24 +8341,32 @@ export class ChunkManager {
     x: number,
     y: number,
     z: number,
-    tier: 'mega' | 'mid' | 'small',
+    tier: 'mega' | 'high' | 'mid' | 'townhouse' | 'small',
     styleSeed: number,
     wSeed: number,
     dSeed: number,
     hSeed: number,
     cSeed: number,
-    rotY = 0
+    rotY = 0,
+    explicitWidth?: number,
+    explicitDepth?: number
   ) {
     const cityInfo = getCityInfoAt(x, z);
     if (tier === 'mega') {
-      const palette = [0x0f172a, 0x1e3a8a, 0x312e81, 0x0f766e, 0x334155, 0x4c1d95];
-      const accPalette = [0x38bdf8, 0xf59e0b, 0x22d3ee, 0x10b981, 0xf43f5e, 0xfacc15];
+      const palette = [0x0f172a, 0x1e3a8a, 0x334155, 0x0f766e, 0x92400e, 0x1e293b, 0x7c2d12];
+      const accPalette = [0x38bdf8, 0xf59e0b, 0x22d3ee, 0x10b981, 0xfde68a, 0xf43f5e, 0xe2e8f0];
       const pIdx = Math.floor(cSeed * palette.length);
-      const variants: SkyscraperModelVariant[] = ['stepped_spire', 'cantilever_modern', 'twin_crown', 'chamfer_prism'];
+      const variants: SkyscraperModelVariant[] = [
+        'stepped_spire',
+        'art_deco_dome',
+        'twin_crown',
+        'chamfer_prism',
+        'cantilever_modern',
+      ];
       const vIdx = Math.floor(styleSeed * variants.length) % variants.length;
       const variant = variants[vIdx];
-      const floors = 12 + Math.floor(hSeed * 3); // 12-14 floors * 4.65m = 55.8m-65.1m main roof (~2x tallest building!)
-      const labels = ['Menara Pencakar', 'Tower Sentral', 'Menara Kembar', 'Prisma Hub'];
+      const floors = 15 + Math.floor(hSeed * 7); // 15-21 floors (~70m-99m roof, spires up to 118m!)
+      const labels = ['Menara Pencakar', 'Kubah Sentral', 'Menara Kembar', 'Prisma Hub', 'Tower Metropolitan'];
       const res = createEnterableSkyscraper({
         id: `metro_mega_${Math.round(x)}_${Math.round(z)}`,
         name: `${labels[vIdx]} ${cityInfo.code}`,
@@ -8230,14 +8374,57 @@ export class ChunkManager {
         y,
         z,
         rotY,
-        width: 12.2 + wSeed * 1.4,
-        depth: 12.2 + dSeed * 1.4,
+        width: explicitWidth ?? 12.6 + wSeed * 1.2,
+        depth: explicitDepth ?? 11.4 + dSeed * 1.0,
         numFloors: floors,
         floorHeight: 4.65,
         bodyColor: palette[pIdx],
         accentColor: accPalette[pIdx],
         windowStyle: 'panoramic',
         modelVariant: variant,
+        sparseUpperFloors: true,
+      });
+      res.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+      });
+      group.add(res.group);
+      for (const c of res.colliders) colliders.push(c);
+      for (const w of res.walkables) walkables.push(w);
+      for (const room of res.interiors) interiors.push(room);
+      for (const zn of res.interactZones) interactZones.push(zn);
+      elevators.push(res.elevator);
+      return;
+    }
+
+    if (tier === 'high') {
+      const palette = [0xb45309, 0x0284c7, 0x9a3412, 0x475569, 0xd97706, 0x1e40af, 0xe2e8f0];
+      const accPalette = [0xfde68a, 0x38bdf8, 0xf1f5f9, 0xf59e0b, 0x334155, 0x22d3ee, 0x0f172a];
+      const pIdx = Math.floor(cSeed * palette.length);
+      const variants: SkyscraperModelVariant[] = [
+        'brick_watertower',
+        'art_deco_dome',
+        'cantilever_modern',
+        'chamfer_prism',
+        'twin_crown',
+      ];
+      const vIdx = Math.floor(styleSeed * variants.length) % variants.length;
+      const floors = 9 + Math.floor(hSeed * 6); // 9-14 floors
+      const res = createEnterableSkyscraper({
+        id: `metro_hi_${Math.round(x)}_${Math.round(z)}`,
+        name: variants[vIdx] === 'brick_watertower' ? `Apartemen Bata ${cityInfo.code}` : `Menara ${cityInfo.code}`,
+        x,
+        y,
+        z,
+        rotY,
+        width: explicitWidth ?? 12.2 + wSeed * 1.2,
+        depth: explicitDepth ?? 11.2 + dSeed * 1.0,
+        numFloors: floors,
+        floorHeight: 4.35,
+        bodyColor: palette[pIdx],
+        accentColor: accPalette[pIdx],
+        windowStyle: styleSeed < 0.45 ? 'tall_narrow' : 'grid',
+        modelVariant: variants[vIdx],
+        sparseUpperFloors: true,
       });
       res.group.traverse((obj) => {
         if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
@@ -8252,10 +8439,10 @@ export class ChunkManager {
     }
 
     if (tier === 'mid') {
-      const palette = [0x0284c7, 0x4f46e5, 0x0f766e, 0x2563eb, 0x475569, 0x6d28d9];
-      const accPalette = [0xf59e0b, 0x38bdf8, 0x10b981, 0x22d3ee, 0xf43f5e, 0xfacc15];
+      const palette = [0x0284c7, 0xb45309, 0x0f766e, 0xeab308, 0x475569, 0xc2410c];
+      const accPalette = [0xf59e0b, 0xf8fafc, 0x10b981, 0x1e293b, 0x22d3ee, 0xfde68a];
       const pIdx = Math.floor(cSeed * palette.length);
-      const variants: SkyscraperModelVariant[] = ['cantilever_modern', 'twin_crown', 'chamfer_prism', 'standard'];
+      const variants: SkyscraperModelVariant[] = ['brick_watertower', 'cantilever_modern', 'chamfer_prism', 'standard'];
       const vIdx = Math.floor(styleSeed * variants.length) % variants.length;
       const floors = 5 + Math.floor(hSeed * 4); // 5-8 floors
       const res = createEnterableSkyscraper({
@@ -8265,14 +8452,15 @@ export class ChunkManager {
         y,
         z,
         rotY,
-        width: 10.6 + wSeed * 1.2,
-        depth: 10.4 + dSeed * 1.2,
+        width: explicitWidth ?? 11.4 + wSeed * 1.2,
+        depth: explicitDepth ?? 10.8 + dSeed * 1.0,
         numFloors: floors,
-        floorHeight: 4.2,
+        floorHeight: 4.15,
         bodyColor: palette[pIdx],
         accentColor: accPalette[pIdx],
-        windowStyle: styleSeed < 0.5 ? 'panoramic' : 'tall_narrow',
+        windowStyle: styleSeed < 0.5 ? 'grid' : 'tall_narrow',
         modelVariant: variants[vIdx],
+        sparseUpperFloors: true,
       });
       res.group.traverse((obj) => {
         if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
@@ -8286,18 +8474,51 @@ export class ChunkManager {
       return;
     }
 
-    // Small compact urban buildings (1-3 floors across 3 distinct commercial/studio silhouettes)
-    const smallVariants: SkyscraperModelVariant[] = ['shophouse_ruko', 'boutique_cafe', 'cubic_studio'];
+    if (tier === 'townhouse') {
+      const townPalette = [0xf472b6, 0x38bdf8, 0xfbbf24, 0x34d399, 0xa78bfa];
+      const townAcc = [0x0f766e, 0x1e3a8a, 0x92400e, 0x166534, 0x4c1d95];
+      const tIdx = Math.floor(cSeed * townPalette.length);
+      const res = createEnterableSkyscraper({
+        id: `metro_town_${Math.round(x)}_${Math.round(z)}`,
+        name: `Rumah Kota ${cityInfo.code}`,
+        x,
+        y,
+        z,
+        rotY,
+        width: explicitWidth ?? 6.0,
+        depth: explicitDepth ?? 10.2,
+        numFloors: 3,
+        floorHeight: 3.4,
+        bodyColor: townPalette[tIdx],
+        accentColor: townAcc[tIdx],
+        windowStyle: 'grid',
+        modelVariant: 'narrow_townhouse',
+      });
+      res.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+      });
+      group.add(res.group);
+      for (const c of res.colliders) colliders.push(c);
+      for (const w of res.walkables) walkables.push(w);
+      for (const room of res.interiors) interiors.push(room);
+      for (const zn of res.interactZones) interactZones.push(zn);
+      elevators.push(res.elevator);
+      return;
+    }
+
+    // Compact urban buildings (2-3 floors across commercial/studio silhouettes)
+    const smallVariants: SkyscraperModelVariant[] = ['shophouse_ruko', 'boutique_cafe', 'cubic_studio', 'brick_watertower'];
     const svIdx = Math.floor(styleSeed * smallVariants.length) % smallVariants.length;
     const sv = smallVariants[svIdx];
-    const smallPalette = [0xf8fafc, 0xfef3c7, 0xe0f2fe, 0xfce7f3, 0xd1fae5, 0xede9fe];
-    const smallAcc = [0x0284c7, 0xe11d48, 0xd97706, 0x059669, 0x4f46e5, 0x0f172a];
+    const smallPalette = [0xf8fafc, 0xfef3c7, 0xe0f2fe, 0xfce7f3, 0xd1fae5, 0xfed7aa];
+    const smallAcc = [0x0284c7, 0xe11d48, 0xd97706, 0x059669, 0x4f46e5, 0x7c2d12];
     const pIdx = Math.floor(cSeed * smallPalette.length);
-    const floors = sv === 'boutique_cafe' ? (hSeed < 0.55 ? 1 : 2) : 2 + (hSeed < 0.35 ? 1 : 0);
+    const floors = sv === 'boutique_cafe' ? 2 : 3;
     const smallLabels: Record<string, string> = {
       shophouse_ruko: `Ruko Niaga ${cityInfo.code}`,
       boutique_cafe: `Kafe & Butik ${cityInfo.code}`,
       cubic_studio: `Studio Modern ${cityInfo.code}`,
+      brick_watertower: `Apartemen Klasik ${cityInfo.code}`,
     };
     const res = createEnterableSkyscraper({
       id: `metro_sm_${Math.round(x)}_${Math.round(z)}`,
@@ -8306,10 +8527,10 @@ export class ChunkManager {
       y,
       z,
       rotY,
-      width: 8.4 + wSeed * 1.1,
-      depth: 8.2 + dSeed * 1.0,
+      width: explicitWidth ?? 11.0 + wSeed * 1.1,
+      depth: explicitDepth ?? 10.2 + dSeed * 1.0,
       numFloors: floors,
-      floorHeight: 3.65,
+      floorHeight: 3.7,
       bodyColor: smallPalette[pIdx],
       accentColor: smallAcc[pIdx],
       windowStyle: sv === 'boutique_cafe' ? 'panoramic' : 'grid',

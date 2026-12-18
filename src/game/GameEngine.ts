@@ -117,6 +117,7 @@ import {
   getActiveRoadSegmentsNear,
   getAgriShopsInBounds,
   getCityInfoAt,
+  getMacroCellCoords,
   getMonorailLoopLength,
   getPlantationsInBounds,
   getProceduralRoadAndLakeMask,
@@ -124,6 +125,7 @@ import {
   getSnowCoverage,
   getWarehousesInBounds,
   getWaterSurfaceAndDepth,
+  isMetropolitanMacroCell,
   isSnowRegionAt,
   sampleCableCarAtDist,
   sampleExpressRailAtDist,
@@ -232,6 +234,7 @@ interface NPCCar {
   avoidDir?: number;
   stuckTimer?: number;
   lastSpeed?: number;
+  isMetroRush?: boolean;
 }
 
 interface RemotePlayerActor {
@@ -3491,15 +3494,31 @@ export class GameEngine {
       'scooter', 'boxtruck', 'ambulance', 'bicycle', 'citybus', 'motorbike',
       'scooter', 'sport', 'cub', 'bicycle', 'street_naked', 'motorsport',
     ];
+    // Extra dense downtown Metropolis rush-hour vehicles (cars, taxis, buses, trucks, SUVs & bikes)
+    const metroRushTypes: VehicleType[] = [
+      'sedan', 'terios', 'sedan', 'citybus', 'sport', 'scooter',
+      'boxtruck', 'sedan', 'pickup', 'terios', 'motorsport', 'sedan',
+      'citybus', 'cub', 'sport', 'sedan', 'police', 'street_naked',
+      'terios', 'boxtruck', 'sedan', 'scooter',
+    ];
+    const combinedOuterTypes: { vType: VehicleType; isMetroRush: boolean }[] = [
+      ...outerTypes.map((vType) => ({ vType, isMetroRush: false })),
+      ...metroRushTypes.map((vType) => ({ vType, isMetroRush: true })),
+    ];
     const outerColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf97316, 0x8b5cf6, 0xeab308, 0x06b6d4, 0xec4899];
+    const metroCarColors = [0xfacc15, 0xf8fafc, 0xcbd5e1, 0x1e293b, 0x2563eb, 0xdc2626, 0x0f766e, 0xfacc15];
     const seedRoadSegs = [
       ...getActiveRoadSegmentsNear(-320, 0),
       ...getActiveRoadSegmentsNear(0, -320),
       ...getActiveRoadSegmentsNear(320, 0),
       ...getActiveRoadSegmentsNear(320, -320),
     ];
+    const metroSeedSegs = getActiveRoadSegmentsNear(0, -1280).filter((s) => {
+      const mc = getMacroCellCoords(s.mx, s.mz);
+      return isMetropolitanMacroCell(mc.mx, mc.mz);
+    });
 
-    outerTypes.forEach((vType, idx) => {
+    combinedOuterTypes.forEach(({ vType, isMetroRush }, idx) => {
       const isBicycle = vType === 'bicycle';
       const isBike =
         vType === 'motorbike' ||
@@ -3508,11 +3527,16 @@ export class GameEngine {
         vType === 'motorsport' ||
         vType === 'scooter' ||
         isBicycle;
+      const paletteColor = isMetroRush
+        ? metroCarColors[idx % metroCarColors.length]
+        : outerColors[idx % outerColors.length];
       const npcColor =
         vType === 'terios'
           ? 0xf8fafc
           : vType === 'citybus'
-          ? 0xdc2626
+          ? isMetroRush && idx % 2 === 0
+            ? 0x2563eb
+            : 0xdc2626
           : vType === 'boxtruck' || vType === 'scooter'
           ? 0xeab308
           : vType === 'motorsport'
@@ -3521,7 +3545,7 @@ export class GameEngine {
           ? 0x0e7490
           : vType === 'street_naked'
           ? 0xdc2626
-          : outerColors[idx % outerColors.length];
+          : paletteColor;
       const v = createVehicleMesh(vType, npcColor, `dyn_npc_${idx}`, {
         hasNpcRider: isBike,
         npcShirtColor: shirtPalette[idx % shirtPalette.length],
@@ -3531,14 +3555,15 @@ export class GameEngine {
       v.driverDummy.visible = isBike;
       v.passengerDummy.visible = false;
 
-      let sx = -320;
-      let sz = 0;
+      let sx = isMetroRush ? 0 : -320;
+      let sz = isMetroRush ? -1280 : 0;
       let yaw = 0;
       let segRef: RoadSeg | undefined;
-      let forwardAlongSeg = idx % 2 === 0;
+      const forwardAlongSeg = idx % 2 === 0;
+      const poolSegs = isMetroRush && metroSeedSegs.length > 0 ? metroSeedSegs : seedRoadSegs;
 
-      for (let attempt = 0; attempt < seedRoadSegs.length; attempt++) {
-        const cand = seedRoadSegs[(idx * 7 + attempt * 5) % Math.max(1, seedRoadSegs.length)];
+      for (let attempt = 0; attempt < poolSegs.length; attempt++) {
+        const cand = poolSegs[(idx * 7 + attempt * 5) % Math.max(1, poolSegs.length)];
         if (!cand || cand.len < 6) continue;
         const ux = (cand.bx - cand.ax) / cand.len;
         const uz = (cand.bz - cand.az) / cand.len;
@@ -3547,10 +3572,22 @@ export class GameEngine {
         const duz = uz * dirSign;
         const rx = -duz;
         const rz = dux;
-        const laneOff = isBicycle ? (cand.isTunnel ? 3.55 : 4.75) : cand.isTunnel ? 2.25 : 2.6;
+        const candMc = getMacroCellCoords(cand.mx, cand.mz);
+        const candInMetro = isMetropolitanMacroCell(candMc.mx, candMc.mz);
+        const laneOff = isBicycle
+          ? cand.isTunnel
+            ? 3.55
+            : candInMetro
+            ? 3.35
+            : 4.75
+          : cand.isTunnel
+          ? 2.25
+          : candInMetro
+          ? 2.15
+          : 2.6;
         const cx = cand.mx + rx * laneOff;
         const cz = cand.mz + rz * laneOff;
-        if (this.isVehicleSpotClear(cx, cz, 12, v)) {
+        if (this.isVehicleSpotClear(cx, cz, isMetroRush ? 7.5 : 12, v)) {
           sx = cx;
           sz = cz;
           yaw = Math.atan2(dux, duz);
@@ -3561,20 +3598,31 @@ export class GameEngine {
 
       v.group.position.set(sx, this.world.getGroundHeight(sx, sz), sz);
       v.group.rotation.y = yaw;
+      if (isMetroRush) v.group.visible = false;
       this.adventureRoot.add(v.group);
       if (isBike) this.vehicles.push(v);
 
+      const metroOrder = Math.max(0, idx - outerTypes.length);
       this.npcCars.push({
         vehicle: v,
         laneXOrZ: sx,
         axis: 'z',
         dir: 1,
-        speed: isBicycle ? 7.4 + (idx % 3) * 0.45 : isBike ? 11.8 + (idx % 3) * 0.45 : 13.0,
+        speed: isBicycle
+          ? 7.4 + (idx % 3) * 0.45
+          : isBike
+          ? 11.8 + (idx % 3) * 0.45
+          : isMetroRush
+          ? 11.5 + (idx % 4) * 0.85
+          : 13.0,
         minPos: -999999,
         maxPos: 999999,
         resumeCooldown: 0,
-        popRank: ((idx + 19) * 0.61803398875) % 1,
+        popRank: isMetroRush
+          ? ((metroOrder * 0.61803398875) % 1) * 0.85
+          : ((idx + 19) * 0.61803398875) % 1,
         isDynamicOuter: true,
+        isMetroRush,
         roadYaw: yaw,
         retargetTimer: idx * 0.12,
         segAx: segRef?.ax,
@@ -10164,9 +10212,29 @@ export class GameEngine {
       }
     };
 
+    const pMc = getMacroCellCoords(this.playerPos.x, this.playerPos.z);
+    let isPlayerNearMetro = false;
+    for (let dx = -1; dx <= 1 && !isPlayerNearMetro; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        if (isMetropolitanMacroCell(pMc.mx + dx, pMc.mz + dz)) {
+          isPlayerNearMetro = true;
+          break;
+        }
+      }
+    }
+    const isCoordInMetro = (x: number, z: number): boolean => {
+      const mc = getMacroCellCoords(x, z);
+      return isMetropolitanMacroCell(mc.mx, mc.mz);
+    };
+
     for (const car of this.npcCars) {
       if (this.activeVehicle === car.vehicle) {
         car.vehicle.group.visible = true;
+        continue;
+      }
+
+      if (car.isMetroRush && !isPlayerNearMetro) {
+        car.vehicle.group.visible = false;
         continue;
       }
 
@@ -10185,25 +10253,41 @@ export class GameEngine {
 
       if (car.isDynamicOuter) {
         const isBicycle = car.vehicle.type === 'bicycle';
+        const needsMetroRespawn = Boolean(car.isMetroRush) && !isCoordInMetro(pos.x, pos.z);
         // Relocate dynamic outer traffic onto a free nearby road lane inside active chunks
-        if (!cm.isCoordInActiveChunk(pos.x, pos.z, 0) || car.segAx === undefined) {
+        if (!cm.isCoordInActiveChunk(pos.x, pos.z, 0) || car.segAx === undefined || needsMetroRespawn) {
           let placed = false;
           const segCount = nearbyRoadSegs.length;
           if (segCount > 0) {
             const startIdx = Math.floor(Math.random() * segCount);
+            const minSpawnD = car.isMetroRush ? 18 : 28;
+            const maxSpawnD = car.isMetroRush ? 185 : 175;
+            const spotClearR = car.isMetroRush ? 7.5 : 12;
             for (let k = 0; k < segCount; k++) {
               const s = nearbyRoadSegs[(startIdx + k) % segCount];
               if (s.len < 6) continue;
               if (!cm.isCoordInActiveChunk(s.mx, s.mz, 0)) continue;
+              const sInMetro = isCoordInMetro(s.mx, s.mz);
+              if (car.isMetroRush && !sInMetro) continue;
               const dP = Math.hypot(s.mx - this.playerPos.x, s.mz - this.playerPos.z);
-              if (dP < 28 || dP > 175) continue;
+              if (dP < minSpawnD || dP > maxSpawnD) continue;
               const fwd = Math.random() > 0.5;
               const dux = ((s.bx - s.ax) / s.len) * (fwd ? 1 : -1);
               const duz = ((s.bz - s.az) / s.len) * (fwd ? 1 : -1);
-              const laneOff = isBicycle ? (s.isTunnel ? 3.55 : 4.75) : s.isTunnel ? 2.25 : 2.6;
+              const laneOff = isBicycle
+                ? s.isTunnel
+                  ? 3.55
+                  : sInMetro
+                  ? 3.35
+                  : 4.75
+                : s.isTunnel
+                ? 2.25
+                : sInMetro
+                ? 2.15
+                : 2.6;
               const laneX = s.mx - duz * laneOff;
               const laneZ = s.mz + dux * laneOff;
-              if (this.isVehicleSpotClear(laneX, laneZ, 12, car.vehicle)) {
+              if (this.isVehicleSpotClear(laneX, laneZ, spotClearR, car.vehicle)) {
                 const yaw = Math.atan2(dux, duz);
                 pos.set(laneX, this.world.getGroundHeight(laneX, laneZ), laneZ);
                 car.roadYaw = yaw;
@@ -10219,17 +10303,23 @@ export class GameEngine {
               }
             }
           }
+          if (!placed && car.isMetroRush && (!cm.isCoordInActiveChunk(pos.x, pos.z, 0) || needsMetroRespawn)) {
+            car.vehicle.group.visible = false;
+            continue;
+          }
           if (!placed && car.segAx === undefined) {
             assignSegFromPoint(car, pos.x, pos.z, car.vehicle.group.rotation.y);
           }
         }
 
-        const isVisible = cm.isCoordInActiveChunk(pos.x, pos.z, 0);
+        const isVisible = cm.isCoordInActiveChunk(pos.x, pos.z, 0) && (!car.isMetroRush || isCoordInMetro(pos.x, pos.z));
         car.vehicle.group.visible = isVisible;
         if (!isVisible) continue;
 
+        let activeSegInMetro = isCoordInMetro(pos.x, pos.z);
         // Strict graph-connected road-segment following (NEVER cuts off-road or through hills!)
         if (car.segAx !== undefined && car.segAz !== undefined && car.segBx !== undefined && car.segBz !== undefined) {
+          activeSegInMetro = isCoordInMetro((car.segAx + car.segBx) * 0.5, (car.segAz + car.segBz) * 0.5);
           const fwd = car.forwardAlongSeg ?? true;
           const sx = fwd ? car.segAx : car.segBx;
           const sz = fwd ? car.segAz : car.segBz;
@@ -10242,7 +10332,17 @@ export class GameEngine {
           const uz = sdz / sLen;
           const rightX = -uz;
           const rightZ = ux;
-          const laneOff = isBicycle ? (car.segIsTunnel ? 3.55 : 4.75) : car.segIsTunnel ? 2.25 : 2.6;
+          const laneOff = isBicycle
+            ? car.segIsTunnel
+              ? 3.55
+              : activeSegInMetro
+              ? 3.35
+              : 4.75
+            : car.segIsTunnel
+            ? 2.25
+            : activeSegInMetro
+            ? 2.15
+            : 2.6;
 
           const proj = ((pos.x - sx) * ux + (pos.z - sz) * uz) / sLen;
           const distToEnd = Math.hypot(ex + rightX * laneOff - pos.x, ez + rightZ * laneOff - pos.z);
@@ -10252,10 +10352,11 @@ export class GameEngine {
             let bestNext: RoadSeg | null = null;
             let bestNextFwd = true;
             let bestScore = -10;
-            const preferTurn = Math.random() < 0.34;
+            const preferTurn = Math.random() < (activeSegInMetro ? 0.42 : 0.34);
 
             for (const cand of nearbyRoadSegs) {
               if (cand.len < 4) continue;
+              if (car.isMetroRush && !isCoordInMetro(cand.mx, cand.mz)) continue;
               const isSame =
                 Math.abs(cand.ax - car.segAx) < 0.2 &&
                 Math.abs(cand.az - car.segAz) < 0.2 &&
@@ -10308,6 +10409,7 @@ export class GameEngine {
           }
 
           // Re-read current active segment after potential transition and steer cleanly along right lane
+          activeSegInMetro = isCoordInMetro((car.segAx + car.segBx) * 0.5, (car.segAz + car.segBz) * 0.5);
           const cf = car.forwardAlongSeg ?? true;
           const csx = cf ? car.segAx : car.segBx;
           const csz = cf ? car.segAz : car.segBz;
@@ -10320,10 +10422,20 @@ export class GameEngine {
           const cuz = cdz / cLen;
           const crx = -cuz;
           const crz = cux;
-          const baseActiveLaneOff = isBicycle ? (car.segIsTunnel ? 3.55 : 4.75) : car.segIsTunnel ? 2.25 : 2.6;
+          const baseActiveLaneOff = isBicycle
+            ? car.segIsTunnel
+              ? 3.55
+              : activeSegInMetro
+              ? 3.35
+              : 4.75
+            : car.segIsTunnel
+            ? 2.25
+            : activeSegInMetro
+            ? 2.15
+            : 2.6;
           const avoidOff = car.avoidOffset ?? 0;
-          const minRoadLat = car.segIsTunnel ? -3.4 : -4.4;
-          const maxRoadLat = car.segIsTunnel ? 3.6 : 4.9;
+          const minRoadLat = car.segIsTunnel ? -3.4 : activeSegInMetro ? -2.95 : -4.4;
+          const maxRoadLat = car.segIsTunnel ? 3.6 : activeSegInMetro ? 3.15 : 4.9;
           const activeLaneOff = THREE.MathUtils.clamp(baseActiveLaneOff + avoidOff, minRoadLat, maxRoadLat);
 
           const cProj = THREE.MathUtils.clamp(((pos.x - csx) * cux + (pos.z - csz) * cuz) / cLen, 0, 1);
@@ -10335,7 +10447,7 @@ export class GameEngine {
           // Hard lane corridor clamp only when NOT actively swerving around an obstacle
           if (Math.abs(avoidOff) < 0.25) {
             const lateralSigned = (pos.x - csx) * crx + (pos.z - csz) * crz;
-            const maxDrift = car.segIsTunnel ? 1.4 : 2.4;
+            const maxDrift = car.segIsTunnel ? 1.4 : activeSegInMetro ? 1.25 : 2.4;
             if (Math.abs(lateralSigned - activeLaneOff) > maxDrift && cProj > 0.05 && cProj < 0.95) {
               const clampedLat = THREE.MathUtils.clamp(lateralSigned, activeLaneOff - 1.1, activeLaneOff + 1.1);
               const snapX = csx + cdx * cProj + crx * clampedLat;
@@ -10388,12 +10500,12 @@ export class GameEngine {
           const prefDir = clear.needAvoid ? clear.preferredDodgeDir : playerDodgeDir;
           if (!car.avoidDir || (clear.isHeadOnYield && car.avoidDir !== prefDir)) {
             const candidateDir = prefDir || -1;
-            const probeShift = candidateDir * (car.segIsTunnel ? 2.4 : 3.2);
+            const probeShift = candidateDir * (car.segIsTunnel ? 2.4 : activeSegInMetro ? 2.2 : 3.2);
             car.avoidDir = isSideLaneFree(car.vehicle, pos.x, pos.z, fwdX, fwdZ, probeShift)
               ? candidateDir
               : -candidateDir;
           }
-          const dodgeMag = car.segIsTunnel ? 2.85 : 3.6;
+          const dodgeMag = car.segIsTunnel ? 2.85 : activeSegInMetro ? 2.1 : 3.6;
           car.avoidOffset = THREE.MathUtils.damp(car.avoidOffset ?? 0, car.avoidDir * dodgeMag, 5.2, dt);
         } else {
           car.avoidOffset = THREE.MathUtils.damp(car.avoidOffset ?? 0, 0, 2.2, dt);

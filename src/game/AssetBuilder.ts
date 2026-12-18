@@ -7821,6 +7821,9 @@ export type SkyscraperModelVariant =
   | 'cantilever_modern'
   | 'twin_crown'
   | 'chamfer_prism'
+  | 'art_deco_dome'
+  | 'brick_watertower'
+  | 'narrow_townhouse'
   | 'shophouse_ruko'
   | 'boutique_cafe'
   | 'cubic_studio';
@@ -7842,6 +7845,7 @@ export function createEnterableSkyscraper(opts: {
   glassColor?: number;
   windowStyle?: 'panoramic' | 'grid' | 'tall_narrow';
   modelVariant?: SkyscraperModelVariant;
+  sparseUpperFloors?: boolean;
 }): SkyscraperBuildResult {
   const {
     id,
@@ -7860,6 +7864,7 @@ export function createEnterableSkyscraper(opts: {
     glassColor = 0x38bdf8,
     windowStyle,
     modelVariant = 'standard',
+    sparseUpperFloors = false,
   } = opts;
 
   let hashVal = 0;
@@ -7896,12 +7901,15 @@ export function createEnterableSkyscraper(opts: {
 
   // Fast curtain-wall ribbon for ultra-tall towers (>=7 floors) or modern sleek variants to keep draw/merge fast
   const useRibbonFacade =
-    numFloors >= 7 ||
-    modelVariant === 'stepped_spire' ||
-    modelVariant === 'cantilever_modern' ||
-    modelVariant === 'twin_crown' ||
-    modelVariant === 'chamfer_prism' ||
-    modelVariant === 'boutique_cafe';
+    modelVariant !== 'brick_watertower' &&
+    modelVariant !== 'narrow_townhouse' &&
+    (numFloors >= 7 ||
+      modelVariant === 'stepped_spire' ||
+      modelVariant === 'cantilever_modern' ||
+      modelVariant === 'twin_crown' ||
+      modelVariant === 'chamfer_prism' ||
+      modelVariant === 'art_deco_dome' ||
+      modelVariant === 'boutique_cafe');
 
   const buildFacadeSegment = (
     isNS: boolean,
@@ -8197,6 +8205,49 @@ export function createEnterableSkyscraper(opts: {
     const studioFrame = new THREE.Mesh(new THREE.BoxGeometry(width * 0.52, Math.min(totalH, floorHeight) * 0.92, 0.55), accMat);
     studioFrame.position.set(width * 0.22, totalH - Math.min(totalH, floorHeight) * 0.46, depth * 0.5 + 0.28);
     group.add(studioFrame);
+  } else if (modelVariant === 'art_deco_dome') {
+    // Classic Art-Deco vertical stone/bronze ribs + upper crown colonnade framing the dome
+    const colSteps = Math.max(2, Math.floor(width / 3.4));
+    for (let ci = 1; ci < colSteps; ci++) {
+      const cx = -width * 0.5 + (ci / colSteps) * width;
+      if (Math.abs(cx) > doorW * 0.55) {
+        const ribF = new THREE.Mesh(new THREE.BoxGeometry(0.38, totalH + 0.8, 0.38), accMat);
+        ribF.position.set(cx, (totalH + 0.8) * 0.5, depth * 0.5 + 0.12);
+        group.add(ribF);
+      }
+      const ribB = new THREE.Mesh(new THREE.BoxGeometry(0.38, totalH + 0.8, 0.38), accMat);
+      ribB.position.set(cx, (totalH + 0.8) * 0.5, -depth * 0.5 - 0.12);
+      group.add(ribB);
+    }
+    const cornice = new THREE.Mesh(new THREE.BoxGeometry(width + 0.85, 0.72, depth + 0.85), accMat);
+    cornice.position.set(0, totalH - 0.1, 0);
+    group.add(cornice);
+  } else if (modelVariant === 'brick_watertower') {
+    // Manhattan-style heavy stone cornice ledges + ground-floor shopfront fascia
+    const baseBelt = new THREE.Mesh(new THREE.BoxGeometry(width + 0.55, 0.48, depth + 0.55), frameMat);
+    baseBelt.position.set(0, floorHeight, 0);
+    const topCornice = new THREE.Mesh(new THREE.BoxGeometry(width + 0.95, 0.65, depth + 0.95), accMat);
+    topCornice.position.set(0, totalH - 0.08, 0);
+    group.add(baseBelt, topCornice);
+  } else if (modelVariant === 'narrow_townhouse') {
+    // Cozy narrow urban townhouse tucked between skyscrapers: front timber trim + window flower boxes
+    const beltMat = getPBRMat('townTrim', accentColor, 0.5, 0.15);
+    for (let fi = 1; fi < numFloors; fi++) {
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(width + 0.4, 0.32, depth + 0.4), beltMat);
+      belt.position.set(0, fi * floorHeight, 0);
+      group.add(belt);
+    }
+    const shrubMat = getPBRMat('townLeaf', 0x16a34a, 0.82, 0.05);
+    const flowerMat = getPBRMat('townFlower', 0xfacc15, 0.7, 0.05);
+    for (const sx of [-width * 0.32, width * 0.32]) {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 0.55), frameMat);
+      box.position.set(sx, 0.21, depth * 0.5 + 0.32);
+      const bush = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.42, 0.42), shrubMat);
+      bush.position.set(sx, 0.56, depth * 0.5 + 0.32);
+      const bloom = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.3), flowerMat);
+      bloom.position.set(sx, 0.82, depth * 0.5 + 0.32);
+      group.add(box, bush, bloom);
+    }
   }
 
   // Ground floor entrance canopy + warm underside lamp + Bilingual Front Identity Signboard on front (+Z)
@@ -8223,26 +8274,51 @@ export function createEnterableSkyscraper(opts: {
   const liftSpawnWorld = toWorldPt(0, -depth / 2 + 2.85);
   const liftPanelWorld = toWorldPt(liftLocalX, liftLocalZ + 0.8);
 
+  // Determine which floors have interactive interior rooms (all floors normally, or Lobby + Mid + Top when sparseUpperFloors is enabled)
+  const buildFullInteriorForFloor = (f: number): boolean => {
+    if (!sparseUpperFloors || numFloors <= 5) return true;
+    if (f === 0 || f === numFloors - 1) return true;
+    const midA = Math.floor(numFloors * 0.35);
+    const midB = Math.floor(numFloors * 0.7);
+    return f === midA || f === midB;
+  };
+
   for (let f = 0; f < numFloors; f++) {
     const fBaseY = f * floorHeight;
     const fTopY = fBaseY + 0.22;
+    const hasInterior = buildFullInteriorForFloor(f);
 
-    // Floor slab strictly inset inside wall core so exterior wall faces NEVER Z-fight with floor edges!
-    const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(width - wallT * 1.15, 0.26, depth - wallT * 1.15),
-      floorMat
-    );
-    slab.position.set(0, fBaseY + 0.09, 0);
-    slab.receiveShadow = true;
-    group.add(slab);
-    if (f === 0) {
-      const doorThreshold = new THREE.Mesh(
-        new THREE.BoxGeometry(doorW - 0.08, 0.26, wallT + 0.14),
+    if (hasInterior) {
+      // Floor slab strictly inset inside wall core so exterior wall faces NEVER Z-fight with floor edges!
+      const slab = new THREE.Mesh(
+        new THREE.BoxGeometry(width - wallT * 1.15, 0.26, depth - wallT * 1.15),
         floorMat
       );
-      doorThreshold.position.set(0, fBaseY + 0.09, depth / 2 - wallT * 0.5);
-      doorThreshold.receiveShadow = true;
-      group.add(doorThreshold);
+      slab.position.set(0, fBaseY + 0.09, 0);
+      slab.receiveShadow = true;
+      group.add(slab);
+      if (f === 0) {
+        const doorThreshold = new THREE.Mesh(
+          new THREE.BoxGeometry(doorW - 0.08, 0.26, wallT + 0.14),
+          floorMat
+        );
+        doorThreshold.position.set(0, fBaseY + 0.09, depth / 2 - wallT * 0.5);
+        doorThreshold.receiveShadow = true;
+        group.add(doorThreshold);
+      }
+
+      // Bright interior ceiling light panels (glow warmly at night!)
+      if (useRibbonFacade && numFloors >= 7) {
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(Math.max(4.0, width * 0.55), 0.1, depth * 0.46), lampMat);
+        lamp.position.set(0, fBaseY + floorHeight - 0.26, 0);
+        group.add(lamp);
+      } else {
+        for (const lz of [-depth * 0.16, depth * 0.22]) {
+          const lamp = new THREE.Mesh(new THREE.BoxGeometry(Math.max(3.4, width * 0.52), 0.1, 1.05), lampMat);
+          lamp.position.set(0, fBaseY + floorHeight - 0.26, lz);
+          group.add(lamp);
+        }
+      }
     }
 
     // Exterior horizontal architectural trim band (between floors; top edge is cleanly capped by roofSlab)
@@ -8250,19 +8326,6 @@ export function createEnterableSkyscraper(opts: {
       const trim = new THREE.Mesh(new THREE.BoxGeometry(width + 0.45, 0.38, depth + 0.45), accMat);
       trim.position.set(0, fBaseY + floorHeight - 0.06, 0);
       group.add(trim);
-    }
-
-    // Bright interior ceiling light panels (glow warmly at night!)
-    if (useRibbonFacade && numFloors >= 7) {
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(Math.max(4.0, width * 0.55), 0.1, depth * 0.46), lampMat);
-      lamp.position.set(0, fBaseY + floorHeight - 0.26, 0);
-      group.add(lamp);
-    } else {
-      for (const lz of [-depth * 0.16, depth * 0.22]) {
-        const lamp = new THREE.Mesh(new THREE.BoxGeometry(Math.max(3.4, width * 0.52), 0.1, 1.05), lampMat);
-        lamp.position.set(0, fBaseY + floorHeight - 0.26, lz);
-        group.add(lamp);
-      }
     }
 
     // Back wall (-Z): solid center core behind elevator (width up to 4.8), transparent windows on wings!
@@ -8312,60 +8375,73 @@ export function createEnterableSkyscraper(opts: {
         buildFacadeSegment(false, 0, depth - 1.4, side * (width / 2 - wallT * 0.5), fBaseY, floorHeight);
       }
 
-      const lTable = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.72, 1.3), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
-      lTable.position.set(width * 0.25, fTopY + 0.36, depth * 0.18);
-      group.add(lTable);
+      if (hasInterior) {
+        const lTable = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.72, 1.3), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
+        lTable.position.set(width * 0.25, fTopY + 0.36, depth * 0.18);
+        group.add(lTable);
+      }
     }
 
-    // Glowing Elevator Doors & Call Indicator on EVERY Floor!
-    const elevFrame = new THREE.Mesh(new THREE.BoxGeometry(3.3, 3.05, 0.42), goldMat);
-    elevFrame.position.set(liftLocalX, fTopY + 1.52, liftLocalZ);
-    const elevDoors = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.75, 0.48), darkMat);
-    elevDoors.position.set(liftLocalX, fTopY + 1.38, liftLocalZ);
-    const elevGlow = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.24, 0.54), liftGlowMat);
-    elevGlow.position.set(liftLocalX, fTopY + 2.88, liftLocalZ);
-    group.add(elevFrame, elevDoors, elevGlow);
+    if (hasInterior) {
+      // Glowing Elevator Doors & Call Indicator
+      const elevFrame = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.3, width * 0.54), 3.05, 0.42), goldMat);
+      elevFrame.position.set(liftLocalX, fTopY + 1.52, liftLocalZ);
+      const elevDoors = new THREE.Mesh(new THREE.BoxGeometry(Math.min(2.45, width * 0.42), 2.75, 0.48), darkMat);
+      elevDoors.position.set(liftLocalX, fTopY + 1.38, liftLocalZ);
+      const elevGlow = new THREE.Mesh(new THREE.BoxGeometry(Math.min(1.5, width * 0.3), 0.24, 0.54), liftGlowMat);
+      elevGlow.position.set(liftLocalX, fTopY + 2.88, liftLocalZ);
+      group.add(elevFrame, elevDoors, elevGlow);
 
-    // Furnished Cozy Bed cleanly placed along West wall without clipping elevator or entrance doorway!
-    const bedLocalX = -width / 2 + wallT + 1.55;
-    const bedLocalZ = width < 11.5 ? 0.55 : f === 0 ? -depth / 2 + 3.4 : 1.5;
-    const bed = createFurnishedBed(duvetColors[f % duvetColors.length]);
-    bed.position.set(bedLocalX, fTopY, bedLocalZ);
-    group.add(bed);
+      // Furnished Cozy Bed cleanly placed along West wall without clipping elevator or entrance doorway
+      if (width >= 6.8) {
+        const bedLocalX = -width / 2 + wallT + 1.55;
+        const bedLocalZ = width < 11.5 ? 0.55 : f === 0 ? -depth / 2 + 3.4 : 1.5;
+        const bed = createFurnishedBed(duvetColors[f % duvetColors.length]);
+        bed.position.set(bedLocalX, fTopY, bedLocalZ);
+        group.add(bed);
 
-    const bedWorld = toWorldPt(bedLocalX, bedLocalZ);
-    interactZones.push({
-      id: `zone_bed_${id}_f${f + 1}`,
-      label: `Kasur ${name} Lt.${f + 1} - Tekan (E) untuk Tidur Malam -> Pagi`,
-      type: 'bed',
-      x: bedWorld.x,
-      y: y + fTopY,
-      z: bedWorld.z,
-      radius: 4.0,
-    });
+        const bedWorld = toWorldPt(bedLocalX, bedLocalZ);
+        interactZones.push({
+          id: `zone_bed_${id}_f${f + 1}`,
+          label: `Kasur ${name} Lt.${f + 1} - Tekan (E) untuk Tidur Malam -> Pagi`,
+          type: 'bed',
+          x: bedWorld.x,
+          y: y + fTopY,
+          z: bedWorld.z,
+          radius: 4.0,
+        });
 
-    walkables.push({
-      ...toWorldBox(-width / 2 + 0.3, width / 2 - 0.3, -depth / 2 + 0.3, depth / 2 - 0.3),
-      topY: y + fTopY,
-    });
+        interiors.push({
+          ...toWorldBox(-width / 2 + wallT, width / 2 - wallT, -depth / 2 + wallT, depth / 2 - wallT),
+          floorY: y + fBaseY,
+          ceilingY: y + fBaseY + floorHeight - 0.1,
+          name: `${name} Lt.${f + 1}`,
+          bedX: bedWorld.x,
+          bedY: y + fTopY,
+          bedZ: bedWorld.z,
+        });
+      } else {
+        interiors.push({
+          ...toWorldBox(-width / 2 + wallT, width / 2 - wallT, -depth / 2 + wallT, depth / 2 - wallT),
+          floorY: y + fBaseY,
+          ceilingY: y + fBaseY + floorHeight - 0.1,
+          name: `${name} Lt.${f + 1}`,
+        });
+      }
 
-    interiors.push({
-      ...toWorldBox(-width / 2 + wallT, width / 2 - wallT, -depth / 2 + wallT, depth / 2 - wallT),
-      floorY: y + fBaseY,
-      ceilingY: y + fBaseY + floorHeight - 0.1,
-      name: `${name} Lt.${f + 1}`,
-      bedX: bedWorld.x,
-      bedY: y + fTopY,
-      bedZ: bedWorld.z,
-    });
+      walkables.push({
+        ...toWorldBox(-width / 2 + 0.3, width / 2 - 0.3, -depth / 2 + 0.3, depth / 2 - 0.3),
+        topY: y + fTopY,
+      });
 
-    elevatorFloors.push({
-      floorNumber: f + 1,
-      label: f === 0 ? 'Lantai 1 · Lobi Utama' : `Lantai ${f + 1} · Kamar & Panorama`,
-      y: y + fTopY,
-      spawnX: liftSpawnWorld.x,
-      spawnZ: liftSpawnWorld.z,
-    });
+      elevatorFloors.push({
+        floorNumber: f + 1,
+        label: f === 0 ? 'Lantai 1 · Lobi Utama' : `Lantai ${f + 1} · Kamar & Panorama`,
+        y: y + fTopY,
+        spawnX: liftSpawnWorld.x,
+        spawnZ: liftSpawnWorld.z,
+      });
+    }
   }
 
   // Open-Air Scenic Rooftop Observation Deck (Atap Gedung!)
@@ -8438,6 +8514,46 @@ export function createEnterableSkyscraper(opts: {
       );
       beacon.position.set(0, roofTopY + 12.4, -depth / 2 + 1.7);
       group.add(visor, spire, beacon);
+    } else if (modelVariant === 'art_deco_dome') {
+      // Ornate stepped octagonal drum + ribbed glass/copper dome & lantern cupola (like reference metropolitan domes)
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(width * 0.35, width * 0.38, 3.6, 12), bodyMat);
+      drum.position.set(0, roofTopY + 1.8, 0.2);
+      const drumBand = new THREE.Mesh(new THREE.CylinderGeometry(width * 0.39, width * 0.39, 0.45, 12), accMat);
+      drumBand.position.set(0, roofTopY + 3.6, 0.2);
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(width * 0.34, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        glassMat
+      );
+      dome.position.set(0, roofTopY + 3.65, 0.2);
+      const cupola = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.9, 2.2, 8), accMat);
+      cupola.position.set(0, roofTopY + 3.65 + width * 0.34 + 0.8, 0.2);
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.22, 6.2, 8), darkMat);
+      spire.position.set(0, roofTopY + 3.65 + width * 0.34 + 4.4, 0.2);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 8, 8),
+        getPBRMat('skyBeaconRed', 0xef4444, 0.2, 0.2, 0xef4444, 2.0)
+      );
+      beacon.position.set(0, roofTopY + 3.65 + width * 0.34 + 7.6, 0.2);
+      group.add(drum, drumBand, dome, cupola, spire, beacon);
+    } else if (modelVariant === 'brick_watertower') {
+      // Classic rooftop HVAC bulkhead + wooden cylindrical water tower on steel stilts!
+      const woodTankMat = getPBRMat('waterTankWood', 0x92400e, 0.72, 0.08);
+      const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(width * 0.34, 2.4, depth * 0.28), bodyMat);
+      bulkhead.position.set(-width * 0.2, roofTopY + 1.2, -depth * 0.16);
+      const tankX = width * 0.22;
+      const tankZ = depth * 0.16;
+      for (const lx of [-0.58, 0.58]) {
+        for (const lz of [-0.58, 0.58]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.8, 0.14), darkMat);
+          leg.position.set(tankX + lx, roofTopY + 0.9, tankZ + lz);
+          group.add(leg);
+        }
+      }
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 2.1, 10), woodTankMat);
+      barrel.position.set(tankX, roofTopY + 2.75, tankZ);
+      const tankCap = new THREE.Mesh(new THREE.ConeGeometry(1.18, 0.95, 10), darkMat);
+      tankCap.position.set(tankX, roofTopY + 4.25, tankZ);
+      group.add(bulkhead, barrel, tankCap);
     } else {
       const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.25, 7.5, 8), darkMat);
       spire.position.set(0, roofTopY + 7.2, -depth / 2 + 1.7);
@@ -8449,7 +8565,7 @@ export function createEnterableSkyscraper(opts: {
       group.add(spire, beacon);
     }
   } else {
-    // Compact urban buildings get rooftop signage/pergola or parapet crown instead of a huge helipad!
+    // Compact urban buildings get rooftop signage/pergola, water tank, or pitched dormer roof!
     if (modelVariant === 'shophouse_ruko') {
       const parapetF = new THREE.Mesh(new THREE.BoxGeometry(width + 0.6, 1.35, 0.45), accMat);
       parapetF.position.set(0, roofTopY + 0.68, depth / 2 + 0.05);
@@ -8472,6 +8588,26 @@ export function createEnterableSkyscraper(opts: {
       const neonRoof = new THREE.Mesh(new THREE.BoxGeometry(width * 0.65, 1.15, 0.28), liftGlowMat);
       neonRoof.position.set(0, roofTopY + 0.72, depth / 2 - 0.15);
       group.add(neonRoof);
+    } else if (modelVariant === 'narrow_townhouse') {
+      // Slate mansard pitched roof + dormer gable + yellow water tank behind (Image 2 homage!)
+      const slateMat = getPBRMat('townSlateRoof', 0x334155, 0.68, 0.12);
+      const roofPeak = new THREE.Mesh(new THREE.ConeGeometry(Math.max(width, depth) * 0.62, 2.6, 4), slateMat);
+      roofPeak.rotation.y = Math.PI / 4;
+      roofPeak.position.set(0, roofTopY + 1.3, 0);
+      const dormer = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.4, 1.8), bodyMat);
+      dormer.position.set(0, roofTopY + 0.9, depth * 0.28);
+      const dormerWin = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.8, 0.12), glassMat);
+      dormerWin.position.set(0, roofTopY + 0.92, depth * 0.28 + 0.92);
+      const yellowTank = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 1.35, 8), goldMat);
+      yellowTank.position.set(0, roofTopY + 2.8, -depth * 0.2);
+      group.add(roofPeak, dormer, dormerWin, yellowTank);
+    } else if (modelVariant === 'brick_watertower') {
+      const woodTankMat = getPBRMat('waterTankWood', 0x92400e, 0.72, 0.08);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 1.85, 10), woodTankMat);
+      barrel.position.set(width * 0.22, roofTopY + 2.1, 0);
+      const tankCap = new THREE.Mesh(new THREE.ConeGeometry(1.06, 0.85, 10), darkMat);
+      tankCap.position.set(width * 0.22, roofTopY + 3.4, 0);
+      group.add(barrel, tankCap);
     }
   }
 
@@ -8537,6 +8673,77 @@ export function createEnterableSkyscraper(opts: {
   });
 
   return { group, colliders, walkables, interiors, interactZones, elevator };
+}
+
+/**
+ * Lightweight parked vehicle mesh built strictly from shared PBR materials so ChunkManager's
+ * static mesh merger collapses every parked vehicle inside a chunk into minimal draw calls!
+ */
+export function createStaticParkedCarMesh(
+  bodyColor: number,
+  style: 'sedan' | 'taxi' | 'suv' | 'van' = 'sedan'
+): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = getPBRMat('parkCarBody', bodyColor, 0.34, 0.38);
+  const darkMat = getPBRMat('parkCarDark', 0x1e293b, 0.6, 0.25);
+  const tireMat = getPBRMat('parkCarTire', 0x0f172a, 0.88, 0.05);
+  const glassMat = getArchGlassMat(0x93c5fd, 0.42);
+  const headMat = getPBRMat('parkCarHead', 0xfef9c3, 0.2, 0.1, 0xfef08a, 0.8);
+  const tailMat = getPBRMat('parkCarTail', 0xef4444, 0.25, 0.1, 0xdc2626, 0.75);
+
+  const len = style === 'van' ? 4.2 : style === 'suv' ? 4.05 : 3.85;
+  const wid = style === 'van' ? 1.72 : 1.66;
+  const bodyH = style === 'van' ? 0.95 : style === 'suv' ? 0.76 : 0.62;
+
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(wid, bodyH, len), bodyMat);
+  chassis.position.y = 0.28 + bodyH * 0.5;
+  g.add(chassis);
+
+  const cabLen = style === 'van' ? len * 0.78 : style === 'suv' ? len * 0.62 : len * 0.52;
+  const cabH = style === 'van' ? 0.62 : style === 'suv' ? 0.56 : 0.48;
+  const cabZ = style === 'van' ? -0.15 : style === 'suv' ? -0.12 : -0.08;
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(wid * 0.86, cabH, cabLen), bodyMat);
+  cab.position.set(0, 0.28 + bodyH + cabH * 0.48, cabZ);
+
+  const windF = new THREE.Mesh(new THREE.BoxGeometry(wid * 0.8, cabH * 0.76, cabLen + 0.05), glassMat);
+  windF.position.set(0, 0.28 + bodyH + cabH * 0.48, cabZ);
+  const windSide = new THREE.Mesh(new THREE.BoxGeometry(wid * 0.89, cabH * 0.68, cabLen * 0.8), glassMat);
+  windSide.position.set(0, 0.28 + bodyH + cabH * 0.48, cabZ);
+  g.add(cab, windF, windSide);
+
+  if (style === 'taxi') {
+    const taxiSign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.56, 0.18, 0.24),
+      getPBRMat('parkTaxiSign', 0xfacc15, 0.3, 0.1, 0xfef08a, 0.95)
+    );
+    taxiSign.position.set(0, 0.28 + bodyH + cabH + 0.08, cabZ + 0.18);
+    g.add(taxiSign);
+  }
+
+  for (const bx of [-wid * 0.34, wid * 0.34]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.15, 0.08), headMat);
+    hl.position.set(bx, 0.48, len * 0.5 + 0.02);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.15, 0.08), tailMat);
+    tl.position.set(bx, 0.5, -len * 0.5 - 0.02);
+    g.add(hl, tl);
+  }
+
+  const bumperF = new THREE.Mesh(new THREE.BoxGeometry(wid + 0.04, 0.16, 0.12), darkMat);
+  bumperF.position.set(0, 0.24, len * 0.5 + 0.03);
+  const bumperB = new THREE.Mesh(new THREE.BoxGeometry(wid + 0.04, 0.16, 0.12), darkMat);
+  bumperB.position.set(0, 0.24, -len * 0.5 - 0.03);
+  g.add(bumperF, bumperB);
+
+  const wheelGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.22, 8);
+  wheelGeo.rotateZ(Math.PI / 2);
+  for (const wx of [-wid * 0.48, wid * 0.48]) {
+    for (const wz of [-len * 0.32, len * 0.32]) {
+      const wh = new THREE.Mesh(wheelGeo, tireMat);
+      wh.position.set(wx, 0.28, wz);
+      g.add(wh);
+    }
+  }
+  return g;
 }
 
 export interface KotaUtamaHouseParams {
