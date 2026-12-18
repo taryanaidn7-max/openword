@@ -19,6 +19,8 @@ import {
   CORE_AGRI_SHOP_DEF,
   CORE_BUS_DESTINATIONS,
   CORE_WAREHOUSE_DEF,
+  EXPRESS_RAIL_LOOP_POINTS,
+  EXPRESS_RAIL_STATIONS,
   GRAND_LAKE_BOUNDS,
   RAIL_LOOP_POINTS,
   SAKURA_PARK_BOUNDS,
@@ -221,6 +223,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   const railPointsStr = useMemo(
     () => RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' '),
+    []
+  );
+  const expressRailPointsStr = useMemo(
+    () => EXPRESS_RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' '),
     []
   );
   const cableCarPointsStr = useMemo(
@@ -426,6 +432,23 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         x: st.x,
         z: st.z,
         color: '#f59e0b',
+      });
+    }
+
+    for (const est of EXPRESS_RAIL_STATIONS) {
+      pushPlace({
+        id: `exp_${est.id}`,
+        name: est.name,
+        subtitle: `[${est.cityCode}] ${
+          est.isUnderground
+            ? t('Stasiun Bawah Tanah Kereta Cepat', 'Underground Bullet Train Station')
+            : t('Stasiun Kereta Cepat Metropolitan', 'Metro Express Bullet Train Station')
+        }`,
+        keywords: `kereta cepat express bullet train bawah tanah subway metropolis ${est.cityCode} ${est.cityName}`,
+        category: 'transit',
+        x: est.x,
+        z: est.z,
+        color: '#10b981',
       });
     }
 
@@ -1075,6 +1098,47 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </g>
           ))}
           <circle cx={hud.cableCarPos.x} cy={hud.cableCarPos.z} r={10 * dotScale} fill="#facc15" stroke="#0284c7" strokeWidth={2.8 * dotScale} />
+
+          {/* Metropolitan High-Speed Express Bullet Train Loop & Underground Stations */}
+          <polygon
+            points={expressRailPointsStr}
+            fill="none"
+            stroke="#10b981"
+            strokeWidth={Math.min(7.5, 6.2 * dotScale + 1.5)}
+            strokeDasharray="20 8"
+            opacity={0.88}
+          />
+          {EXPRESS_RAIL_STATIONS.map((est) => (
+            <g key={est.id} transform={`translate(${est.x}, ${est.z})`}>
+              <rect
+                x={-11 * dotScale}
+                y={-9 * dotScale}
+                width={22 * dotScale}
+                height={18 * dotScale}
+                rx={est.isUnderground ? 2 * dotScale : 6 * dotScale}
+                fill={est.isUnderground ? '#064e3b' : '#059669'}
+                stroke="#34d399"
+                strokeWidth={2.6 * dotScale}
+              />
+              <text
+                y={22 * textScale}
+                textAnchor="middle"
+                fill="#6ee7b7"
+                fontSize={14 * textScale}
+                fontWeight="bold"
+              >
+                {est.isUnderground ? `SUBWAY ${est.cityCode}` : 'KERETA CEPAT K0'}
+              </text>
+            </g>
+          ))}
+          <circle
+            cx={hud.expressTrainPos.x}
+            cy={hud.expressTrainPos.z}
+            r={10.5 * dotScale}
+            fill="#34d399"
+            stroke="#0f172a"
+            strokeWidth={2.8 * dotScale}
+          />
 
           {/* Grand Railway Loop & Inter-City Stations */}
           <polygon points={railPointsStr} fill="none" stroke="#f59e0b" strokeWidth={Math.min(7.5, 6.5 * dotScale + 1.5)} strokeDasharray="16 10" />

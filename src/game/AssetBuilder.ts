@@ -5526,6 +5526,179 @@ export function createTrainSet(): TrainInstance {
   return { group: trainGroup, loco, wagons, passengerDummy };
 }
 
+/**
+ * Builds an aerodynamic High-Speed Bullet Train ("Kereta Cepat Metropolitan")
+ * featuring a sculpted white/emerald nose cone, glowing cyan visor strip,
+ * rooftop pantograph, and 2 panoramic coaches with seated player dummy in Coach 1.
+ */
+export function createExpressTrainSet(): TrainInstance {
+  const trainGroup = new THREE.Group();
+
+  const shellWhite = getPBRMat('expWhite', 0xf8fafc, 0.25, 0.25);
+  const darkChassis = getPBRMat('expChassis', 0x0f172a, 0.65, 0.45);
+  const accentCyan = getPBRMat('expCyan', 0x0ea5e9, 0.25, 0.45, 0x0284c7, 0.35);
+  const accentEmerald = getPBRMat('expEmerald', 0x10b981, 0.3, 0.35);
+  const visorGlass = getPBRMat('expVisor', 0x020617, 0.08, 0.88);
+  const cabinGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xbae6fd,
+    transparent: true,
+    opacity: 0.26,
+    roughness: 0.08,
+    metalness: 0.1,
+    depthWrite: false,
+  });
+  const headGlow = getPBRMat('expHeadGlow', 0xe0f2fe, 0.15, 0.1, 0x7dd3fc, 2.2);
+  const tailGlow = getPBRMat('expTailGlow', 0xfecaca, 0.2, 0.1, 0xef4444, 1.4);
+  const interiorLightMat = getPBRMat('expIntLight', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.2);
+  const seatMat = getPBRMat('expSeat', 0x0369a1, 0.65, 0.1);
+  const floorMat = getPBRMat('expFloor', 0xe2e8f0, 0.45, 0.1);
+
+  const loco = new THREE.Group();
+
+  // Chassis & Wheel bogies
+  const base = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.52, 3.25), darkChassis);
+  base.position.y = 0.82;
+  base.castShadow = true;
+
+  // Sleek tapered aerodynamic bullet nose extending along +X
+  const noseCone = new THREE.Mesh(new THREE.ConeGeometry(1.52, 5.2, 16), shellWhite);
+  noseCone.rotation.z = -Math.PI / 2;
+  noseCone.scale.set(0.86, 1.0, 1.04);
+  noseCone.position.set(5.2, 1.95, 0);
+  noseCone.castShadow = true;
+
+  const cabBody = new THREE.Mesh(new THREE.BoxGeometry(7.8, 2.75, 3.2), shellWhite);
+  cabBody.position.set(-0.9, 2.38, 0);
+  cabBody.castShadow = true;
+
+  const cabRoofCowling = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.38, 2.1), accentEmerald);
+  cabRoofCowling.position.set(-1.3, 3.92, 0);
+
+  // Dark wraparound cockpit windshield + aerodynamic cyan stripe
+  const cockpitVisor = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.86, 3.02), visorGlass);
+  cockpitVisor.position.set(2.35, 2.78, 0);
+  cockpitVisor.rotation.z = -0.32;
+
+  const sideStripe = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.28, 3.26), accentCyan);
+  sideStripe.position.set(-0.2, 1.62, 0);
+
+  const noseHeadBar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 1.7), headGlow);
+  noseHeadBar.position.set(6.4, 1.68, 0);
+
+  // Articulated diamond pantograph on lead roof
+  const pantoBase = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.16, 1.2), darkChassis);
+  pantoBase.position.set(-2.6, 4.18, 0);
+  const pantoArm = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.1, 0.18), darkChassis);
+  pantoArm.position.set(-2.6, 4.45, 0);
+  pantoArm.rotation.z = 0.28;
+  const pantoShoe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 1.45), accentCyan);
+  pantoShoe.position.set(-2.0, 4.72, 0);
+
+  loco.add(
+    base,
+    noseCone,
+    cabBody,
+    cabRoofCowling,
+    cockpitVisor,
+    sideStripe,
+    noseHeadBar,
+    pantoBase,
+    pantoArm,
+    pantoShoe
+  );
+  trainGroup.add(loco);
+
+  const wagons: THREE.Group[] = [];
+  let passengerDummy = new THREE.Group();
+
+  // 2 High-Speed Streamlined Coaches (with seated passenger visible in Coach 1)
+  for (let w = 1; w <= 2; w++) {
+    const wagon = new THREE.Group();
+    wagon.position.x = -w * 12.2;
+
+    const wBase = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.5, 3.2), darkChassis);
+    wBase.position.y = 0.82;
+    const wFloor = new THREE.Mesh(new THREE.BoxGeometry(10.9, 0.08, 2.95), floorMat);
+    wFloor.position.y = 1.09;
+
+    for (const sz of [-1.48, 1.48]) {
+      const skirt = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.92, 0.18), shellWhite);
+      skirt.position.set(0, 1.54, sz);
+      skirt.castShadow = true;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(11.22, 0.24, 0.22), w === 1 ? accentCyan : accentEmerald);
+      stripe.position.set(0, 1.58, sz);
+      const topHeader = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.44, 0.18), shellWhite);
+      topHeader.position.set(0, 3.46, sz);
+      const glassPane = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.32, 0.06), cabinGlassMat);
+      glassPane.position.set(0, 2.62, sz);
+      wagon.add(skirt, stripe, topHeader, glassPane);
+    }
+
+    for (const ex of [-5.5, 5.5]) {
+      const endLower = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.92, 3.1), shellWhite);
+      endLower.position.set(ex, 1.54, 0);
+      const endHeader = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.44, 3.1), shellWhite);
+      endHeader.position.set(ex, 3.46, 0);
+      const endGlass = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.32, 2.2), cabinGlassMat);
+      endGlass.position.set(ex, 2.62, 0);
+      for (const ez of [-1.28, 1.28]) {
+        const endPost = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.36, 0.34), shellWhite);
+        endPost.position.set(ex, 2.62, ez);
+        wagon.add(endPost);
+      }
+      wagon.add(endLower, endHeader, endGlass);
+    }
+
+    // Window pillars
+    for (const px of [-5.3, -2.65, 0, 2.65, 5.3]) {
+      for (const sz of [-1.48, 1.48]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.36, 0.2), shellWhite);
+        pillar.position.set(px, 2.62, sz);
+        wagon.add(pillar);
+      }
+    }
+
+    // Executive Coach Seats + Ceiling LED strip
+    for (const sx of [-3.3, 0, 3.3]) {
+      for (const sz of [-0.9, 0.9]) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.4, 0.7), seatMat);
+        seat.position.set(sx, 1.32, sz);
+        const backrest = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.78, 0.7), seatMat);
+        backrest.position.set(sx - 0.66, 1.76, sz);
+        wagon.add(seat, backrest);
+      }
+    }
+    const ceilingLamp = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.08, 0.5), interiorLightMat);
+    ceilingLamp.position.set(0, 3.58, 0);
+
+    const wRoof = new THREE.Mesh(new THREE.BoxGeometry(11.3, 0.34, 3.16), shellWhite);
+    wRoof.position.y = 3.8;
+    wRoof.castShadow = true;
+    const roofSpine = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 1.3), darkChassis);
+    roofSpine.position.y = 4.04;
+
+    if (w === 2) {
+      const tailLight = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 1.8), tailGlow);
+      tailLight.position.set(-5.64, 1.65, 0);
+      wagon.add(tailLight);
+    }
+
+    if (w === 1) {
+      passengerDummy = createSeatedRider(0x0284c7, 0x10b981, false, true, 0.15);
+      passengerDummy.rotation.y = Math.PI / 2;
+      passengerDummy.position.set(0.15, 1.64, 0.9);
+      passengerDummy.visible = false;
+      wagon.add(passengerDummy);
+    }
+
+    wagon.add(wBase, wFloor, ceilingLamp, wRoof, roofSpine);
+    trainGroup.add(wagon);
+    wagons.push(wagon);
+  }
+
+  return { group: trainGroup, loco, wagons, passengerDummy };
+}
+
 export interface SuspendedMonorailTrainInstance {
   group: THREE.Group;
   cars: THREE.Group[];
@@ -8364,6 +8537,622 @@ export function createEnterableSkyscraper(opts: {
   });
 
   return { group, colliders, walkables, interiors, interactZones, elevator };
+}
+
+export interface KotaUtamaHouseParams {
+  id: string;
+  x: number;
+  y?: number;
+  z: number;
+  rotY?: number;
+  floors: 1 | 2 | 3;
+  width?: number;
+  depth?: number;
+  wallColor?: number;
+  roofColor?: number;
+  accentColor?: number;
+  houseLabel?: string;
+}
+
+export interface KotaUtamaHouseResult {
+  group: THREE.Group;
+  colliders: ColliderBox[];
+  walkables: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    topY: number;
+    rampAxis?: 'x' | 'z';
+    rampStartY?: number;
+    rampEndY?: number;
+  }[];
+  interiors: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    floorY: number;
+    ceilingY: number;
+    name: string;
+    bedX?: number;
+    bedY?: number;
+    bedZ?: number;
+  }[];
+  interactZones: InteractZone[];
+  halfW: number;
+  halfD: number;
+  height: number;
+}
+
+/**
+ * Builds an authentic Kota Utama enterable residential house with 1, 2, or 3 floors:
+ * - Raised tiled interior floor & columned front porch terrace
+ * - Framed pierced glass windows, open front wooden doorway + door leaf (facing local +Z)
+ * - Interior wooden staircases (East lane 1F->2F, West lane 2F->3F) with direction-accurate ramps
+ * - Exterior 2F & 3F projecting glass balconies, pitched extruded genteng roof with ridge & ribs
+ * - Front yard fence with open gate, ornamental yard tree, flower planter, and interactive beds on every floor!
+ */
+export function buildKotaUtamaResidentialHouse(params: KotaUtamaHouseParams): KotaUtamaHouseResult {
+  const {
+    id,
+    x,
+    y = 0,
+    z,
+    rotY = 0,
+    floors,
+    width: w = 10.6,
+    depth: d = 9.4,
+    wallColor = 0xfef3c7,
+    roofColor = 0xb91c1c,
+    accentColor = 0x7c2d12,
+    houseLabel = 'Rumah Kota',
+  } = params;
+
+  const group = new THREE.Group();
+  group.position.set(x, y, z);
+  group.rotation.y = rotY;
+
+  const colliders: ColliderBox[] = [];
+  const walkables: KotaUtamaHouseResult['walkables'] = [];
+  const interiors: KotaUtamaHouseResult['interiors'] = [];
+  const interactZones: InteractZone[] = [];
+
+  const wallT = 0.45;
+  const h1 = 4.5;
+  const h2 = 3.2;
+  const h3 = 3.1;
+  const doorW = 3.1;
+  const doorH = 3.1;
+  const floor1Top = 0.18;
+  const floor2Top = h1 + 0.14;
+  const floor3Top = h1 + h2 + 0.14;
+
+  const wallMat = getPBRMat(`kuHouseWall_${wallColor.toString(16)}`, wallColor, 0.72, 0.08);
+  const floorMat = getPBRMat('kuHouseFloor', 0xf8fafc, 0.36, 0.08);
+  const roofMat = getPBRMat(`kuHouseRoof_${roofColor.toString(16)}`, roofColor, 0.62, 0.1);
+  const ridgeMat = getPBRMat(`kuHouseRidge_${accentColor.toString(16)}`, accentColor, 0.6, 0.12);
+  const frameMat = getPBRMat('kuHouseFrame', 0xf8fafc, 0.45, 0.12);
+  const woodMat = getPBRMat('kuHouseWood', 0x78350f, 0.78, 0.08);
+  const poleMat = getPBRMat('kuHousePole', 0x334155, 0.4, 0.7);
+  const fenceDarkMat = getPBRMat('kuFenceDark', 0x1e293b, 0.6, 0.3);
+  const stepMat = getPBRMat('kuHouseStep', 0xcbd5e1, 0.75, 0.05);
+  const ceilLampMat = getPBRMat('kuCeilLamp', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.3);
+  const winGlassMat = getArchGlassMat(0xbae6fd, 0.34);
+  const balcGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x7dd3fc,
+    transparent: true,
+    opacity: 0.44,
+    roughness: 0.08,
+    metalness: 0.1,
+    depthWrite: false,
+  });
+
+  const cosR = Math.round(Math.cos(rotY));
+  const sinR = Math.round(Math.sin(rotY));
+  const toWorldPt = (lx: number, lz: number) => ({
+    x: x + lx * cosR + lz * sinR,
+    z: z - lx * sinR + lz * cosR,
+  });
+  const toWorldBox = (lMinX: number, lMaxX: number, lMinZ: number, lMaxZ: number) => {
+    const pts: [number, number][] = [
+      [lMinX, lMinZ],
+      [lMaxX, lMinZ],
+      [lMinX, lMaxZ],
+      [lMaxX, lMaxZ],
+    ];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [lx, lz] of pts) {
+      const wx = x + lx * cosR + lz * sinR;
+      const wz = z - lx * sinR + lz * cosR;
+      if (wx < minX) minX = wx;
+      if (wx > maxX) maxX = wx;
+      if (wz < minZ) minZ = wz;
+      if (wz > maxZ) maxZ = wz;
+    }
+    return { minX, maxX, minZ, maxZ };
+  };
+
+  // 1. Floor 1 Slab + Threshold + Front Porch Terrace + Step
+  const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(w - wallT * 1.15, 0.24, d - wallT * 1.15), floorMat);
+  floorMesh.position.set(0, floor1Top - 0.12, 0);
+  floorMesh.receiveShadow = true;
+
+  const doorThresh = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.08, 0.24, wallT + 0.14), floorMat);
+  doorThresh.position.set(0, floor1Top - 0.12, d / 2 - wallT * 0.5);
+  doorThresh.receiveShadow = true;
+
+  const porchMesh = new THREE.Mesh(new THREE.BoxGeometry(w * 0.85, 0.24, 2.6), floorMat);
+  porchMesh.position.set(0, floor1Top - 0.12, d / 2 + 1.32);
+  porchMesh.receiveShadow = true;
+
+  const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.12, 0.75), stepMat);
+  stepMesh.position.set(0, 0.05, d / 2 + 2.85);
+  group.add(floorMesh, doorThresh, porchMesh, stepMesh);
+
+  // Porch Lamps & Twin Terrace Columns
+  const porchLamp = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.45), ceilLampMat);
+  porchLamp.position.set(0, h1 - 0.18, d / 2 + 1.05);
+  const f1Lamp = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.1, 1.6), ceilLampMat);
+  f1Lamp.position.set(-0.8, h1 - 0.15, 0);
+  group.add(porchLamp, f1Lamp);
+
+  const balcW = w * 0.84;
+  const balcD = 2.15;
+  for (const px of [-balcW * 0.43, balcW * 0.43]) {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, h1 - 0.02, 8), frameMat);
+    pillar.position.set(px, (h1 - 0.02) / 2, d / 2 + balcD - 0.32);
+    group.add(pillar);
+  }
+  if (floors === 1) {
+    // 1F Cozy Porch Overhang Roof Canopy
+    const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(balcW + 0.2, 0.24, balcD + 0.25), roofMat);
+    porchRoof.position.set(0, h1 - 0.05, d / 2 + balcD / 2 - 0.05);
+    porchRoof.castShadow = true;
+    const porchFascia = new THREE.Mesh(new THREE.BoxGeometry(balcW + 0.26, 0.18, balcD + 0.3), frameMat);
+    porchFascia.position.set(0, h1 - 0.18, d / 2 + balcD / 2 - 0.05);
+    group.add(porchRoof, porchFascia);
+  }
+
+  // 2. Floor 1 Hollow Walls + Pierced Side & Front Windows + Open Doorway
+  const northWall1 = new THREE.Mesh(new THREE.BoxGeometry(w, h1, wallT), wallMat);
+  northWall1.position.set(0, h1 / 2, -d / 2 + wallT / 2);
+  northWall1.castShadow = true;
+  group.add(northWall1);
+
+  const sideEndLen = (d - wallT * 2 - 2.1) / 2;
+  for (const sx of [-w / 2 + wallT / 2, w / 2 - wallT / 2]) {
+    for (const zSign of [-1, 1]) {
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(wallT, h1, sideEndLen), wallMat);
+      seg.position.set(sx, h1 / 2, zSign * (1.05 + sideEndLen / 2));
+      seg.castShadow = true;
+      group.add(seg);
+    }
+    const sSill = new THREE.Mesh(new THREE.BoxGeometry(wallT, 1.55, 2.1), wallMat);
+    sSill.position.set(sx, 0.775, 0);
+    const sHead = new THREE.Mesh(new THREE.BoxGeometry(wallT, h1 - 3.05, 2.1), wallMat);
+    sHead.position.set(sx, 3.05 + (h1 - 3.05) / 2, 0);
+    const swfBot = new THREE.Mesh(new THREE.BoxGeometry(wallT + 0.1, 0.12, 2.16), frameMat);
+    swfBot.position.set(sx, 1.56, 0);
+    const swfTop = new THREE.Mesh(new THREE.BoxGeometry(wallT + 0.08, 0.1, 2.16), frameMat);
+    swfTop.position.set(sx, 3.04, 0);
+    const swfMul = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.44, 0.1), frameMat);
+    swfMul.position.set(sx, 2.3, 0);
+    const swg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.38, 1.94), winGlassMat);
+    swg.position.set(sx, 2.3, 0);
+    group.add(sSill, sHead, swfBot, swfTop, swfMul, swg);
+  }
+
+  const pierSpan = (w - doorW) / 2;
+  const frontWinW = 1.8;
+  const pierSideSpan = (pierSpan - frontWinW) / 2;
+  for (const side of [-1, 1]) {
+    const pierCenter = side * (doorW / 2 + pierSpan / 2);
+    for (const sub of [-1, 1]) {
+      const subSeg = new THREE.Mesh(new THREE.BoxGeometry(pierSideSpan, h1, wallT), wallMat);
+      subSeg.position.set(pierCenter + sub * (frontWinW / 2 + pierSideSpan / 2), h1 / 2, d / 2 - wallT / 2);
+      group.add(subSeg);
+    }
+    const fSill = new THREE.Mesh(new THREE.BoxGeometry(frontWinW, 1.5, wallT), wallMat);
+    fSill.position.set(pierCenter, 0.75, d / 2 - wallT / 2);
+    const fHead = new THREE.Mesh(new THREE.BoxGeometry(frontWinW, h1 - 3.0, wallT), wallMat);
+    fHead.position.set(pierCenter, 3.0 + (h1 - 3.0) / 2, d / 2 - wallT / 2);
+    const wg = new THREE.Mesh(new THREE.BoxGeometry(frontWinW - 0.14, 1.36, 0.1), winGlassMat);
+    wg.position.set(pierCenter, 2.25, d / 2 - wallT / 2);
+    const ws = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.34), frameMat);
+    ws.position.set(pierCenter, 1.45, d / 2 + 0.08);
+    const wm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.36, 0.22), frameMat);
+    wm.position.set(pierCenter, 2.25, d / 2 - wallT / 2);
+    group.add(fSill, fHead, wg, ws, wm);
+  }
+
+  const lintel1 = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.1, h1 - doorH, wallT), wallMat);
+  lintel1.position.set(0, doorH + (h1 - doorH) / 2, d / 2 - wallT / 2);
+  for (const jx of [-doorW / 2 + 0.06, doorW / 2 - 0.06]) {
+    const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.16, doorH, wallT + 0.1), woodMat);
+    jamb.position.set(jx, doorH / 2 + 0.08, d / 2 - wallT / 2);
+    group.add(jamb);
+  }
+  const doorHeader1 = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.2, 0.18, wallT + 0.1), woodMat);
+  doorHeader1.position.set(0, doorH + 0.06, d / 2 - wallT / 2);
+  const openDoorLeaf1 = new THREE.Mesh(new THREE.BoxGeometry(1.35, doorH - 0.15, 0.1), woodMat);
+  openDoorLeaf1.position.set(-doorW / 2 + 0.18, doorH / 2 + 0.08, d / 2 - wallT - 0.65);
+  openDoorLeaf1.rotation.y = Math.PI / 2.2;
+  group.add(lintel1, doorHeader1, openDoorLeaf1);
+
+  // Floor 1 ceiling slab (solid for 1F; split for East stairwell on >=2F)
+  const ceilInset = wallT * 0.6;
+  if (floors === 1) {
+    const fullCeil = new THREE.Mesh(new THREE.BoxGeometry(w - ceilInset * 2, 0.25, d - ceilInset * 2), frameMat);
+    fullCeil.position.set(0, h1, 0);
+    group.add(fullCeil);
+  } else {
+    const ceilLeft = new THREE.Mesh(new THREE.BoxGeometry(w - 2.9 - ceilInset, 0.25, d - ceilInset * 2), frameMat);
+    ceilLeft.position.set(-1.45 + ceilInset * 0.5, h1, 0);
+    const ceilBack = new THREE.Mesh(new THREE.BoxGeometry(2.9 - ceilInset, 0.25, 2.4 - ceilInset), frameMat);
+    ceilBack.position.set(w / 2 - 1.45 - ceilInset * 0.5, h1, -d / 2 + 1.2 + ceilInset * 0.5);
+    group.add(ceilLeft, ceilBack);
+
+    // 1F -> 2F Interior Wooden Staircase along East wall (lx = 3.45, lz: +2.6 -> -2.2)
+    for (let st = 0; st < 10; st++) {
+      const t = (st + 0.5) / 10;
+      const sy = floor1Top + t * (floor2Top - floor1Top);
+      const sz = 2.6 - t * 4.8;
+      const step = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.22, 0.56), woodMat);
+      step.position.set(3.45, sy - 0.11, sz);
+      group.add(step);
+    }
+    const stairRail1 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 5.4), woodMat);
+    stairRail1.position.set(2.55, (floor1Top + floor2Top) * 0.5 + 0.45, 0.2);
+    stairRail1.rotation.x = Math.atan2(floor2Top - floor1Top, 4.8);
+    group.add(stairRail1);
+
+    const stair1Box = toWorldBox(2.45, w / 2 - 0.35, -2.2, 2.6);
+    const stair1Axis: 'x' | 'z' = Math.abs(sinR) > 0.5 ? 'x' : 'z';
+    const pStart1 = toWorldPt(3.45, 2.6);
+    const pEnd1 = toWorldPt(3.45, -2.2);
+    const asc1 = stair1Axis === 'x' ? pEnd1.x > pStart1.x : pEnd1.z > pStart1.z;
+    walkables.push({
+      ...stair1Box,
+      topY: y + floor2Top,
+      rampAxis: stair1Axis,
+      rampStartY: asc1 ? y + floor1Top : y + floor2Top,
+      rampEndY: asc1 ? y + floor2Top : y + floor1Top,
+    });
+  }
+
+  // Register Floor 1 Walkable, Interior, Table & Bed 1
+  walkables.push({
+    ...toWorldBox(-w / 2, w / 2, -d / 2, d / 2 + 2.7),
+    topY: y + floor1Top,
+  });
+
+  const bed1Local = { x: -2.6, z: -2.5 };
+  const bed1Mesh = createFurnishedBed(0x3b82f6);
+  bed1Mesh.position.set(bed1Local.x, floor1Top, bed1Local.z);
+  const tableMesh = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.85, 1.2), woodMat);
+  tableMesh.position.set(-2.4, floor1Top + 0.42, 1.6);
+  group.add(bed1Mesh, tableMesh);
+
+  const bed1World = toWorldPt(bed1Local.x, bed1Local.z);
+  interiors.push({
+    ...toWorldBox(-w / 2 + wallT, w / 2 - wallT, -d / 2 + wallT, d / 2 - wallT),
+    floorY: y,
+    ceilingY: y + h1,
+    name: floors === 1 ? houseLabel : `${houseLabel} Lt.1`,
+    bedX: bed1World.x,
+    bedY: y + floor1Top,
+    bedZ: bed1World.z,
+  });
+  interactZones.push({
+    id: `zone_bed_${id}_f1`,
+    label: `Kasur ${houseLabel} Lt.1 - Tekan (E) untuk Tidur Malam -> Pagi`,
+    type: 'bed',
+    x: bed1World.x,
+    y: y + floor1Top,
+    z: bed1World.z,
+    radius: 3.8,
+  });
+
+  // Helper to construct Upper Floor Walls + Balcony Door + Framed Windows + Exterior Glass Balcony
+  const uDoorW = 2.3;
+  const uDoorH = 2.45;
+  const balcFrontZ = d / 2 + balcD - 0.14;
+  const buildUpperStory = (floorIdx: 2 | 3, baseH: number, storyH: number, topY: number) => {
+    const uBack = new THREE.Mesh(new THREE.BoxGeometry(w, storyH, wallT), wallMat);
+    uBack.position.set(0, baseH + storyH / 2, -d / 2 + wallT / 2);
+    const uWest = new THREE.Mesh(new THREE.BoxGeometry(wallT, storyH, d - wallT * 2), wallMat);
+    uWest.position.set(-w / 2 + wallT / 2, baseH + storyH / 2, 0);
+    const uEast = new THREE.Mesh(new THREE.BoxGeometry(wallT, storyH, d - wallT * 2), wallMat);
+    uEast.position.set(w / 2 - wallT / 2, baseH + storyH / 2, 0);
+    const uLamp = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.1, 1.6), ceilLampMat);
+    uLamp.position.set(-0.4, baseH + storyH - 0.14, 0);
+    group.add(uBack, uWest, uEast, uLamp);
+
+    const uZFront = d / 2 - wallT / 2;
+    const uPierSpan = (w - uDoorW) / 2;
+    const uWinW = 1.7;
+    const uPierSubSpan = (uPierSpan - uWinW) / 2;
+    for (const side of [-1, 1]) {
+      const uPierCenter = side * (uDoorW / 2 + uPierSpan / 2);
+      for (const sub of [-1, 1]) {
+        const subSeg = new THREE.Mesh(new THREE.BoxGeometry(uPierSubSpan, storyH, wallT), wallMat);
+        subSeg.position.set(uPierCenter + sub * (uWinW / 2 + uPierSubSpan / 2), baseH + storyH / 2, uZFront);
+        subSeg.castShadow = true;
+        group.add(subSeg);
+      }
+      const uSill = new THREE.Mesh(new THREE.BoxGeometry(uWinW, 0.88, wallT), wallMat);
+      uSill.position.set(uPierCenter, baseH + 0.44, uZFront);
+      const uHead = new THREE.Mesh(new THREE.BoxGeometry(uWinW, storyH - 2.26, wallT), wallMat);
+      uHead.position.set(uPierCenter, baseH + 2.26 + (storyH - 2.26) / 2, uZFront);
+      const uGlass = new THREE.Mesh(new THREE.BoxGeometry(uWinW - 0.14, 1.3, 0.1), winGlassMat);
+      uGlass.position.set(uPierCenter, baseH + 1.57, uZFront);
+      const uWinSill = new THREE.Mesh(new THREE.BoxGeometry(uWinW + 0.22, 0.12, 0.34), frameMat);
+      uWinSill.position.set(uPierCenter, baseH + 0.9, uZFront + 0.08);
+      const uWinTop = new THREE.Mesh(new THREE.BoxGeometry(uWinW + 0.16, 0.1, 0.28), frameMat);
+      uWinTop.position.set(uPierCenter, baseH + 2.24, uZFront + 0.05);
+      const uWinMul = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.3, 0.2), frameMat);
+      uWinMul.position.set(uPierCenter, baseH + 1.57, uZFront);
+      group.add(uSill, uHead, uGlass, uWinSill, uWinTop, uWinMul);
+    }
+
+    const uLintel = new THREE.Mesh(new THREE.BoxGeometry(uDoorW + 0.1, storyH - uDoorH, wallT), wallMat);
+    uLintel.position.set(0, baseH + uDoorH + (storyH - uDoorH) / 2, uZFront);
+    for (const jx of [-uDoorW / 2 + 0.06, uDoorW / 2 - 0.06]) {
+      const uJamb = new THREE.Mesh(new THREE.BoxGeometry(0.15, uDoorH, wallT + 0.08), woodMat);
+      uJamb.position.set(jx, baseH + uDoorH / 2 + 0.08, uZFront);
+      group.add(uJamb);
+    }
+    const uDoorHead = new THREE.Mesh(new THREE.BoxGeometry(uDoorW + 0.18, 0.16, wallT + 0.08), woodMat);
+    uDoorHead.position.set(0, baseH + uDoorH + 0.06, uZFront);
+    const uOpenDoor = new THREE.Mesh(new THREE.BoxGeometry(1.15, uDoorH - 0.14, 0.09), woodMat);
+    uOpenDoor.position.set(-uDoorW / 2 + 0.18, baseH + uDoorH / 2 + 0.08, uZFront - wallT * 0.5 - 0.52);
+    uOpenDoor.rotation.y = Math.PI / 2.2;
+    group.add(uLintel, uDoorHead, uOpenDoor);
+
+    // Exterior Projecting Balcony Deck + 3-Sided Glass Balustrade
+    const balcDeck = new THREE.Mesh(new THREE.BoxGeometry(balcW, 0.24, balcD), floorMat);
+    balcDeck.position.set(0, topY - 0.12, d / 2 + balcD / 2 - 0.05);
+    balcDeck.castShadow = true;
+    balcDeck.receiveShadow = true;
+    const balcFascia = new THREE.Mesh(new THREE.BoxGeometry(balcW + 0.18, 0.2, balcD + 0.14), frameMat);
+    balcFascia.position.set(0, topY - 0.15, d / 2 + balcD / 2 - 0.05);
+    const balcGlass = new THREE.Mesh(new THREE.BoxGeometry(balcW - 0.2, 1.02, 0.1), balcGlassMat);
+    balcGlass.position.set(0, topY + 0.52, balcFrontZ);
+    const balcRail = new THREE.Mesh(new THREE.BoxGeometry(balcW - 0.05, 0.08, 0.14), poleMat);
+    balcRail.position.set(0, topY + 1.05, balcFrontZ);
+    group.add(balcDeck, balcFascia, balcGlass, balcRail);
+
+    for (const bxSign of [-1, 1]) {
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.02, balcD), balcGlassMat);
+      sideGlass.position.set(bxSign * (balcW / 2 - 0.08), topY + 0.52, d / 2 + balcD / 2 - 0.06);
+      const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, balcD + 0.06), poleMat);
+      sideRail.position.set(bxSign * (balcW / 2 - 0.08), topY + 1.05, d / 2 + balcD / 2 - 0.06);
+      group.add(sideGlass, sideRail);
+    }
+
+    // Walkable Exterior Balcony Deck + Balcony Railings Colliders
+    walkables.push({
+      ...toWorldBox(-balcW / 2 + 0.12, balcW / 2 - 0.12, d / 2 - 0.35, d / 2 + balcD - 0.02),
+      topY: y + topY,
+    });
+    colliders.push(
+      { ...toWorldBox(-doorW / 2 - 0.1, -uDoorW / 2 + 0.1, d / 2 - wallT - 0.2, d / 2 + 0.2), minY: y + baseH - 0.3, maxY: y + baseH + storyH, tag: 'house_wall' },
+      { ...toWorldBox(uDoorW / 2 - 0.1, doorW / 2 + 0.1, d / 2 - wallT - 0.2, d / 2 + 0.2), minY: y + baseH - 0.3, maxY: y + baseH + storyH, tag: 'house_wall' },
+      { ...toWorldBox(-balcW / 2 - 0.1, balcW / 2 + 0.1, balcFrontZ - 0.2, balcFrontZ + 0.2), minY: y + baseH - 0.2, maxY: y + topY + 2.0, tag: 'house_wall' },
+      { ...toWorldBox(-balcW / 2 - 0.15, -balcW / 2 + 0.25, d / 2 - 0.1, balcFrontZ + 0.1), minY: y + baseH - 0.2, maxY: y + topY + 2.0, tag: 'house_wall' },
+      { ...toWorldBox(balcW / 2 - 0.25, balcW / 2 + 0.15, d / 2 - 0.1, balcFrontZ + 0.1), minY: y + baseH - 0.2, maxY: y + topY + 2.0, tag: 'house_wall' }
+    );
+
+    if (floorIdx === 2) {
+      walkables.push(
+        { ...toWorldBox(-w / 2 + 0.2, 2.2, -d / 2 + 0.2, d / 2 - 0.2), topY: y + topY },
+        { ...toWorldBox(2.2, w / 2 - 0.2, -d / 2 + 0.2, -2.1), topY: y + topY }
+      );
+      const bed2Local = floors === 3 ? { x: 0.0, z: -2.4 } : { x: -2.2, z: -2.2 };
+      const bed2Mesh = createFurnishedBed(0xec4899);
+      bed2Mesh.position.set(bed2Local.x, topY, bed2Local.z);
+      group.add(bed2Mesh);
+      const bed2World = toWorldPt(bed2Local.x, bed2Local.z);
+      interiors.push({
+        ...toWorldBox(-w / 2 + wallT, w / 2 - wallT, -d / 2 + wallT, d / 2 - wallT),
+        floorY: y + baseH,
+        ceilingY: y + baseH + storyH,
+        name: `${houseLabel} Lt.2`,
+        bedX: bed2World.x,
+        bedY: y + topY,
+        bedZ: bed2World.z,
+      });
+      interactZones.push({
+        id: `zone_bed_${id}_f2`,
+        label: `Kasur ${houseLabel} Lt.2 - Tekan (E) untuk Tidur Malam -> Pagi`,
+        type: 'bed',
+        x: bed2World.x,
+        y: y + topY,
+        z: bed2World.z,
+        radius: 3.8,
+      });
+    } else {
+      // Floor 3 Slab & Interior Staircase from 2F -> 3F along West lane (lx = -3.45, lz: +2.6 -> -2.2)
+      const f3Right = new THREE.Mesh(new THREE.BoxGeometry(w - 2.9 - ceilInset, 0.25, d - ceilInset * 2), frameMat);
+      f3Right.position.set(1.45 - ceilInset * 0.5, baseH, 0);
+      const f3BackL = new THREE.Mesh(new THREE.BoxGeometry(2.9 - ceilInset, 0.25, 2.4 - ceilInset), frameMat);
+      f3BackL.position.set(-w / 2 + 1.45 + ceilInset * 0.5, baseH, -d / 2 + 1.2 + ceilInset * 0.5);
+      group.add(f3Right, f3BackL);
+
+      for (let st = 0; st < 8; st++) {
+        const t = (st + 0.5) / 8;
+        const sy = floor2Top + t * (topY - floor2Top);
+        const sz = 2.6 - t * 4.8;
+        const step = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.2, 0.62), woodMat);
+        step.position.set(-3.45, sy - 0.1, sz);
+        group.add(step);
+      }
+      const stairRail2 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.85, 5.1), woodMat);
+      stairRail2.position.set(-2.55, (floor2Top + topY) * 0.5 + 0.42, 0.2);
+      stairRail2.rotation.x = Math.atan2(topY - floor2Top, 4.8);
+      group.add(stairRail2);
+
+      // Front balcony pillars connecting 2F balcony corner up to 3F balcony
+      for (const px of [-balcW * 0.43, balcW * 0.43]) {
+        const p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, storyH, 8), frameMat);
+        p2.position.set(px, baseH + storyH / 2, d / 2 + balcD - 0.32);
+        group.add(p2);
+      }
+
+      const stair2Box = toWorldBox(-w / 2 + 0.35, -2.45, -2.2, 2.6);
+      const stair2Axis: 'x' | 'z' = Math.abs(sinR) > 0.5 ? 'x' : 'z';
+      const pStart2 = toWorldPt(-3.45, 2.6);
+      const pEnd2 = toWorldPt(-3.45, -2.2);
+      const asc2 = stair2Axis === 'x' ? pEnd2.x > pStart2.x : pEnd2.z > pStart2.z;
+      walkables.push(
+        {
+          ...stair2Box,
+          topY: y + topY,
+          rampAxis: stair2Axis,
+          rampStartY: asc2 ? y + floor2Top : y + topY,
+          rampEndY: asc2 ? y + topY : y + floor2Top,
+        },
+        { ...toWorldBox(-2.2, w / 2 - 0.2, -d / 2 + 0.2, d / 2 - 0.2), topY: y + topY },
+        { ...toWorldBox(-w / 2 + 0.2, -2.2, -d / 2 + 0.2, -2.1), topY: y + topY }
+      );
+
+      const bed3Local = { x: 2.2, z: -2.5 };
+      const bed3Mesh = createFurnishedBed(0x10b981);
+      bed3Mesh.position.set(bed3Local.x, topY, bed3Local.z);
+      group.add(bed3Mesh);
+      const bed3World = toWorldPt(bed3Local.x, bed3Local.z);
+      interiors.push({
+        ...toWorldBox(-w / 2 + wallT, w / 2 - wallT, -d / 2 + wallT, d / 2 - wallT),
+        floorY: y + baseH,
+        ceilingY: y + baseH + storyH,
+        name: `${houseLabel} Lt.3`,
+        bedX: bed3World.x,
+        bedY: y + topY,
+        bedZ: bed3World.z,
+      });
+      interactZones.push({
+        id: `zone_bed_${id}_f3`,
+        label: `Kasur ${houseLabel} Lt.3 - Tekan (E) untuk Tidur Malam -> Pagi`,
+        type: 'bed',
+        x: bed3World.x,
+        y: y + topY,
+        z: bed3World.z,
+        radius: 3.8,
+      });
+    }
+  };
+
+  let roofBaseY = h1;
+  if (floors >= 2) {
+    buildUpperStory(2, h1, h2, floor2Top);
+    roofBaseY = h1 + h2;
+  }
+  if (floors === 3) {
+    buildUpperStory(3, h1 + h2, h3, floor3Top);
+    roofBaseY = h1 + h2 + h3;
+  }
+
+  // 3. Pitched Extruded Gable Tiled Roof (Atap Genteng) + Lisplang + Nok
+  const peakH = 2.6;
+  const gableShape = new THREE.Shape();
+  gableShape.moveTo(-w / 2 - 0.85, 0);
+  gableShape.lineTo(0, peakH);
+  gableShape.lineTo(w / 2 + 0.85, 0);
+  gableShape.lineTo(w / 2 + 0.6, -0.25);
+  gableShape.lineTo(0, peakH - 0.35);
+  gableShape.lineTo(-w / 2 - 0.6, -0.25);
+  gableShape.closePath();
+
+  const roofShellGeo = new THREE.ExtrudeGeometry(gableShape, { depth: d + 1.5, bevelEnabled: false });
+  roofShellGeo.translate(0, 0, -(d + 1.5) / 2);
+  const roofMesh = new THREE.Mesh(roofShellGeo, roofMat);
+  roofMesh.position.set(0, roofBaseY, 0);
+  roofMesh.castShadow = true;
+
+  const gableWallShape = new THREE.Shape();
+  gableWallShape.moveTo(-w / 2, 0);
+  gableWallShape.lineTo(0, peakH - 0.32);
+  gableWallShape.lineTo(w / 2, 0);
+  gableWallShape.closePath();
+  const gableWallGeo = new THREE.ExtrudeGeometry(gableWallShape, { depth: d - 0.1, bevelEnabled: false });
+  gableWallGeo.translate(0, 0, -(d - 0.1) / 2);
+  const gableWallMesh = new THREE.Mesh(gableWallGeo, wallMat);
+  gableWallMesh.position.set(0, roofBaseY, 0);
+
+  const ridgeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, d + 1.65), ridgeMat);
+  ridgeMesh.position.set(0, roofBaseY + peakH + 0.05, 0);
+  group.add(roofMesh, gableWallMesh, ridgeMesh);
+
+  for (const s of [0.35, 0.65]) {
+    const rx = (w / 2 + 0.7) * s;
+    const ry = roofBaseY + peakH * (1 - s);
+    for (const side of [-1, 1]) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, d + 1.52), ridgeMat);
+      rib.position.set(side * rx, ry, 0);
+      group.add(rib);
+    }
+  }
+
+  // 4. Yard Fence + Open Front Gate + Ornamental Tree & Flower Planter
+  const fenceZ = d / 2 + 3.8;
+  const fenceLeftSpan = (w + 1.8 - 4.0) / 2;
+  for (const side of [-1, 1]) {
+    const fCenter = side * (2.0 + fenceLeftSpan / 2);
+    const fw = new THREE.Mesh(new THREE.BoxGeometry(fenceLeftSpan, 0.45, 0.28), frameMat);
+    fw.position.set(fCenter, 0.22, fenceZ);
+    const fp = new THREE.Mesh(new THREE.BoxGeometry(fenceLeftSpan, 0.65, 0.1), fenceDarkMat);
+    fp.position.set(fCenter, 0.75, fenceZ);
+    const gp = new THREE.Mesh(new THREE.BoxGeometry(0.48, 1.45, 0.48), frameMat);
+    gp.position.set(side * 2.15, 0.72, fenceZ);
+    const sf = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.95, 3.8), frameMat);
+    sf.position.set(side * (w / 2 + 0.85), 0.48, d / 2 + 1.9);
+    group.add(fw, fp, gp, sf);
+  }
+
+  const yardTreeX = -w * 0.36;
+  const yardTreeZ = d / 2 + 2.05;
+  const yTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.9, 6), woodMat);
+  yTrunk.position.set(yardTreeX, 0.95, yardTreeZ);
+  const yLeafMat = getPBRMat('kuYardLeaf', 0x16a34a, 0.85, 0.04);
+  const yCrown1 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.15, 1), yLeafMat);
+  yCrown1.position.set(yardTreeX, 2.45, yardTreeZ);
+  yCrown1.scale.set(1.05, 0.78, 1.0);
+  yCrown1.castShadow = true;
+  const planter = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.35, 1.1), frameMat);
+  planter.position.set(w * 0.34, 0.18, d / 2 + 2.8);
+  const flowers = new THREE.Mesh(
+    new THREE.BoxGeometry(1.4, 0.35, 0.75),
+    getPBRMat('kuYardFlower', 0xf43f5e, 0.8, 0.04)
+  );
+  flowers.position.set(w * 0.34, 0.46, d / 2 + 2.8);
+  group.add(yTrunk, yCrown1, planter, flowers);
+
+  // Perimeter wall + yard fence colliders
+  colliders.push(
+    { ...toWorldBox(-w / 2 - 0.2, w / 2 + 0.2, -d / 2 - 0.2, -d / 2 + wallT + 0.2), minY: y, maxY: y + roofBaseY, tag: 'house_wall' },
+    { ...toWorldBox(-w / 2 - 0.2, -w / 2 + wallT + 0.2, -d / 2 - 0.2, d / 2 + 0.2), minY: y, maxY: y + roofBaseY, tag: 'house_wall' },
+    { ...toWorldBox(w / 2 - wallT - 0.2, w / 2 + 0.2, -d / 2 - 0.2, d / 2 + 0.2), minY: y, maxY: y + roofBaseY, tag: 'house_wall' },
+    { ...toWorldBox(-w / 2 - 0.2, -doorW / 2 + 0.2, d / 2 - wallT - 0.2, d / 2 + 0.2), minY: y, maxY: y + roofBaseY, tag: 'house_wall' },
+    { ...toWorldBox(doorW / 2 - 0.2, w / 2 + 0.2, d / 2 - wallT - 0.2, d / 2 + 0.2), minY: y, maxY: y + roofBaseY, tag: 'house_wall' },
+    { ...toWorldBox(-w / 2 - 0.9, -2.0, fenceZ - 0.25, fenceZ + 0.25), minY: y, maxY: y + 2.2, tag: 'yard_fence' },
+    { ...toWorldBox(2.0, w / 2 + 0.9, fenceZ - 0.25, fenceZ + 0.25), minY: y, maxY: y + 2.2, tag: 'yard_fence' },
+    { ...toWorldBox(yardTreeX - 0.4, yardTreeX + 0.4, yardTreeZ - 0.4, yardTreeZ + 0.4), minY: y, maxY: y + 3.2, tag: 'tree' }
+  );
+
+  return {
+    group,
+    colliders,
+    walkables,
+    interiors,
+    interactZones,
+    halfW: w / 2 + 0.95,
+    halfD: d / 2 + 3.9,
+    height: roofBaseY + peakH,
+  };
 }
 
 // =========================================================================

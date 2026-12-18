@@ -1096,6 +1096,348 @@ function getMinDistToRailLoop(x: number, z: number): number {
 }
 
 // =========================================================================
+// METROPOLITAN HIGH-SPEED EXPRESS RAIL ("KERETA CEPAT METROPOLITAN")
+// Connects Kota Utama [K0] <-> MU1 <-> MT1 <-> MS1 <-> MB1 <-> K0
+// =========================================================================
+export interface ExpressStationDef {
+  id: string;
+  name: string;
+  cityCode: string;
+  cityName: string;
+  x: number;
+  z: number;
+  rotY: number;
+  trackY: number;
+  platformY: number;
+  isUnderground: boolean;
+  loopDist: number;
+}
+
+export interface ExpressRailSample {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
+const METRO_SUBWAY_HUBS: readonly { x: number; z: number }[] = [
+  { x: 0, z: -1280 },   // MU1 Metropolis Utara
+  { x: 960, z: 320 },   // MT1 Metropolis Timur
+  { x: 0, z: 1280 },    // MS1 Metropolis Selatan
+  { x: -960, z: 320 },  // MB1 Metropolis Barat
+];
+
+const EXPRESS_RAIL_CONTROL_PTS: [number, number][] = [
+  // K0 Kota Utama elevated viaduct station at (-62, -88), tangent +X
+  [-94, -88],
+  [-62, -88],
+  [-30, -88],
+  [-10, -130],
+  [-18, -280],
+  [-56, -540],
+  [-88, -940],
+  // MU1 Metropolis Utara underground station at (0, -1277), tangent +X
+  [-48, -1277],
+  [0, -1277],
+  [48, -1277],
+  [180, -1277],
+  [520, -1120],
+  [840, -720],
+  [955, -240],
+  // MT1 Metropolis Timur underground station at (955, 328), tangent +Z (rotY = -PI/2)
+  [955, 280],
+  [955, 328],
+  [955, 376],
+  [955, 510],
+  [820, 940],
+  [460, 1230],
+  [160, 1292],
+  // MS1 Metropolis Selatan underground station at (0, 1292), tangent -X (rotY = PI)
+  [48, 1292],
+  [0, 1292],
+  [-48, 1292],
+  [-160, 1292],
+  [-460, 1230],
+  [-820, 940],
+  [-955, 510],
+  // MB1 Metropolis Barat underground station at (-955, 328), tangent -Z (rotY = PI/2)
+  [-955, 376],
+  [-955, 328],
+  [-955, 280],
+  [-955, 140],
+  [-810, -170],
+  [-460, -135],
+  [-185, -88],
+];
+
+// Indices inside EXPRESS_RAIL_CONTROL_PTS that define dead-straight station corridors
+const EXPRESS_STRAIGHT_LEG_INDICES = new Set<number>([0, 1, 7, 8, 14, 15, 21, 22, 28, 29]);
+
+function getMinDistToMetroSubwayHub(x: number, z: number): number {
+  let minD = 999999;
+  for (let i = 0; i < METRO_SUBWAY_HUBS.length; i++) {
+    const h = METRO_SUBWAY_HUBS[i];
+    const d = Math.hypot(x - h.x, z - h.z);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+export function getExpressRailY(x: number, z: number): number {
+  const highY = getHighlandBaseY(x, z);
+  const viaductY = Math.max(7.2, highY + 6.8);
+  const dMetro = getMinDistToMetroSubwayHub(x, z);
+  if (dMetro <= 92) return -7.2;
+  if (dMetro < 142) {
+    const t = smoothstep(92, 142, dMetro);
+    return -7.2 + (viaductY - -7.2) * t;
+  }
+  return viaductY;
+}
+
+function buildClosedExpressRailSamples(): { points: RailPoint[]; totalLen: number } {
+  const rawPts: THREE.Vector3[] = [];
+  const n = EXPRESS_RAIL_CONTROL_PTS.length;
+  const steps = 16;
+
+  for (let i = 0; i < n; i++) {
+    const [ax, az] = EXPRESS_RAIL_CONTROL_PTS[i];
+    const [bx, bz] = EXPRESS_RAIL_CONTROL_PTS[(i + 1) % n];
+
+    if (EXPRESS_STRAIGHT_LEG_INDICES.has(i)) {
+      for (let s = 0; s < steps; s++) {
+        const t = s / steps;
+        rawPts.push(new THREE.Vector3(ax + (bx - ax) * t, 0, az + (bz - az) * t));
+      }
+      continue;
+    }
+
+    const p0 = EXPRESS_RAIL_CONTROL_PTS[(i - 1 + n) % n];
+    const p1 = [ax, az];
+    const p2 = [bx, bz];
+    const p3 = EXPRESS_RAIL_CONTROL_PTS[(i + 2) % n];
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const x =
+        0.5 *
+        (2 * p1[0] +
+          (-p0[0] + p2[0]) * t +
+          (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 +
+          (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+      const z =
+        0.5 *
+        (2 * p1[1] +
+          (-p0[1] + p2[1]) * t +
+          (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
+          (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+      rawPts.push(new THREE.Vector3(x, 0, z));
+    }
+  }
+
+  const m = rawPts.length;
+  const points: RailPoint[] = [];
+  let accum = 0;
+  for (let i = 0; i < m; i++) {
+    if (i > 0) {
+      accum += Math.hypot(rawPts[i].x - rawPts[i - 1].x, rawPts[i].z - rawPts[i - 1].z);
+    }
+    const prev = rawPts[(i - 1 + m) % m];
+    const next = rawPts[(i + 1) % m];
+    const yaw = Math.atan2(-(next.z - prev.z), next.x - prev.x);
+    points.push({ x: rawPts[i].x, z: rawPts[i].z, dist: accum, yaw });
+  }
+  const closingSeg = Math.hypot(rawPts[0].x - rawPts[m - 1].x, rawPts[0].z - rawPts[m - 1].z);
+  return { points, totalLen: accum + closingSeg };
+}
+
+const EXPRESS_RAIL_DATA = buildClosedExpressRailSamples();
+export const EXPRESS_RAIL_LOOP_POINTS = EXPRESS_RAIL_DATA.points;
+export const EXPRESS_RAIL_LOOP_LENGTH = EXPRESS_RAIL_DATA.totalLen;
+
+function findClosestExpressRailDist(tx: number, tz: number): number {
+  let bestD = Infinity;
+  let bestLoopDist = 0;
+  for (const pt of EXPRESS_RAIL_LOOP_POINTS) {
+    const d = Math.hypot(pt.x - tx, pt.z - tz);
+    if (d < bestD) {
+      bestD = d;
+      bestLoopDist = pt.dist;
+    }
+  }
+  return bestLoopDist;
+}
+
+export const EXPRESS_RAIL_STATIONS: ExpressStationDef[] = [
+  {
+    id: 'hs_core',
+    name: 'Stasiun Kereta Cepat Kota Utama',
+    cityCode: 'K0',
+    cityName: 'Kota Utama',
+    x: -62,
+    z: -88,
+    rotY: 0,
+    trackY: 7.2,
+    platformY: 7.6,
+    isUnderground: false,
+    loopDist: findClosestExpressRailDist(-62, -88),
+  },
+  {
+    id: 'hs_mu1',
+    name: 'Stasiun Bawah Tanah MU1',
+    cityCode: 'MU1',
+    cityName: 'Metropolis Utara',
+    x: 0,
+    z: -1277,
+    rotY: 0,
+    trackY: -7.2,
+    platformY: -6.8,
+    isUnderground: true,
+    loopDist: findClosestExpressRailDist(0, -1277),
+  },
+  {
+    id: 'hs_mt1',
+    name: 'Stasiun Bawah Tanah MT1',
+    cityCode: 'MT1',
+    cityName: 'Metropolis Timur',
+    x: 955,
+    z: 328,
+    rotY: -Math.PI / 2,
+    trackY: -7.2,
+    platformY: -6.8,
+    isUnderground: true,
+    loopDist: findClosestExpressRailDist(955, 328),
+  },
+  {
+    id: 'hs_ms1',
+    name: 'Stasiun Bawah Tanah MS1',
+    cityCode: 'MS1',
+    cityName: 'Metropolis Selatan',
+    x: 0,
+    z: 1292,
+    rotY: Math.PI,
+    trackY: -7.2,
+    platformY: -6.8,
+    isUnderground: true,
+    loopDist: findClosestExpressRailDist(0, 1292),
+  },
+  {
+    id: 'hs_mb1',
+    name: 'Stasiun Bawah Tanah MB1',
+    cityCode: 'MB1',
+    cityName: 'Metropolis Barat',
+    x: -955,
+    z: 328,
+    rotY: Math.PI / 2,
+    trackY: -7.2,
+    platformY: -6.8,
+    isUnderground: true,
+    loopDist: findClosestExpressRailDist(-955, 328),
+  },
+];
+
+export function sampleExpressRailAtDist(distInput: number): ExpressRailSample {
+  const len = EXPRESS_RAIL_LOOP_LENGTH;
+  const d = ((distInput % len) + len) % len;
+  const pts = EXPRESS_RAIL_LOOP_POINTS;
+  const count = pts.length;
+
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (pts[mid].dist <= d) lo = mid;
+    else hi = mid - 1;
+  }
+
+  const a = pts[lo];
+  const b = pts[(lo + 1) % count];
+  const segLen = lo === count - 1 ? len - a.dist : b.dist - a.dist;
+  const t = segLen > 0.0001 ? (d - a.dist) / segLen : 0;
+  const x = a.x + (b.x - a.x) * t;
+  const z = a.z + (b.z - a.z) * t;
+  const y = getExpressRailY(x, z);
+  const yA = getExpressRailY(a.x, a.z);
+  const yB = getExpressRailY(b.x, b.z);
+  const pitch = Math.atan2(yB - yA, Math.max(1.0, segLen));
+
+  let dyaw = b.yaw - a.yaw;
+  while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+  while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+  const yaw = a.yaw + dyaw * t;
+  return { x, y, z, yaw, pitch };
+}
+
+const EXPRESS_RAIL_CHUNK_BOXES: RailChunkBox[] = (() => {
+  const boxes: RailChunkBox[] = [];
+  const pts = EXPRESS_RAIL_LOOP_POINTS;
+  const n = pts.length;
+  const stride = 20;
+  for (let start = 0; start < n; start += stride) {
+    const end = Math.min(n, start + stride);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = start; i < end; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      if (a.x < minX) minX = a.x;
+      if (a.x > maxX) maxX = a.x;
+      if (a.z < minZ) minZ = a.z;
+      if (a.z > maxZ) maxZ = a.z;
+      if (b.x < minX) minX = b.x;
+      if (b.x > maxX) maxX = b.x;
+      if (b.z < minZ) minZ = b.z;
+      if (b.z > maxZ) maxZ = b.z;
+    }
+    boxes.push({ start, end, minX, maxX, minZ, maxZ });
+  }
+  return boxes;
+})();
+
+const EXPRESS_RAIL_BOUNDS = EXPRESS_RAIL_CHUNK_BOXES.reduce(
+  (acc, b) => ({
+    minX: Math.min(acc.minX, b.minX),
+    maxX: Math.max(acc.maxX, b.maxX),
+    minZ: Math.min(acc.minZ, b.minZ),
+    maxZ: Math.max(acc.maxZ, b.maxZ),
+  }),
+  { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
+);
+
+export function getMinDistToExpressRail(x: number, z: number): number {
+  if (
+    x < EXPRESS_RAIL_BOUNDS.minX - 45 ||
+    x > EXPRESS_RAIL_BOUNDS.maxX + 45 ||
+    z < EXPRESS_RAIL_BOUNDS.minZ - 45 ||
+    z > EXPRESS_RAIL_BOUNDS.maxZ + 45
+  ) {
+    return 999;
+  }
+  let minSq = 999999;
+  const pts = EXPRESS_RAIL_LOOP_POINTS;
+  const n = pts.length;
+  for (let bi = 0; bi < EXPRESS_RAIL_CHUNK_BOXES.length; bi++) {
+    const box = EXPRESS_RAIL_CHUNK_BOXES[bi];
+    const dxBox = x < box.minX ? box.minX - x : x > box.maxX ? x - box.maxX : 0;
+    const dzBox = z < box.minZ ? box.minZ - z : z > box.maxZ ? z - box.maxZ : 0;
+    if (dxBox * dxBox + dzBox * dzBox >= minSq) continue;
+    for (let i = box.start; i < box.end; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const dSq = distToSegmentSq(x, z, a.x, a.z, b.x, b.z, dx * dx + dz * dz);
+      if (dSq < minSq) minSq = dSq;
+    }
+  }
+  return Math.sqrt(minSq);
+}
+
+// =========================================================================
 // INTER-CITY SUSPENDED MONORAIL / KRL GANTUNG LOOP (5 CITIES, ~2.24 KM!)
 // =========================================================================
 export interface CableCarTowerDef {
@@ -2550,6 +2892,9 @@ function isPointClearOfInfraStatic(wx: number, wz: number, minRoadDist = 7.8): b
   for (const bs of CORE_BUS_DESTINATIONS) {
     if (bs.cityCode !== 'K0' && Math.hypot(wx - bs.x, wz - bs.z) < 10.5) return false;
   }
+  for (const est of EXPRESS_RAIL_STATIONS) {
+    if (est.isUnderground && Math.hypot(wx - est.x, wz - est.z) < 18.0) return false;
+  }
   return true;
 }
 
@@ -3497,6 +3842,23 @@ export function getTerrainHeight(x: number, z: number): number {
     return cutDepth * (1 - edgeBlend);
   }
 
+  // Carve clean underground station stairwell & subsurface concourse wells in the 4 Metropolitan Underground Stations
+  for (let i = 0; i < EXPRESS_RAIL_STATIONS.length; i++) {
+    const est = EXPRESS_RAIL_STATIONS[i];
+    if (!est.isUnderground) continue;
+    const dx = x - est.x;
+    const dz = z - est.z;
+    if (Math.abs(dx) < 22 && Math.abs(dz) < 22) {
+      const cosR = Math.cos(est.rotY);
+      const sinR = Math.sin(est.rotY);
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      if (lx >= -10 && lx <= 11 && lz >= 2 && lz <= 16) {
+        return -7.8;
+      }
+    }
+  }
+
   // Grand City-Sized Lake Basin & Smooth Sandy Shores (X in [-160..160], Z in [115..365])
   if (x >= -160 && x <= 160 && z >= 115 && z <= 368) {
     if (
@@ -3859,6 +4221,32 @@ export function getWorldGroundHeight(x: number, z: number, refY?: number): numbe
   // Flat grass collar aprons sealing the terrain depression beside the concrete retaining walls & above the buried box
   if (x >= -166 && x <= -111.5 && z >= 56 && z <= 88) {
     return 0.02;
+  }
+
+  // 0b. Metropolitan Underground Stations ("Stasiun Bawah Tanah"): Stairwell Ramp, Underground Platform, and Surface Apron
+  for (let i = 0; i < EXPRESS_RAIL_STATIONS.length; i++) {
+    const est = EXPRESS_RAIL_STATIONS[i];
+    if (!est.isUnderground) continue;
+    const dx = x - est.x;
+    const dz = z - est.z;
+    if (Math.abs(dx) > 22 || Math.abs(dz) > 22) continue;
+    const cosR = Math.cos(est.rotY);
+    const sinR = Math.sin(est.rotY);
+    const lx = dx * cosR - dz * sinR;
+    const lz = dx * sinR + dz * cosR;
+    // Stairwell descending from (lx = +5.0, y = 0.02) down to (lx = -3.4, y = -6.80) along lz in [7.2..11.4]
+    if (lx >= -3.6 && lx <= 5.4 && lz >= 7.2 && lz <= 11.4) {
+      const t = THREE.MathUtils.clamp((5.0 - lx) / 8.4, 0, 1);
+      return THREE.MathUtils.lerp(0.02, est.platformY, t);
+    }
+    // Underground platform / concourse deck when player is subterranean
+    if (refY !== undefined && refY < -1.2 && lx >= -13.5 && lx <= 13.5 && lz >= 2.2 && lz <= 12.8) {
+      return est.platformY;
+    }
+    // Surface flat sidewalk/plaza slab covering the underground station excavation
+    if (lx >= -16 && lx <= 16 && lz >= -10 && lz <= 18) {
+      return 0.02;
+    }
   }
 
   // 1. All 4 Grand Train Station Platforms (top at 0.55m) & Back Access Stairs
@@ -5941,6 +6329,103 @@ export class ChunkManager {
       }
     }
 
+    // 4a. Metropolitan High-Speed Express Railway Viaduct & Underground Subway Bore Segments
+    if (
+      endX >= EXPRESS_RAIL_BOUNDS.minX - 24 &&
+      startX <= EXPRESS_RAIL_BOUNDS.maxX + 24 &&
+      endZ >= EXPRESS_RAIL_BOUNDS.minZ - 24 &&
+      startZ <= EXPRESS_RAIL_BOUNDS.maxZ + 24
+    ) {
+      const ePts = EXPRESS_RAIL_LOOP_POINTS;
+      const en = ePts.length;
+      const subDarkMat = getPBRMat('subTunnelDark', 0x0f172a, 0.72, 0.18);
+      for (let i = 0; i < en; i++) {
+        const a = ePts[i];
+        const b = ePts[(i + 1) % en];
+        const midX = (a.x + b.x) * 0.5;
+        const midZ = (a.z + b.z) * 0.5;
+        if (midX < startX || midX >= endX || midZ < startZ || midZ >= endZ) continue;
+
+        const segLen = Math.hypot(b.x - a.x, b.z - a.z) + 0.55;
+        const angle = Math.atan2(b.x - a.x, b.z - a.z);
+        const yA = getExpressRailY(a.x, a.z);
+        const yB = getExpressRailY(b.x, b.z);
+        const yM = (yA + yB) * 0.5;
+        const pitch = -Math.atan2(yB - yA, Math.max(0.5, segLen));
+
+        const segGrp = new THREE.Group();
+        segGrp.position.set(midX, yM, midZ);
+        segGrp.rotation.order = 'YXZ';
+        segGrp.rotation.y = angle;
+        segGrp.rotation.x = pitch;
+
+        const isSubwayTube = yM < 0.35;
+        const deckGeo = new THREE.BoxGeometry(5.2, 0.52, segLen);
+        const railGeo = new THREE.BoxGeometry(0.16, 0.16, segLen);
+        const beamStripeGeo = new THREE.BoxGeometry(0.18, 0.22, segLen);
+        disposables.push(deckGeo, railGeo, beamStripeGeo);
+
+        const deck = new THREE.Mesh(deckGeo, isSubwayTube ? subDarkMat : this.tunnelConcMat);
+        deck.position.set(0, -0.18, 0);
+        segGrp.add(deck);
+
+        for (const side of [-0.92, 0.92]) {
+          const rBar = new THREE.Mesh(railGeo, this.railSteelMat);
+          rBar.position.set(side, 0.18, 0);
+          segGrp.add(rBar);
+        }
+
+        if (isSubwayTube) {
+          // Dark illuminated concrete subway tunnel bore (leaves wide open clearance for Express bullet train & camera)
+          const wallGeo = new THREE.BoxGeometry(0.45, 6.4, segLen);
+          const roofGeo = new THREE.BoxGeometry(8.8, 0.55, segLen);
+          const stripGeo = new THREE.BoxGeometry(0.28, 0.14, segLen * 0.65);
+          disposables.push(wallGeo, roofGeo, stripGeo);
+
+          for (const sx of [-4.2, 4.2]) {
+            const tWall = new THREE.Mesh(wallGeo, this.tunnelConcMat);
+            tWall.position.set(sx, 2.8, 0);
+            const ledLine = new THREE.Mesh(stripGeo, this.tunnelLightMat);
+            ledLine.position.set(sx - Math.sign(sx) * 0.3, 4.85, 0);
+            segGrp.add(tWall, ledLine);
+          }
+          const tRoof = new THREE.Mesh(roofGeo, subDarkMat);
+          tRoof.position.set(0, 5.9, 0);
+          segGrp.add(tRoof);
+        } else {
+          // High-speed sleek viaduct side parapet
+          for (const sx of [-2.45, 2.45]) {
+            const parapet = new THREE.Mesh(beamStripeGeo, this.frameWhiteMat);
+            parapet.position.set(sx, 0.2, 0);
+            segGrp.add(parapet);
+          }
+
+          // Concrete support piers grounded cleanly underneath the elevated viaduct (skipping Core City roads & water!)
+          const gHeight = Math.max(0, getTerrainHeight(midX, midZ));
+          const inCoreRoadX =
+            Math.abs(midZ + 88) < 4 &&
+            (Math.abs(midX) < 12 || Math.abs(midX + 40) < 11 || Math.abs(midX - 40) < 11 || Math.abs(midX + 105) < 11);
+          const pierClear =
+            i % 2 === 0 &&
+            !inCoreRoadX &&
+            yM - gHeight > 2.2 &&
+            getInterCityRiverDepth(midX, midZ) < 0.18 &&
+            getSmallCityRiverInfo(midX, midZ).depth < 0.12 &&
+            getProceduralRoadAndLakeMask(midX, midZ).roadDist > 9.5;
+          if (pierClear) {
+            const pierH = Math.max(1.2, yM - gHeight + 0.3);
+            const pierGeo = new THREE.BoxGeometry(2.6, pierH, 1.35);
+            disposables.push(pierGeo);
+            const pier = new THREE.Mesh(pierGeo, this.tunnelConcMat);
+            pier.position.set(midX, (yM - 0.42) - pierH * 0.5, midZ);
+            pier.rotation.y = angle;
+            group.add(pier);
+          }
+        }
+        group.add(segGrp);
+      }
+    }
+
     // Helper: multi-point clearance check for any rotated box footprint against roads, rivers, lakes, rail, and stations
     const isPointClearOfRoadAndWater = (wx: number, wz: number, minRoadDist = 7.8): boolean => {
       if (!isPointClearOfInfraStatic(wx, wz, minRoadDist)) return false;
@@ -6740,6 +7225,252 @@ export class ChunkManager {
             radius: 3.4,
           });
         });
+      }
+    }
+
+    // 4d. Metropolitan Underground Bullet Train Stations ("Stasiun Bawah Tanah") inside Connected Metro Hubs
+    if (!isCoreChunk) {
+      for (const est of EXPRESS_RAIL_STATIONS) {
+        if (!est.isUnderground) continue;
+        if (est.x < startX || est.x >= endX || est.z < startZ || est.z >= endZ) continue;
+
+        const stGroup = new THREE.Group();
+        stGroup.position.set(est.x, 0, est.z);
+        stGroup.rotation.y = est.rotY;
+
+        const cosR = Math.cos(est.rotY);
+        const sinR = Math.sin(est.rotY);
+        const toWorldPt = (lx: number, lz: number) => ({
+          x: est.x + lx * cosR + lz * sinR,
+          z: est.z - lx * sinR + lz * cosR,
+        });
+        const toWorldBox = (lMinX: number, lMaxX: number, lMinZ: number, lMaxZ: number) => {
+          const pts: [number, number][] = [
+            [lMinX, lMinZ],
+            [lMaxX, lMinZ],
+            [lMinX, lMaxZ],
+            [lMaxX, lMaxZ],
+          ];
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+          for (const [lx, lz] of pts) {
+            const wp = toWorldPt(lx, lz);
+            if (wp.x < minX) minX = wp.x;
+            if (wp.x > maxX) maxX = wp.x;
+            if (wp.z < minZ) minZ = wp.z;
+            if (wp.z > maxZ) maxZ = wp.z;
+          }
+          return { minX, maxX, minZ, maxZ };
+        };
+
+        const platMat = getPBRMat('subPlat', 0xcbd5e1, 0.55, 0.12);
+        const darkFloorMat = getPBRMat('subWall', 0x1e293b, 0.72, 0.18);
+        const cyanAccentMat = getPBRMat('subCyan', 0x0ea5e9, 0.3, 0.4, 0x0284c7, 0.45);
+        const glassMat = getArchGlassMat(0x7dd3fc, 0.36);
+
+        // 1) Underground Concourse & Train Boarding Platform (lz in [2.2..12.6], lx in [-13.5..+13.5], topY = -6.80)
+        const platGeo = new THREE.BoxGeometry(27.0, 0.85, 10.4);
+        const edgeWarnGeo = new THREE.BoxGeometry(27.0, 0.06, 0.42);
+        const backWallGeo = new THREE.BoxGeometry(28.0, 7.2, 0.6);
+        const endWallGeo = new THREE.BoxGeometry(0.6, 7.2, 10.6);
+        const trackWallGeo = new THREE.BoxGeometry(28.0, 7.2, 0.55);
+        disposables.push(platGeo, edgeWarnGeo, backWallGeo, endWallGeo, trackWallGeo);
+
+        const plat = new THREE.Mesh(platGeo, platMat);
+        plat.position.set(0, est.platformY - 0.425, 7.4);
+        plat.receiveShadow = true;
+
+        const yellowWarn = new THREE.Mesh(edgeWarnGeo, this.lineYellowMat);
+        yellowWarn.position.set(0, est.platformY + 0.02, 2.45);
+
+        const frontBackWall = new THREE.Mesh(backWallGeo, darkFloorMat);
+        frontBackWall.position.set(0, -3.6, 12.8);
+        const trackSideWall = new THREE.Mesh(trackWallGeo, darkFloorMat);
+        trackSideWall.position.set(0, -3.6, -3.2);
+
+        for (const ex of [-13.8, 13.8]) {
+          const eWall = new THREE.Mesh(endWallGeo, darkFloorMat);
+          eWall.position.set(ex, -3.6, 7.5);
+          stGroup.add(eWall);
+        }
+
+        const subLampGeo = new THREE.BoxGeometry(4.4, 0.14, 0.9);
+        disposables.push(subLampGeo);
+        for (const lx of [-8.0, 0, 8.0]) {
+          const lampA = new THREE.Mesh(subLampGeo, this.tunnelLightMat);
+          lampA.position.set(lx, -0.52, 4.6);
+          const lampB = new THREE.Mesh(subLampGeo, this.tunnelLightMat);
+          lampB.position.set(lx, -0.52, 9.6);
+          stGroup.add(lampA, lampB);
+        }
+        stGroup.add(plat, yellowWarn, frontBackWall, trackSideWall);
+
+        const addDeckCap = (cxL: number, czL: number, wL: number, dL: number, yVal = -0.18, mat: THREE.Material = darkFloorMat) => {
+          const gCap = new THREE.BoxGeometry(wL, 0.38, dL);
+          disposables.push(gCap);
+          const mCap = new THREE.Mesh(gCap, mat);
+          mCap.position.set(cxL, yVal, czL);
+          mCap.receiveShadow = true;
+          stGroup.add(mCap);
+        };
+        // Underground ceiling segments at y = -0.18 (leaving stairwell hole lx in [-3.4..+5.0], lz in [7.4..11.2] open!)
+        addDeckCap(0, 2.3, 28.0, 10.2, -0.18);
+        addDeckCap(-8.7, 9.3, 10.6, 3.8, -0.18);
+        addDeckCap(9.5, 9.3, 9.0, 3.8, -0.18);
+        addDeckCap(0, 12.1, 28.0, 1.8, -0.18);
+
+        // Surface concrete & plaza collar slabs sealing terrain depression cleanly around stairwell curb
+        addDeckCap(0, -1.4, 24.0, 17.6, -0.14, this.shoulderMat);
+        addDeckCap(-9.7, 9.3, 12.6, 3.8, -0.14, this.shoulderMat);
+        addDeckCap(10.5, 9.3, 11.0, 3.8, -0.14, this.shoulderMat);
+        addDeckCap(0, 14.2, 24.0, 6.0, -0.14, this.shoulderMat);
+
+        // 2) Descending Subway Staircase (lx = +5.0 -> -3.4, lz = 7.4..11.2, 26 steps from 0.02 down to -6.80)
+        const stepCount = 26;
+        const subStepGeo = new THREE.BoxGeometry(0.4, 0.24, 3.5);
+        disposables.push(subStepGeo);
+        for (let si = 0; si < stepCount; si++) {
+          const t = (si + 0.5) / stepCount;
+          const sx = THREE.MathUtils.lerp(5.0, -3.4, t);
+          const sy = THREE.MathUtils.lerp(0.02, est.platformY, t);
+          const stp = new THREE.Mesh(subStepGeo, platMat);
+          stp.position.set(sx, sy - 0.12, 9.3);
+          stGroup.add(stp);
+        }
+
+        // Surface Glass Entrance Pavilion & Bilingual Signboard ("STASIUN BAWAH TANAH")
+        const pavPostGeo = new THREE.CylinderGeometry(0.14, 0.16, 3.6, 8);
+        const pavRoofGeo = new THREE.BoxGeometry(10.4, 0.34, 4.8);
+        const pavSideGlassGeo = new THREE.BoxGeometry(8.8, 1.35, 0.12);
+        const pavBackGlassGeo = new THREE.BoxGeometry(0.12, 2.4, 4.2);
+        disposables.push(pavPostGeo, pavRoofGeo, pavSideGlassGeo, pavBackGlassGeo);
+
+        for (const px of [-3.6, 0.8, 5.2]) {
+          for (const pz of [7.2, 11.4]) {
+            const post = new THREE.Mesh(pavPostGeo, this.frameWhiteMat);
+            post.position.set(px, 1.8, pz);
+            stGroup.add(post);
+          }
+        }
+        const pavRoof = new THREE.Mesh(pavRoofGeo, cyanAccentMat);
+        pavRoof.position.set(0.8, 3.65, 9.3);
+        pavRoof.castShadow = true;
+        const pavGlassN = new THREE.Mesh(pavSideGlassGeo, glassMat);
+        pavGlassN.position.set(0.8, 0.72, 7.25);
+        const pavGlassS = new THREE.Mesh(pavSideGlassGeo, glassMat);
+        pavGlassS.position.set(0.8, 0.72, 11.35);
+        const pavGlassW = new THREE.Mesh(pavBackGlassGeo, glassMat);
+        pavGlassW.position.set(-3.55, 1.2, 9.3);
+        stGroup.add(pavRoof, pavGlassN, pavGlassS, pavGlassW);
+
+        const stSignMat = getBilingualSignMaterial(
+          `sub_${est.id}`,
+          est.name,
+          `${est.cityName} Underground Express`,
+          '#0284c7',
+          'STASIUN BAWAH TANAH',
+          'KERETA CEPAT METROPOLITAN'
+        );
+        const signGeo = new THREE.PlaneGeometry(7.2, 0.96);
+        disposables.push(signGeo);
+        const signF = new THREE.Mesh(signGeo, stSignMat);
+        signF.position.set(5.96, 3.05, 9.3);
+        signF.rotation.y = Math.PI / 2;
+        const signSide = new THREE.Mesh(signGeo, stSignMat);
+        signSide.position.set(0.8, 3.65, 11.72);
+        stGroup.add(signF, signSide);
+
+        // 3) High-Speed Glass Elevator beside the stairwell (lx = -5.2, lz = 9.3) connecting Surface <-> Platform
+        const liftShaftGeo = new THREE.BoxGeometry(2.4, 10.2, 2.4);
+        const liftRimGeo = new THREE.BoxGeometry(2.55, 0.25, 2.55);
+        disposables.push(liftShaftGeo, liftRimGeo);
+        const liftShaft = new THREE.Mesh(liftShaftGeo, glassMat);
+        liftShaft.position.set(-5.2, -1.7, 9.3);
+        const liftTopRim = new THREE.Mesh(liftRimGeo, cyanAccentMat);
+        liftTopRim.position.set(-5.2, 3.45, 9.3);
+        stGroup.add(liftShaft, liftTopRim);
+
+        group.add(stGroup);
+
+        const stairWorldBox = toWorldBox(-3.6, 5.4, 7.2, 11.4);
+        const stairAxis: 'x' | 'z' = Math.abs(cosR) > 0.5 ? 'x' : 'z';
+        const pTopW = toWorldPt(5.0, 9.3);
+        const pBotW = toWorldPt(-3.4, 9.3);
+        const topGreater = stairAxis === 'x' ? pTopW.x > pBotW.x : pTopW.z > pBotW.z;
+        walkables.push(
+          { ...toWorldBox(-13.5, 13.5, 2.2, 12.8), topY: est.platformY },
+          {
+            ...stairWorldBox,
+            topY: 0.02,
+            rampAxis: stairAxis,
+            rampStartY: topGreater ? est.platformY : 0.02,
+            rampEndY: topGreater ? 0.02 : est.platformY,
+          }
+        );
+
+        colliders.push(
+          { ...toWorldBox(-14.2, 14.2, 12.5, 13.2), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
+          { ...toWorldBox(-14.2, -13.4, 2.2, 13.0), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
+          { ...toWorldBox(13.4, 14.2, 2.2, 13.0), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
+          { ...toWorldBox(-3.8, 5.4, 7.0, 7.45), minY: -0.2, maxY: 2.2, tag: 'subway_rail' },
+          { ...toWorldBox(-3.8, 5.4, 11.15, 11.6), minY: -0.2, maxY: 2.2, tag: 'subway_rail' },
+          { ...toWorldBox(-3.8, -3.4, 7.0, 11.6), minY: -0.2, maxY: 2.2, tag: 'subway_rail' }
+        );
+
+        interiors.push({
+          ...toWorldBox(-14.0, 14.0, -2.8, 12.8),
+          floorY: -7.5,
+          ceilingY: -0.4,
+          name: est.name,
+        });
+
+        const elevSurface = toWorldPt(-5.2, 6.6);
+        const elevSub = toWorldPt(-5.2, 6.6);
+        const liftDef: ElevatorDef = {
+          id: `elev_${est.id}`,
+          buildingName: est.name,
+          x: elevSurface.x,
+          z: elevSurface.z,
+          floors: [
+            { floorNumber: 1, label: 'Peron Bawah Tanah (-7m) · Kereta Cepat', y: est.platformY, spawnX: elevSub.x, spawnZ: elevSub.z },
+            { floorNumber: 2, label: 'Permukaan Jalan · Pusat Metropolis', y: 0.04, spawnX: elevSurface.x, spawnZ: elevSurface.z },
+          ],
+        };
+        elevators.push(liftDef);
+        interactZones.push(
+          {
+            id: `zone_elev_${est.id}_top`,
+            label: `Lift ${est.name} (Permukaan) - Tekan (E) Turun ke Peron Bawah Tanah`,
+            type: 'elevator',
+            elevatorId: liftDef.id,
+            x: elevSurface.x,
+            y: 0.04,
+            z: elevSurface.z,
+            radius: 4.5,
+          },
+          {
+            id: `zone_elev_${est.id}_bot`,
+            label: `Lift ${est.name} (Peron Bawah Tanah) - Tekan (E) Naik ke Jalan`,
+            type: 'elevator',
+            elevatorId: liftDef.id,
+            x: elevSub.x,
+            y: est.platformY,
+            z: elevSub.z,
+            radius: 4.5,
+          }
+        );
+
+        const boardPt = toWorldPt(0, 4.2);
+        interactZones.push({
+          id: `zone_${est.id}`,
+          label: `${est.name} - Tekan (E) Naik Kereta Cepat Metropolitan`,
+          type: 'express_train_station',
+          x: boardPt.x,
+          y: est.platformY,
+          z: boardPt.z,
+          radius: 12.0,
+        });
+
+        landmarkBoxes.push(toWorldBox(-10, 10, 4, 14));
       }
     }
 
@@ -8260,6 +8991,9 @@ export class ChunkManager {
     // Keep Inter-City Suspended Monorail / KRL Gantung stations & viaduct piers clear
     for (const t of CABLE_CAR_TOWERS) {
       if (Math.hypot(tx - t.x, tz - t.z) < (t.isStation ? 18 : 6.5)) return false;
+    }
+    for (const est of EXPRESS_RAIL_STATIONS) {
+      if (est.isUnderground && Math.hypot(tx - est.x, tz - est.z) < 20) return false;
     }
     // Keep all bus stops & bays clear of trees/rocks
     if (isBlockedByAnyBusStop(tx, tz)) return false;

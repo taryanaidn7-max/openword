@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { ArrowUpCircle, Building2, Coins, Hammer, ShieldCheck, Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowUpCircle, Building2, Coins, Compass, Hammer, MapPin, ShieldCheck, Trash2, X } from 'lucide-react';
+import { PERSONAL_CITY_BLOCKS } from '../game/PersonalCityBuilder';
 import { CITY_BUILD_CATALOG, type CityBuildObject, type PersonalCityMeta } from '../game/types';
 
 interface PersonalCityBuilderDrawerProps {
@@ -9,6 +10,10 @@ interface PersonalCityBuilderDrawerProps {
   vaultProtected: boolean;
   isOwner: boolean;
   isEn: boolean;
+  selectedLotId: string | null;
+  onSelectLot: (lotId: string | null) => void;
+  onSelectNearestLot: () => string | null;
+  onBuilderOpenChange?: (open: boolean) => void;
   onPlace: (kind: string) => Promise<boolean>;
   onUpgrade: (objectId: string) => Promise<boolean>;
   onDelete: (objectId: string) => Promise<boolean>;
@@ -22,6 +27,10 @@ export const PersonalCityBuilderDrawer: React.FC<PersonalCityBuilderDrawerProps>
   vaultProtected,
   isOwner,
   isEn,
+  selectedLotId,
+  onSelectLot,
+  onSelectNearestLot,
+  onBuilderOpenChange,
   onPlace,
   onUpgrade,
   onDelete,
@@ -31,12 +40,35 @@ export const PersonalCityBuilderDrawer: React.FC<PersonalCityBuilderDrawerProps>
   const [tab, setTab] = useState<'build' | 'manage'>('build');
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  useEffect(() => {
+    onBuilderOpenChange?.(open);
+    return () => {
+      onBuilderOpenChange?.(false);
+    };
+  }, [open, onBuilderOpenChange]);
+
   if (!isOwner) return null;
 
   const estimatedRent = objects.reduce((acc, obj) => {
     const def = CITY_BUILD_CATALOG.find((c) => c.kind === obj.kind);
     return acc + (def ? def.rentPerCycle * Math.max(1, obj.level) : 0);
   }, 0);
+
+  const isLotOccupied = (lotId: string) => {
+    const lot = PERSONAL_CITY_BLOCKS.find((l) => l.id === lotId);
+    if (!lot) return false;
+    return objects.some(
+      (o) =>
+        o.category !== 'infrastructure' &&
+        Math.abs(o.x - lot.x) <= lot.halfW - 0.5 &&
+        Math.abs(o.z - lot.z) <= lot.halfD - 0.5
+    );
+  };
+
+  const selectedLot = selectedLotId
+    ? PERSONAL_CITY_BLOCKS.find((l) => l.id === selectedLotId) || null
+    : null;
+  const selectedLotOccupied = selectedLot ? isLotOccupied(selectedLot.id) : false;
 
   const handleAction = async (key: string, fn: () => Promise<boolean>) => {
     if (busyId) return;
@@ -130,14 +162,78 @@ export const PersonalCityBuilderDrawer: React.FC<PersonalCityBuilderDrawerProps>
           </div>
 
           {tab === 'build' ? (
-            <div className="p-2.5 space-y-1.5 max-h-72 overflow-y-auto">
-              <div className="text-[10px] text-slate-400 px-1 pb-1">
+            <div className="p-2.5 space-y-2 max-h-80 overflow-y-auto">
+              {/* Step 1: Select Parcel Block Area First */}
+              <div className="rounded-xl bg-slate-900/95 border border-amber-400/25 p-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="text-[11px] font-bold text-amber-200 truncate">
+                      {isEn ? '1. Select Lot Area' : '1. Pilih Area Blok (20×20m)'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectNearestLot()}
+                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-200 shrink-0"
+                  >
+                    <Compass className="w-3 h-3" />
+                    <span>{isEn ? 'Nearest Free' : 'Blok Terdekat'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-6 gap-1">
+                  {PERSONAL_CITY_BLOCKS.map((lot) => {
+                    const occupied = isLotOccupied(lot.id);
+                    const isSelected = selectedLotId === lot.id;
+                    const shortLabel = lot.label.replace(/^Blok\s+/i, '');
+                    return (
+                      <button
+                        key={lot.id}
+                        type="button"
+                        onClick={() => onSelectLot(lot.id)}
+                        title={`${lot.label} · ${lot.district}`}
+                        className={`rounded-md py-1 text-[10px] font-bold transition border ${
+                          isSelected
+                            ? 'bg-amber-400 text-slate-950 border-white shadow-sm'
+                            : occupied
+                              ? 'bg-rose-950/60 text-rose-300/80 border-rose-500/30'
+                              : 'bg-emerald-950/50 hover:bg-emerald-800/60 text-emerald-200 border-emerald-500/30'
+                        }`}
+                      >
+                        {shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="text-[10px] leading-snug text-slate-300 flex items-center justify-between gap-1 pt-0.5">
+                  <span className="truncate">
+                    {selectedLot
+                      ? selectedLotOccupied
+                        ? `${selectedLot.label} · ${isEn ? 'Occupied — pick a green lot' : 'Terisi — pilih blok hijau'}`
+                        : `${selectedLot.label} (${selectedLot.district})`
+                      : isEn
+                        ? 'Tap ground in 3D or pick a green lot'
+                        : 'Ketuk tanah 3D atau pilih blok hijau'}
+                  </span>
+                  <span className="text-cyan-300 font-semibold shrink-0">
+                    {isEn ? 'Door → Road' : 'Pintu → Jalan'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Step 2: Building Catalog */}
+              <div className="text-[10px] text-slate-400 px-1">
                 {isEn
-                  ? 'Buildings spawn right in front of your character and save encrypted with your wallet.'
-                  : 'Bangunan muncul tepat di depan karaktermu & disimpan terenkripsi bersama saldomu.'}
+                  ? '2. Pick building (Kota Utama styles · 1F/2F/3F houses & skyscrapers):'
+                  : '2. Pilih bangunan (Model Kota Utama · Rumah 1–3 Lt & Apartemen):'}
               </div>
               {CITY_BUILD_CATALOG.map((item) => {
                 const canAfford = money >= item.price;
+                const needsFreeLot = item.category !== 'infrastructure';
+                const lotReady = !needsFreeLot || (Boolean(selectedLot) && !selectedLotOccupied);
+                const enabled = canAfford && lotReady && busyId === null;
                 return (
                   <div
                     key={item.kind}
@@ -153,20 +249,27 @@ export const PersonalCityBuilderDrawer: React.FC<PersonalCityBuilderDrawerProps>
                           {item.rentPerCycle > 0
                             ? `+$${item.rentPerCycle}/${isEn ? 'cycle' : 'sewa'}`
                             : isEn
-                              ? 'City Infrastructure'
-                              : 'Infrastruktur Kota'}
+                              ? 'City Infrastructure (Free Place)'
+                              : 'Infrastruktur Jalan (Bebas Taruh)'}
                         </div>
                       </div>
                     </div>
                     <button
                       type="button"
-                      disabled={!canAfford || busyId !== null}
+                      disabled={!enabled}
                       onClick={() => void handleAction(item.kind, () => onPlace(item.kind))}
                       className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
-                        canAfford
+                        enabled
                           ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
                           : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                       }`}
+                      title={
+                        !lotReady
+                          ? isEn
+                            ? 'Select an empty green block area first'
+                            : 'Pilih blok lahan kosong (hijau) terlebih dahulu'
+                          : undefined
+                      }
                     >
                       {busyId === item.kind ? '...' : `$${item.price}`}
                     </button>

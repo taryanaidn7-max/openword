@@ -10,6 +10,7 @@ import {
   CITY_BUILD_CATALOG,
   CityBuildObject,
   CourierJob,
+  ElevatorDef,
   FaceEmojiId,
   FISH_CATALOG,
   FISH_SIZE_TIERS,
@@ -92,10 +93,12 @@ import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder'
 import {
   ADVENTURE_TUNNEL_SPAWN_EXIT,
   ADVENTURE_TUNNEL_TRIGGER,
-  buildPersonalCityValley,
+  PERSONAL_CITY_BLOCKS,
   PERSONAL_CITY_SPAWN,
   PERSONAL_CITY_TUNNEL_TRIGGER,
   PersonalCityContext,
+  buildPersonalCityValley,
+  getPersonalCityRoadFacingYaw,
 } from './PersonalCityBuilder';
 import {
   CABLE_CAR_STATIONS,
@@ -104,6 +107,8 @@ import {
   CORE_AGRI_SHOP_DEF,
   CORE_BUS_DESTINATIONS,
   CORE_WAREHOUSE_DEF,
+  EXPRESS_RAIL_LOOP_LENGTH,
+  EXPRESS_RAIL_STATIONS,
   RAIL_LOOP_LENGTH,
   RoadSeg,
   SAKURA_PARK_BOUNDS,
@@ -121,6 +126,7 @@ import {
   getWaterSurfaceAndDepth,
   isSnowRegionAt,
   sampleCableCarAtDist,
+  sampleExpressRailAtDist,
   sampleNearbyRoadPoint,
   sampleRailAtDist,
   setWaterGraphicsQuality,
@@ -153,6 +159,10 @@ const _sitBox = new THREE.Box3();
 const _partBox = new THREE.Box3();
 const _partMat = new THREE.Matrix4();
 const _invParentMat = new THREE.Matrix4();
+const _lotRaycaster = new THREE.Raycaster();
+const _lotNdc = new THREE.Vector2();
+const _lotGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _lotHit = new THREE.Vector3();
 const GUEST_BLOCK_RADIUS = 22;
 const SAVE_POS_BLOCK_DISTANCE = 66;
 const _nightColor = new THREE.Color(0x0f1a36);
@@ -340,6 +350,8 @@ export class GameEngine {
   private personalCity!: PersonalCityContext;
   private worldMode: WorldMode = 'adventure_city';
   private activePersonalCity: PersonalCityMeta | null = null;
+  private selectedPersonalCityLotId: string | null = 'lot_w1';
+  private personalCityBuilderOpen = false;
   private portalTriggerCooldown = 0;
   private safePosSyncTimer = 0;
   private presenceTickTimer = 0;
@@ -392,6 +404,8 @@ export class GameEngine {
   private activeVehicle: VehicleInstance | null = null;
   private inTrain = false;
   private trainSpeedBoost = false;
+  private inExpressTrain = false;
+  private expressTrainSpeedBoost = false;
   private inCableCar = false;
   private cableCarSpeedBoost = false;
   private inFerrisWheel = false;
@@ -633,6 +647,9 @@ export class GameEngine {
       inTrain: false,
       trainStationName: '',
       trainSpeedBoost: false,
+      inExpressTrain: false,
+      expressTrainStationName: '',
+      expressTrainSpeedBoost: false,
       inCableCar: false,
       cableCarStationName: '',
       cableCarSpeedBoost: false,
@@ -703,6 +720,7 @@ export class GameEngine {
         rot: this.playerYaw,
       },
       trainPos: { x: 0, z: -70 },
+      expressTrainPos: { x: -62, z: -88 },
       cableCarPos: { x: -16, z: -12 },
       trainWarning: false,
       ownedVehicles: this.saveData.ownedVehicles,
@@ -719,6 +737,7 @@ export class GameEngine {
       worldMode: 'adventure_city',
       activePersonalCity: null,
       personalCityObjects: Array.isArray(this.saveData.personalCityObjects) ? [...this.saveData.personalCityObjects] : [],
+      selectedPersonalCityLotId: 'lot_w1',
       vaultProtected: false,
       bankBalance: this.saveData.bankBalance ?? 0,
       level: this.saveData.level ?? 1,
@@ -788,6 +807,7 @@ export class GameEngine {
         };
         this.hudState.activePersonalCity = { ...this.activePersonalCity };
         this.personalCity?.syncPlacedObjects(this.saveData.personalCityObjects);
+        this.personalCity?.setSelectedLot(this.selectedPersonalCityLotId, this.saveData.personalCityObjects);
       }
       this.hudState.personalCityObjects = [...this.saveData.personalCityObjects];
       this.onVaultCityMetaSynced?.({
@@ -885,7 +905,7 @@ export class GameEngine {
 
   private getActiveGroundHeight(x: number, z: number, refY?: number): number {
     if (this.worldMode === 'personal_city' && this.personalCity) {
-      return this.personalCity.getGroundHeight(x, z);
+      return this.personalCity.getGroundHeight(x, z, refY);
     }
     return this.world.getGroundHeight(x, z, refY);
   }
@@ -905,10 +925,17 @@ export class GameEngine {
   }
 
   private getActiveInteriors() {
-    if (this.worldMode === 'personal_city') {
-      return [];
+    if (this.worldMode === 'personal_city' && this.personalCity) {
+      return this.personalCity.interiors;
     }
     return this.world.getAllActiveInteriors();
+  }
+
+  private getActiveElevators(): ElevatorDef[] {
+    if (this.worldMode === 'personal_city' && this.personalCity) {
+      return this.personalCity.elevators;
+    }
+    return this.world.getAllActiveElevators();
   }
 
   private isVehicleInActiveWorld(v: VehicleInstance): boolean {
@@ -980,6 +1007,7 @@ export class GameEngine {
       !this.isAuthenticated ||
       !this.authUidForPos ||
       this.inTrain ||
+      this.inExpressTrain ||
       this.inCableCar ||
       this.inFerrisWheel ||
       this.activeParkRide ||
@@ -1033,6 +1061,7 @@ export class GameEngine {
       this.isAuthenticated &&
       this.worldMode === 'adventure_city' &&
       !this.inTrain &&
+      !this.inExpressTrain &&
       !this.inCableCar &&
       !this.inFerrisWheel &&
       !this.activeParkRide &&
@@ -1089,6 +1118,7 @@ export class GameEngine {
       const shouldHideRig =
         this.hideCharacter ||
         this.inTrain ||
+        this.inExpressTrain ||
         this.inCableCar ||
         (this.inFerrisWheel && this.cameraMode !== 'far_chase') ||
         (!this.ridingDriverUid && this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
@@ -1162,6 +1192,7 @@ export class GameEngine {
     this.hudState.tutorialSteps = this.buildTutorialStepItems();
     if (this.personalCity && Array.isArray(this.saveData.personalCityObjects)) {
       this.personalCity.syncPlacedObjects(this.saveData.personalCityObjects);
+      this.personalCity.setSelectedLot(this.selectedPersonalCityLotId, this.saveData.personalCityObjects);
     }
     this.emitHUD();
   }
@@ -1323,6 +1354,7 @@ export class GameEngine {
     this.cancelFishing();
     if (this.sittingBench) this.standUpFromBench();
     if (this.inTrain) this.exitTrain();
+    if (this.inExpressTrain) this.exitExpressTrain();
     if (this.inCableCar) this.exitCableCar();
     if (this.inFerrisWheel || this.activeParkRide) this.exitParkRide();
     if (this.ridingDriverUid) this.exitPassengerRide();
@@ -1372,6 +1404,12 @@ export class GameEngine {
         ? this.saveData.personalCityObjects
         : [];
     this.personalCity?.syncPlacedObjects(ownObjects);
+    if (!this.selectedPersonalCityLotId || this.isPersonalCityLotOccupied(this.selectedPersonalCityLotId, ownObjects)) {
+      this.selectedPersonalCityLotId = this.findNearestFreePersonalLotId(ownObjects, sx, sz);
+    }
+    this.personalCity?.setSelectedLot(this.selectedPersonalCityLotId, ownObjects);
+    this.personalCity?.setBuilderOverlayVisible(this.personalCityBuilderOpen);
+    this.hudState.selectedPersonalCityLotId = this.selectedPersonalCityLotId;
     this.hudState.personalCityObjects = [...ownObjects];
 
     soundSystem.playMissionComplete();
@@ -1387,9 +1425,121 @@ export class GameEngine {
   public applyPersonalCityObjects(objects: CityBuildObject[]) {
     if (this.personalCity) {
       this.personalCity.syncPlacedObjects(objects);
+      this.personalCity.setSelectedLot(this.selectedPersonalCityLotId, objects);
     }
     this.hudState.personalCityObjects = [...objects];
     this.emitHUD();
+  }
+
+  private isPersonalCityLotOccupied(lotId: string, objects: CityBuildObject[]): boolean {
+    const lot = PERSONAL_CITY_BLOCKS.find((l) => l.id === lotId);
+    if (!lot) return false;
+    return objects.some(
+      (o) =>
+        o.category !== 'infrastructure' &&
+        Math.abs(o.x - lot.x) <= lot.halfW - 0.5 &&
+        Math.abs(o.z - lot.z) <= lot.halfD - 0.5
+    );
+  }
+
+  private findNearestFreePersonalLotId(
+    objects: CityBuildObject[],
+    refX = this.playerPos.x,
+    refZ = this.playerPos.z
+  ): string | null {
+    let bestId: string | null = null;
+    let bestDist = Infinity;
+    for (const lot of PERSONAL_CITY_BLOCKS) {
+      if (this.isPersonalCityLotOccupied(lot.id, objects)) continue;
+      const d = Math.hypot(lot.x - refX, lot.z - refZ);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = lot.id;
+      }
+    }
+    return bestId;
+  }
+
+  public selectPersonalCityBlock(lotId: string | null) {
+    const objects = Array.isArray(this.saveData.personalCityObjects)
+      ? this.saveData.personalCityObjects
+      : [];
+    const lot = lotId ? PERSONAL_CITY_BLOCKS.find((l) => l.id === lotId) : null;
+    this.selectedPersonalCityLotId = lot ? lot.id : null;
+    this.hudState.selectedPersonalCityLotId = this.selectedPersonalCityLotId;
+    this.personalCity?.setSelectedLot(this.selectedPersonalCityLotId, objects);
+    if (lot) {
+      const occ = this.isPersonalCityLotOccupied(lot.id, objects);
+      this.showNotification(
+        occ
+          ? `${lot.label} (${lot.district}) sudah terisi bangunan.`
+          : `${lot.label} (${lot.district}) dipilih! Pintu depan bangunan otomatis menghadap jalan.`
+      );
+    }
+    this.emitHUD();
+  }
+
+  public selectNearestFreePersonalLot(): string | null {
+    const objects = Array.isArray(this.saveData.personalCityObjects)
+      ? this.saveData.personalCityObjects
+      : [];
+    const px = this.activeVehicle ? this.activeVehicle.group.position.x : this.playerPos.x;
+    const pz = this.activeVehicle ? this.activeVehicle.group.position.z : this.playerPos.z;
+    const nextId = this.findNearestFreePersonalLotId(objects, px, pz);
+    if (!nextId) {
+      this.showNotification('Semua 24 blok lahan kota sudah terisi! Bongkar salah satu atau pilih menu Kelola.');
+      return null;
+    }
+    this.selectPersonalCityBlock(nextId);
+    return nextId;
+  }
+
+  public setPersonalCityBuilderOpen(open: boolean) {
+    this.personalCityBuilderOpen = open;
+    const objects = Array.isArray(this.saveData.personalCityObjects)
+      ? this.saveData.personalCityObjects
+      : [];
+    if (open && (!this.selectedPersonalCityLotId || this.isPersonalCityLotOccupied(this.selectedPersonalCityLotId, objects))) {
+      const px = this.activeVehicle ? this.activeVehicle.group.position.x : this.playerPos.x;
+      const pz = this.activeVehicle ? this.activeVehicle.group.position.z : this.playerPos.z;
+      this.selectedPersonalCityLotId = this.findNearestFreePersonalLotId(objects, px, pz);
+    }
+    this.hudState.selectedPersonalCityLotId = this.selectedPersonalCityLotId;
+    this.personalCity?.setSelectedLot(this.selectedPersonalCityLotId, objects);
+    this.personalCity?.setBuilderOverlayVisible(open);
+    this.emitHUD();
+  }
+
+  public handlePersonalCityViewportTap(clientX: number, clientY: number): boolean {
+    if (
+      this.worldMode !== 'personal_city' ||
+      !this.hudState.started ||
+      this.hudState.paused ||
+      this.hudState.activeModal !== 'none' ||
+      !this.renderer ||
+      !this.camera
+    ) {
+      return false;
+    }
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    _lotNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    _lotRaycaster.setFromCamera(_lotNdc, this.camera);
+    if (!_lotRaycaster.ray.intersectPlane(_lotGroundPlane, _lotHit)) {
+      return false;
+    }
+    const lot = PERSONAL_CITY_BLOCKS.find(
+      (b) => Math.abs(_lotHit.x - b.x) <= b.halfW && Math.abs(_lotHit.z - b.z) <= b.halfD
+    );
+    if (!lot) return false;
+    this.personalCityBuilderOpen = true;
+    this.personalCity?.setBuilderOverlayVisible(true);
+    this.selectPersonalCityBlock(lot.id);
+    soundSystem.playBikeBell();
+    return true;
   }
 
   public async placePersonalCityObject(kind: string): Promise<boolean> {
@@ -1400,20 +1550,39 @@ export class GameEngine {
     const def = CITY_BUILD_CATALOG.find((item) => item.kind === kind);
     if (!def) return false;
 
-    const px = this.activeVehicle ? this.activeVehicle.group.position.x : this.playerPos.x;
-    const pz = this.activeVehicle ? this.activeVehicle.group.position.z : this.playerPos.z;
-    const yaw = this.activeVehicle ? this.activeVehicle.group.rotation.y : this.playerYaw;
-    const distAhead = def.category === 'infrastructure' ? 8 : 11;
-    let targetX = Math.round((px + Math.sin(yaw) * distAhead) / 2) * 2;
-    let targetZ = Math.round((pz + Math.cos(yaw) * distAhead) / 2) * 2;
-    targetX = THREE.MathUtils.clamp(targetX, -110, 110);
-    targetZ = THREE.MathUtils.clamp(targetZ, -98, 110);
+    const list = Array.isArray(this.saveData.personalCityObjects)
+      ? [...this.saveData.personalCityObjects]
+      : [];
 
-    // Keep starter central road clear for buildings
-    if (def.roadBonus === 0 && Math.abs(targetX) < 12 && targetZ <= 36) {
-      targetX = targetX >= 0 ? 16 : -16;
+    let targetX = 0;
+    let targetZ = 0;
+    let rotY = 0;
+
+    if (def.category !== 'infrastructure') {
+      const lot = this.selectedPersonalCityLotId
+        ? PERSONAL_CITY_BLOCKS.find((l) => l.id === this.selectedPersonalCityLotId)
+        : undefined;
+      if (!lot) {
+        this.personalCity?.setBuilderOverlayVisible(true);
+        this.showNotification('Pilih area blok lahan (20×20m) terlebih dahulu sebelum membangun!');
+        return false;
+      }
+      if (this.isPersonalCityLotOccupied(lot.id, list)) {
+        this.personalCity?.setBuilderOverlayVisible(true);
+        this.showNotification(`${lot.label} sudah terisi bangunan! Pilih blok lahan kosong lain.`);
+        return false;
+      }
+      targetX = lot.x;
+      targetZ = lot.z;
+      rotY = getPersonalCityRoadFacingYaw(targetX, targetZ, list);
+    } else {
+      const px = this.activeVehicle ? this.activeVehicle.group.position.x : this.playerPos.x;
+      const pz = this.activeVehicle ? this.activeVehicle.group.position.z : this.playerPos.z;
+      const yaw = this.activeVehicle ? this.activeVehicle.group.rotation.y : this.playerYaw;
+      targetX = THREE.MathUtils.clamp(Math.round((px + Math.sin(yaw) * 8) / 2) * 2, -110, 110);
+      targetZ = THREE.MathUtils.clamp(Math.round((pz + Math.cos(yaw) * 8) / 2) * 2, -98, 110);
+      rotY = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);
     }
-    const rotY = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);
 
     if (this.saveData.money < def.price) {
       this.showNotification(`Saldo tidak cukup untuk membangun ${def.nameId} ($${def.price})!`);
@@ -1437,16 +1606,26 @@ export class GameEngine {
         return false;
       }
       this.applyAuthoritativeVault(res.vault);
+      if (def.category !== 'infrastructure') {
+        this.selectedPersonalCityLotId = this.findNearestFreePersonalLotId(
+          this.saveData.personalCityObjects || [],
+          targetX,
+          targetZ
+        );
+        this.hudState.selectedPersonalCityLotId = this.selectedPersonalCityLotId;
+      }
+      this.personalCity?.setSelectedLot(
+        this.selectedPersonalCityLotId,
+        this.saveData.personalCityObjects || []
+      );
+      this.emitHUD();
       soundSystem.playCashRegister();
-      this.showNotification(`${def.emoji} ${def.nameId} dibangun & disimpan terenkripsi bersama saldomu!`);
+      this.showNotification(`${def.emoji} ${def.nameId} dibangun menghadap jalan & disimpan terenkripsi!`);
       return true;
     }
 
     // Local / Guest fallback mode
     this.saveData.money -= def.price;
-    const list = Array.isArray(this.saveData.personalCityObjects)
-      ? [...this.saveData.personalCityObjects]
-      : [];
     const newObj: CityBuildObject = {
       objectId: `${def.kind}_${Date.now().toString(36)}`,
       category: def.category,
@@ -1459,10 +1638,19 @@ export class GameEngine {
     list.push(newObj);
     this.saveData.personalCityObjects = list;
     this.personalCity?.syncPlacedObjects(list);
+    if (def.category !== 'infrastructure') {
+      this.selectedPersonalCityLotId = this.findNearestFreePersonalLotId(list, targetX, targetZ);
+      this.hudState.selectedPersonalCityLotId = this.selectedPersonalCityLotId;
+    }
+    this.personalCity?.setSelectedLot(this.selectedPersonalCityLotId, list);
     this.hudState.money = this.saveData.money;
     this.hudState.personalCityObjects = [...list];
     soundSystem.playCashRegister();
-    this.showNotification(`${def.emoji} ${def.nameId} dibangun di Kota Pribadi (-$${def.price})!`);
+    this.showNotification(
+      def.category !== 'infrastructure'
+        ? `${def.emoji} ${def.nameId} dibangun dengan pintu depan menghadap jalan (-$${def.price})!`
+        : `${def.emoji} ${def.nameId} dibangun di Kota Pribadi (-$${def.price})!`
+    );
     this.persistProgress(true);
     this.emitHUD();
     return true;
@@ -1503,6 +1691,7 @@ export class GameEngine {
     target.level += 1;
     this.saveData.personalCityObjects = list;
     this.personalCity?.syncPlacedObjects(list);
+    this.personalCity?.setSelectedLot(this.selectedPersonalCityLotId, list);
     this.hudState.money = this.saveData.money;
     this.hudState.personalCityObjects = [...list];
     soundSystem.playMissionComplete();
@@ -1538,6 +1727,7 @@ export class GameEngine {
     this.saveData.money += refund;
     this.saveData.personalCityObjects = list;
     this.personalCity?.syncPlacedObjects(list);
+    this.personalCity?.setSelectedLot(this.selectedPersonalCityLotId, list);
     this.hudState.money = this.saveData.money;
     this.hudState.personalCityObjects = [...list];
     soundSystem.playCashRegister();
@@ -1586,6 +1776,8 @@ export class GameEngine {
     if (this.ridingDriverUid) this.exitPassengerRide();
     this.worldMode = 'adventure_city';
     this.activePersonalCity = null;
+    this.personalCityBuilderOpen = false;
+    this.personalCity?.setBuilderOverlayVisible(false);
     this.adventureRoot.visible = true;
     this.personalCityRoot.visible = false;
     this.portalTriggerCooldown = 4.5;
@@ -2185,6 +2377,7 @@ export class GameEngine {
     if (this.localLabelSprite && this.localPlayerUid && this.localPlayerName) {
       const hiddenInsideTransit =
         this.inTrain ||
+        this.inExpressTrain ||
         this.inCableCar ||
         (this.inFerrisWheel && this.cameraMode !== 'far_chase');
       const showLocalBadge =
@@ -2446,6 +2639,7 @@ export class GameEngine {
 
   public teleportNearPlayer(targetX: number, targetZ: number, targetName?: string) {
     if (this.inTrain) this.exitTrain();
+    if (this.inExpressTrain) this.exitExpressTrain();
     if (this.inCableCar) this.exitCableCar();
     if (this.inFerrisWheel || this.activeParkRide) this.exitParkRide();
     if (this.sittingBench) this.standUpFromBench();
@@ -3795,7 +3989,7 @@ export class GameEngine {
     const prevModal = this.hudState.activeModal;
     const nextModal = prevModal === modal ? 'none' : modal;
     if (nextModal === 'character') {
-      if (this.inTrain) {
+      if (this.inTrain || this.inExpressTrain) {
         this.showNotification('Turun dari kereta (E) terlebih dahulu untuk membuka Studio Karakter.');
         return;
       }
@@ -4111,6 +4305,7 @@ export class GameEngine {
     const shouldHideRig =
       this.hideCharacter ||
       this.inTrain ||
+      this.inExpressTrain ||
       this.inCableCar ||
       (this.inFerrisWheel && this.cameraMode !== 'far_chase') ||
       (!this.ridingDriverUid && this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
@@ -4166,7 +4361,7 @@ export class GameEngine {
       this.camPitch = 0.05;
       if (this.activeVehicle) {
         this.camYaw = this.activeVehicle.group.rotation.y;
-      } else if (!this.inFerrisWheel && !this.inTrain && !this.inCableCar) {
+      } else if (!this.inFerrisWheel && !this.inTrain && !this.inExpressTrain && !this.inCableCar) {
         this.camYaw = this.playerYaw;
       }
       if (this.playerRig && this.hudState.activeModal !== 'character') {
@@ -4186,6 +4381,7 @@ export class GameEngine {
       if (this.playerRig) {
         const shouldHideRig =
           this.inTrain ||
+          this.inExpressTrain ||
           this.inCableCar ||
           this.inFerrisWheel ||
           (!this.ridingDriverUid && this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
@@ -4990,6 +5186,18 @@ export class GameEngine {
     this.emitHUD();
   }
 
+  public toggleExpressTrainSpeedBoost() {
+    if (!this.inExpressTrain) return;
+    this.expressTrainSpeedBoost = !this.expressTrainSpeedBoost;
+    this.hudState.expressTrainSpeedBoost = this.expressTrainSpeedBoost;
+    this.showNotification(
+      this.expressTrainSpeedBoost
+        ? 'Kereta Cepat Metropolitan: Mode Turbo (245 KM/H)!'
+        : 'Kereta Cepat Metropolitan: Mode Jelajah.'
+    );
+    this.emitHUD();
+  }
+
   public toggleCableCarSpeedBoost() {
     if (!this.inCableCar) return;
     this.cableCarSpeedBoost = !this.cableCarSpeedBoost;
@@ -5332,6 +5540,10 @@ export class GameEngine {
         return isEn ? `Board City Bus ($${TRANSIT_FARES.bus})` : `Naik Bus Kota ($${TRANSIT_FARES.bus})`;
       case 'train_station':
         return isEn ? `Board City Train ($${TRANSIT_FARES.train})` : `Naik Kereta Wisata ($${TRANSIT_FARES.train})`;
+      case 'express_train_station':
+        return isEn
+          ? `Board Metro Express Bullet Train ($${TRANSIT_FARES.train})`
+          : `Naik Kereta Cepat Metropolitan ($${TRANSIT_FARES.train})`;
       case 'cable_car_station':
         return isEn ? `Board Sky Monorail ($${TRANSIT_FARES.cable_car})` : `Naik KRL Gantung ($${TRANSIT_FARES.cable_car})`;
       case 'park_bench':
@@ -5530,6 +5742,21 @@ export class GameEngine {
           execute: () => this.boardTrain(),
         });
       }
+
+      // 3b. Nearby moving Metropolitan Express bullet train directly on platform/tracks
+      const exRw = this.world.expressRailway;
+      const distToExpress = Math.hypot(this.playerPos.x - exRw.trainX, this.playerPos.z - exRw.trainZ);
+      if (distToExpress < 18 && Math.abs(this.playerPos.y - exRw.trainY) < 4.0) {
+        options.push({
+          id: 'board_moving_express_train',
+          label: isEn
+            ? `Board Metro Express Bullet Train ($${TRANSIT_FARES.train})`
+            : `Naik Kereta Cepat Metropolitan ($${TRANSIT_FARES.train})`,
+          kind: 'train',
+          distance: distToExpress,
+          execute: () => this.boardExpressTrain(),
+        });
+      }
     }
 
     // 4. All active interactive zones within range (Elevators, Beds, Shops, Stations, Bus Stops, Rides, Benches, Gas, Workshop, Dark Valley Tunnel...)
@@ -5573,7 +5800,13 @@ export class GameEngine {
         addedBedCoords.push({ x: zItem.x, z: zItem.z });
       }
 
-      if (zItem.type === 'train_station' && options.some((o) => o.kind === 'train')) {
+      if (zItem.type === 'train_station' && options.some((o) => o.id === 'board_moving_train')) {
+        continue;
+      }
+      if (
+        zItem.type === 'express_train_station' &&
+        options.some((o) => o.id === 'board_moving_express_train')
+      ) {
         continue;
       }
 
@@ -5741,6 +5974,11 @@ export class GameEngine {
       this.exitTrain();
       return;
     }
+    if (this.inExpressTrain) {
+      this.hudState.interactionMenuOpen = false;
+      this.exitExpressTrain();
+      return;
+    }
     if (this.inCableCar) {
       this.hudState.interactionMenuOpen = false;
       this.exitCableCar();
@@ -5787,7 +6025,7 @@ export class GameEngine {
   }
 
   private findNearbyBed(px: number, pz: number, py = this.playerPos.y): { name: string; x: number; z: number } | null {
-    const interiors = this.world.getAllActiveInteriors();
+    const interiors = this.getActiveInteriors();
     for (let i = 0; i < interiors.length; i++) {
       const room = interiors[i];
       if (room.bedX !== undefined && room.bedZ !== undefined) {
@@ -6250,6 +6488,7 @@ export class GameEngine {
     this.cancelFishing();
     if (this.sittingBench) this.standUpFromBench();
     if (this.inTrain) this.exitTrain();
+    if (this.inExpressTrain) this.exitExpressTrain();
     if (this.inCableCar) this.exitCableCar();
     if (this.inFerrisWheel || this.activeParkRide) this.exitParkRide();
 
@@ -6386,6 +6625,92 @@ export class GameEngine {
     this.emitHUD();
   }
 
+  private boardExpressTrain(stationLoopDist?: number, stationName?: string) {
+    if (!this.isAuthenticated && this.authStateResolved) {
+      this.hudState.loginPromptOpen = true;
+      this.showNotification('Login dengan Google untuk naik Kereta Cepat Metropolitan!');
+      this.emitHUD();
+      return;
+    }
+    if (!this.tryPayTransitFare(TRANSIT_FARES.train, 'Kereta Cepat Metropolitan')) {
+      return;
+    }
+    this.cancelFishing();
+    if (this.sittingBench) {
+      this.standUpFromBench();
+    }
+    if (this.ridingDriverUid) {
+      this.exitPassengerRide();
+    }
+    if (this.activeVehicle) {
+      this.exitVehicle();
+    }
+    const exRw = this.world.expressRailway;
+    if (stationLoopDist !== undefined) {
+      const distOnLoop = Math.min(
+        Math.abs(exRw.trainDist - stationLoopDist),
+        EXPRESS_RAIL_LOOP_LENGTH - Math.abs(exRw.trainDist - stationLoopDist)
+      );
+      if (distOnLoop > 40) {
+        exRw.trainDist = stationLoopDist;
+        exRw.dwellTimer = 1.4;
+        exRw.stoppedAtStationId = null;
+      }
+    }
+    this.inExpressTrain = true;
+    this.expressTrainSpeedBoost = false;
+    this.playerRig.root.visible = false;
+    exRw.train.passengerDummy.visible = !(this.hideCharacter || this.cameraMode === 'hood');
+    this.hudState.inExpressTrain = true;
+    this.hudState.expressTrainSpeedBoost = false;
+    this.hudState.expressTrainStationName = stationName || 'Kereta Cepat Metropolitan';
+    soundSystem.playTrainHorn();
+    this.showNotification(
+      `Naik Kereta Cepat Metropolitan (-$${TRANSIT_FARES.train})! Tekan E untuk turun atau W untuk percepat.`
+    );
+    this.emitHUD();
+  }
+
+  private exitExpressTrain() {
+    if (!this.inExpressTrain) return;
+    const exRw = this.world.expressRailway;
+    this.inExpressTrain = false;
+    this.expressTrainSpeedBoost = false;
+    exRw.train.passengerDummy.visible = false;
+
+    const nearStation = EXPRESS_RAIL_STATIONS.find(
+      (st) => Math.hypot(exRw.trainX - st.x, exRw.trainZ - st.z) < 42
+    );
+
+    if (nearStation) {
+      const platX = nearStation.x + 5.1 * Math.sin(nearStation.rotY);
+      const platZ = nearStation.z + 5.1 * Math.cos(nearStation.rotY);
+      this.world.chunkManager.update(platX, platZ, true);
+      this.playerPos.set(platX, nearStation.platformY + 0.08, platZ);
+    } else {
+      const sample = sampleExpressRailAtDist(exRw.trainDist - 12.2);
+      const sideX = sample.x + Math.sin(sample.yaw) * 4.5;
+      const sideZ = sample.z + Math.cos(sample.yaw) * 4.5;
+      this.world.chunkManager.update(sideX, sideZ, true);
+      const safeY = sample.y < -1.0 ? sample.y + 0.45 : this.world.getGroundHeight(sideX, sideZ);
+      this.playerPos.set(sideX, safeY, sideZ);
+    }
+
+    this.playerVelY = 0;
+    this.isGrounded = true;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.visible = !this.hideCharacter;
+    this.hudState.inExpressTrain = false;
+    this.hudState.expressTrainSpeedBoost = false;
+    this.hudState.speedKmh = 0;
+    this.showNotification(
+      nearStation
+        ? `Turun di ${nearStation.name}`
+        : 'Turun dari Kereta Cepat Metropolitan.'
+    );
+    this.emitHUD();
+  }
+
   private boardCableCar(stationLoopDist?: number, stationName?: string) {
     if (!this.isAuthenticated && this.authStateResolved) {
       this.hudState.loginPromptOpen = true;
@@ -6506,6 +6831,12 @@ export class GameEngine {
       return;
     }
 
+    if (zone.type === 'express_train_station') {
+      const st = EXPRESS_RAIL_STATIONS.find((s) => `zone_${s.id}` === zone.id);
+      this.boardExpressTrain(st?.loopDist, st?.name);
+      return;
+    }
+
     if (zone.type === 'cable_car_station') {
       const st = CABLE_CAR_STATIONS.find((s) => `zone_${s.id}` === zone.id);
       this.boardCableCar(st?.loopDist, st?.name);
@@ -6588,7 +6919,7 @@ export class GameEngine {
     } else if (zone.type === 'bed') {
       this.trySleepInBed();
     } else if (zone.type === 'elevator' && zone.elevatorId) {
-      const elev = this.world.getAllActiveElevators().find((e) => e.id === zone.elevatorId);
+      const elev = this.getActiveElevators().find((e) => e.id === zone.elevatorId);
       if (elev) {
         let bestIdx = 0;
         let bestDiff = Infinity;
@@ -6890,6 +7221,7 @@ export class GameEngine {
     this.cancelFishing();
     if (this.sittingBench) this.standUpFromBench();
     if (this.inTrain) this.exitTrain();
+    if (this.inExpressTrain) this.exitExpressTrain();
     if (this.inCableCar) this.exitCableCar();
     if (this.inFerrisWheel || this.activeParkRide) this.exitParkRide();
     if (this.activeVehicle) this.exitVehicle();
@@ -7436,7 +7768,7 @@ export class GameEngine {
 
   public triggerFishingAction() {
     if (!this.hudState.started || this.hudState.paused) return;
-    if (this.inTrain || this.inCableCar) {
+    if (this.inTrain || this.inExpressTrain || this.inCableCar) {
       this.showNotification('Turun terlebih dahulu untuk memancing!');
       return;
     }
@@ -8736,6 +9068,79 @@ export class GameEngine {
       return;
     }
 
+    if (this.inExpressTrain) {
+      this.restoreHiddenCockpitTargets();
+      this.cockpitSystem?.hide();
+      const exRw = this.world.expressRailway;
+      const w1 = exRw.train.wagons[0];
+      const trainTarget = w1.position;
+      const insideTrain = this.hideCharacter || this.cameraMode === 'hood';
+      exRw.train.passengerDummy.visible = !insideTrain;
+      this.playerRig.root.visible = false;
+      if (this.hideCharacter) {
+        const yaw = w1.rotation.y;
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        const camLx = 0.45;
+        const camLz = 0.85;
+        const eyeX = trainTarget.x + camLx * cosY + camLz * sinY;
+        const eyeY = trainTarget.y + 2.52;
+        const eyeZ = trainTarget.z - camLx * sinY + camLz * cosY;
+        const fpPitch = THREE.MathUtils.clamp(this.camPitch, -0.58, 0.72);
+        const cp = Math.cos(fpPitch);
+        this.camera.position.set(eyeX, eyeY, eyeZ);
+        _camTarget.set(
+          eyeX + Math.sin(this.camYaw) * cp * 22,
+          eyeY - Math.sin(fpPitch) * 22,
+          eyeZ + Math.cos(this.camYaw) * cp * 22
+        );
+        this.camera.lookAt(_camTarget);
+        return;
+      }
+      if (this.cameraMode === 'hood') {
+        const yaw = w1.rotation.y;
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        const camLx = 0.5;
+        const camLz = 0.88;
+        const lookLx = 22;
+        const lookLz = 3.8;
+        this.camera.position.set(
+          trainTarget.x + camLx * cosY + camLz * sinY,
+          trainTarget.y + 2.55,
+          trainTarget.z - camLx * sinY + camLz * cosY
+        );
+        _camTarget.set(
+          trainTarget.x + lookLx * cosY + lookLz * sinY,
+          trainTarget.y + 2.35,
+          trainTarget.z - lookLx * sinY + lookLz * cosY
+        );
+        this.camera.lookAt(_camTarget);
+        return;
+      }
+      const inSubwayBore = trainTarget.y < -1.5;
+      const dist = inSubwayBore ? 8.6 : this.cameraMode === 'far_chase' ? 21 : 14.5;
+      _camTarget.set(trainTarget.x, trainTarget.y + (inSubwayBore ? 2.0 : 2.35), trainTarget.z);
+      const effectivePitch = inSubwayBore ? THREE.MathUtils.clamp(this.camPitch, -0.08, 0.22) : this.camPitch;
+      const horizDist = dist * Math.cos(effectivePitch);
+      const vertDist = dist * Math.sin(effectivePitch);
+      _camOffset.set(-Math.sin(this.camYaw) * horizDist, vertDist, -Math.cos(this.camYaw) * horizDist);
+      let rawTrainCamY = _camTarget.y + _camOffset.y;
+      const minTrainCamY = trainTarget.y + 1.25;
+      if (inSubwayBore) {
+        rawTrainCamY = THREE.MathUtils.clamp(rawTrainCamY, minTrainCamY, trainTarget.y + 3.45);
+      } else if (rawTrainCamY < minTrainCamY) {
+        _camTarget.y += (minTrainCamY - rawTrainCamY) * 1.15;
+      }
+      this.camera.position.set(
+        _camTarget.x + _camOffset.x,
+        Math.max(minTrainCamY, rawTrainCamY),
+        _camTarget.z + _camOffset.z
+      );
+      this.camera.lookAt(_camTarget);
+      return;
+    }
+
     if (this.inCableCar) {
       this.restoreHiddenCockpitTargets();
       this.cockpitSystem?.hide();
@@ -8989,7 +9394,7 @@ export class GameEngine {
     }
 
     if (this.playerRig) {
-      if (!this.activeVehicle && !ridingValid && !this.inTrain && !this.inCableCar && !this.inFerrisWheel && !this.activeParkRide) {
+      if (!this.activeVehicle && !ridingValid && !this.inTrain && !this.inExpressTrain && !this.inCableCar && !this.inFerrisWheel && !this.activeParkRide) {
         if (this.playerRig.root.parent !== this.scene) {
           this.playerRig.root.parent?.remove(this.playerRig.root);
           this.scene.add(this.playerRig.root);
@@ -9027,7 +9432,7 @@ export class GameEngine {
       return;
     }
 
-    const allInteriors = this.world.getAllActiveInteriors();
+    const allInteriors = this.getActiveInteriors();
     const activeInterior = allInteriors.find(
       (room) =>
         targetObjPos.x >= room.minX &&
@@ -9259,6 +9664,80 @@ export class GameEngine {
       const dir = arm.userData.dir || 1;
       const targetRot = warningActive ? 0 : dir * (Math.PI / 2.2);
       arm.rotation.z = THREE.MathUtils.damp(arm.rotation.z, targetRot, 5, dt);
+    }
+  }
+
+  private updateExpressRailway(dt: number) {
+    const exRw = this.world.expressRailway;
+    let trainSpeed =
+      this.inExpressTrain && (this.expressTrainSpeedBoost || this.effectiveForward > 0.3) ? 68.0 : 38.0;
+
+    if (exRw.dwellTimer > 0) {
+      if (this.inExpressTrain && this.effectiveForward > 0.4) {
+        exRw.dwellTimer = 0;
+      } else {
+        exRw.dwellTimer = Math.max(0, exRw.dwellTimer - dt);
+        trainSpeed = 0;
+      }
+    }
+
+    if (trainSpeed > 0) {
+      exRw.trainDist = (exRw.trainDist + trainSpeed * dt) % EXPRESS_RAIL_LOOP_LENGTH;
+
+      for (const st of EXPRESS_RAIL_STATIONS) {
+        const diff = Math.abs(exRw.trainDist - st.loopDist);
+        const wrapDiff = Math.min(diff, EXPRESS_RAIL_LOOP_LENGTH - diff);
+        if (wrapDiff < 2.6 && exRw.stoppedAtStationId !== st.id) {
+          exRw.stoppedAtStationId = st.id;
+          exRw.dwellTimer = 4.2;
+          if (this.inExpressTrain) {
+            this.hudState.expressTrainStationName = st.name;
+            soundSystem.playTrainHorn();
+            this.showNotification(`Tiba di ${st.name} · Tekan E untuk Turun`);
+          } else if (Math.hypot(this.playerPos.x - st.x, this.playerPos.z - st.z) < 60) {
+            soundSystem.playTrainHorn();
+          }
+          break;
+        } else if (wrapDiff > 20 && exRw.stoppedAtStationId === st.id) {
+          exRw.stoppedAtStationId = null;
+        }
+      }
+    }
+
+    const locoSample = sampleExpressRailAtDist(exRw.trainDist);
+    exRw.trainX = locoSample.x;
+    exRw.trainY = locoSample.y;
+    exRw.trainZ = locoSample.z;
+
+    const cm = this.world.chunkManager;
+    const trainInActiveChunk =
+      this.inExpressTrain || cm.isCoordInActiveChunk(locoSample.x, locoSample.z, 1);
+    exRw.train.group.visible = trainInActiveChunk;
+
+    if (trainInActiveChunk) {
+      const w1Sample = sampleExpressRailAtDist(exRw.trainDist - 12.2);
+      const w2Sample = sampleExpressRailAtDist(exRw.trainDist - 24.4);
+
+      exRw.train.loco.position.set(locoSample.x, locoSample.y + 0.16, locoSample.z);
+      exRw.train.loco.rotation.order = 'YXZ';
+      exRw.train.loco.rotation.y = locoSample.yaw;
+      exRw.train.loco.rotation.z = locoSample.pitch;
+
+      exRw.train.wagons[0].position.set(w1Sample.x, w1Sample.y + 0.16, w1Sample.z);
+      exRw.train.wagons[0].rotation.order = 'YXZ';
+      exRw.train.wagons[0].rotation.y = w1Sample.yaw;
+      exRw.train.wagons[0].rotation.z = w1Sample.pitch;
+
+      exRw.train.wagons[1].position.set(w2Sample.x, w2Sample.y + 0.16, w2Sample.z);
+      exRw.train.wagons[1].rotation.order = 'YXZ';
+      exRw.train.wagons[1].rotation.y = w2Sample.yaw;
+      exRw.train.wagons[1].rotation.z = w2Sample.pitch;
+
+      if (this.inExpressTrain) {
+        this.playerPos.set(w1Sample.x, w1Sample.y + 1.8, w1Sample.z);
+        this.playerYaw = w1Sample.yaw + Math.PI / 2;
+        this.hudState.speedKmh = Math.round(trainSpeed * 3.6);
+      }
     }
   }
 
@@ -10865,7 +11344,7 @@ export class GameEngine {
       const px = this.playerPos.x;
       const py = this.playerPos.y;
       const pz = this.playerPos.z;
-      const interiors = this.world.getAllActiveInteriors();
+      const interiors = this.getActiveInteriors();
       for (let i = 0; i < interiors.length; i++) {
         const r = interiors[i];
         if (
@@ -10882,13 +11361,14 @@ export class GameEngine {
         }
       }
       if (!insideOrSheltered) {
-        const zones = this.world.getAllActiveInteractZones();
+        const zones = this.getActiveInteractZones();
         for (let i = 0; i < zones.length; i++) {
           const z = zones[i];
           if (
             z.type === 'bus_stop' ||
             z.type === 'bus_terminal' ||
             z.type === 'train_station' ||
+            z.type === 'express_train_station' ||
             z.type === 'cable_car_station' ||
             z.type === 'retail_shop' ||
             z.type === 'fish_market' ||
@@ -11404,7 +11884,7 @@ export class GameEngine {
 
     // Gather ALL nearby roofed interiors (Core City + procedural chunks + houses + skyscrapers + tents)
     // and roofed public shelters (gas station, bus stops, stations, shops) so rain/snow NEVER falls indoors!
-    const allInteriors = this.world.getAllActiveInteriors();
+    const allInteriors = this.getActiveInteriors();
     const shelterMinX: number[] = [];
     const shelterMaxX: number[] = [];
     const shelterMinZ: number[] = [];
@@ -11431,7 +11911,7 @@ export class GameEngine {
     }
 
     // Also include roofed public canopies (Gas Station, Bus Stops, Stations, Retail Shops, Tunnels)
-    const activeZones = this.world.getAllActiveInteractZones();
+    const activeZones = this.getActiveInteractZones();
     for (let i = 0; i < activeZones.length; i++) {
       const z = activeZones[i];
       if (Math.abs(z.x - px) > cullSpan + 10 || Math.abs(z.z - pz) > cullSpan + 10) continue;
@@ -11446,7 +11926,7 @@ export class GameEngine {
         halfX = 3.4;
         halfZ = 2.4;
         ceilH = 4.2;
-      } else if (z.type === 'train_station' || z.type === 'cable_car_station') {
+      } else if (z.type === 'train_station' || z.type === 'express_train_station' || z.type === 'cable_car_station') {
         halfX = 8.5;
         halfZ = 4.8;
         ceilH = (z.y ?? 0) + 5.6;
@@ -11688,6 +12168,16 @@ export class GameEngine {
       return;
     }
 
+    if (this.inExpressTrain) {
+      prompt = 'Sedang Naik Kereta Cepat Metropolitan · Tekan E untuk Turun';
+      actionType = 'express_train_ride';
+      this.hudState.nearbyPrompt = prompt;
+      this.hudState.nearbyActionType = actionType;
+      this.hudState.canEnterVehicle = false;
+      this.hudState.canFish = false;
+      return;
+    }
+
     if (this.inCableCar) {
       prompt = 'Sedang Naik Monorel / KRL Gantung · Tekan E untuk Turun';
       actionType = 'cable_car_ride';
@@ -11774,6 +12264,15 @@ export class GameEngine {
       if (Math.hypot(this.playerPos.x - rw.trainX, this.playerPos.z - rw.trainZ) < 16) {
         prompt = 'Kereta Wisata - Tekan (E) untuk Naik Kereta';
         actionType = 'train_station';
+      } else {
+        const exRw = this.world.expressRailway;
+        if (
+          Math.hypot(this.playerPos.x - exRw.trainX, this.playerPos.z - exRw.trainZ) < 18 &&
+          Math.abs(this.playerPos.y - exRw.trainY) < 4.0
+        ) {
+          prompt = 'Kereta Cepat Metropolitan - Tekan (E) untuk Naik';
+          actionType = 'express_train_station';
+        }
       }
     }
 
@@ -11868,6 +12367,7 @@ export class GameEngine {
     if (
       this.sittingBench ||
       this.inTrain ||
+      this.inExpressTrain ||
       this.inCableCar ||
       this.inFerrisWheel ||
       this.activeParkRide ||
@@ -12028,6 +12528,7 @@ export class GameEngine {
         if (
           !this.ridingDriverUid &&
           !this.inTrain &&
+          !this.inExpressTrain &&
           !this.inCableCar &&
           !this.inFerrisWheel &&
           !this.activeParkRide &&
@@ -12078,6 +12579,7 @@ export class GameEngine {
             // Logged-in user: whenever player stops after moving >= 3 building blocks, save position to localStorage
             const inTransientRide =
               this.inTrain ||
+              this.inExpressTrain ||
               this.inCableCar ||
               this.inFerrisWheel ||
               !!this.activeParkRide ||
@@ -12110,7 +12612,7 @@ export class GameEngine {
           if (
             (this.inFerrisWheel ||
               (this.activeParkRide && this.activeParkRide !== 'halfpipe') ||
-              ((this.inTrain || this.inCableCar) && this.hideCharacter)) &&
+              ((this.inTrain || this.inExpressTrain || this.inCableCar) && this.hideCharacter)) &&
             this.hudState.activeModal === 'none'
           ) {
             if (Math.abs(this.effectiveRight) > 0.04) {
@@ -12132,6 +12634,7 @@ export class GameEngine {
             !!this.activeVehicle ||
             !!this.ridingDriverUid ||
             this.inTrain ||
+            this.inExpressTrain ||
             this.inCableCar ||
             this.inFerrisWheel ||
             !!this.activeParkRide;
@@ -12156,6 +12659,7 @@ export class GameEngine {
           this.updateAbandonedVehicles(dt);
           this.updateTrafficLights(dt);
           this.updateRailway(dt);
+          this.updateExpressRailway(dt);
           this.updateCableCar(dt);
           this.updateNPCs(dt);
           this.updateWildlifeAndRides(dt, elapsed);
@@ -12208,7 +12712,7 @@ export class GameEngine {
             curActiveMission && !curActiveMission.completed && curActiveMission.timeLimitSec
               ? Math.ceil(curActiveMission.timeLeftSec ?? curActiveMission.timeLimitSec)
               : null;
-          if (!this.inTrain && !this.inCableCar && !this.ridingDriverUid) {
+          if (!this.inTrain && !this.inExpressTrain && !this.inCableCar && !this.ridingDriverUid) {
             this.hudState.speedKmh = this.activeVehicle ? Math.round(Math.abs(this.activeVehicle.speed) * 3.6) : 0;
           }
           if (this.activeVehicle) {
@@ -12238,6 +12742,10 @@ export class GameEngine {
           this.hudState.trainPos = {
             x: Number(this.world.railway.trainX.toFixed(1)),
             z: Number(this.world.railway.trainZ.toFixed(1)),
+          };
+          this.hudState.expressTrainPos = {
+            x: Number(this.world.expressRailway.trainX.toFixed(1)),
+            z: Number(this.world.expressRailway.trainZ.toFixed(1)),
           };
           this.hudState.cableCarPos = {
             x: Number(this.world.cableCar.leadX.toFixed(1)),

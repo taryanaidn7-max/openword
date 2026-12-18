@@ -669,6 +669,7 @@ export interface InteractZone {
     | 'delivery_dropoff'
     | 'secret_spot'
     | 'train_station'
+    | 'express_train_station'
     | 'cable_car_station'
     | 'courier_pickup'
     | 'courier_dropoff'
@@ -798,6 +799,9 @@ export interface GameHUDState {
   inTrain: boolean;
   trainStationName: string;
   trainSpeedBoost: boolean;
+  inExpressTrain: boolean;
+  expressTrainStationName: string;
+  expressTrainSpeedBoost: boolean;
   inCableCar: boolean;
   cableCarStationName: string;
   cableCarSpeedBoost: boolean;
@@ -859,6 +863,7 @@ export interface GameHUDState {
   hasDeliveryPackage: boolean;
   playerPos: { x: number; z: number; rot: number };
   trainPos: { x: number; z: number };
+  expressTrainPos: { x: number; z: number };
   cableCarPos: { x: number; z: number };
   trainWarning: boolean;
   ownedVehicles: VehicleType[];
@@ -889,6 +894,7 @@ export interface GameHUDState {
   worldMode: WorldMode;
   activePersonalCity: PersonalCityMeta | null;
   personalCityObjects: CityBuildObject[];
+  selectedPersonalCityLotId: string | null;
   vaultProtected: boolean;
   bankBalance: number;
   level: number;

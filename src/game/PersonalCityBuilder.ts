@@ -1,11 +1,118 @@
 import * as THREE from 'three';
-import { CityBuildObject, ColliderBox, InteractZone } from './types';
-import { getBilingualSignMaterial, getPBRMat } from './AssetBuilder';
+import { CityBuildObject, ColliderBox, ElevatorDef, InteractZone } from './types';
+import {
+  buildKotaUtamaResidentialHouse,
+  createEnterableSkyscraper,
+  getBilingualSignMaterial,
+  getPBRMat,
+} from './AssetBuilder';
+import { InteriorBounds, WalkableSurface, evaluateWalkableSurfaceY } from './ChunkManager';
+
+export interface PersonalCityLotDef {
+  id: string;
+  label: string;
+  district: string;
+  x: number;
+  z: number;
+  halfW: number;
+  halfD: number;
+}
+
+export const PERSONAL_CITY_BLOCKS: PersonalCityLotDef[] = [
+  // Blok Jalan Utama Barat (X = -20, menghadap Timur +X ke Jalan Utama)
+  { id: 'lot_w1', label: 'Blok B1', district: 'Boulevard Barat', x: -20, z: -86, halfW: 10, halfD: 10 },
+  { id: 'lot_w2', label: 'Blok B2', district: 'Boulevard Barat', x: -20, z: -62, halfW: 10, halfD: 10 },
+  { id: 'lot_w3', label: 'Blok B3', district: 'Boulevard Barat', x: -20, z: -38, halfW: 10, halfD: 10 },
+  { id: 'lot_w4', label: 'Blok B4', district: 'Boulevard Barat', x: -20, z: -14, halfW: 10, halfD: 10 },
+  { id: 'lot_w5', label: 'Blok B5', district: 'Boulevard Barat', x: -20, z: 10, halfW: 10, halfD: 10 },
+  // Blok Jalan Utama Timur (X = +20, menghadap Barat -X ke Jalan Utama)
+  { id: 'lot_e1', label: 'Blok T1', district: 'Boulevard Timur', x: 20, z: -86, halfW: 10, halfD: 10 },
+  { id: 'lot_e2', label: 'Blok T2', district: 'Boulevard Timur', x: 20, z: -62, halfW: 10, halfD: 10 },
+  { id: 'lot_e3', label: 'Blok T3', district: 'Boulevard Timur', x: 20, z: -38, halfW: 10, halfD: 10 },
+  { id: 'lot_e4', label: 'Blok T4', district: 'Boulevard Timur', x: 20, z: -14, halfW: 10, halfD: 10 },
+  { id: 'lot_e5', label: 'Blok T5', district: 'Boulevard Timur', x: 20, z: 10, halfW: 10, halfD: 10 },
+  // Blok Sisi Barat Luar (X = -46)
+  { id: 'lot_ww1', label: 'Blok BB1', district: 'Sektor Barat', x: -46, z: -86, halfW: 10, halfD: 10 },
+  { id: 'lot_ww2', label: 'Blok BB2', district: 'Sektor Barat', x: -46, z: -62, halfW: 10, halfD: 10 },
+  { id: 'lot_ww3', label: 'Blok BB3', district: 'Sektor Barat', x: -46, z: -38, halfW: 10, halfD: 10 },
+  { id: 'lot_ww4', label: 'Blok BB4', district: 'Sektor Barat', x: -46, z: -14, halfW: 10, halfD: 10 },
+  { id: 'lot_ww5', label: 'Blok BB5', district: 'Sektor Barat', x: -46, z: 10, halfW: 10, halfD: 10 },
+  // Blok Sisi Timur Luar (X = +46)
+  { id: 'lot_ee1', label: 'Blok TT1', district: 'Sektor Timur', x: 46, z: -86, halfW: 10, halfD: 10 },
+  { id: 'lot_ee2', label: 'Blok TT2', district: 'Sektor Timur', x: 46, z: -62, halfW: 10, halfD: 10 },
+  { id: 'lot_ee3', label: 'Blok TT3', district: 'Sektor Timur', x: 46, z: -38, halfW: 10, halfD: 10 },
+  { id: 'lot_ee4', label: 'Blok TT4', district: 'Sektor Timur', x: 46, z: -14, halfW: 10, halfD: 10 },
+  { id: 'lot_ee5', label: 'Blok TT5', district: 'Sektor Timur', x: 46, z: 10, halfW: 10, halfD: 10 },
+  // Blok Bundaran Selatan (Z = +50, menghadap Utara -Z ke Bundaran Jalan)
+  { id: 'lot_s1', label: 'Blok S1', district: 'Bundaran Selatan', x: -36, z: 50, halfW: 10, halfD: 10 },
+  { id: 'lot_s2', label: 'Blok S2', district: 'Bundaran Selatan', x: -12, z: 50, halfW: 10, halfD: 10 },
+  { id: 'lot_s3', label: 'Blok S3', district: 'Bundaran Selatan', x: 12, z: 50, halfW: 10, halfD: 10 },
+  { id: 'lot_s4', label: 'Blok S4', district: 'Bundaran Selatan', x: 36, z: 50, halfW: 10, halfD: 10 },
+];
+
+/**
+ * Computes the 90-degree snapped rotation.y yaw so a building's front doorway (local +Z)
+ * faces directly toward the nearest road centerline (starter boulevard, turnaround plaza,
+ * or any user-placed road_segment).
+ */
+export function getPersonalCityRoadFacingYaw(
+  x: number,
+  z: number,
+  placedObjects: CityBuildObject[] = []
+): number {
+  // Nearest point on central starter road (X = 0, Z in [-106..27])
+  const clampedZ = THREE.MathUtils.clamp(z, -106, 27);
+  let bestX = 0;
+  let bestZ = clampedZ;
+  let bestDistSq = x * x + (z - clampedZ) * (z - clampedZ);
+
+  // Also check South roundabout plaza perimeter (center (0, 27), radius 9.5)
+  const dPlaza = Math.hypot(x, z - 27);
+  if (dPlaza > 0.5) {
+    const px = (x / dPlaza) * 9.5;
+    const pz = 27 + ((z - 27) / dPlaza) * 9.5;
+    const pDistSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (pDistSq < bestDistSq) {
+      bestDistSq = pDistSq;
+      bestX = px;
+      bestZ = pz;
+    }
+  }
+
+  // Also check any custom placed road segments (12m long along their local Z axis)
+  for (let i = 0; i < placedObjects.length; i++) {
+    const obj = placedObjects[i];
+    if (obj.kind !== 'road_segment') continue;
+    const ry = obj.rotY || 0;
+    const dirX = Math.sin(ry);
+    const dirZ = Math.cos(ry);
+    const proj = THREE.MathUtils.clamp((x - obj.x) * dirX + (z - obj.z) * dirZ, -6, 6);
+    const rx = obj.x + dirX * proj;
+    const rz = obj.z + dirZ * proj;
+    const dSq = (x - rx) * (x - rx) + (z - rz) * (z - rz);
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestX = rx;
+      bestZ = rz;
+    }
+  }
+
+  // For South Plaza lots south of Z=34 without a closer custom side road, uniformly face North (-Z) toward the boulevard plaza
+  if (z >= 34 && bestX === 0 && bestZ === 27) {
+    return Math.PI;
+  }
+
+  const rawYaw = Math.atan2(bestX - x, bestZ - z);
+  return Math.round(rawYaw / (Math.PI / 2)) * (Math.PI / 2);
+}
 
 export interface PersonalCityContext {
   group: THREE.Group;
   placedObjectsGroup: THREE.Group;
   colliders: ColliderBox[];
+  walkables: WalkableSurface[];
+  interiors: InteriorBounds[];
+  elevators: ElevatorDef[];
   interactZones: InteractZone[];
   bounds: {
     minX: number;
@@ -13,8 +120,10 @@ export interface PersonalCityContext {
     minZ: number;
     maxZ: number;
   };
-  getGroundHeight: (x: number, z: number) => number;
+  getGroundHeight: (x: number, z: number, refY?: number) => number;
   syncPlacedObjects: (objects: CityBuildObject[]) => void;
+  setSelectedLot: (lotId: string | null, objects?: CityBuildObject[]) => void;
+  setBuilderOverlayVisible: (visible: boolean) => void;
 }
 
 export const PERSONAL_CITY_SPAWN = {
@@ -582,10 +691,10 @@ export function buildPersonalCityValley(): PersonalCityContext {
     group.add(edge);
   }
 
-  // Friendly Starter Valley Signboard beside the entrance road
+  // Friendly Starter Valley Signboard beside the entrance road (clear of all buildable lots)
   const postMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7, metalness: 0.2 });
   const welcomeSignGroup = new THREE.Group();
-  welcomeSignGroup.position.set(11.5, 0, -76);
+  welcomeSignGroup.position.set(11.5, 0, -103);
   welcomeSignGroup.rotation.y = -0.35;
   const pL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 4.2, 8), postMat);
   pL.position.set(-2.2, 2.1, 0);
@@ -595,7 +704,14 @@ export function buildPersonalCityValley(): PersonalCityContext {
   board.position.set(0, 3.6, 0);
   const boardFace = new THREE.Mesh(
     new THREE.PlaneGeometry(5.3, 1.85),
-    getBilingualSignMaterial('LEMBAH KOTA PRIBADI', 'LAHAN SIAP BANGUN 240×240m', '#064e3b', '#ecfdf5')
+    getBilingualSignMaterial(
+      'pc_welcome',
+      'LEMBAH KOTA PRIBADI',
+      'PERSONAL CITY VALLEY',
+      '#065f46',
+      'LAHAN SIAP BANGUN 240×240M',
+      '240×240M BUILDABLE LAND'
+    )
   );
   boardFace.position.set(0, 3.6, 0.13);
   welcomeSignGroup.add(pL, pR, board, boardFace);
@@ -713,48 +829,198 @@ export function buildPersonalCityValley(): PersonalCityContext {
     { minX: 14, maxX: 128, minZ: -128, maxZ: -119, maxY: 20 }
   );
 
-  const getGroundHeight = (x: number, z: number): number => {
+  const walkables: WalkableSurface[] = [];
+  const interiors: InteriorBounds[] = [];
+  const elevators: ElevatorDef[] = [];
+
+  const getGroundHeight = (x: number, z: number, refY?: number): number => {
+    let h = 0.0;
     // Inside central asphalt road or roundabout plaza
-    if (Math.abs(x) <= 4.5 && z >= -134 && z <= 27) return 0.16;
-    if (Math.hypot(x, z - 27) <= 9.5) return 0.16;
+    if (Math.abs(x) <= 4.5 && z >= -134 && z <= 27) h = 0.16;
+    else if (Math.hypot(x, z - 27) <= 9.5) h = 0.16;
     // Compacted earth shoulders or tunnel approach
-    if (Math.abs(x) <= 8.7 && z >= -134 && z <= 27) return 0.12;
-    if (Math.hypot(x, z - 27) <= 14.0) return 0.12;
-    return 0.0;
+    else if (Math.abs(x) <= 8.7 && z >= -134 && z <= 27) h = 0.12;
+    else if (Math.hypot(x, z - 27) <= 14.0) h = 0.12;
+
+    const maxStepY = refY !== undefined ? refY + 1.35 : h + 2.5;
+    for (let i = 0; i < walkables.length; i++) {
+      const w = walkables[i];
+      if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) {
+        const sy = evaluateWalkableSurfaceY(w, x, z);
+        if (sy <= maxStepY && sy > h) {
+          h = sy;
+        }
+      }
+    }
+    return h;
+  };
+
+  // Interactive 3D Parcel Lot Outlines + Front-Door Road Orientation Arrow
+  const lotsOverlayGroup = new THREE.Group();
+  lotsOverlayGroup.name = 'PersonalCityLotsOverlay';
+  lotsOverlayGroup.visible = false;
+  group.add(lotsOverlayGroup);
+
+  const freeBorderMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.45 });
+  const occupiedBorderMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.28 });
+  const selectedBorderMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92 });
+  const selectedFillMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.16 });
+  const arrowMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 1.1,
+    roughness: 0.25,
+  });
+
+  const lotVisuals = new Map<string, { borderMeshes: THREE.Mesh[]; fillMesh: THREE.Mesh }>();
+  for (const lot of PERSONAL_CITY_BLOCKS) {
+    const lotGrp = new THREE.Group();
+    lotGrp.position.set(lot.x, 0.04, lot.z);
+    const w = lot.halfW * 2;
+    const d = lot.halfD * 2;
+    const t = 0.28;
+    const topBar = new THREE.Mesh(new THREE.PlaneGeometry(w, t), freeBorderMat);
+    topBar.rotation.x = -Math.PI / 2;
+    topBar.position.set(0, 0, -lot.halfD + t * 0.5);
+    const botBar = topBar.clone();
+    botBar.position.set(0, 0, lot.halfD - t * 0.5);
+    const leftBar = new THREE.Mesh(new THREE.PlaneGeometry(t, d), freeBorderMat);
+    leftBar.rotation.x = -Math.PI / 2;
+    leftBar.position.set(-lot.halfW + t * 0.5, 0, 0);
+    const rightBar = leftBar.clone();
+    rightBar.position.set(lot.halfW - t * 0.5, 0, 0);
+
+    const fillMesh = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.6, d - 0.6), selectedFillMat);
+    fillMesh.rotation.x = -Math.PI / 2;
+    fillMesh.position.y = -0.005;
+    fillMesh.visible = false;
+
+    lotGrp.add(topBar, botBar, leftBar, rightBar, fillMesh);
+    lotsOverlayGroup.add(lotGrp);
+    lotVisuals.set(lot.id, { borderMeshes: [topBar, botBar, leftBar, rightBar], fillMesh });
+  }
+
+  // Glowing 3D Arrow indicating where the selected lot's front door will face (toward nearest road!)
+  const selectedArrowGroup = new THREE.Group();
+  selectedArrowGroup.visible = false;
+  const arrowShaft = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.14, 3.2), arrowMat);
+  arrowShaft.position.set(0, 0.12, 1.8);
+  const arrowTip = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.8, 4), arrowMat);
+  arrowTip.rotation.x = Math.PI / 2;
+  arrowTip.rotation.y = Math.PI / 4;
+  arrowTip.position.set(0, 0.14, 4.1);
+  selectedArrowGroup.add(arrowShaft, arrowTip);
+  lotsOverlayGroup.add(selectedArrowGroup);
+
+  let currentSelectedLotId: string | null = null;
+  let lastPlacedObjectsRef: CityBuildObject[] = [];
+
+  const refreshLotVisuals = (lotId: string | null, objects: CityBuildObject[]) => {
+    for (const lot of PERSONAL_CITY_BLOCKS) {
+      const vis = lotVisuals.get(lot.id);
+      if (!vis) continue;
+      const isSelected = lot.id === lotId;
+      const isOccupied = objects.some(
+        (o) =>
+          o.kind !== 'road_segment' &&
+          o.kind !== 'street_lamp' &&
+          Math.abs(o.x - lot.x) < lot.halfW * 0.85 &&
+          Math.abs(o.z - lot.z) < lot.halfD * 0.85
+      );
+      const targetMat = isSelected ? selectedBorderMat : isOccupied ? occupiedBorderMat : freeBorderMat;
+      for (const bm of vis.borderMeshes) {
+        bm.material = targetMat;
+      }
+      vis.fillMesh.visible = isSelected;
+    }
+
+    const activeLot = lotId ? PERSONAL_CITY_BLOCKS.find((l) => l.id === lotId) : null;
+    if (activeLot) {
+      const yaw = getPersonalCityRoadFacingYaw(activeLot.x, activeLot.z, objects);
+      selectedArrowGroup.position.set(activeLot.x, 0.08, activeLot.z);
+      selectedArrowGroup.rotation.y = yaw;
+      selectedArrowGroup.visible = true;
+    } else {
+      selectedArrowGroup.visible = false;
+    }
+  };
+
+  const setSelectedLot = (lotId: string | null, objects?: CityBuildObject[]) => {
+    currentSelectedLotId = lotId;
+    if (objects) lastPlacedObjectsRef = objects;
+    refreshLotVisuals(currentSelectedLotId, lastPlacedObjectsRef);
+  };
+
+  const setBuilderOverlayVisible = (visible: boolean) => {
+    lotsOverlayGroup.visible = visible;
+    if (visible) {
+      refreshLotVisuals(currentSelectedLotId, lastPlacedObjectsRef);
+    }
   };
 
   const baseCollidersCount = colliders.length;
+  const baseZonesCount = interactZones.length;
   const placedObjectsGroup = new THREE.Group();
   placedObjectsGroup.name = 'PersonalCityPlacedObjects';
   group.add(placedObjectsGroup);
 
   const syncPlacedObjects = (objects: CityBuildObject[]) => {
+    lastPlacedObjectsRef = objects;
     while (placedObjectsGroup.children.length > 0) {
       placedObjectsGroup.remove(placedObjectsGroup.children[0]);
     }
     colliders.length = baseCollidersCount;
+    interactZones.length = baseZonesCount;
+    walkables.length = 0;
+    interiors.length = 0;
+    elevators.length = 0;
 
     for (const obj of objects) {
-      const built = createPersonalCityObjectMesh(obj);
-      built.group.position.set(obj.x, 0, obj.z);
-      built.group.rotation.y = obj.rotY || 0;
-      placedObjectsGroup.add(built.group);
-      if (built.halfW > 0 && built.halfD > 0) {
-        colliders.push({
-          minX: obj.x - built.halfW,
-          maxX: obj.x + built.halfW,
-          minZ: obj.z - built.halfD,
-          maxZ: obj.z + built.halfD,
-          maxY: built.height,
-        });
+      const built = createPersonalCityObjectMesh(obj, objects);
+      if (built.worldPositioned) {
+        placedObjectsGroup.add(built.group);
+      } else {
+        built.group.position.set(obj.x, 0, obj.z);
+        built.group.rotation.y = obj.rotY || 0;
+        placedObjectsGroup.add(built.group);
+        if (built.halfW > 0 && built.halfD > 0) {
+          colliders.push({
+            minX: obj.x - built.halfW,
+            maxX: obj.x + built.halfW,
+            minZ: obj.z - built.halfD,
+            maxZ: obj.z + built.halfD,
+            maxY: built.height,
+          });
+        }
+      }
+
+      if (built.colliders) {
+        for (const c of built.colliders) colliders.push(c);
+      }
+      if (built.walkables) {
+        for (const w of built.walkables) walkables.push(w);
+      }
+      if (built.interiors) {
+        for (const room of built.interiors) interiors.push(room);
+      }
+      if (built.interactZones) {
+        for (const z of built.interactZones) interactZones.push(z);
+      }
+      if (built.elevator) {
+        elevators.push(built.elevator);
       }
     }
+
+    refreshLotVisuals(currentSelectedLotId, objects);
   };
 
   return {
     group,
     placedObjectsGroup,
     colliders,
+    walkables,
+    interiors,
+    elevators,
     interactZones,
     bounds: {
       minX: -120,
@@ -764,26 +1030,32 @@ export function buildPersonalCityValley(): PersonalCityContext {
     },
     getGroundHeight,
     syncPlacedObjects,
+    setSelectedLot,
+    setBuilderOverlayVisible,
   };
 }
 
-function createPersonalCityObjectMesh(obj: CityBuildObject): {
+interface BuiltPersonalCityObject {
   group: THREE.Group;
   halfW: number;
   halfD: number;
   height: number;
-} {
+  worldPositioned?: boolean;
+  colliders?: ColliderBox[];
+  walkables?: WalkableSurface[];
+  interiors?: InteriorBounds[];
+  interactZones?: InteractZone[];
+  elevator?: ElevatorDef;
+}
+
+function createPersonalCityObjectMesh(
+  obj: CityBuildObject,
+  allObjects: CityBuildObject[]
+): BuiltPersonalCityObject {
   const g = new THREE.Group();
   const lvl = Math.max(1, Math.min(5, Math.floor(obj.level || 1)));
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    roughness: 0.2,
-    metalness: 0.65,
-    emissive: 0x0c4a6e,
-    emissiveIntensity: 0.25,
-  });
-  const doorMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+  // Always orient placed buildings' front doorways toward the nearest road if rotY isn't explicitly aimed or needs consistency
+  const yaw = typeof obj.rotY === 'number' ? obj.rotY : getPersonalCityRoadFacingYaw(obj.x, obj.z, allObjects);
 
   switch (obj.kind) {
     case 'road_segment': {
@@ -866,281 +1138,253 @@ function createPersonalCityObjectMesh(obj: CityBuildObject): {
       return { group: g, halfW: 3.4, halfD: 3.4, height: spireH + 1.4 };
     }
 
-    case 'office_tower': {
-      const h = 11.0 + lvl * 4.2;
-      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.35 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(10.0, h, 9.2), bodyMat);
-      body.position.y = h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-      const stories = 2 + lvl;
-      for (let s = 0; s < stories; s++) {
-        const wy = 2.6 + s * ((h - 3.6) / Math.max(1, stories));
-        const band = new THREE.Mesh(new THREE.BoxGeometry(10.18, 1.35, 9.38), glassMat);
-        band.position.y = wy;
-        g.add(band);
-      }
-      const crown = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.4, 6.4), trimMat);
-      crown.position.y = h + 0.7;
-      g.add(crown);
-      return { group: g, halfW: 5.1, halfD: 4.7, height: h + 1.5 };
-    }
-
-    case 'hospital_clinic': {
-      const h = 5.2 + lvl * 1.4;
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
-      const redCrossMat = new THREE.MeshStandardMaterial({
-        color: 0xef4444,
-        emissive: 0xdc2626,
-        emissiveIntensity: 0.65,
-      });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(11.0, h, 8.6), wallMat);
-      body.position.y = h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-      const winBand = new THREE.Mesh(new THREE.BoxGeometry(11.15, 1.35, 8.75), glassMat);
-      winBand.position.y = h * 0.62;
-      g.add(winBand);
-      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.65, 2.0, 0.22), redCrossMat);
-      crossV.position.set(0, h + 1.1, 4.1);
-      const crossH = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.65, 0.22), redCrossMat);
-      crossH.position.set(0, h + 1.1, 4.1);
-      g.add(crossV, crossH);
-      return { group: g, halfW: 5.6, halfD: 4.4, height: h + 2.2 };
-    }
-
-    case 'shop_mini':
-    case 'cafe_plaza': {
-      const isCafe = obj.kind === 'cafe_plaza';
-      const h = 4.2 + (lvl - 1) * 1.5;
-      const wallColor = isCafe ? 0xfef3c7 : 0xe0f2fe;
-      const accentColor = isCafe ? 0xd97706 : 0x0284c7;
-      const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.8 });
-      const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.55 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(8.8, h, 7.6), wallMat);
-      body.position.y = h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-      const awning = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.65, 1.6), accentMat);
-      awning.position.set(0, 3.1, 4.3);
-      g.add(awning);
-      const storefront = new THREE.Mesh(new THREE.BoxGeometry(6.8, 2.2, 0.16), glassMat);
-      storefront.position.set(0, 1.35, 3.82);
-      g.add(storefront);
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.55, 8.0), accentMat);
-      roof.position.y = h + 0.28;
-      g.add(roof);
-      return { group: g, halfW: 4.5, halfD: 4.0, height: h + 0.6 };
-    }
-
-    case 'villa_modern': {
-      const h = 4.8 + (lvl - 1) * 1.6;
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.72 });
-      const woodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.82 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(9.6, h, 8.2), wallMat);
-      body.position.y = h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-      const woodAccent = new THREE.Mesh(new THREE.BoxGeometry(3.4, h - 0.4, 8.36), woodMat);
-      woodAccent.position.set(-2.4, h / 2, 0);
-      g.add(woodAccent);
-      const balcony = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.32, 1.8), trimMat);
-      balcony.position.set(1.6, Math.min(h - 1.2, 3.2), 4.6);
-      g.add(balcony);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.8, 0.18), glassMat);
-      win.position.set(1.8, h * 0.58, 4.12);
-      g.add(win);
-      const door = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.4, 0.18), doorMat);
-      door.position.set(-2.4, 1.2, 4.18);
-      g.add(door);
-      return { group: g, halfW: 4.9, halfD: 4.3, height: h + 0.4 };
-    }
-
-    case 'house_small': {
-      const h = 3.5 + (lvl - 1) * 0.9;
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.82 });
-      const roofMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.78 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(6.8, h, 6.2), wallMat);
-      body.position.y = h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(5.2, 2.3, 4), roofMat);
-      roof.position.y = h + 1.15;
-      roof.rotation.y = Math.PI / 4;
-      roof.castShadow = true;
-      g.add(roof);
-      const porch = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.25, 1.4), trimMat);
-      porch.position.set(0, 0.14, 3.6);
-      g.add(porch);
-      const door = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.1, 0.16), doorMat);
-      door.position.set(0, 1.05, 3.12);
-      g.add(door);
-      for (const sx of [-1.9, 1.9]) {
-        const win = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 0.16), glassMat);
-        win.position.set(sx, 1.9, 3.12);
-        g.add(win);
-      }
-      return { group: g, halfW: 3.6, halfD: 3.4, height: h + 2.3 };
-    }
-
+    // =========================================================================
+    // KOTA UTAMA RESIDENTIAL HOUSES (Lantai 1, Lantai 2, Lantai 3)
+    // =========================================================================
+    case 'house_cozy':
+    case 'house_small':
     case 'house_medium': {
-      const h = 4.2 + (lvl - 1) * 1.1;
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.78 });
-      const roofMat = new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.75 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(9.2, h, 7.6), wallMat);
-      body.position.y = h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(3.6, h * 0.85, 5.2), trimMat);
-      wing.position.set(4.8, (h * 0.85) / 2, 0.6);
-      wing.castShadow = true;
-      g.add(wing);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(6.8, 2.6, 4), roofMat);
-      roof.position.y = h + 1.3;
-      roof.rotation.y = Math.PI / 4;
-      roof.castShadow = true;
-      g.add(roof);
-      const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 0.18), doorMat);
-      door.position.set(-1.0, 1.1, 3.82);
-      g.add(door);
-      for (const sx of [-3.0, 1.5]) {
-        const win = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.4, 0.18), glassMat);
-        win.position.set(sx, 2.1, 3.82);
-        g.add(win);
-      }
-      return { group: g, halfW: 5.5, halfD: 4.0, height: h + 2.6 };
+      const palette =
+        obj.kind === 'house_small'
+          ? { wall: 0xfde68a, roof: 0xb91c1c, accent: 0x7c2d12, w: 9.4, d: 8.4, label: 'Rumah Sederhana 1 Lt' }
+          : obj.kind === 'house_medium'
+          ? { wall: 0xe0f2fe, roof: 0x0369a1, accent: 0x1e3a8a, w: 10.6, d: 9.4, label: 'Rumah Keluarga 1 Lt' }
+          : { wall: 0xfef3c7, roof: 0xc2410c, accent: 0x78350f, w: 10.0, d: 9.0, label: 'Rumah Hangat 1 Lt' };
+      const res = buildKotaUtamaResidentialHouse({
+        id: `pc_${obj.objectId}`,
+        x: obj.x,
+        y: 0,
+        z: obj.z,
+        rotY: yaw,
+        floors: 1,
+        width: palette.w,
+        depth: palette.d,
+        wallColor: palette.wall,
+        roofColor: palette.roof,
+        accentColor: palette.accent,
+        houseLabel: palette.label,
+      });
+      return {
+        group: res.group,
+        halfW: res.halfW,
+        halfD: res.halfD,
+        height: res.height,
+        worldPositioned: true,
+        colliders: res.colliders,
+        walkables: res.walkables,
+        interiors: res.interiors,
+        interactZones: res.interactZones,
+      };
     }
 
-    case 'house_2f': {
-      const floorH = 3.4 + (lvl - 1) * 0.45;
-      const h = floorH * 2;
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.74 });
-      const accentMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.68 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(9.4, h, 8.2), wallMat);
-      body.position.y = h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.35, 8.6), accentMat);
-      slab.position.y = floorH;
-      g.add(slab);
-      const balcony = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.28, 1.8), trimMat);
-      balcony.position.set(0, floorH + 0.15, 4.6);
-      g.add(balcony);
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.5, 8.6), accentMat);
-      roof.position.y = h + 0.25;
-      g.add(roof);
-      for (let f = 0; f < 2; f++) {
-        const wy = 1.9 + f * floorH;
-        for (const sx of [-2.6, 2.6]) {
-          const win = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.4, 0.18), glassMat);
-          win.position.set(sx, wy, 4.12);
-          g.add(win);
-        }
-      }
-      const door = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.3, 0.18), doorMat);
-      door.position.set(0, 1.15, 4.14);
-      g.add(door);
-      return { group: g, halfW: 4.9, halfD: 4.4, height: h + 0.6 };
+    case 'house_2f':
+    case 'villa_modern': {
+      const isVilla = obj.kind === 'villa_modern';
+      const res = buildKotaUtamaResidentialHouse({
+        id: `pc_${obj.objectId}`,
+        x: obj.x,
+        y: 0,
+        z: obj.z,
+        rotY: yaw,
+        floors: 2,
+        width: isVilla ? 11.2 : 10.6,
+        depth: isVilla ? 9.6 : 9.4,
+        wallColor: isVilla ? 0xf1f5f9 : 0xfef3c7,
+        roofColor: isVilla ? 0x0f766e : 0xb45309,
+        accentColor: isVilla ? 0x134e4a : 0x78350f,
+        houseLabel: isVilla ? 'Vila Modern 2 Lantai' : 'Rumah Kota 2 Lantai',
+      });
+      return {
+        group: res.group,
+        halfW: res.halfW,
+        halfD: res.halfD,
+        height: res.height,
+        worldPositioned: true,
+        colliders: res.colliders,
+        walkables: res.walkables,
+        interiors: res.interiors,
+        interactZones: res.interactZones,
+      };
     }
 
     case 'house_3f': {
-      const floorH = 3.2 + (lvl - 1) * 0.35;
-      const h = floorH * 3;
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0xfef2f2, roughness: 0.72 });
-      const accentMat = new THREE.MeshStandardMaterial({ color: 0x9f1239, roughness: 0.65 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(9.6, h, 8.4), wallMat);
-      body.position.y = h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-      for (let f = 1; f <= 3; f++) {
-        const band = new THREE.Mesh(new THREE.BoxGeometry(9.9, 0.28, 8.7), accentMat);
-        band.position.y = f * floorH;
-        g.add(band);
-      }
-      for (let f = 0; f < 3; f++) {
-        const wy = 1.8 + f * floorH;
-        const winBand = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.35, 0.18), glassMat);
-        winBand.position.set(0, wy, 4.22);
-        g.add(winBand);
-      }
-      const penthouse = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.5, 5.2), trimMat);
-      penthouse.position.y = h + 0.75;
-      g.add(penthouse);
-      const door = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.3, 0.2), doorMat);
-      door.position.set(0, 1.15, 4.24);
-      g.add(door);
-      return { group: g, halfW: 5.0, halfD: 4.5, height: h + 1.6 };
+      const res = buildKotaUtamaResidentialHouse({
+        id: `pc_${obj.objectId}`,
+        x: obj.x,
+        y: 0,
+        z: obj.z,
+        rotY: yaw,
+        floors: 3,
+        width: 11.0,
+        depth: 9.6,
+        wallColor: 0xfef2f2,
+        roofColor: 0x9f1239,
+        accentColor: 0x4c0519,
+        houseLabel: 'Rumah Mewah 3 Lantai',
+      });
+      return {
+        group: res.group,
+        halfW: res.halfW,
+        halfD: res.halfD,
+        height: res.height,
+        worldPositioned: true,
+        colliders: res.colliders,
+        walkables: res.walkables,
+        interiors: res.interiors,
+        interactZones: res.interactZones,
+      };
     }
 
+    // =========================================================================
+    // KOTA UTAMA APARTMENTS & SKYSCRAPERS (4F, 6F, 8F + Offices/Commercial)
+    // =========================================================================
     case 'apt_4f':
     case 'apt_6f':
-    case 'apt_8f': {
-      const floors = obj.kind === 'apt_8f' ? 8 : obj.kind === 'apt_6f' ? 6 : 4;
-      const floorH = 3.15;
-      const h = floors * floorH + (lvl - 1) * 1.1;
-      const width = floors >= 8 ? 12.2 : floors >= 6 ? 11.2 : 10.4;
-      const depth = floors >= 8 ? 10.2 : 9.4;
-      const bodyColor = floors >= 8 ? 0x1e293b : floors >= 6 ? 0x334155 : 0x475569;
-      const accentColor = floors >= 8 ? 0x0284c7 : floors >= 6 ? 0x0ea5e9 : 0x38bdf8;
-      const wallMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.52, metalness: 0.25 });
-      const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.4, metalness: 0.35 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(width, h, depth), wallMat);
-      body.position.y = h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-      for (let f = 0; f < floors; f++) {
-        const wy = 2.0 + f * floorH;
-        const winBand = new THREE.Mesh(new THREE.BoxGeometry(width + 0.18, 1.35, depth + 0.18), glassMat);
-        winBand.position.y = wy;
-        g.add(winBand);
-        if (f > 0 && f % 2 === 0) {
-          const balcony = new THREE.Mesh(new THREE.BoxGeometry(width * 0.65, 0.24, 1.1), trimMat);
-          balcony.position.set(0, wy - 0.78, depth / 2 + 0.45);
-          g.add(balcony);
-        }
-      }
-      const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.4, 2.2), accentMat);
-      canopy.position.set(0, 3.0, depth / 2 + 0.9);
-      g.add(canopy);
-      const roofCrown = new THREE.Mesh(new THREE.BoxGeometry(width * 0.72, 1.2, depth * 0.72), accentMat);
-      roofCrown.position.y = h + 0.6;
-      g.add(roofCrown);
-      return { group: g, halfW: width / 2 + 0.2, halfD: depth / 2 + 0.6, height: h + 1.3 };
+    case 'apt_8f':
+    case 'office_tower': {
+      const numFloors =
+        obj.kind === 'apt_8f'
+          ? 8
+          : obj.kind === 'apt_6f'
+          ? 6
+          : obj.kind === 'apt_4f'
+          ? 4
+          : 4 + Math.min(3, lvl - 1);
+      const width = numFloors >= 8 ? 16.5 : numFloors >= 6 ? 15.5 : 14.5;
+      const depth = numFloors >= 8 ? 15.5 : numFloors >= 6 ? 14.5 : 13.5;
+      const bodyColor =
+        obj.kind === 'office_tower'
+          ? 0x1e293b
+          : numFloors >= 8
+          ? 0x0f172a
+          : numFloors >= 6
+          ? 0x334155
+          : 0x475569;
+      const accentColor =
+        obj.kind === 'office_tower'
+          ? 0xf59e0b
+          : numFloors >= 8
+          ? 0x0284c7
+          : numFloors >= 6
+          ? 0x0ea5e9
+          : 0x38bdf8;
+      const modelVariant =
+        obj.kind === 'office_tower'
+          ? 'chamfer_prism'
+          : numFloors >= 8
+          ? 'stepped_spire'
+          : numFloors >= 6
+          ? 'cantilever_modern'
+          : 'standard';
+      const title =
+        obj.kind === 'office_tower'
+          ? 'Menara Perkantoran'
+          : `Apartemen Kota ${numFloors} Lt`;
+      const sky = createEnterableSkyscraper({
+        id: `pc_${obj.objectId}`,
+        name: title,
+        nameEn: obj.kind === 'office_tower' ? 'Office Tower' : `City Apartment ${numFloors}F`,
+        x: obj.x,
+        y: 0,
+        z: obj.z,
+        rotY: yaw,
+        width,
+        depth,
+        numFloors,
+        floorHeight: 4.4,
+        bodyColor,
+        accentColor,
+        windowStyle: numFloors >= 8 ? 'panoramic' : numFloors >= 6 ? 'tall_narrow' : 'grid',
+        modelVariant,
+      });
+      return {
+        group: sky.group,
+        halfW: width * 0.5 + 0.4,
+        halfD: depth * 0.5 + 0.4,
+        height: numFloors * 4.4 + 2.0,
+        worldPositioned: true,
+        colliders: sky.colliders,
+        walkables: sky.walkables,
+        interiors: sky.interiors,
+        interactZones: sky.interactZones,
+        elevator: sky.elevator,
+      };
     }
 
-    case 'house_cozy':
+    case 'hospital_clinic': {
+      const floors = 2 + Math.min(2, lvl - 1);
+      const sky = createEnterableSkyscraper({
+        id: `pc_${obj.objectId}`,
+        name: 'Klinik & RS Kota',
+        nameEn: 'City Medical Clinic',
+        x: obj.x,
+        y: 0,
+        z: obj.z,
+        rotY: yaw,
+        width: 14.8,
+        depth: 12.8,
+        numFloors: floors,
+        floorHeight: 4.5,
+        bodyColor: 0xf8fafc,
+        accentColor: 0xef4444,
+        windowStyle: 'grid',
+        modelVariant: 'standard',
+      });
+      const redCrossMat = getPBRMat('pcClinicCross', 0xef4444, 0.3, 0.2, 0xdc2626, 0.65);
+      const topY = floors * 4.5 + 1.4;
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.65, 2.0, 0.24), redCrossMat);
+      crossV.position.set(0, topY, 6.45);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.65, 0.24), redCrossMat);
+      crossH.position.set(0, topY, 6.45);
+      sky.group.add(crossV, crossH);
+      return {
+        group: sky.group,
+        halfW: 7.6,
+        halfD: 6.6,
+        height: topY + 1.2,
+        worldPositioned: true,
+        colliders: sky.colliders,
+        walkables: sky.walkables,
+        interiors: sky.interiors,
+        interactZones: sky.interactZones,
+        elevator: sky.elevator,
+      };
+    }
+
+    case 'shop_mini':
+    case 'cafe_plaza':
     default: {
-      const h = 3.8 + (lvl - 1) * 1.3;
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0xfefce8, roughness: 0.84 });
-      const roofMat = new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.82 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(7.6, h, 6.8), wallMat);
-      body.position.y = h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(5.8, 2.6, 4), roofMat);
-      roof.position.y = h + 1.3;
-      roof.rotation.y = Math.PI / 4;
-      roof.castShadow = true;
-      g.add(roof);
-      const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 0.16), doorMat);
-      door.position.set(0, 1.1, 3.42);
-      g.add(door);
-      for (const sx of [-2.2, 2.2]) {
-        const win = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.3, 0.16), glassMat);
-        win.position.set(sx, 2.0, 3.42);
-        g.add(win);
-      }
-      return { group: g, halfW: 3.9, halfD: 3.5, height: h + 2.6 };
+      const isCafe = obj.kind === 'cafe_plaza';
+      const floors = 1 + Math.min(2, lvl - 1);
+      const sky = createEnterableSkyscraper({
+        id: `pc_${obj.objectId}`,
+        name: isCafe ? 'Kafe Plaza Kota' : 'Minimarket 24 Jam',
+        nameEn: isCafe ? 'City Plaza Cafe' : '24H Minimarket',
+        x: obj.x,
+        y: 0,
+        z: obj.z,
+        rotY: yaw,
+        width: 11.4,
+        depth: 10.2,
+        numFloors: floors,
+        floorHeight: 4.3,
+        bodyColor: isCafe ? 0xfef3c7 : 0xe0f2fe,
+        accentColor: isCafe ? 0xd97706 : 0x0284c7,
+        windowStyle: 'panoramic',
+        modelVariant: isCafe ? 'boutique_cafe' : 'shophouse_ruko',
+      });
+      return {
+        group: sky.group,
+        halfW: 5.9,
+        halfD: 5.3,
+        height: floors * 4.3 + 2.0,
+        worldPositioned: true,
+        colliders: sky.colliders,
+        walkables: sky.walkables,
+        interiors: sky.interiors,
+        interactZones: sky.interactZones,
+        elevator: sky.elevator,
+      };
     }
   }
 }

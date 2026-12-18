@@ -101,6 +101,8 @@ import {
   CORE_AGRI_SHOP_DEF,
   CORE_BUS_DESTINATIONS,
   CORE_WAREHOUSE_DEF,
+  EXPRESS_RAIL_LOOP_POINTS,
+  EXPRESS_RAIL_STATIONS,
   GRAND_LAKE_BOUNDS,
   RAIL_LOOP_POINTS,
   SAKURA_PARK_BOUNDS,
@@ -791,12 +793,15 @@ export default function App() {
     engineRef.current.showNotification(`💬 ${text}`);
   };
 
+  const viewportTapStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+
   // Camera look drag handlers on the 3D viewport (disabled in Character Studio so OrbitControls owns input)
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (topMenuOpen) setTopMenuOpen(false);
     if (mpOpen) setMpOpen(false);
     if (hud?.interactionMenuOpen) engineRef.current?.closeInteractionMenu();
     if (hud?.activeModal === 'character') return;
+    viewportTapStartRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
     if (camPointerId.current !== null) return;
     camPointerId.current = e.pointerId;
     lastCamPos.current = { x: e.clientX, y: e.clientY };
@@ -812,6 +817,19 @@ export default function App() {
   };
 
   const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      viewportTapStartRef.current &&
+      viewportTapStartRef.current.pointerId === e.pointerId
+    ) {
+      const tapDist = Math.hypot(
+        e.clientX - viewportTapStartRef.current.x,
+        e.clientY - viewportTapStartRef.current.y
+      );
+      viewportTapStartRef.current = null;
+      if (tapDist < 8 && hud?.worldMode === 'personal_city' && hud?.activeModal === 'none') {
+        engineRef.current?.handlePersonalCityViewportTap(e.clientX, e.clientY);
+      }
+    }
     if (camPointerId.current === e.pointerId) {
       camPointerId.current = null;
     }
@@ -1344,6 +1362,15 @@ export default function App() {
                       <span className="font-mono-num font-bold text-white">{hud.speedKmh} KM/H</span>
                     </div>
                   )}
+                  {hud.inExpressTrain && (
+                    <div className="flex items-center gap-1.5 bg-transparent border-0 text-emerald-200">
+                      <Train className="w-3 h-3 text-emerald-400 shrink-0" />
+                      <span className="font-semibold">
+                        {t('Kereta Cepat', 'Express Train')} · {hud.expressTrainStationName || t('Metropolitan', 'Metro Loop')}
+                      </span>
+                      <span className="font-mono-num font-bold text-white">{hud.speedKmh} KM/H</span>
+                    </div>
+                  )}
                   {hud.inCableCar && (
                     <div className="flex items-center gap-1.5 bg-transparent border-0 text-cyan-200">
                       <Train className="w-3 h-3 text-cyan-400 shrink-0" />
@@ -1575,6 +1602,7 @@ export default function App() {
           }
         }
         const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
+        const expressRailPointsStr = EXPRESS_RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const cableCarPointsStr = CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const miniRivers = buildRiverPolylines(px, pz, 145);
         const miniSmallRivers = getSmallRiverPolylinesInBounds(px, pz, 145);
@@ -1815,6 +1843,23 @@ export default function App() {
                     <rect key={st.id} x={st.x - 6.5} y={st.z - 6.5} width={13} height={13} rx={3} fill="#0284c7" stroke="#f8fafc" strokeWidth={1.8} />
                   ))}
                   <circle cx={hud.cableCarPos.x} cy={hud.cableCarPos.z} r={6} fill="#facc15" stroke="#0284c7" strokeWidth={2.2} />
+
+                  {/* Metropolitan High-Speed Express Loop & Underground Stations */}
+                  <polygon points={expressRailPointsStr} fill="none" stroke="#10b981" strokeWidth={4} strokeDasharray="10 4" />
+                  {EXPRESS_RAIL_STATIONS.map((est) => (
+                    <rect
+                      key={est.id}
+                      x={est.x - 7.5}
+                      y={est.z - 6}
+                      width={15}
+                      height={12}
+                      rx={est.isUnderground ? 2 : 4}
+                      fill={est.isUnderground ? '#064e3b' : '#059669'}
+                      stroke="#34d399"
+                      strokeWidth={2}
+                    />
+                  ))}
+                  <circle cx={hud.expressTrainPos.x} cy={hud.expressTrainPos.z} r={6.5} fill="#34d399" stroke="#0f172a" strokeWidth={2} />
 
                   {/* Grand Closed-Loop Railway & 4 City Stations */}
                   <polygon points={railPointsStr} fill="none" stroke="#f59e0b" strokeWidth={4} strokeDasharray="7 5" />
@@ -2292,6 +2337,33 @@ export default function App() {
                 </>
               )}
 
+              {hud.inExpressTrain && (
+                <>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      engineRef.current?.toggleExpressTrainSpeedBoost();
+                    }}
+                    className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md ${
+                      hud.expressTrainSpeedBoost ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-white border border-white/20'
+                    }`}
+                  >
+                    <Zap className="w-4 h-4" />
+                    <span>{hud.expressTrainSpeedBoost ? 'Turbo 245' : 'Percepat'}</span>
+                  </button>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      engineRef.current?.triggerPrimaryInteract();
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl bg-amber-400 active:bg-amber-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md"
+                  >
+                    <Train className="w-4 h-4" />
+                    <span>Turun (E)</span>
+                  </button>
+                </>
+              )}
+
               {hud.inCableCar && (
                 <>
                   <button
@@ -2346,7 +2418,7 @@ export default function App() {
                 </button>
               )}
 
-              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && hud.inBus && (
+              {!hud.inTrain && !hud.inExpressTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && hud.inBus && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -2359,7 +2431,7 @@ export default function App() {
                 </button>
               )}
 
-              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && (hud.canFish || hud.fishingState !== 'idle') && (!hud.inVehicle || hud.inBoat) && (
+              {!hud.inTrain && !hud.inExpressTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && (hud.canFish || hud.fishingState !== 'idle') && (!hud.inVehicle || hud.inBoat) && (
                 <button
                   type="button"
                   onPointerDown={(e) => {
@@ -2408,7 +2480,7 @@ export default function App() {
                 </button>
               )}
 
-              {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && (hud.canEnterVehicle || hud.nearbyPrompt || hud.nearbyInteractions.length > 0) && (
+              {!hud.inTrain && !hud.inExpressTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && (hud.canEnterVehicle || hud.nearbyPrompt || hud.nearbyInteractions.length > 0) && (
                 <button
                   onPointerDown={(e) => {
                     e.stopPropagation();
@@ -2431,7 +2503,7 @@ export default function App() {
               )}
             </div>
 
-            {!hud.inTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && !hud.inVehicle ? (
+            {!hud.inTrain && !hud.inExpressTrain && !hud.inCableCar && !hud.inFerrisWheel && !hud.activeParkRide && !hud.inVehicle ? (
               <div className="flex items-center gap-2">
                 <button
                   onPointerDown={(e) => {
@@ -3679,6 +3751,10 @@ export default function App() {
                   : hud.activePersonalCity.ownerId === authUser.uid
               }
               isEn={isEn}
+              selectedLotId={hud.selectedPersonalCityLotId}
+              onSelectLot={(lotId) => engineRef.current?.selectPersonalCityBlock(lotId)}
+              onSelectNearestLot={() => engineRef.current?.selectNearestFreePersonalLot() ?? null}
+              onBuilderOpenChange={(open) => engineRef.current?.setPersonalCityBuilderOpen(open)}
               onPlace={(kind) => engineRef.current?.placePersonalCityObject(kind) ?? Promise.resolve(false)}
               onUpgrade={(objectId) =>
                 engineRef.current?.upgradePersonalCityObject(objectId) ?? Promise.resolve(false)

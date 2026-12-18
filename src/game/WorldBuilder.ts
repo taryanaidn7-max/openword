@@ -3,6 +3,7 @@ import { BusStopDestination, ColliderBox, ElevatorDef, InteractZone } from './ty
 import {
   getPBRMat,
   createTrainSet,
+  createExpressTrainSet,
   TrainInstance,
   createSuspendedMonorailSet,
   SuspendedMonorailTrainInstance,
@@ -46,6 +47,7 @@ import {
   InteriorBounds,
   SAKURA_PARK_BOUNDS,
   TRAIN_STATIONS,
+  EXPRESS_RAIL_STATIONS,
   WATER_SURFACE_Y,
   WalkableSurface,
   createWavyWaterMaterial,
@@ -62,6 +64,7 @@ import {
   getWorldGroundHeight,
   isBlockedByAnyBusStop,
   sampleCableCarAtDist,
+  sampleExpressRailAtDist,
   sampleRailAtDist,
 } from './ChunkManager';
 import { createUndergroundBoxTunnelAssembly } from './PersonalCityBuilder';
@@ -104,6 +107,16 @@ export interface CableCarSystem {
   leadZ: number;
 }
 
+export interface ExpressRailwaySystem {
+  train: TrainInstance;
+  trainDist: number;
+  dwellTimer: number;
+  stoppedAtStationId: string | null;
+  trainX: number;
+  trainY: number;
+  trainZ: number;
+}
+
 export interface WorldContext {
   colliders: ColliderBox[];
   interiors: InteriorBounds[];
@@ -111,6 +124,7 @@ export interface WorldContext {
   elevators: ElevatorDef[];
   trafficLights: TrafficLightGroup[];
   railway: RailwaySystem;
+  expressRailway: ExpressRailwaySystem;
   cableCar: CableCarSystem;
   amusementPark: AmusementParkAnimRefs;
   halfPipeDef: HalfPipeDef;
@@ -1306,6 +1320,211 @@ export function buildOpenWorld(
   const train = createTrainSet();
   train.group.position.set(0, 0.2, 0);
   targetScene.add(train.group);
+
+  // 7b. KOTA UTAMA ELEVATED HIGH-SPEED EXPRESS RAIL STATION ("hs_core" at (-62, -88)) & BULLET TRAIN
+  const hsCoreStation = EXPRESS_RAIL_STATIONS[0];
+  {
+    const expStGroup = new THREE.Group();
+    expStGroup.position.set(hsCoreStation.x, 0, hsCoreStation.z);
+    expStGroup.rotation.y = hsCoreStation.rotY;
+
+    const expPlatMat = getPBRMat('expCorePlat', 0xe2e8f0, 0.52, 0.14);
+    const expColMat = getPBRMat('expCoreCol', 0x334155, 0.45, 0.65);
+    const expCanopyMat = getPBRMat('expCoreCanopy', 0x0284c7, 0.3, 0.35);
+    const expAccentMat = getPBRMat('expCoreEmerald', 0x10b981, 0.3, 0.35);
+    const expGlassMat = getArchGlassMat(0x7dd3fc, 0.36);
+    const expLampMat = getPBRMat('stationLamp', 0xfffbeb, 0.2, 0.05, 0xfef08a, 0.3);
+
+    // Ground lobby plaza deck (local X: -21..+14, Z: +3..+11)
+    const lobbyPad = new THREE.Mesh(new THREE.BoxGeometry(35.0, 0.32, 8.2), expPlatMat);
+    lobbyPad.position.set(-3.5, 0.16, 7.0);
+    lobbyPad.receiveShadow = true;
+
+    // Elevated platform deck (local X: -10..+10, Z: +2.2..+8.0, topY = 7.6)
+    const elevPlat = new THREE.Mesh(new THREE.BoxGeometry(20.5, 0.52, 5.8), expPlatMat);
+    elevPlat.position.set(0, hsCoreStation.platformY - 0.26, 5.1);
+    elevPlat.castShadow = true;
+    elevPlat.receiveShadow = true;
+
+    const warnLine = new THREE.Mesh(
+      new THREE.BoxGeometry(20.5, 0.05, 0.38),
+      getPBRMat('expWarnY', 0xfacc15, 0.5, 0.1)
+    );
+    warnLine.position.set(0, hsCoreStation.platformY + 0.02, 2.45);
+
+    // Structural concrete support columns under elevated platform
+    for (const px of [-8.4, 0, 8.4]) {
+      for (const pz of [3.2, 7.2]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.9, hsCoreStation.platformY - 0.4, 0.9), expColMat);
+        col.position.set(px, (hsCoreStation.platformY - 0.4) * 0.5, pz);
+        col.castShadow = true;
+        expStGroup.add(col);
+        colliders.push({
+          minX: hsCoreStation.x + px - 0.55,
+          maxX: hsCoreStation.x + px + 0.55,
+          minZ: hsCoreStation.z + pz - 0.55,
+          maxZ: hsCoreStation.z + pz + 0.55,
+          maxY: hsCoreStation.platformY - 0.3,
+          tag: 'express_station_pillar',
+        });
+      }
+    }
+
+    // Elevated Station Roof Canopy + Bilingual Signboards
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(21.2, 0.36, 6.4), expCanopyMat);
+    canopy.position.set(0, hsCoreStation.platformY + 3.9, 5.2);
+    canopy.castShadow = true;
+    const canopyTrim = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.22, 0.35), expAccentMat);
+    canopyTrim.position.set(0, hsCoreStation.platformY + 3.9, 2.02);
+
+    for (const px of [-8.8, 0, 8.8]) {
+      const cPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 3.85, 8), expColMat);
+      cPost.position.set(px, hsCoreStation.platformY + 1.92, 7.6);
+      expStGroup.add(cPost);
+    }
+    for (const lx of [-5.5, 0, 5.5]) {
+      const cLamp = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.1, 0.6), expLampMat);
+      cLamp.position.set(lx, hsCoreStation.platformY + 3.68, 5.2);
+      expStGroup.add(cLamp);
+    }
+
+    const expSignMat = getBilingualSignMaterial(
+      'exp_core_sign',
+      'STASIUN KERETA CEPAT KOTA UTAMA',
+      'METROPOLITAN BULLET TRAIN HUB',
+      '#0284c7',
+      'KONEKSI KOTA METROPOLITAN',
+      'HIGH-SPEED EXPRESS LINE'
+    );
+    const signTrackFace = new THREE.Mesh(new THREE.PlaneGeometry(11.4, 1.05), expSignMat);
+    signTrackFace.position.set(0, hsCoreStation.platformY + 4.55, 2.1);
+    const signStreetFace = new THREE.Mesh(new THREE.PlaneGeometry(11.4, 1.05), expSignMat);
+    signStreetFace.position.set(0, hsCoreStation.platformY + 4.55, 8.35);
+    const signGroundGate = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.0), expSignMat);
+    signGroundGate.position.set(-10.0, 3.5, 8.2);
+
+    // Accessible Staircase Ramp on West wing (local X: -20.5..-10.0, Z: 4.2..7.4)
+    const expSteps = 22;
+    for (let si = 0; si < expSteps; si++) {
+      const t = (si + 0.5) / expSteps;
+      const sx = THREE.MathUtils.lerp(-20.5, -10.0, t);
+      const sy = THREE.MathUtils.lerp(0.16, hsCoreStation.platformY, t);
+      const step = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.24, 3.1), expPlatMat);
+      step.position.set(sx, sy - 0.12, 5.8);
+      expStGroup.add(step);
+    }
+    for (const sz of [4.15, 7.45]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.14, 0.14), expAccentMat);
+      rail.position.set(-15.25, (0.16 + hsCoreStation.platformY) * 0.5 + 0.95, sz);
+      rail.rotation.z = Math.atan2(hsCoreStation.platformY - 0.16, 10.5);
+      expStGroup.add(rail);
+    }
+
+    // High-Speed Glass Elevator Tower on East end (local X: +8.5, Z: +6.8)
+    const liftShaft = new THREE.Mesh(new THREE.BoxGeometry(2.4, hsCoreStation.platformY + 3.4, 2.4), expGlassMat);
+    liftShaft.position.set(8.5, (hsCoreStation.platformY + 3.4) * 0.5, 6.8);
+    const liftCap = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.28, 2.6), expCanopyMat);
+    liftCap.position.set(8.5, hsCoreStation.platformY + 3.45, 6.8);
+
+    expStGroup.add(
+      lobbyPad,
+      elevPlat,
+      warnLine,
+      canopy,
+      canopyTrim,
+      signTrackFace,
+      signStreetFace,
+      signGroundGate,
+      liftShaft,
+      liftCap
+    );
+    scene.add(expStGroup);
+
+    // Register Walkables, Lift & Express Station Interact Zone
+    walkables.push(
+      {
+        minX: hsCoreStation.x - 21.0,
+        maxX: hsCoreStation.x + 14.0,
+        minZ: hsCoreStation.z + 2.9,
+        maxZ: hsCoreStation.z + 11.1,
+        topY: 0.16,
+      },
+      {
+        minX: hsCoreStation.x - 10.25,
+        maxX: hsCoreStation.x + 10.25,
+        minZ: hsCoreStation.z + 2.2,
+        maxZ: hsCoreStation.z + 8.0,
+        topY: hsCoreStation.platformY,
+      },
+      {
+        minX: hsCoreStation.x - 20.5,
+        maxX: hsCoreStation.x - 10.0,
+        minZ: hsCoreStation.z + 4.2,
+        maxZ: hsCoreStation.z + 7.4,
+        topY: hsCoreStation.platformY,
+        rampAxis: 'x',
+        rampStartY: 0.16,
+        rampEndY: hsCoreStation.platformY,
+      }
+    );
+
+    const coreLiftId = 'elev_hs_core';
+    const liftX = hsCoreStation.x + 8.5;
+    const liftZ = hsCoreStation.z + 9.2;
+    const liftTopZ = hsCoreStation.z + 4.8;
+    elevators.push({
+      id: coreLiftId,
+      buildingName: hsCoreStation.name,
+      x: liftX,
+      z: liftZ,
+      floors: [
+        { floorNumber: 1, label: 'Lobi Jalan · Kota Utama', y: 0.16, spawnX: liftX, spawnZ: liftZ },
+        { floorNumber: 2, label: 'Peron Atas (+7.6m) · Kereta Cepat', y: hsCoreStation.platformY, spawnX: liftX, spawnZ: liftTopZ },
+      ],
+    });
+    interactZones.push(
+      {
+        id: 'zone_elev_hs_core_bot',
+        label: `Lift ${hsCoreStation.name} (Bawah) - Tekan (E) Naik ke Peron Kereta Cepat`,
+        type: 'elevator',
+        elevatorId: coreLiftId,
+        x: liftX,
+        y: 0.16,
+        z: liftZ,
+        radius: 4.5,
+      },
+      {
+        id: 'zone_elev_hs_core_top',
+        label: `Lift ${hsCoreStation.name} (Peron) - Tekan (E) Turun ke Jalan`,
+        type: 'elevator',
+        elevatorId: coreLiftId,
+        x: liftX,
+        y: hsCoreStation.platformY,
+        z: liftTopZ,
+        radius: 4.5,
+      },
+      {
+        id: `zone_${hsCoreStation.id}`,
+        label: `${hsCoreStation.name} - Tekan INTERAKSI (E) untuk Naik Kereta Cepat Metropolitan`,
+        type: 'express_train_station',
+        x: hsCoreStation.x,
+        y: hsCoreStation.platformY,
+        z: hsCoreStation.z + 5.1,
+        radius: 12.0,
+      }
+    );
+  }
+
+  const expressTrain = createExpressTrainSet();
+  const initExpSample = sampleExpressRailAtDist(hsCoreStation.loopDist);
+  expressTrain.loco.position.set(initExpSample.x, initExpSample.y + 0.16, initExpSample.z);
+  expressTrain.loco.rotation.y = initExpSample.yaw;
+  expressTrain.wagons.forEach((wagon, wIdx) => {
+    const ws = sampleExpressRailAtDist(hsCoreStation.loopDist - (wIdx + 1) * 12.2);
+    wagon.position.set(ws.x, ws.y + 0.16, ws.z);
+    wagon.rotation.y = ws.yaw;
+  });
+  targetScene.add(expressTrain.group);
 
   // 8. Core City Buildings (Architectural Towers, Balconies, Framed Windows, Enterable Landmarks & Houses)
   const archFrameMat = getPBRMat('archFrame', 0xf8fafc, 0.45, 0.12);
@@ -4176,6 +4395,15 @@ export function buildOpenWorld(
       trainX: initialSample.x,
       trainZ: initialSample.z,
       railZ,
+    },
+    expressRailway: {
+      train: expressTrain,
+      trainDist: hsCoreStation.loopDist,
+      dwellTimer: 1.5,
+      stoppedAtStationId: hsCoreStation.id,
+      trainX: initExpSample.x,
+      trainY: initExpSample.y,
+      trainZ: initExpSample.z,
     },
     cableCar: {
       trains: monorailTrains,
