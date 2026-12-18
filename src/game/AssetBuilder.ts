@@ -7642,6 +7642,16 @@ export interface SkyscraperBuildResult {
   elevator: ElevatorDef;
 }
 
+export type SkyscraperModelVariant =
+  | 'standard'
+  | 'stepped_spire'
+  | 'cantilever_modern'
+  | 'twin_crown'
+  | 'chamfer_prism'
+  | 'shophouse_ruko'
+  | 'boutique_cafe'
+  | 'cubic_studio';
+
 export function createEnterableSkyscraper(opts: {
   id: string;
   name: string;
@@ -7658,6 +7668,7 @@ export function createEnterableSkyscraper(opts: {
   accentColor: number;
   glassColor?: number;
   windowStyle?: 'panoramic' | 'grid' | 'tall_narrow';
+  modelVariant?: SkyscraperModelVariant;
 }): SkyscraperBuildResult {
   const {
     id,
@@ -7675,6 +7686,7 @@ export function createEnterableSkyscraper(opts: {
     accentColor,
     glassColor = 0x38bdf8,
     windowStyle,
+    modelVariant = 'standard',
   } = opts;
 
   let hashVal = 0;
@@ -7695,8 +7707,9 @@ export function createEnterableSkyscraper(opts: {
 
   const totalH = numFloors * floorHeight;
   const wallT = 0.55;
-  const doorW = 4.8;
-  const doorH = 3.5;
+  const isCompact = width < 12 && numFloors <= 3;
+  const doorW = Math.min(4.8, Math.max(3.3, width * 0.42));
+  const doorH = Math.min(3.5, floorHeight - 0.75);
 
   const bodyMat = getPBRMat('skyBody', bodyColor, 0.45, 0.2);
   const accMat = getPBRMat('skyAcc', accentColor, 0.3, 0.45);
@@ -7708,6 +7721,15 @@ export function createEnterableSkyscraper(opts: {
   const lampMat = getPBRMat('skyCeilLamp', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.1);
   const glassMat = getArchGlassMat(glassColor === 0x38bdf8 ? 0xbae6fd : glassColor, 0.32);
 
+  // Fast curtain-wall ribbon for ultra-tall towers (>=7 floors) or modern sleek variants to keep draw/merge fast
+  const useRibbonFacade =
+    numFloors >= 7 ||
+    modelVariant === 'stepped_spire' ||
+    modelVariant === 'cantilever_modern' ||
+    modelVariant === 'twin_crown' ||
+    modelVariant === 'chamfer_prism' ||
+    modelVariant === 'boutique_cafe';
+
   const buildFacadeSegment = (
     isNS: boolean,
     centerAlong: number,
@@ -7717,8 +7739,8 @@ export function createEnterableSkyscraper(opts: {
     segH: number
   ) => {
     if (spanLen <= 0.4) return;
-    if (effectiveWindowStyle === 'panoramic' || spanLen < 1.8) {
-      const sillH = 1.02;
+    if (useRibbonFacade || effectiveWindowStyle === 'panoramic' || spanLen < 1.8) {
+      const sillH = modelVariant === 'boutique_cafe' && baseY === 0 ? 0.55 : 1.02;
       const headerH = 0.38;
       const glassH = Math.max(0.8, segH - sillH - headerH);
       const sill = new THREE.Mesh(
@@ -7781,7 +7803,6 @@ export function createEnterableSkyscraper(opts: {
       );
       glass.position.set(isNS ? bayCenter : offsetCoord, baseY + sillH + winH * 0.5, isNS ? offsetCoord : bayCenter);
 
-      // Subtle exterior window sill & frame accent so small windows have crisp depth
       const sillTrim = new THREE.Mesh(
         new THREE.BoxGeometry(isNS ? winW + 0.16 : wallT + 0.14, 0.11, isNS ? wallT + 0.14 : winW + 0.16),
         frameMat
@@ -7835,27 +7856,198 @@ export function createEnterableSkyscraper(opts: {
     }
   }
 
+  // Continuous full-height facade vertical mullions on tall/modern curtain-wall towers
+  if (useRibbonFacade) {
+    const finCount = Math.max(2, Math.floor(width / 3.8));
+    for (let fi = 1; fi < finCount; fi++) {
+      const fx = -width / 2 + (fi / finCount) * width;
+      if (Math.abs(fx) < doorW * 0.52) {
+        // Upper mullion starts cleanly above ground doorway
+        if (numFloors >= 2) {
+          const upperH = totalH - floorHeight;
+          const uFinF = new THREE.Mesh(new THREE.BoxGeometry(0.24, upperH, 0.24), darkMat);
+          uFinF.position.set(fx, floorHeight + upperH * 0.5, depth / 2 + 0.06);
+          group.add(uFinF);
+        }
+      } else {
+        const finF = new THREE.Mesh(new THREE.BoxGeometry(0.24, totalH, 0.24), darkMat);
+        finF.position.set(fx, totalH * 0.5, depth / 2 + 0.06);
+        group.add(finF);
+      }
+      if (Math.abs(fx) > 2.4) {
+        const finB = new THREE.Mesh(new THREE.BoxGeometry(0.24, totalH, 0.24), darkMat);
+        finB.position.set(fx, totalH * 0.5, -depth / 2 - 0.06);
+        group.add(finB);
+      }
+    }
+    const sideFinCount = Math.max(2, Math.floor(depth / 3.8));
+    for (let fi = 1; fi < sideFinCount; fi++) {
+      const fz = -depth / 2 + (fi / sideFinCount) * depth;
+      for (const sx of [-width / 2 - 0.06, width / 2 + 0.06]) {
+        const sFin = new THREE.Mesh(new THREE.BoxGeometry(0.24, totalH, 0.24), darkMat);
+        sFin.position.set(sx, totalH * 0.5, fz);
+        group.add(sFin);
+      }
+    }
+  }
+
+  // Distinct Exterior Architectural Silhouette Details by modelVariant!
+  if (modelVariant === 'stepped_spire') {
+    // 1) Grand Podium Wings on Left, Right, Back (2 floors tall) + Front Portico Pillars leaving entrance clear!
+    const podH = Math.min(totalH * 0.35, floorHeight * 2.1);
+    const wingW = 1.6;
+    for (const side of [-1, 1]) {
+      const pWing = new THREE.Mesh(new THREE.BoxGeometry(wingW, podH, depth * 0.86), bodyMat);
+      pWing.position.set(side * (width * 0.5 + wingW * 0.5 - 0.05), podH * 0.5, -depth * 0.04);
+      const pTrim = new THREE.Mesh(new THREE.BoxGeometry(wingW + 0.2, 0.35, depth * 0.88), accMat);
+      pTrim.position.set(side * (width * 0.5 + wingW * 0.5 - 0.05), podH, -depth * 0.04);
+      group.add(pWing, pTrim);
+      colliders.push({
+        ...toWorldBox(
+          side < 0 ? -width * 0.5 - wingW : width * 0.5,
+          side < 0 ? -width * 0.5 : width * 0.5 + wingW,
+          -depth * 0.47,
+          depth * 0.39
+        ),
+        minY: y,
+        maxY: y + podH,
+        tag: 'building_wall',
+      });
+    }
+    const backPod = new THREE.Mesh(new THREE.BoxGeometry(width + 2.6, podH, 1.4), bodyMat);
+    backPod.position.set(0, podH * 0.5, -depth * 0.5 - 0.65);
+    group.add(backPod);
+    colliders.push({
+      ...toWorldBox(-width * 0.5 - 1.3, width * 0.5 + 1.3, -depth * 0.5 - 1.35, -depth * 0.5),
+      minY: y,
+      maxY: y + podH,
+      tag: 'building_wall',
+    });
+    // Mid-shaft setback pilasters running up 72% of total height
+    const midH = totalH * 0.72;
+    for (const sx of [-width * 0.5 - 0.35, width * 0.5 + 0.35]) {
+      const midRib = new THREE.Mesh(new THREE.BoxGeometry(0.75, midH, depth * 0.46), accMat);
+      midRib.position.set(sx, midH * 0.5, 0);
+      group.add(midRib);
+    }
+  } else if (modelVariant === 'cantilever_modern') {
+    // Upper cantilevered overhang volume shifted forward/sideways cleanly above ground lobby!
+    const cantStartY = Math.max(floorHeight * 2.2, totalH * 0.46);
+    const cantH = Math.max(floorHeight * 2, totalH * 0.42);
+    const cantBox = new THREE.Mesh(new THREE.BoxGeometry(width * 0.56, cantH, 1.45), bodyMat);
+    cantBox.position.set(width * 0.24, cantStartY + cantH * 0.5, depth * 0.5 + 0.68);
+    const cantGlass = new THREE.Mesh(new THREE.BoxGeometry(width * 0.5, cantH * 0.84, 0.14), glassMat);
+    cantGlass.position.set(width * 0.24, cantStartY + cantH * 0.5, depth * 0.5 + 1.42);
+    const cantRim = new THREE.Mesh(new THREE.BoxGeometry(width * 0.6, 0.32, 1.65), accMat);
+    cantRim.position.set(width * 0.24, cantStartY, depth * 0.5 + 0.72);
+    const cantTopRim = new THREE.Mesh(new THREE.BoxGeometry(width * 0.6, 0.32, 1.65), accMat);
+    cantTopRim.position.set(width * 0.24, cantStartY + cantH, depth * 0.5 + 0.72);
+    // Counter-side side cantilever blade on West wall
+    const sideCant = new THREE.Mesh(new THREE.BoxGeometry(1.3, cantH * 0.88, depth * 0.55), accMat);
+    sideCant.position.set(-width * 0.5 - 0.62, cantStartY + cantH * 0.55, -depth * 0.1);
+    group.add(cantBox, cantGlass, cantRim, cantTopRim, sideCant);
+  } else if (modelVariant === 'twin_crown') {
+    // Heavy side architectural fins running full height + extending sky-bridge crown fins above roof
+    for (const sx of [-width * 0.5 - 0.38, width * 0.5 + 0.38]) {
+      const sidePilaster = new THREE.Mesh(new THREE.BoxGeometry(0.85, totalH + 8.5, 2.6), bodyMat);
+      sidePilaster.position.set(sx, (totalH + 8.5) * 0.5, 0);
+      const glowStrip = new THREE.Mesh(new THREE.BoxGeometry(0.22, totalH + 8.2, 0.42), liftGlowMat);
+      glowStrip.position.set(sx + Math.sign(sx) * 0.38, (totalH + 8.2) * 0.5, 0);
+      group.add(sidePilaster, glowStrip);
+    }
+    const skyArchBeam = new THREE.Mesh(new THREE.BoxGeometry(width + 1.8, 1.15, 1.5), accMat);
+    skyArchBeam.position.set(0, totalH + 7.8, 0);
+    group.add(skyArchBeam);
+  } else if (modelVariant === 'chamfer_prism') {
+    // Rotated 45-degree corner buttresses creating octagonal faceted prism profile + halo sky-bands
+    for (const sx of [-width * 0.5, width * 0.5]) {
+      for (const sz of [-depth * 0.5, depth * 0.5]) {
+        const cham = new THREE.Mesh(new THREE.BoxGeometry(1.75, totalH + 1.6, 1.75), bodyMat);
+        cham.position.set(sx * 0.96, (totalH + 1.6) * 0.5, sz * 0.96);
+        cham.rotation.y = Math.PI / 4;
+        const chamGlow = new THREE.Mesh(new THREE.BoxGeometry(0.28, totalH + 1.8, 0.28), liftGlowMat);
+        chamGlow.position.set(sx * 1.03, (totalH + 1.8) * 0.5, sz * 1.03);
+        group.add(cham, chamGlow);
+      }
+    }
+    for (let fBand = 4; fBand < numFloors; fBand += 4) {
+      const band = new THREE.Mesh(new THREE.BoxGeometry(width + 0.9, 0.55, depth + 0.9), liftGlowMat);
+      band.position.set(0, fBand * floorHeight, 0);
+      group.add(band);
+    }
+  } else if (modelVariant === 'shophouse_ruko') {
+    // Classic shophouse colonnade overhang + upper terrace deck & pitched parapet roof fascia
+    for (const px of [-width * 0.42, width * 0.42]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.45, floorHeight, 0.45), frameMat);
+      col.position.set(px, floorHeight * 0.5, depth * 0.5 + 1.75);
+      group.add(col);
+    }
+    if (numFloors >= 2) {
+      const balcSlab = new THREE.Mesh(new THREE.BoxGeometry(width - 0.3, 0.26, 2.0), floorMat);
+      balcSlab.position.set(0, floorHeight + 0.08, depth * 0.5 + 0.98);
+      const balcRail = new THREE.Mesh(new THREE.BoxGeometry(width - 0.4, 0.95, 0.1), glassMat);
+      balcRail.position.set(0, floorHeight + 0.65, depth * 0.5 + 1.9);
+      const balcTopBar = new THREE.Mesh(new THREE.BoxGeometry(width - 0.3, 0.12, 0.16), accMat);
+      balcTopBar.position.set(0, floorHeight + 1.12, depth * 0.5 + 1.9);
+      group.add(balcSlab, balcRail, balcTopBar);
+    }
+  } else if (modelVariant === 'boutique_cafe') {
+    // Angled striped cafe awning canopy across storefront + rooftop boutique signboard
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(width * 0.92, 0.18, 2.4), accMat);
+    awning.position.set(0, doorH + 0.25, depth * 0.5 + 1.05);
+    awning.rotation.x = 0.28;
+    const awningTrim = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.24, 0.16), frameMat);
+    awningTrim.position.set(0, doorH - 0.06, depth * 0.5 + 2.18);
+    // Side cafe planter boxes safely hugging side walls
+    for (const sx of [-width * 0.5 + 0.9, width * 0.5 - 0.9]) {
+      const pot = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.48, 0.65), darkMat);
+      pot.position.set(sx, 0.24, depth * 0.5 + 0.36);
+      const shrub = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.45, 0.5),
+        getPBRMat('cafeShrub', 0x16a34a, 0.8, 0.05)
+      );
+      shrub.position.set(sx, 0.62, depth * 0.5 + 0.36);
+      group.add(pot, shrub);
+    }
+    group.add(awning, awningTrim);
+  } else if (modelVariant === 'cubic_studio') {
+    // Modern staggered studio volume + vertical timber/bronze brise-soleil louver blades
+    const louverMat = getPBRMat('cubicLouver', 0xb45309, 0.55, 0.2);
+    for (let li = 0; li < 4; li++) {
+      const lx = -width * 0.38 + li * 0.55;
+      if (Math.abs(lx) > doorW * 0.5 + 0.25) {
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.14, totalH - 0.3, 0.34), louverMat);
+        slat.position.set(lx, totalH * 0.5, depth * 0.5 + 0.16);
+        group.add(slat);
+      }
+    }
+    const studioFrame = new THREE.Mesh(new THREE.BoxGeometry(width * 0.52, Math.min(totalH, floorHeight) * 0.92, 0.55), accMat);
+    studioFrame.position.set(width * 0.22, totalH - Math.min(totalH, floorHeight) * 0.46, depth * 0.5 + 0.28);
+    group.add(studioFrame);
+  }
+
   // Ground floor entrance canopy + warm underside lamp + Bilingual Front Identity Signboard on front (+Z)
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(doorW + 2.6, 0.35, 2.8), accMat);
-  canopy.position.set(0, doorH + 0.35, depth / 2 + 1.3);
-  const canopyLamp = new THREE.Mesh(new THREE.BoxGeometry(doorW + 1.4, 0.1, 1.1), lampMat);
-  canopyLamp.position.set(0, doorH + 0.14, depth / 2 + 1.25);
+  const canopyW = Math.min(width - 0.4, doorW + 2.4);
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(canopyW, 0.35, 2.4), accMat);
+  canopy.position.set(0, doorH + 0.35, depth / 2 + 1.15);
+  const canopyLamp = new THREE.Mesh(new THREE.BoxGeometry(Math.max(2.0, canopyW - 1.2), 0.1, 1.0), lampMat);
+  canopyLamp.position.set(0, doorH + 0.14, depth / 2 + 1.1);
   const skyAccentHex = `#${new THREE.Color(bodyColor).getHexString()}`;
-  const skySignBack = new THREE.Mesh(new THREE.BoxGeometry(doorW + 2.4, 1.02, 0.24), darkMat);
-  skySignBack.position.set(0, doorH + 1.02, depth / 2 + 2.58);
+  const skySignBack = new THREE.Mesh(new THREE.BoxGeometry(Math.max(2.8, canopyW - 0.2), 0.96, 0.24), darkMat);
+  skySignBack.position.set(0, doorH + 0.98, depth / 2 + 2.24);
   const skySignFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(doorW + 2.2, 0.9),
+    new THREE.PlaneGeometry(Math.max(2.6, canopyW - 0.4), 0.84),
     getBilingualSignMaterial(`sky_${id}`, name, nameEn ?? autoTranslateIndonesianLabel(name), skyAccentHex)
   );
-  skySignFace.position.set(0, doorH + 1.02, depth / 2 + 2.71);
+  skySignFace.position.set(0, doorH + 0.98, depth / 2 + 2.37);
   group.add(canopy, canopyLamp, skySignBack, skySignFace);
 
-  // Build every interior floor (Floor 1 = Lobby, Floors 2..N = Panoramic or Cozy Suite Rooms with Beds!)
+  // Build every interior floor (Floor 1 = Lobby/Shop, Floors 2..N = Panoramic or Cozy Suite Rooms with Beds!)
   const duvetColors = [0x2563eb, 0xdc2626, 0x059669, 0x9333ea, 0xd97706];
   const elevatorFloors: ElevatorFloorDef[] = [];
   const liftLocalX = 0;
   const liftLocalZ = -depth / 2 + 1.15;
-  const liftSpawnWorld = toWorldPt(0, -depth / 2 + 3.0);
+  const liftSpawnWorld = toWorldPt(0, -depth / 2 + 2.85);
   const liftPanelWorld = toWorldPt(liftLocalX, liftLocalZ + 0.8);
 
   for (let f = 0; f < numFloors; f++) {
@@ -7887,21 +8079,27 @@ export function createEnterableSkyscraper(opts: {
       group.add(trim);
     }
 
-    // Bright dual interior ceiling light panels (glow warmly at night!)
-    for (const lz of [-depth * 0.16, depth * 0.22]) {
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(Math.max(4.4, width * 0.56), 0.1, 1.15), lampMat);
-      lamp.position.set(0, fBaseY + floorHeight - 0.26, lz);
+    // Bright interior ceiling light panels (glow warmly at night!)
+    if (useRibbonFacade && numFloors >= 7) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(Math.max(4.0, width * 0.55), 0.1, depth * 0.46), lampMat);
+      lamp.position.set(0, fBaseY + floorHeight - 0.26, 0);
       group.add(lamp);
+    } else {
+      for (const lz of [-depth * 0.16, depth * 0.22]) {
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(Math.max(3.4, width * 0.52), 0.1, 1.05), lampMat);
+        lamp.position.set(0, fBaseY + floorHeight - 0.26, lz);
+        group.add(lamp);
+      }
     }
 
-    // Back wall (-Z): solid center core behind elevator (width 4.8), transparent windows on left & right wings!
-    const coreW = Math.min(4.8, width * 0.42);
+    // Back wall (-Z): solid center core behind elevator (width up to 4.8), transparent windows on wings!
+    const coreW = Math.min(4.6, width * 0.44);
     const backCore = new THREE.Mesh(new THREE.BoxGeometry(coreW, floorHeight, wallT), bodyMat);
     backCore.position.set(0, fBaseY + floorHeight * 0.5, -depth / 2 + wallT * 0.5);
     group.add(backCore);
 
-    const wingW = (width - coreW) * 0.5 - 0.85;
-    if (wingW > 1.0) {
+    const wingW = (width - coreW) * 0.5 - 0.75;
+    if (wingW > 0.8) {
       for (const side of [-1, 1]) {
         const wx = side * (coreW * 0.5 + wingW * 0.5);
         buildFacadeSegment(true, wx, wingW, -depth / 2 + wallT * 0.5, fBaseY, floorHeight);
@@ -7911,11 +8109,11 @@ export function createEnterableSkyscraper(opts: {
     // Side & Front walls: Floor 1 has open front doorway + transparent storefront windows; Upper floors have 4-sided transparent windows!
     if (f === 0) {
       for (const side of [-1, 1]) {
-        buildFacadeSegment(false, 0, depth - 1.6, side * (width / 2 - wallT * 0.5), 0, floorHeight);
+        buildFacadeSegment(false, 0, depth - 1.5, side * (width / 2 - wallT * 0.5), 0, floorHeight);
       }
 
       const pierW = (width - doorW) * 0.5;
-      const frontSillW = Math.max(0.4, pierW - 1.0);
+      const frontSillW = Math.max(0.4, pierW - 0.9);
       for (const side of [-1, 1]) {
         const px = side * (doorW * 0.5 + pierW * 0.5);
         const pJamb = new THREE.Mesh(new THREE.BoxGeometry(0.55, floorHeight, wallT), bodyMat);
@@ -7923,41 +8121,41 @@ export function createEnterableSkyscraper(opts: {
         group.add(pJamb);
         buildFacadeSegment(true, px, frontSillW, depth / 2 - wallT * 0.5, 0, floorHeight);
       }
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.2, floorHeight - doorH, wallT), bodyMat);
-      lintel.position.set(0, doorH + (floorHeight - doorH) * 0.5, depth / 2 - wallT * 0.5);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.2, Math.max(0.35, floorHeight - doorH), wallT), bodyMat);
+      lintel.position.set(0, doorH + Math.max(0.35, floorHeight - doorH) * 0.5, depth / 2 - wallT * 0.5);
 
-      // Lobby reception desk + red welcome carpet
-      const carpet = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.04, depth * 0.55), getPBRMat('skyCarpet', 0xdc2626, 0.85, 0.05));
-      carpet.position.set(0, fTopY + 0.02, 1.5);
-      const desk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.15, 4.6), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
-      desk.position.set(width / 2 - 2.6, fTopY + 0.58, 0.8);
+      // Lobby / Shop reception desk + red welcome carpet
+      const carpetW = Math.min(3.4, doorW - 0.4);
+      const carpet = new THREE.Mesh(new THREE.BoxGeometry(carpetW, 0.04, depth * 0.52), getPBRMat('skyCarpet', 0xdc2626, 0.85, 0.05));
+      carpet.position.set(0, fTopY + 0.02, 1.2);
+      const deskLen = Math.min(4.2, depth * 0.42);
+      const desk = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.1, deskLen), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
+      desk.position.set(width / 2 - wallT - 1.1, fTopY + 0.55, 0.5);
       group.add(lintel, carpet, desk);
     } else {
-      // Upper floors: panoramic, grid small windows, or tall narrow transparent windows on all 4 facades
       buildFacadeSegment(true, 0, width - 1.4, depth / 2 - wallT * 0.5, fBaseY, floorHeight);
 
       for (const side of [-1, 1]) {
         buildFacadeSegment(false, 0, depth - 1.4, side * (width / 2 - wallT * 0.5), fBaseY, floorHeight);
       }
 
-      // Cozy window-side lounge table on upper floors
-      const lTable = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.72, 1.4), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
-      lTable.position.set(width * 0.25, fTopY + 0.36, depth * 0.2);
+      const lTable = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.72, 1.3), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
+      lTable.position.set(width * 0.25, fTopY + 0.36, depth * 0.18);
       group.add(lTable);
     }
 
     // Glowing Elevator Doors & Call Indicator on EVERY Floor!
-    const elevFrame = new THREE.Mesh(new THREE.BoxGeometry(3.6, 3.2, 0.42), goldMat);
-    elevFrame.position.set(liftLocalX, fTopY + 1.6, liftLocalZ);
-    const elevDoors = new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.85, 0.48), darkMat);
-    elevDoors.position.set(liftLocalX, fTopY + 1.42, liftLocalZ);
-    const elevGlow = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.24, 0.54), liftGlowMat);
-    elevGlow.position.set(liftLocalX, fTopY + 3.02, liftLocalZ);
+    const elevFrame = new THREE.Mesh(new THREE.BoxGeometry(3.3, 3.05, 0.42), goldMat);
+    elevFrame.position.set(liftLocalX, fTopY + 1.52, liftLocalZ);
+    const elevDoors = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.75, 0.48), darkMat);
+    elevDoors.position.set(liftLocalX, fTopY + 1.38, liftLocalZ);
+    const elevGlow = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.24, 0.54), liftGlowMat);
+    elevGlow.position.set(liftLocalX, fTopY + 2.88, liftLocalZ);
     group.add(elevFrame, elevDoors, elevGlow);
 
-    // Furnished Cozy Bed on EVERY Floor (Lobby VIP wing & Upper Residential/Hotel Suites!)
-    const bedLocalX = -width / 2 + 3.2;
-    const bedLocalZ = f === 0 ? -depth / 2 + 3.4 : 1.6;
+    // Furnished Cozy Bed cleanly placed along West wall without clipping elevator or entrance doorway!
+    const bedLocalX = -width / 2 + wallT + 1.55;
+    const bedLocalZ = width < 11.5 ? 0.55 : f === 0 ? -depth / 2 + 3.4 : 1.5;
     const bed = createFurnishedBed(duvetColors[f % duvetColors.length]);
     bed.position.set(bedLocalX, fTopY, bedLocalZ);
     group.add(bed);
@@ -7973,13 +8171,11 @@ export function createEnterableSkyscraper(opts: {
       radius: 4.0,
     });
 
-    // Walkable interior slab for this floor
     walkables.push({
       ...toWorldBox(-width / 2 + 0.3, width / 2 - 0.3, -depth / 2 + 0.3, depth / 2 - 0.3),
       topY: y + fTopY,
     });
 
-    // Interior camera bounds for this floor
     interiors.push({
       ...toWorldBox(-width / 2 + wallT, width / 2 - wallT, -depth / 2 + wallT, depth / 2 - wallT),
       floorY: y + fBaseY,
@@ -8007,34 +8203,104 @@ export function createEnterableSkyscraper(opts: {
   group.add(roofSlab);
 
   // Rooftop Elevator Penthouse + Glowing Lift Door on Roof!
-  const penthouse = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.8, 3.2), accMat);
-  penthouse.position.set(0, roofTopY + 1.9, -depth / 2 + 1.8);
+  const pentW = Math.min(5.0, width * 0.55);
+  const penthouse = new THREE.Mesh(new THREE.BoxGeometry(pentW, 3.6, 3.0), accMat);
+  penthouse.position.set(0, roofTopY + 1.8, -depth / 2 + 1.7);
   penthouse.castShadow = true;
-  const roofLiftFrame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.0, 0.35), goldMat);
-  roofLiftFrame.position.set(0, roofTopY + 1.5, -depth / 2 + 3.45);
-  const roofLiftDoors = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.7, 0.42), darkMat);
-  roofLiftDoors.position.set(0, roofTopY + 1.35, -depth / 2 + 3.45);
-  const roofLiftGlow = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.24, 0.48), liftGlowMat);
-  roofLiftGlow.position.set(0, roofTopY + 2.86, -depth / 2 + 3.45);
+  const roofLiftFrame = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.9, 0.35), goldMat);
+  roofLiftFrame.position.set(0, roofTopY + 1.45, -depth / 2 + 3.25);
+  const roofLiftDoors = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.6, 0.42), darkMat);
+  roofLiftDoors.position.set(0, roofTopY + 1.3, -depth / 2 + 3.25);
+  const roofLiftGlow = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.22, 0.48), liftGlowMat);
+  roofLiftGlow.position.set(0, roofTopY + 2.75, -depth / 2 + 3.25);
   group.add(penthouse, roofLiftFrame, roofLiftDoors, roofLiftGlow);
 
-  // Rooftop Helipad Circle + Spire Antenna + Perimeter Glass Safety Railings (so player can view 360° safely!)
-  const heliRing = new THREE.Mesh(
-    new THREE.RingGeometry(2.6, 3.1, 24),
-    getPBRMat('skyHeliYellow', 0xfacc15, 0.5, 0.1)
-  );
-  heliRing.rotation.x = -Math.PI / 2;
-  heliRing.position.set(0, roofTopY + 0.03, 1.4);
-  group.add(heliRing);
+  // Rooftop Crowns tailored by building size & modelVariant!
+  if (!isCompact) {
+    const heliRing = new THREE.Mesh(
+      new THREE.RingGeometry(Math.min(2.6, width * 0.22), Math.min(3.1, width * 0.26), 24),
+      getPBRMat('skyHeliYellow', 0xfacc15, 0.5, 0.1)
+    );
+    heliRing.rotation.x = -Math.PI / 2;
+    heliRing.position.set(0, roofTopY + 0.03, 1.2);
+    group.add(heliRing);
 
-  const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.25, 7.5, 8), darkMat);
-  spire.position.set(0, roofTopY + 7.2, -depth / 2 + 1.8);
-  const beacon = new THREE.Mesh(
-    new THREE.SphereGeometry(0.32, 8, 8),
-    getPBRMat('skyBeaconRed', 0xef4444, 0.2, 0.2, 0xef4444, 2.0)
-  );
-  beacon.position.set(0, roofTopY + 11.1, -depth / 2 + 1.8);
-  group.add(spire, beacon);
+    if (modelVariant === 'stepped_spire') {
+      // Multi-tier stepped rooftop lantern crown + towering 15m spire mast!
+      const tier1 = new THREE.Mesh(new THREE.BoxGeometry(width * 0.62, 3.2, depth * 0.62), bodyMat);
+      tier1.position.set(0, roofTopY + 1.6, -depth * 0.06);
+      const tier2 = new THREE.Mesh(new THREE.BoxGeometry(width * 0.38, 2.8, depth * 0.38), accMat);
+      tier2.position.set(0, roofTopY + 4.4, -depth * 0.06);
+      const glowHalo = new THREE.Mesh(new THREE.BoxGeometry(width * 0.42, 0.45, depth * 0.42), liftGlowMat);
+      glowHalo.position.set(0, roofTopY + 5.9, -depth * 0.06);
+      const megaSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.42, 13.5, 8), darkMat);
+      megaSpire.position.set(0, roofTopY + 12.2, -depth * 0.06);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.42, 8, 8),
+        getPBRMat('skyBeaconRed', 0xef4444, 0.2, 0.2, 0xef4444, 2.2)
+      );
+      beacon.position.set(0, roofTopY + 19.1, -depth * 0.06);
+      group.add(tier1, tier2, glowHalo, megaSpire, beacon);
+    } else if (modelVariant === 'chamfer_prism') {
+      const crownRing = new THREE.Mesh(new THREE.TorusGeometry(width * 0.28, 0.35, 8, 8), liftGlowMat);
+      crownRing.rotation.x = Math.PI / 2;
+      crownRing.position.set(0, roofTopY + 5.2, -depth / 2 + 1.7);
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.28, 10.5, 8), darkMat);
+      spire.position.set(0, roofTopY + 8.6, -depth / 2 + 1.7);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.36, 8, 8),
+        getPBRMat('skyBeaconRed', 0xef4444, 0.2, 0.2, 0xef4444, 2.0)
+      );
+      beacon.position.set(0, roofTopY + 14.0, -depth / 2 + 1.7);
+      group.add(crownRing, spire, beacon);
+    } else if (modelVariant === 'cantilever_modern') {
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(width + 1.4, 0.45, depth * 0.52), accMat);
+      visor.position.set(0, roofTopY + 4.4, 0.6);
+      visor.rotation.x = -0.18;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.24, 9.0, 8), darkMat);
+      spire.position.set(0, roofTopY + 7.8, -depth / 2 + 1.7);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 8, 8),
+        getPBRMat('skyBeaconRed', 0xef4444, 0.2, 0.2, 0xef4444, 2.0)
+      );
+      beacon.position.set(0, roofTopY + 12.4, -depth / 2 + 1.7);
+      group.add(visor, spire, beacon);
+    } else {
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.25, 7.5, 8), darkMat);
+      spire.position.set(0, roofTopY + 7.2, -depth / 2 + 1.7);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 8, 8),
+        getPBRMat('skyBeaconRed', 0xef4444, 0.2, 0.2, 0xef4444, 2.0)
+      );
+      beacon.position.set(0, roofTopY + 11.1, -depth / 2 + 1.7);
+      group.add(spire, beacon);
+    }
+  } else {
+    // Compact urban buildings get rooftop signage/pergola or parapet crown instead of a huge helipad!
+    if (modelVariant === 'shophouse_ruko') {
+      const parapetF = new THREE.Mesh(new THREE.BoxGeometry(width + 0.6, 1.35, 0.45), accMat);
+      parapetF.position.set(0, roofTopY + 0.68, depth / 2 + 0.05);
+      const parapetPeak = new THREE.Mesh(new THREE.BoxGeometry(width * 0.56, 0.85, 0.5), bodyMat);
+      parapetPeak.position.set(0, roofTopY + 1.65, depth / 2 + 0.05);
+      group.add(parapetF, parapetPeak);
+    } else if (modelVariant === 'cubic_studio') {
+      const pergolaMat = getPBRMat('cubicLouver', 0xb45309, 0.55, 0.2);
+      for (let pi = -2; pi <= 2; pi++) {
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, depth * 0.55), pergolaMat);
+        beam.position.set(pi * (width * 0.16), roofTopY + 2.4, 0.8);
+        group.add(beam);
+      }
+      for (const px of [-width * 0.36, width * 0.36]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.26, 2.4, 0.26), darkMat);
+        post.position.set(px, roofTopY + 1.2, depth * 0.28);
+        group.add(post);
+      }
+    } else if (modelVariant === 'boutique_cafe') {
+      const neonRoof = new THREE.Mesh(new THREE.BoxGeometry(width * 0.65, 1.15, 0.28), liftGlowMat);
+      neonRoof.position.set(0, roofTopY + 0.72, depth / 2 - 0.15);
+      group.add(neonRoof);
+    }
+  }
 
   // Glass safety railings around all 4 edges of the rooftop observation deck
   const railH = 1.2;
@@ -8054,7 +8320,7 @@ export function createEnterableSkyscraper(opts: {
     topY: y + roofTopY,
   });
 
-  const roofSpawnWorld = toWorldPt(0, -depth / 2 + 5.2);
+  const roofSpawnWorld = toWorldPt(0, -depth / 2 + Math.min(4.8, depth * 0.48));
   elevatorFloors.push({
     floorNumber: numFloors + 1,
     label: `Atap Gedung (Rooftop ${Math.round(totalH)}m · Panorama 360°)`,
@@ -8065,15 +8331,12 @@ export function createEnterableSkyscraper(opts: {
   });
 
   // Perimeter wall colliders (Floor 1 has open front doorway; Floors 2..N + Rooftop enclose all 4 edges safely!)
-  // Back, West, East full height up to roof railing
   colliders.push(
     { ...toWorldBox(-width / 2 - 0.2, width / 2 + 0.2, -depth / 2 - 0.2, -depth / 2 + wallT + 0.2), minY: y, maxY: y + roofTopY + 1.5, tag: 'building_wall' },
     { ...toWorldBox(-width / 2 - 0.2, -width / 2 + wallT + 0.2, -depth / 2 - 0.2, depth / 2 + 0.2), minY: y, maxY: y + roofTopY + 1.5, tag: 'building_wall' },
     { ...toWorldBox(width / 2 - wallT - 0.2, width / 2 + 0.2, -depth / 2 - 0.2, depth / 2 + 0.2), minY: y, maxY: y + roofTopY + 1.5, tag: 'building_wall' },
-    // Front wall left & right piers (full height)
     { ...toWorldBox(-width / 2 - 0.2, -doorW / 2 + 0.2, depth / 2 - wallT - 0.2, depth / 2 + 0.2), minY: y, maxY: y + roofTopY + 1.5, tag: 'building_wall' },
     { ...toWorldBox(doorW / 2 - 0.2, width / 2 + 0.2, depth / 2 - wallT - 0.2, depth / 2 + 0.2), minY: y, maxY: y + roofTopY + 1.5, tag: 'building_wall' },
-    // Upper front wall & rooftop glass railing across doorway span (starts at Floor 2 so Ground Floor doorway stays open!)
     { ...toWorldBox(-doorW / 2 - 0.1, doorW / 2 + 0.1, depth / 2 - wallT - 0.2, depth / 2 + 0.2), minY: y + floorHeight - 0.5, maxY: y + roofTopY + 1.5, tag: 'building_wall' }
   );
 

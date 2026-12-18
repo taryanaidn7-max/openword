@@ -108,12 +108,17 @@ export function buildWorldPlayerRig(
   const baseRig = buildCharacterRig(config, catalog, 4);
   baseRig.root.scale.setScalar(CHARACTER_WORLD_SCALE);
   baseRig.root.userData.baseScale = CHARACTER_WORLD_SCALE;
+  baseRig.root.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      obj.frustumCulled = false;
+    }
+  });
 
   const extraDisposables: Array<THREE.BufferGeometry | THREE.Material> = [];
 
-  // Articulated 5-segment bendable fishing rod mounted to the right forearm / hand pivot
+  // Articulated 5-segment bendable fishing rod mounted to the right forearm / fist pivot
   const fishingRod = createBendableFishingRod(1.58, 1.0, extraDisposables);
-  fishingRod.position.set(0.02, -0.22, 0.05);
+  fishingRod.position.set(0.02, -0.26, 0.02);
   fishingRod.visible = false;
   if (withFishingGear) {
     baseRig.elbowRightPivot.add(fishingRod);
@@ -154,7 +159,10 @@ export function buildWorldPlayerRig(
   ] as const;
   type IdlePoseName = 'none' | (typeof RANDOM_IDLE_POSES)[number];
 
-  const basePelvisY = baseRig.basePelvisY || 0.62;
+  const basePelvisY =
+    Number.isFinite(baseRig.basePelvisY) && baseRig.basePelvisY > 0.1
+      ? baseRig.basePelvisY
+      : 0.62;
   const personality = config.personality;
   let activeLocomotion: AnimationId = 'idle';
   let useMixerEmote = false;
@@ -570,6 +578,9 @@ export function buildWorldPlayerRig(
 
       const lambda = 14;
       const limbLambda = desired === 'run' ? 28 : desired === 'walk' ? 20 : lambda;
+      if (!Number.isFinite(baseRig.pelvis.position.y)) {
+        baseRig.pelvis.position.y = basePelvisY;
+      }
       baseRig.pelvis.position.y = THREE.MathUtils.damp(baseRig.pelvis.position.y, pelvisY, limbLambda, safeDt);
       baseRig.torsoPivot.position.y = THREE.MathUtils.damp(baseRig.torsoPivot.position.y, 0, lambda, safeDt);
       baseRig.torsoPivot.rotation.x = THREE.MathUtils.damp(baseRig.torsoPivot.rotation.x, torsoRotX, lambda, safeDt);

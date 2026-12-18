@@ -9,6 +9,7 @@ import {
   createAmusementParkRides,
   createBusStopMesh,
   createEnterableSkyscraper,
+  SkyscraperModelVariant,
   createFishMarketStallGroup,
   createOuterFoliageLeafMaterial,
   createParkBenchMesh,
@@ -253,10 +254,35 @@ export function evaluateWalkableSurfaceY(w: WalkableSurface, x: number, z: numbe
 
 export const HIGHLAND_PLATEAU_HEIGHT = 12.5;
 
+export function isMetropolitanMacroCell(mx: number, mz: number): boolean {
+  // Never spawn inside Core City, immediate inner ring, or adjacent curated hubs
+  if (Math.max(Math.abs(mx), Math.abs(mz)) <= 2) return false;
+  // Never spawn on fixed coastal sea-lake cells
+  if (
+    (mx === -2 && mz === 1) ||
+    (mx === 2 && mz === 1) ||
+    (mx === 2 && mz === -1) ||
+    (mx === -2 && mz === -1) ||
+    (mx === 1 && mz === 2) ||
+    (mx === 0 && mz === -3)
+  ) {
+    return false;
+  }
+  // 4 iconic sparse compass metropolitan cities (separated by ~1,012m-1,920m) + sparse infinite lattice (period 6 = 1,920m)
+  if (mx === 0 && mz === -4) return true;
+  if (mx === 0 && mz === 4) return true;
+  const ax = ((mx % 6) + 6) % 6;
+  const az = ((mz % 6) + 6) % 6;
+  if (ax === 3 && az === 1) return true; // Includes (3, 1) E, (-3, 1) W, (3, -5), (-3, -5), etc.
+  if (Math.max(Math.abs(mx), Math.abs(mz)) >= 5 && ax === 0 && az === 4) return true;
+  return false;
+}
+
 export function isHighlandMacroCell(mx: number, mz: number): boolean {
-  // Keep Core City (0,0), inner ring (|mx|<=1 && |mz|<=1), and South City (0,2) at lowland elevation
+  // Keep Core City (0,0), inner ring (|mx|<=1 && |mz|<=1), South City (0,2), and sparse Metropolitan hubs flat
   if (Math.max(Math.abs(mx), Math.abs(mz)) <= 1) return false;
   if (mx === 0 && mz === 2) return false;
+  if (isMetropolitanMacroCell(mx, mz)) return false;
   // Keep all 8-city railway loop station hubs flat at lowland elevation
   if (mz === -2 && Math.abs(mx) <= 1) return false;
   // Keep fixed sea-lake coastal cells & immediate bay basins free from highland lifting
@@ -401,13 +427,24 @@ export function getCityInfo(mx: number, mz: number): { code: string; name: strin
   if (mx === -2 && mz === 2) return { code: 'KPB', name: 'Kota Puncak Barat (Dataran Tinggi)' };
   if (mx === 1 && mz === 3) return { code: 'KPT', name: 'Kota Puncak Tenggara (Dataran Tinggi)' };
   if (mx === -2 && mz === -2) return { code: 'KPS', name: 'Kota Puncak Salju (Dataran Tinggi)' };
+  if (mx === 3 && mz === 1) return { code: 'MT1', name: 'Metropolis Timur' };
+  if (mx === -3 && mz === 1) return { code: 'MB1', name: 'Metropolis Barat' };
+  if (mx === 0 && mz === 4) return { code: 'MS1', name: 'Metropolis Selatan' };
+  if (mx === 0 && mz === -4) return { code: 'MU1', name: 'Metropolis Utara' };
   const biome = getMacroBiome(mx, mz);
+  const isMetro = isMetropolitanMacroCell(mx, mz);
   const isSnow = isSnowMacroCell(mx, mz);
   const isHighland = isHighlandMacroCell(mx, mz);
-  const prefix = biome === 'city' ? 'K' : biome === 'village' ? 'D' : biome === 'lake' ? 'L' : 'B';
+  const prefix = isMetro ? 'M' : biome === 'city' ? 'K' : biome === 'village' ? 'D' : biome === 'lake' ? 'L' : 'B';
   const dirX = mx === 0 ? '' : `${mx > 0 ? 'T' : 'B'}${Math.abs(mx)}`;
   const dirZ = mz === 0 ? '' : `${mz > 0 ? 'S' : 'U'}${Math.abs(mz)}`;
   const code = `${prefix}${dirX}${dirZ || '0'}`;
+  if (isMetro) {
+    return {
+      code,
+      name: isSnow ? `Metropolis Salju ${code}` : `Kota Metropolitan ${code}`,
+    };
+  }
   const biomeLabel = isSnow
     ? isHighland
       ? 'Pegunungan Salju'
@@ -1429,6 +1466,19 @@ function getProceduralSeaLakeForSuperCell(sx: number, sz: number): SeaLakeDef | 
     proceduralSeaLakeCache.set(key, null);
     return null;
   }
+  const { mx: seaMx, mz: seaMz } = getMacroCellCoords(cx, cz);
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (isMetropolitanMacroCell(seaMx + dx, seaMz + dz)) {
+        const mcX = (seaMx + dx) * CELL_SIZE;
+        const mcZ = (seaMz + dz) * CELL_SIZE;
+        if (Math.hypot(cx - mcX, cz - mcZ) < baseRadius + beachWidth + 145) {
+          proceduralSeaLakeCache.set(key, null);
+          return null;
+        }
+      }
+    }
+  }
 
   const nameIdx = Math.floor(hash2D(sx, sz, 946) * SEA_LAKE_NAMES.length) % SEA_LAKE_NAMES.length;
   const sea = createSeaLakeDef(
@@ -1991,6 +2041,7 @@ export function getMacroBiome(mx: number, mz: number): MacroBiome {
   if (mx === 0 && mz === 0) return 'core';
   if (mx === 0 && mz === 1) return 'village'; // South Landmass across Grand Lake!
   if (mx === 0 && mz === 2) return 'city';    // Bustling South City connected beyond the Long Bridge!
+  if (isMetropolitanMacroCell(mx, mz)) return 'city'; // Sparse distant Metropolitan Skyline Hubs!
   // Force major bustling cities at all outer Train Station hubs, main tunnels & curated highlands!
   if (
     (mx === 1 && mz === -1) ||
@@ -2081,9 +2132,10 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
     return coreData;
   }
 
-  // Internal junction / city center hub
-  let hubX = cx + (hash2D(mx, mz, 33) - 0.5) * (biome === 'city' ? 40 : 100);
-  let hubZ = cz + (hash2D(mx, mz, 44) - 0.5) * (biome === 'city' ? 40 : 100);
+  const isMetro = isMetropolitanMacroCell(mx, mz);
+  // Internal junction / city center hub (metropolitan districts lock to clean center for crisp block alignment)
+  let hubX = isMetro ? cx : cx + (hash2D(mx, mz, 33) - 0.5) * (biome === 'city' ? 40 : 100);
+  let hubZ = isMetro ? cz : cz + (hash2D(mx, mz, 44) - 0.5) * (biome === 'city' ? 40 : 100);
   if (mx === 1 && mz === -1) {
     hubX = 310;
     hubZ = -310;
@@ -2149,7 +2201,7 @@ export function getMacroCellData(mx: number, mz: number): MacroCellData {
       pierX: lx - lr + 4,
       pierZ: lz,
     };
-  } else if (!isCellHighland && (biome === 'city' || biome === 'village') && !(mx === 0 && mz === 1) && hash2D(mx, mz, 847) < 0.34) {
+  } else if (!isCellHighland && !isMetro && (biome === 'city' || biome === 'village') && !(mx === 0 && mz === 1) && hash2D(mx, mz, 847) < 0.34) {
     // Random cozy small fishing lake ("Danau Kecil") in ~34% of cities/villages (not every city)
     const lr = 21 + hash2D(mx, mz, 851) * 9;
     const quadBase = Math.floor(hash2D(mx, mz, 849) * 4);
@@ -2568,13 +2620,14 @@ function getCityBlockSlotsAssignment(mx: number, mz: number): {
     return null;
   };
 
+  const isMetro = isMetropolitanMacroCell(mx, mz);
   const skySlot = pickSlot(9.2, 10.2);
-  const parkSlot = pickSlot(18.2, 16.0);
+  const parkSlot = isMetro ? null : pickSlot(18.2, 16.0);
   const shopSlot = pickSlot(13.2, 7.2);
-  const warehouseSlot = !isSnowMacroCell(mx, mz) ? pickSlot(12.2, 11.5) : null;
-  const agriSlot = !isSnowMacroCell(mx, mz) ? pickSlot(7.2, 7.2) : null;
+  const warehouseSlot = !isMetro && !isSnowMacroCell(mx, mz) ? pickSlot(12.2, 11.5) : null;
+  const agriSlot = !isMetro && !isSnowMacroCell(mx, mz) ? pickSlot(7.2, 7.2) : null;
   const fishSlot1 = pickSlot(5.8, 5.2);
-  const fishSlot2 = pickSlot(5.8, 5.2);
+  const fishSlot2 = isMetro ? null : pickSlot(5.8, 5.2);
   return { skySlot, parkSlot, shopSlot, fishSlot1, fishSlot2, warehouseSlot, agriSlot };
 }
 
@@ -5966,26 +6019,32 @@ export class ChunkManager {
         landmarkBoxes.push({ minX: fishSlot2.x - 6.5, maxX: fishSlot2.x + 6.5, minZ: fishSlot2.z - 5.5, maxZ: fishSlot2.z + 6.5 });
       }
 
-      // 1) Tall Enterable Skyscraper (owned by chunk containing skySlot)
+      // 1) Tall Enterable Skyscraper (owned by chunk containing skySlot; 2x tallest tower inside Metropolitan Hubs!)
       if (skySlot && skySlot.x >= startX && skySlot.x < endX && skySlot.z >= startZ && skySlot.z < endZ) {
-        const skyPalette = [0x0284c7, 0x4f46e5, 0x0f766e, 0x7c3aed, 0x1d4ed8];
-        const accPalette = [0xf59e0b, 0x38bdf8, 0x10b981, 0xf43f5e, 0x22d3ee];
+        const isMetroSky = isMetropolitanMacroCell(mx, mz);
+        const skyPalette = [0x0284c7, 0x4f46e5, 0x0f766e, 0x7c3aed, 0x1d4ed8, 0x1e293b];
+        const accPalette = [0xf59e0b, 0x38bdf8, 0x10b981, 0xf43f5e, 0x22d3ee, 0xfbbf24];
         const pIdx = Math.floor(hash2D(mx, mz, 901) * skyPalette.length);
         const skyStyle = (['grid', 'tall_narrow', 'panoramic'] as const)[Math.floor(hash2D(mx, mz, 919) * 3)];
+        const metroVariants: SkyscraperModelVariant[] = ['stepped_spire', 'twin_crown', 'chamfer_prism', 'cantilever_modern'];
+        const chosenVariant: SkyscraperModelVariant = isMetroSky
+          ? metroVariants[Math.floor(hash2D(mx, mz, 927) * metroVariants.length)]
+          : 'standard';
         const skyRes = createEnterableSkyscraper({
           id: `city_${mx}_${mz}`,
-          name: `Menara ${cityLabel}`,
+          name: isMetroSky ? `Pencakar Langit ${cityLabel}` : `Menara ${cityLabel}`,
           x: skySlot.x,
           y: Math.max(0, getTerrainHeight(skySlot.x, skySlot.z)),
           z: skySlot.z,
           rotY: 0,
-          width: 16,
-          depth: 16,
-          numFloors: 5,
-          floorHeight: 4.6,
+          width: isMetroSky ? 17 : 16,
+          depth: isMetroSky ? 17 : 16,
+          numFloors: isMetroSky ? 13 + Math.floor(hash2D(mx, mz, 931) * 2) : 5,
+          floorHeight: isMetroSky ? 4.7 : 4.6,
           bodyColor: skyPalette[pIdx],
           accentColor: accPalette[pIdx],
           windowStyle: skyStyle,
+          modelVariant: chosenVariant,
         });
         skyRes.group.traverse((obj) => {
           if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
@@ -6687,8 +6746,21 @@ export class ChunkManager {
     // 5. Dense Realistic Enterable Houses, Shophouses & Multi-Floor Enterable Towers ONLY on flat off-road lots
     if (!isCoreChunk && (cell.biome === 'city' || cell.biome === 'village')) {
       const isDenseCity = cell.biome === 'city';
+      const isMetroChunk = isDenseCity && isMetropolitanMacroCell(mx, mz);
       const candidates: { bx: number; bz: number; idx: number }[] = [];
-      if (isDenseCity) {
+      if (isMetroChunk) {
+        // Ultra-dense downtown metropolitan grid: tightly packed small buildings + soaring 2x mega-skyscrapers!
+        const metroSlots = [6.5, 15.5, 24.5, 33.5, 42.5, 51.5, 58.5];
+        let idx = 0;
+        for (const ox of metroSlots) {
+          for (const oz of metroSlots) {
+            const jx = (hash2D(cx, cz, 100 + idx * 7) - 0.5) * 1.6;
+            const jz = (hash2D(cx, cz, 101 + idx * 7) - 0.5) * 1.6;
+            candidates.push({ bx: startX + ox + jx, bz: startZ + oz + jz, idx });
+            idx++;
+          }
+        }
+      } else if (isDenseCity) {
         const slots = [8, 20, 32, 44, 56];
         let idx = 0;
         for (const ox of slots) {
@@ -6708,36 +6780,184 @@ export class ChunkManager {
         }
       }
 
-      const maxBuildings = isDenseCity ? 6 : 3;
+      const maxBuildings = isMetroChunk ? 16 : isDenseCity ? 6 : 3;
       let builtCount = 0;
       const neighborMargin = isDenseCity ? 8.0 : 9.2;
+      const placedFootprints: { minX: number; maxX: number; minZ: number; maxZ: number }[] = landmarkBoxes.map(
+        (lb) => ({ ...lb })
+      );
+      const getRotatedAABB = (
+        px: number,
+        pz: number,
+        ry: number,
+        minLX: number,
+        maxLX: number,
+        minLZ: number,
+        maxLZ: number
+      ) => {
+        const c = Math.cos(ry);
+        const s = Math.sin(ry);
+        const corners: [number, number][] = [
+          [minLX, minLZ],
+          [maxLX, minLZ],
+          [minLX, maxLZ],
+          [maxLX, maxLZ],
+        ];
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        for (const [lx, lz] of corners) {
+          const wx = px + lx * c + lz * s;
+          const wz = pz - lx * s + lz * c;
+          if (wx < minX) minX = wx;
+          if (wx > maxX) maxX = wx;
+          if (wz < minZ) minZ = wz;
+          if (wz > maxZ) maxZ = wz;
+        }
+        return { minX, maxX, minZ, maxZ };
+      };
 
       for (const cand of candidates) {
         if (builtCount >= maxBuildings) break;
         const { bx, bz, idx: b } = cand;
 
-        // Avoid landmarks & already-placed buildings in this chunk
-        if (
-          landmarkBoxes.some(
-            (lb) => bx > lb.minX - 9.0 && bx < lb.maxX + 9.0 && bz > lb.minZ - 9.0 && bz < lb.maxZ + 9.0
-          ) ||
-          colliders.some(
-            (c) =>
-              bx > c.minX - neighborMargin &&
-              bx < c.maxX + neighborMargin &&
-              bz > c.minZ - neighborMargin &&
-              bz < c.maxZ + neighborMargin
-          )
-        ) {
+        if (!isMetroChunk) {
+          if (
+            landmarkBoxes.some(
+              (lb) => bx > lb.minX - 9.0 && bx < lb.maxX + 9.0 && bz > lb.minZ - 9.0 && bz < lb.maxZ + 9.0
+            ) ||
+            colliders.some(
+              (c) =>
+                bx > c.minX - neighborMargin &&
+                bx < c.maxX + neighborMargin &&
+                bz > c.minZ - neighborMargin &&
+                bz < c.maxZ + neighborMargin
+            )
+          ) {
+            continue;
+          }
+        }
+
+        const roadInfo = getNearestRoadInfo(bx, bz);
+        const minRoadCenterDist = isMetroChunk ? 11.8 : 14.0;
+        const maxRoadDist = isMetroChunk ? 29.0 : isDenseCity ? 26 : 24;
+        if (roadInfo.dist < minRoadCenterDist || roadInfo.dist > maxRoadDist) continue;
+
+        const rotY = roadInfo.rotY;
+
+        if (isMetroChunk) {
+          // Determine building scale/model mix inside dense metropolitan block:
+          // ~24% soaring 2x mega-skyscrapers (12-14 floors), ~18% mid-rise towers (5-8 floors), ~58% compact small buildings (1-3 floors)!
+          const roleRoll = hash2D(cx, cz, 108 + b * 13);
+          const styleSeed = hash2D(cx, cz, 109 + b * 17);
+          const wSeed = hash2D(cx, cz, 104 + b * 20);
+          const dSeed = hash2D(cx, cz, 105 + b * 20);
+          const hSeed = hash2D(cx, cz, 106 + b * 20);
+          const cSeed = hash2D(cx, cz, 107 + b * 20);
+
+          const isSmallHouseModel = roleRoll >= 0.85; // 15% urban 2-story gabled house
+          const isSmallUrbanBuilding = roleRoll >= 0.42 && roleRoll < 0.85; // 43% compact shop/cafe/ruko/studio
+          const isMidTower = roleRoll >= 0.24 && roleRoll < 0.42; // 18% mid-rise
+          const isMegaSkyscraper = roleRoll < 0.24; // 24% towering 2x-tall mega-skyscrapers!
+
+          let minLX = -4.6;
+          let maxLX = 4.6;
+          let minLZ = -4.4;
+          let maxLZ = 7.2; // includes entrance apron so doors NEVER get blocked!
+          let boxMinLZ = -4.4;
+          let boxMaxLZ = 6.8;
+
+          if (isSmallHouseModel) {
+            minLX = -5.6;
+            maxLX = 5.6;
+            minLZ = -5.0;
+            maxLZ = 9.0;
+            boxMinLZ = -5.0;
+            boxMaxLZ = 9.0;
+          } else if (isMegaSkyscraper) {
+            const halfW = 7.4;
+            minLX = -halfW;
+            maxLX = halfW;
+            minLZ = -halfW;
+            maxLZ = halfW + 3.6;
+            boxMinLZ = -halfW;
+            boxMaxLZ = halfW + 2.4;
+          } else if (isMidTower) {
+            minLX = -6.0;
+            maxLX = 6.0;
+            minLZ = -6.0;
+            maxLZ = 8.8;
+            boxMinLZ = -6.0;
+            boxMaxLZ = 8.2;
+          }
+
+          if (!isRotatedBoxClear(bx, bz, rotY, minLX, maxLX, boxMinLZ, boxMaxLZ, 7.6, true)) continue;
+          const lotBox = getRotatedAABB(bx, bz, rotY, minLX, maxLX, minLZ, maxLZ);
+          const alleyGap = 1.7;
+          if (
+            placedFootprints.some(
+              (pf) =>
+                lotBox.maxX + alleyGap > pf.minX &&
+                lotBox.minX - alleyGap < pf.maxX &&
+                lotBox.maxZ + alleyGap > pf.minZ &&
+                lotBox.minZ - alleyGap < pf.maxZ
+            ) ||
+            colliders.some(
+              (c) =>
+                c.tag !== 'tree' &&
+                lotBox.maxX + 1.4 > c.minX &&
+                lotBox.minX - 1.4 < c.maxX &&
+                lotBox.maxZ + 1.4 > c.minZ &&
+                lotBox.minZ - 1.4 < c.maxZ
+            )
+          ) {
+            continue;
+          }
+
+          const by = getTerrainHeight(bx, bz);
+          if (isSmallHouseModel) {
+            this.buildEnterableChunkHouse(
+              group,
+              colliders,
+              interiors,
+              walkables,
+              interactZones,
+              disposables,
+              bx,
+              by,
+              bz,
+              true,
+              cSeed,
+              rotY
+            );
+          } else {
+            this.buildMetroVarietyBuilding(
+              group,
+              colliders,
+              interiors,
+              walkables,
+              interactZones,
+              elevators,
+              disposables,
+              bx,
+              by,
+              bz,
+              isMegaSkyscraper ? 'mega' : isMidTower ? 'mid' : 'small',
+              styleSeed,
+              wSeed,
+              dSeed,
+              hSeed,
+              cSeed,
+              rotY
+            );
+          }
+          placedFootprints.push(lotBox);
+          builtCount++;
+          void isSmallUrbanBuilding;
           continue;
         }
 
-        // Strict road proximity & flat ground check (NEVER spawn houses on isolated hills or overlapping roads!)
-        const roadInfo = getNearestRoadInfo(bx, bz);
-        const maxRoadDist = isDenseCity ? 26 : 24;
-        if (roadInfo.dist < 14.0 || roadInfo.dist > maxRoadDist) continue;
-
-        const rotY = roadInfo.rotY;
         const isEnterableHouse = !isDenseCity
           ? b % 3 !== 2
           : hash2D(cx, cz, 108 + b * 11) > 0.44;
@@ -7235,6 +7455,144 @@ export class ChunkManager {
     for (const zn of shopRes.interactZones) interactZones.push(zn);
     elevators.push(shopRes.elevator);
     void bh;
+  }
+
+  /**
+   * Builds diverse enterable buildings for dense metropolitan districts:
+   * - 'mega': 12-14 story towering 2x mega-skyscrapers (~55m-65m roof, ~75-80m spire) with 4 distinct skyscraper models
+   * - 'mid': 5-8 story mid-rise modern office/apartment towers
+   * - 'small': compact 1-3 story boutique cafes, shophouses (ruko), and modern cubic studios
+   */
+  private buildMetroVarietyBuilding(
+    group: THREE.Group,
+    colliders: ColliderBox[],
+    interiors: InteriorBounds[],
+    walkables: WalkableSurface[],
+    interactZones: InteractZone[],
+    elevators: ElevatorDef[],
+    disposables: THREE.BufferGeometry[],
+    x: number,
+    y: number,
+    z: number,
+    tier: 'mega' | 'mid' | 'small',
+    styleSeed: number,
+    wSeed: number,
+    dSeed: number,
+    hSeed: number,
+    cSeed: number,
+    rotY = 0
+  ) {
+    const cityInfo = getCityInfoAt(x, z);
+    if (tier === 'mega') {
+      const palette = [0x0f172a, 0x1e3a8a, 0x312e81, 0x0f766e, 0x334155, 0x4c1d95];
+      const accPalette = [0x38bdf8, 0xf59e0b, 0x22d3ee, 0x10b981, 0xf43f5e, 0xfacc15];
+      const pIdx = Math.floor(cSeed * palette.length);
+      const variants: SkyscraperModelVariant[] = ['stepped_spire', 'cantilever_modern', 'twin_crown', 'chamfer_prism'];
+      const vIdx = Math.floor(styleSeed * variants.length) % variants.length;
+      const variant = variants[vIdx];
+      const floors = 12 + Math.floor(hSeed * 3); // 12-14 floors * 4.65m = 55.8m-65.1m main roof (~2x tallest building!)
+      const labels = ['Menara Pencakar', 'Tower Sentral', 'Menara Kembar', 'Prisma Hub'];
+      const res = createEnterableSkyscraper({
+        id: `metro_mega_${Math.round(x)}_${Math.round(z)}`,
+        name: `${labels[vIdx]} ${cityInfo.code}`,
+        x,
+        y,
+        z,
+        rotY,
+        width: 12.2 + wSeed * 1.4,
+        depth: 12.2 + dSeed * 1.4,
+        numFloors: floors,
+        floorHeight: 4.65,
+        bodyColor: palette[pIdx],
+        accentColor: accPalette[pIdx],
+        windowStyle: 'panoramic',
+        modelVariant: variant,
+      });
+      res.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+      });
+      group.add(res.group);
+      for (const c of res.colliders) colliders.push(c);
+      for (const w of res.walkables) walkables.push(w);
+      for (const room of res.interiors) interiors.push(room);
+      for (const zn of res.interactZones) interactZones.push(zn);
+      elevators.push(res.elevator);
+      return;
+    }
+
+    if (tier === 'mid') {
+      const palette = [0x0284c7, 0x4f46e5, 0x0f766e, 0x2563eb, 0x475569, 0x6d28d9];
+      const accPalette = [0xf59e0b, 0x38bdf8, 0x10b981, 0x22d3ee, 0xf43f5e, 0xfacc15];
+      const pIdx = Math.floor(cSeed * palette.length);
+      const variants: SkyscraperModelVariant[] = ['cantilever_modern', 'twin_crown', 'chamfer_prism', 'standard'];
+      const vIdx = Math.floor(styleSeed * variants.length) % variants.length;
+      const floors = 5 + Math.floor(hSeed * 4); // 5-8 floors
+      const res = createEnterableSkyscraper({
+        id: `metro_mid_${Math.round(x)}_${Math.round(z)}`,
+        name: `Plaza ${cityInfo.code}`,
+        x,
+        y,
+        z,
+        rotY,
+        width: 10.6 + wSeed * 1.2,
+        depth: 10.4 + dSeed * 1.2,
+        numFloors: floors,
+        floorHeight: 4.2,
+        bodyColor: palette[pIdx],
+        accentColor: accPalette[pIdx],
+        windowStyle: styleSeed < 0.5 ? 'panoramic' : 'tall_narrow',
+        modelVariant: variants[vIdx],
+      });
+      res.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+      });
+      group.add(res.group);
+      for (const c of res.colliders) colliders.push(c);
+      for (const w of res.walkables) walkables.push(w);
+      for (const room of res.interiors) interiors.push(room);
+      for (const zn of res.interactZones) interactZones.push(zn);
+      elevators.push(res.elevator);
+      return;
+    }
+
+    // Small compact urban buildings (1-3 floors across 3 distinct commercial/studio silhouettes)
+    const smallVariants: SkyscraperModelVariant[] = ['shophouse_ruko', 'boutique_cafe', 'cubic_studio'];
+    const svIdx = Math.floor(styleSeed * smallVariants.length) % smallVariants.length;
+    const sv = smallVariants[svIdx];
+    const smallPalette = [0xf8fafc, 0xfef3c7, 0xe0f2fe, 0xfce7f3, 0xd1fae5, 0xede9fe];
+    const smallAcc = [0x0284c7, 0xe11d48, 0xd97706, 0x059669, 0x4f46e5, 0x0f172a];
+    const pIdx = Math.floor(cSeed * smallPalette.length);
+    const floors = sv === 'boutique_cafe' ? (hSeed < 0.55 ? 1 : 2) : 2 + (hSeed < 0.35 ? 1 : 0);
+    const smallLabels: Record<string, string> = {
+      shophouse_ruko: `Ruko Niaga ${cityInfo.code}`,
+      boutique_cafe: `Kafe & Butik ${cityInfo.code}`,
+      cubic_studio: `Studio Modern ${cityInfo.code}`,
+    };
+    const res = createEnterableSkyscraper({
+      id: `metro_sm_${Math.round(x)}_${Math.round(z)}`,
+      name: smallLabels[sv] ?? `Gedung Mini ${cityInfo.code}`,
+      x,
+      y,
+      z,
+      rotY,
+      width: 8.4 + wSeed * 1.1,
+      depth: 8.2 + dSeed * 1.0,
+      numFloors: floors,
+      floorHeight: 3.65,
+      bodyColor: smallPalette[pIdx],
+      accentColor: smallAcc[pIdx],
+      windowStyle: sv === 'boutique_cafe' ? 'panoramic' : 'grid',
+      modelVariant: sv,
+    });
+    res.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+    });
+    group.add(res.group);
+    for (const c of res.colliders) colliders.push(c);
+    for (const w of res.walkables) walkables.push(w);
+    for (const room of res.interiors) interiors.push(room);
+    for (const zn of res.interactZones) interactZones.push(zn);
+    elevators.push(res.elevator);
   }
 
   /**

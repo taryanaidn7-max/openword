@@ -38,6 +38,7 @@ import {
   getSmallRiverPolylinesInBounds,
   getWarehousesInBounds,
   isHighlandMacroCell,
+  isMetropolitanMacroCell,
   isSnowMacroCell,
   isSnowRegionAt,
 } from '../game/ChunkManager';
@@ -441,29 +442,59 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       });
     }
 
+    const curatedMetroCoords: [number, number][] = [
+      [3, 1],
+      [-3, 1],
+      [0, 4],
+      [0, -4],
+    ];
+    for (const [mx, mz] of curatedMetroCoords) {
+      const info = getCityInfo(mx, mz);
+      const snowCity = isSnowMacroCell(mx, mz);
+      pushPlace({
+        id: `city_${mx}_${mz}`,
+        name: `[${info.code}] ${info.name}`,
+        subtitle: t(
+          'Kota Metropolitan · Blok Rapat & Pencakar Langit 2x',
+          'Metropolitan City · Dense Blocks & 2x Mega-Skyscrapers'
+        ),
+        keywords: `metropolis metropolitan gedung tinggi pencakar langit rapat kota city ${info.code} ${snowCity ? 'salju snow' : ''}`,
+        category: 'city',
+        x: mx * 320,
+        z: mz * 320,
+        color: '#a855f7',
+      });
+    }
+
     const { mx: playerMx, mz: playerMz } = getMacroCellCoords(px, pz);
     for (let dz = -4; dz <= 4; dz++) {
       for (let dx = -4; dx <= 4; dx++) {
         const mx = playerMx + dx;
         const mz = playerMz + dz;
         const info = getCityInfo(mx, mz);
+        const metroCity = isMetropolitanMacroCell(mx, mz);
         const snowCity = isSnowMacroCell(mx, mz);
         const highlandCity = isHighlandMacroCell(mx, mz);
         pushPlace({
           id: `city_${mx}_${mz}`,
           name: `[${info.code}] ${info.name}`,
-          subtitle: snowCity
-            ? highlandCity
-              ? t('Pegunungan Salju (Dataran Tinggi)', 'Snowy Mountain Highlands')
-              : t('Wilayah Kota Salju', 'Snowy City Region')
-            : highlandCity
-              ? t('Wilayah Dataran Tinggi & Pegunungan', 'Highland Mountain District')
-              : t('Kota & Distrik', 'City District'),
-          keywords: `kota city ${info.code} ${snowCity ? 'salju snow' : ''} ${highlandCity ? 'dataran tinggi gunung bukit tanjakan highland mountain' : ''}`,
+          subtitle: metroCity
+            ? t(
+                'Kota Metropolitan · Blok Rapat & Pencakar Langit 2x',
+                'Metropolitan City · Dense Blocks & 2x Mega-Skyscrapers'
+              )
+            : snowCity
+              ? highlandCity
+                ? t('Pegunungan Salju (Dataran Tinggi)', 'Snowy Mountain Highlands')
+                : t('Wilayah Kota Salju', 'Snowy City Region')
+              : highlandCity
+                ? t('Wilayah Dataran Tinggi & Pegunungan', 'Highland Mountain District')
+                : t('Kota & Distrik', 'City District'),
+          keywords: `kota city ${info.code} ${metroCity ? 'metropolis metropolitan gedung tinggi pencakar langit rapat' : ''} ${snowCity ? 'salju snow' : ''} ${highlandCity ? 'dataran tinggi gunung bukit tanjakan highland mountain' : ''}`,
           category: 'city',
           x: mx * 320,
           z: mz * 320,
-          color: snowCity ? '#bae6fd' : highlandCity ? '#f59e0b' : '#34d399',
+          color: metroCity ? '#a855f7' : snowCity ? '#bae6fd' : highlandCity ? '#f59e0b' : '#34d399',
         });
       }
     }
@@ -869,9 +900,24 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           {/* Procedural Winding Curvy Roads & City Labels (drawn above sea-lakes so coastal bridges stay crisp) */}
           {cells.map((cell) => {
             const isSnow = isSnowMacroCell(cell.mx, cell.mz);
+            const isMetro = isMetropolitanMacroCell(cell.mx, cell.mz);
             const cInfo = cell.biome !== 'core' ? getCityInfo(cell.mx, cell.mz) : null;
             return (
               <g key={`rd-${cell.mx},${cell.mz}`}>
+                {isMetro && (
+                  <rect
+                    x={cell.hubX - 98}
+                    y={cell.hubZ - 98}
+                    width={196}
+                    height={196}
+                    rx={18}
+                    fill="#312e81"
+                    fillOpacity={0.34}
+                    stroke="#a855f7"
+                    strokeWidth={4}
+                    strokeDasharray="12 7"
+                  />
+                )}
                 <g stroke="#475569" strokeWidth={18} strokeLinecap="round" fill="none">
                   {cell.roadSegs.map((s, idx) => (
                     <line key={idx} x1={s.ax} y1={s.az} x2={s.bx} y2={s.bz} />
@@ -882,10 +928,13 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     x={cell.hubX}
                     y={cell.hubZ - 22 * textScale}
                     textAnchor="middle"
-                    fill={isSnow ? '#0f172a' : '#e2e8f0'}
-                    fontSize={20 * textScale}
+                    fill={isMetro ? '#e9d5ff' : isSnow ? '#0f172a' : '#e2e8f0'}
+                    fontSize={(isMetro ? 22 : 20) * textScale}
                     fontWeight="bold"
-                    opacity={0.92}
+                    stroke={isMetro ? '#3b0764' : undefined}
+                    strokeWidth={isMetro ? 3.5 * textScale : undefined}
+                    paintOrder={isMetro ? 'stroke' : undefined}
+                    opacity={0.96}
                   >
                     [{cInfo.code}] {cInfo.name.replace(/Kota |Desa |Danau |Bukit /g, '')}
                   </text>

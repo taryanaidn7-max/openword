@@ -1078,18 +1078,29 @@ export class GameEngine {
       this.standUpFromBench();
     }
     if (this.playerRig) {
-      const oldPos = this.playerRig.root.position.clone();
-      const oldRotY = this.playerRig.root.rotation.y;
-      const oldVis = this.playerRig.root.visible;
-      this.scene.remove(this.playerRig.root);
+      this.playerRig.root.parent?.remove(this.playerRig.root);
       this.scene.remove(this.playerRig.bobber);
       disposeWorldPlayerRig(this.playerRig);
       this.playerRig = buildWorldPlayerRig(this.saveData.characterConfig, true);
-      this.playerRig.root.position.copy(oldPos);
-      this.playerRig.root.rotation.y = oldRotY;
-      this.playerRig.root.visible = oldVis;
-      this.scene.add(this.playerRig.root);
+      this.hudState.characterTriangles = this.playerRig.triangleCount;
+      this.hudState.characterMaterials = this.playerRig.materialCount;
       this.scene.add(this.playerRig.bobber);
+
+      const shouldHideRig =
+        this.hideCharacter ||
+        this.inTrain ||
+        this.inCableCar ||
+        (this.inFerrisWheel && this.cameraMode !== 'far_chase') ||
+        (!this.ridingDriverUid && this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
+
+      if (this.activeVehicle && this.activeVehicle.hasOpenCabin) {
+        this.attachPlayerRigToVehicle(this.activeVehicle);
+      } else {
+        this.playerRig.root.position.copy(this.playerPos);
+        this.playerRig.root.rotation.y = this.playerYaw;
+        this.scene.add(this.playerRig.root);
+      }
+      this.playerRig.root.visible = !shouldHideRig;
     }
 
     // Restore returning player's safe position (preferring localStorage user record if fresher)
@@ -1896,7 +1907,12 @@ export class GameEngine {
   private createRemotePlayerActor(state: RemotePlayerState): RemotePlayerActor {
     const root = new THREE.Group();
     const { config, avatarSig } = this.resolveRemoteCharacterConfig(state);
-    const rig = buildWorldPlayerRig(config, false);
+    let rig: WorldPlayerRig;
+    try {
+      rig = buildWorldPlayerRig(config, false);
+    } catch {
+      rig = buildWorldPlayerRig(DEFAULT_CHARACTER_CONFIG, false);
+    }
     root.add(rig.root);
 
     // Subtle ground beacon ring so real online players stand out clearly from NPCs
@@ -2095,12 +2111,22 @@ export class GameEngine {
         const { config: nextCharCfg, avatarSig: nextAvatarSig } = this.resolveRemoteCharacterConfig(p);
         if (actor.avatarSig !== nextAvatarSig) {
           const oldParent = actor.rig.root.parent;
-          const oldVis = actor.rig.root.visible;
+          const prevPos = actor.rig.root.position.clone();
+          const prevRot = actor.rig.root.rotation.clone();
           oldParent?.remove(actor.rig.root);
           disposeWorldPlayerRig(actor.rig);
-          actor.rig = buildWorldPlayerRig(nextCharCfg, false);
+          try {
+            actor.rig = buildWorldPlayerRig(nextCharCfg, false);
+          } catch {
+            actor.rig = buildWorldPlayerRig(DEFAULT_CHARACTER_CONFIG, false);
+          }
           actor.avatarSig = nextAvatarSig;
-          actor.rig.root.visible = oldVis;
+          actor.rig.root.position.copy(prevPos);
+          actor.rig.root.rotation.copy(prevRot);
+          actor.rig.root.visible =
+            Boolean(p.passengerOfUid) ||
+            !actor.vehicleMesh ||
+            actor.vehicleMesh.hasOpenCabin;
           (oldParent ?? actor.root).add(actor.rig.root);
         }
 
@@ -2123,7 +2149,7 @@ export class GameEngine {
               { hasNpcRider: false }
             );
             actor.root.add(actor.vehicleMesh.group);
-            actor.rig.root.visible = actor.vehicleMesh.hasOpenCabin;
+            actor.rig.root.visible = Boolean(p.passengerOfUid) || actor.vehicleMesh.hasOpenCabin;
           } else {
             actor.rig.root.visible = true;
           }
@@ -2157,7 +2183,14 @@ export class GameEngine {
 
     // 0. Keep local logged-in player's overhead identity badge positioned cleanly in 3rd-person view
     if (this.localLabelSprite && this.localPlayerUid && this.localPlayerName) {
-      const showLocalBadge = !this.hideCharacter && this.hudState.activeModal !== 'character';
+      const hiddenInsideTransit =
+        this.inTrain ||
+        this.inCableCar ||
+        (this.inFerrisWheel && this.cameraMode !== 'far_chase');
+      const showLocalBadge =
+        !this.hideCharacter &&
+        this.hudState.activeModal !== 'character' &&
+        !hiddenInsideTransit;
       this.localLabelSprite.visible = showLocalBadge;
       if (showLocalBadge) {
         const anchorPos = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
@@ -2229,128 +2262,137 @@ export class GameEngine {
     // 2. Position every remote player rig (riding passenger, open-cabin driver, or walking)
     for (const actor of this.remotePlayers.values()) {
       if (!actor.root.visible) continue;
+      try {
+        if (actor.passengerOfUid) {
+          let hostBodyGroup: THREE.Group | null = null;
+          let hostType: VehicleType | null = null;
+          let hostPos: THREE.Vector3 | null = null;
+          let hostYaw = 0;
 
-      if (actor.passengerOfUid) {
-        let hostBodyGroup: THREE.Group | null = null;
-        let hostType: VehicleType | null = null;
-        let hostPos: THREE.Vector3 | null = null;
-        let hostYaw = 0;
+          if (this.localPlayerUid && actor.passengerOfUid === this.localPlayerUid && this.activeVehicle) {
+            hostBodyGroup = this.activeVehicle.bodyGroup;
+            hostType = this.activeVehicle.type;
+            hostPos = this.activeVehicle.group.position;
+            hostYaw = this.activeVehicle.group.rotation.y;
+          } else {
+            const hostActor = this.remotePlayers.get(actor.passengerOfUid);
+            if (hostActor && hostActor.root.visible && hostActor.vehicleType && hostActor.vehicleMesh) {
+              hostBodyGroup = hostActor.vehicleMesh.bodyGroup;
+              hostType = hostActor.vehicleType;
+              hostPos = hostActor.currentPos;
+              hostYaw = hostActor.currentYaw;
+            }
+          }
 
-        if (this.localPlayerUid && actor.passengerOfUid === this.localPlayerUid && this.activeVehicle) {
-          hostBodyGroup = this.activeVehicle.bodyGroup;
-          hostType = this.activeVehicle.type;
-          hostPos = this.activeVehicle.group.position;
-          hostYaw = this.activeVehicle.group.rotation.y;
-        } else {
-          const hostActor = this.remotePlayers.get(actor.passengerOfUid);
-          if (hostActor && hostActor.root.visible && hostActor.vehicleType && hostActor.vehicleMesh) {
-            hostBodyGroup = hostActor.vehicleMesh.bodyGroup;
-            hostType = hostActor.vehicleType;
-            hostPos = hostActor.currentPos;
-            hostYaw = hostActor.currentYaw;
+          const seatCfg = hostType ? VEHICLE_SEAT_CONFIG[hostType] : null;
+          if (hostBodyGroup && hostPos && seatCfg && seatCfg.passengers.length > 0) {
+            const sIdx = Math.max(0, Math.min(seatCfg.passengers.length - 1, actor.passengerSeatIndex));
+            const slot = seatCfg.passengers[sIdx];
+            if (actor.rig.root.parent !== hostBodyGroup) {
+              actor.rig.root.parent?.remove(actor.rig.root);
+              hostBodyGroup.add(actor.rig.root);
+            }
+            actor.rig.root.visible = true;
+            actor.rig.contactShadow.visible = false;
+            actor.rig.root.scale.setScalar(1.48);
+            actor.rig.root.position.set(slot.x, slot.y, slot.z);
+            actor.rig.root.rotation.set(0, slot.yaw ?? 0, 0);
+            actor.rig.controller.update(dt, this.remoteAnimElapsed, {
+              isMoving: false,
+              isSprinting: false,
+              isGrounded: true,
+              velY: 0,
+              isSitting: false,
+              isSleeping: false,
+              isCarrying: false,
+              isInVehicle: true,
+              isFishing: false,
+              speedRatio: 0,
+              inStudio: false,
+            });
+            poseVehicleCharacterRig(actor.rig, slot.pose);
+
+            actor.root.position.copy(hostPos);
+            actor.root.rotation.y = hostYaw;
+            actor.labelSprite.position.set(slot.x, slot.y + 2.15, slot.z);
+            if (actor.chatText && Date.now() - actor.chatAtMs >= 9000) {
+              this.drawRemoteLabel(actor);
+            }
+            continue;
           }
         }
 
-        const seatCfg = hostType ? VEHICLE_SEAT_CONFIG[hostType] : null;
-        if (hostBodyGroup && hostPos && seatCfg && seatCfg.passengers.length > 0) {
-          const sIdx = Math.max(0, Math.min(seatCfg.passengers.length - 1, actor.passengerSeatIndex));
-          const slot = seatCfg.passengers[sIdx];
-          if (actor.rig.root.parent !== hostBodyGroup) {
+        if (actor.vehicleType && actor.vehicleMesh) {
+          const seatCfg = VEHICLE_SEAT_CONFIG[actor.vehicleType];
+          if (actor.vehicleMesh.hasOpenCabin && seatCfg) {
+            const slot = seatCfg.driver;
+            if (actor.rig.root.parent !== actor.vehicleMesh.bodyGroup) {
+              actor.rig.root.parent?.remove(actor.rig.root);
+              actor.vehicleMesh.bodyGroup.add(actor.rig.root);
+            }
+            actor.rig.root.visible = true;
+            actor.rig.contactShadow.visible = false;
+            actor.rig.root.scale.setScalar(1.48);
+            actor.rig.root.position.set(slot.x, slot.y, slot.z);
+            actor.rig.root.rotation.set(0, slot.yaw ?? 0, 0);
+            actor.rig.controller.update(dt, this.remoteAnimElapsed, {
+              isMoving: false,
+              isSprinting: false,
+              isGrounded: true,
+              velY: 0,
+              isSitting: false,
+              isSleeping: false,
+              isCarrying: false,
+              isInVehicle: true,
+              isFishing: false,
+              speedRatio: 0,
+              inStudio: false,
+            });
+            poseVehicleCharacterRig(actor.rig, slot.pose);
+            actor.labelSprite.position.set(0, 3.0, 0);
+          } else {
+            actor.rig.root.visible = false;
+            actor.labelSprite.position.set(0, 3.0, 0);
+          }
+        } else {
+          if (actor.rig.root.parent !== actor.root) {
             actor.rig.root.parent?.remove(actor.rig.root);
-            hostBodyGroup.add(actor.rig.root);
+            actor.root.add(actor.rig.root);
           }
           actor.rig.root.visible = true;
-          actor.rig.contactShadow.visible = false;
-          actor.rig.root.scale.setScalar(1.48);
-          actor.rig.root.position.set(slot.x, slot.y, slot.z);
-          actor.rig.root.rotation.set(0, slot.yaw ?? 0, 0);
+          actor.rig.contactShadow.visible = true;
+          actor.rig.root.scale.setScalar(CHARACTER_WORLD_SCALE);
+          actor.rig.root.position.set(0, 0, 0);
+          actor.rig.root.rotation.set(0, 0, 0);
+          actor.labelSprite.position.set(0, 2.55, 0);
+          const activeVisualSpeed = Math.hypot(actor.estVel.x, actor.estVel.z);
+          const visuallyMoving = actor.isMoving || activeVisualSpeed > 0.45;
           actor.rig.controller.update(dt, this.remoteAnimElapsed, {
-            isMoving: false,
-            isSprinting: false,
+            isMoving: visuallyMoving,
+            isSprinting: visuallyMoving && (actor.speedKmh > 32 || activeVisualSpeed > 9.5),
             isGrounded: true,
             velY: 0,
             isSitting: false,
             isSleeping: false,
             isCarrying: false,
-            isInVehicle: true,
+            isInVehicle: false,
             isFishing: false,
-            speedRatio: 0,
+            speedRatio: visuallyMoving ? Math.max(0.45, Math.min(1, (actor.speedKmh || 20) / 50)) : 0,
             inStudio: false,
           });
-          poseVehicleCharacterRig(actor.rig, slot.pose);
-
-          actor.root.position.copy(hostPos);
-          actor.root.rotation.y = hostYaw;
-          actor.labelSprite.position.set(slot.x, slot.y + 2.15, slot.z);
-          if (actor.chatText && Date.now() - actor.chatAtMs >= 9000) {
-            this.drawRemoteLabel(actor);
-          }
-          continue;
         }
-      }
 
-      if (actor.vehicleType && actor.vehicleMesh) {
-        const seatCfg = VEHICLE_SEAT_CONFIG[actor.vehicleType];
-        if (actor.vehicleMesh.hasOpenCabin && seatCfg) {
-          const slot = seatCfg.driver;
-          if (actor.rig.root.parent !== actor.vehicleMesh.bodyGroup) {
-            actor.rig.root.parent?.remove(actor.rig.root);
-            actor.vehicleMesh.bodyGroup.add(actor.rig.root);
-          }
-          actor.rig.root.visible = true;
-          actor.rig.contactShadow.visible = false;
-          actor.rig.root.scale.setScalar(1.48);
-          actor.rig.root.position.set(slot.x, slot.y, slot.z);
-          actor.rig.root.rotation.set(0, slot.yaw ?? 0, 0);
-          actor.rig.controller.update(dt, this.remoteAnimElapsed, {
-            isMoving: false,
-            isSprinting: false,
-            isGrounded: true,
-            velY: 0,
-            isSitting: false,
-            isSleeping: false,
-            isCarrying: false,
-            isInVehicle: true,
-            isFishing: false,
-            speedRatio: 0,
-            inStudio: false,
-          });
-          poseVehicleCharacterRig(actor.rig, slot.pose);
-          actor.labelSprite.position.set(0, 3.0, 0);
-        } else {
-          actor.rig.root.visible = false;
-          actor.labelSprite.position.set(0, 3.0, 0);
+        if (actor.chatText && Date.now() - actor.chatAtMs >= 9000) {
+          this.drawRemoteLabel(actor);
         }
-      } else {
-        if (actor.rig.root.parent !== actor.root) {
+      } catch {
+        // Ensure failed animation step never leaves remote character invisible
+        if (actor.rig.root.parent !== actor.root && !actor.vehicleType) {
           actor.rig.root.parent?.remove(actor.rig.root);
           actor.root.add(actor.rig.root);
         }
-        actor.rig.root.visible = true;
-        actor.rig.contactShadow.visible = true;
-        actor.rig.root.scale.setScalar(CHARACTER_WORLD_SCALE);
-        actor.rig.root.position.set(0, 0, 0);
-        actor.rig.root.rotation.set(0, 0, 0);
-        actor.labelSprite.position.set(0, 2.55, 0);
-        const activeVisualSpeed = Math.hypot(actor.estVel.x, actor.estVel.z);
-        const visuallyMoving = actor.isMoving || activeVisualSpeed > 0.45;
-        actor.rig.controller.update(dt, this.remoteAnimElapsed, {
-          isMoving: visuallyMoving,
-          isSprinting: visuallyMoving && (actor.speedKmh > 32 || activeVisualSpeed > 9.5),
-          isGrounded: true,
-          velY: 0,
-          isSitting: false,
-          isSleeping: false,
-          isCarrying: false,
-          isInVehicle: false,
-          isFishing: false,
-          speedRatio: visuallyMoving ? Math.max(0.45, Math.min(1, (actor.speedKmh || 20) / 50)) : 0,
-          inStudio: false,
-        });
-      }
-
-      if (actor.chatText && Date.now() - actor.chatAtMs >= 9000) {
-        this.drawRemoteLabel(actor);
+        actor.rig.root.visible = !actor.vehicleMesh || actor.vehicleMesh.hasOpenCabin || Boolean(actor.passengerOfUid);
+        actor.rig.root.scale.setScalar(actor.vehicleType ? 1.48 : CHARACTER_WORLD_SCALE);
       }
     }
 
@@ -4051,7 +4093,6 @@ export class GameEngine {
 
   private rebuildPlayerRig() {
     const oldRig = this.playerRig;
-    const wasVisible = oldRig ? oldRig.root.visible : true;
     const wasRodVisible = oldRig ? oldRig.fishingRod.visible : false;
     const oldBobberPos = oldRig ? oldRig.bobber.position.clone() : new THREE.Vector3();
     const oldBobberVisible = oldRig ? oldRig.bobber.visible : false;
@@ -4067,7 +4108,13 @@ export class GameEngine {
     this.hudState.characterMaterials = this.playerRig.materialCount;
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.y = this.playerYaw;
-    this.playerRig.root.visible = wasVisible;
+    const shouldHideRig =
+      this.hideCharacter ||
+      this.inTrain ||
+      this.inCableCar ||
+      (this.inFerrisWheel && this.cameraMode !== 'far_chase') ||
+      (!this.ridingDriverUid && this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
+    this.playerRig.root.visible = !shouldHideRig;
     this.playerRig.fishingRod.visible = wasRodVisible;
     this.playerRig.bobber.position.copy(oldBobberPos);
     this.playerRig.bobber.visible = oldBobberVisible;
@@ -6094,6 +6141,7 @@ export class GameEngine {
     rig.root.parent?.remove(rig.root);
     this.scene.add(rig.root);
     rig.root.scale.setScalar((rig.root.userData.baseScale as number) || CHARACTER_WORLD_SCALE);
+    rig.root.visible = !this.hideCharacter;
     rig.contactShadow.visible = true;
     rig.root.rotation.set(0, this.playerYaw, 0);
     rig.leftArmPivot.rotation.set(0, 0, 0);
@@ -7430,16 +7478,34 @@ export class GameEngine {
     if (spot.fromBoat && this.activeVehicle) {
       this.activeVehicle.speed = 0;
       this.playerRig.fishingRod.visible = true;
-      this.playerRig.rightArmPivot.rotation.set(-0.72, -0.28, 0.14);
-      this.playerRig.rightElbowPivot.rotation.set(-0.55, 0, 0);
+      this.playerRig.torso.rotation.x = 0;
+      this.playerRig.rightArmPivot.rotation.set(-0.42, -0.22, 0.12);
+      this.playerRig.rightElbowPivot.rotation.set(-0.82, 0, 0);
+      this.playerRig.leftArmPivot.rotation.set(-0.08, 0, -0.16);
+      this.playerRig.leftElbowPivot.rotation.set(-0.18, 0, 0);
+      const waitTheta = Math.PI / 2 - THREE.MathUtils.degToRad(10);
+      this.playerRig.fishingRod.rotation.set(
+        waitTheta - (-0.42 - 0.82 + Math.PI * 0.34),
+        0,
+        0
+      );
       this.playerRig.bobber.position.set(spot.bobX, spot.waterY, spot.bobZ);
       this.playerRig.bobber.visible = true;
     } else {
       this.playerYaw = spot.yaw;
       this.playerRig.root.rotation.y = this.playerYaw;
       this.playerRig.fishingRod.visible = true;
-      this.playerRig.rightArmPivot.rotation.set(-0.65, 0, 0.12);
-      this.playerRig.rightElbowPivot.rotation.set(-0.52, 0, 0);
+      this.playerRig.torso.rotation.x = 0;
+      this.playerRig.rightArmPivot.rotation.set(-0.36, -0.05, 0.12);
+      this.playerRig.rightElbowPivot.rotation.set(-0.78, 0, 0);
+      this.playerRig.leftArmPivot.rotation.set(-0.08, 0, -0.16);
+      this.playerRig.leftElbowPivot.rotation.set(-0.18, 0, 0);
+      const waitTheta = Math.PI / 2 - THREE.MathUtils.degToRad(10);
+      this.playerRig.fishingRod.rotation.set(
+        waitTheta - (-0.36 - 0.78 + Math.PI * 0.34),
+        0,
+        0
+      );
       this.playerRig.bobber.position.set(spot.bobX, spot.waterY, spot.bobZ);
       this.playerRig.bobber.visible = true;
     }
@@ -7575,15 +7641,21 @@ export class GameEngine {
     this.pendingCaughtFish = null;
     this.fishingPullDir = 'center';
     applyFishingRodBend(this.playerRig.fishingRod, 0, 0);
+    this.playerRig.fishingRod.rotation.set(0, 0, 0);
     this.playerRig.fishingRod.visible = false;
     this.playerRig.bobber.visible = false;
     this.fishingVisuals?.hideAll();
+    this.playerRig.torso.rotation.x = 0;
     if (this.activeVehicle?.type === 'boat') {
       this.playerRig.rightArmPivot.rotation.set(-0.52, 0, 0.12);
       this.playerRig.rightElbowPivot.rotation.set(-0.45, 0, 0);
+      this.playerRig.leftArmPivot.rotation.set(-0.52, 0, -0.12);
+      this.playerRig.leftElbowPivot.rotation.set(-0.45, 0, 0);
     } else {
       this.playerRig.rightArmPivot.rotation.set(0, 0, 0);
       this.playerRig.rightElbowPivot.rotation.set(0, 0, 0);
+      this.playerRig.leftArmPivot.rotation.set(0, 0, 0);
+      this.playerRig.leftElbowPivot.rotation.set(0, 0, 0);
     }
     this.hudState.fishingState = 'idle';
     this.hudState.fishingProgress = 0;
@@ -8382,27 +8454,41 @@ export class GameEngine {
 
     const holdingDrive = Math.abs(throttle) > 0.2 && canAccelerate && !this.effectiveBrake;
     const intendedDist = Math.hypot(vx, vz);
-    const actualDist = blocked ? 0 : Math.hypot(finalX - currX, finalZ - currZ);
+    const moveStepX = finalX - currX;
+    const moveStepZ = finalZ - currZ;
+    const actualDist = blocked ? 0 : Math.hypot(moveStepX, moveStepZ);
+    const driveSign = Math.abs(v.speed) > 0.1 ? Math.sign(v.speed) : Math.sign(throttle);
+    const forwardProgress =
+      (moveStepX * Math.sin(heading) + moveStepZ * Math.cos(heading)) * driveSign;
+    const stuckMinStep = isSkateboard ? dt * 1.35 : dt * 0.6;
     const isVehStuck =
       blocked ||
-      (slidObstacle && actualDist < intendedDist * 0.25) ||
+      (slidObstacle && forwardProgress < Math.max(intendedDist * 0.45, stuckMinStep)) ||
+      (holdingDrive && actualDist < stuckMinStep) ||
       this.checkCollision(currX, currZ, v.halfWidth, undefined, vehY) ||
-      overlapsOtherVehicle(currX, currZ);
+      overlapsOtherVehicle(currX, currZ) ||
+      (isSkateboard && overlapsOtherVehicle(rawNextX, rawNextZ));
 
+    const phaseHoldThreshold = isSkateboard ? 0.55 : 1.25;
     let phasingNow = false;
-    if (holdingDrive && isVehStuck) {
+    if (holdingDrive && (isVehStuck || (this.vehicleBlockedTimer >= phaseHoldThreshold && this.checkCollision(rawNextX, rawNextZ, v.halfWidth, undefined, vehY)))) {
       this.vehicleBlockedTimer += dt;
-      if (this.vehicleBlockedTimer >= 1.25) {
-        // Hold Gas/Reverse 1-2s while wedged/trapped -> phase cleanly through obstacle or vehicle
+      if (this.vehicleBlockedTimer >= phaseHoldThreshold) {
+        // Hold Gas/Reverse continuously while wedged/trapped -> phase cleanly through obstacle or vehicle
         phasingNow = true;
         blocked = false;
         slidObstacle = false;
-        const phaseTarget = Math.sign(throttle) * Math.min(effectiveMaxSpeed, 13.5);
-        v.speed = THREE.MathUtils.damp(v.speed, phaseTarget, 8, dt);
+        const phaseMax = isSkateboard ? 11.5 : 13.5;
+        const phaseTarget = Math.sign(throttle) * Math.min(effectiveMaxSpeed, phaseMax);
+        v.speed = THREE.MathUtils.damp(v.speed, phaseTarget, isSkateboard ? 11 : 8, dt);
         finalX = currX + Math.sin(heading) * v.speed * dt;
         finalZ = currZ + Math.cos(heading) * v.speed * dt;
         if (this.phaseToastCooldown <= 0) {
-          this.showNotification('Kendaraan menembus objek penghalang...');
+          this.showNotification(
+            isSkateboard
+              ? 'Skateboard menembus objek penghalang...'
+              : 'Kendaraan menembus objek penghalang...'
+          );
           this.phaseToastCooldown = 4.0;
         }
       }
@@ -8903,6 +8989,16 @@ export class GameEngine {
     }
 
     if (this.playerRig) {
+      if (!this.activeVehicle && !ridingValid && !this.inTrain && !this.inCableCar && !this.inFerrisWheel && !this.activeParkRide) {
+        if (this.playerRig.root.parent !== this.scene) {
+          this.playerRig.root.parent?.remove(this.playerRig.root);
+          this.scene.add(this.playerRig.root);
+        }
+        this.playerRig.root.scale.setScalar((this.playerRig.root.userData.baseScale as number) || CHARACTER_WORLD_SCALE);
+        if (!this.sittingBench) {
+          this.playerRig.root.position.copy(this.playerPos);
+        }
+      }
       const shouldShowRig = ridingValid
         ? !this.hideCharacter
         : !this.activeVehicle || this.activeVehicle.hasOpenCabin;
@@ -10321,12 +10417,13 @@ export class GameEngine {
       this.playerRig.bobber.visible = true;
       this.playerRig.bobber.position.copy(this.fishingBobberPos);
 
-      // Gentle breathing sway on fishing arm
-      const armBaseX = fromBoat ? -0.72 : -0.65;
-      const armBaseY = fromBoat ? -0.28 : 0;
+      // Held calmly in right hand while left hand rests naturally at side
+      const armBaseX = fromBoat ? -0.42 : -0.36;
+      const armBaseY = fromBoat ? -0.22 : -0.05;
+      this.playerRig.torso.rotation.x = THREE.MathUtils.damp(this.playerRig.torso.rotation.x, 0, 8, dt);
       this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(
         this.playerRig.rightArmPivot.rotation.x,
-        armBaseX + Math.sin(elapsed * 1.8) * 0.025,
+        armBaseX + Math.sin(elapsed * 1.8) * 0.02,
         6,
         dt
       );
@@ -10336,17 +10433,38 @@ export class GameEngine {
         6,
         dt
       );
-      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(
-        this.playerRig.rightElbowPivot.rotation.x,
-        fromBoat ? -0.55 : -0.52,
+      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(
+        this.playerRig.rightArmPivot.rotation.z,
+        0.12,
         6,
         dt
       );
+      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(
+        this.playerRig.rightElbowPivot.rotation.x,
+        fromBoat ? -0.82 : -0.78,
+        6,
+        dt
+      );
+      // Left arm rests relaxed while waiting (right-hand cast/hold)
+      this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.x, -0.08, 6, dt);
+      this.playerRig.leftArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.y, 0, 6, dt);
+      this.playerRig.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.z, -0.16, 6, dt);
+      this.playerRig.leftElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbowPivot.rotation.x, -0.18, 6, dt);
+
+      // Rod points forward and slightly upward (~10 degrees above horizontal)
+      const waitElevDeg = 10 + Math.sin(elapsed * 2.1) * 0.6;
+      const waitTargetTheta = Math.PI / 2 - THREE.MathUtils.degToRad(waitElevDeg);
+      const waitArmSumX =
+        this.playerRig.torso.rotation.x +
+        this.playerRig.rightArmPivot.rotation.x +
+        this.playerRig.rightElbowPivot.rotation.x +
+        Math.PI * 0.34;
+      this.playerRig.fishingRod.rotation.set(waitTargetTheta - waitArmSumX, 0, 0);
 
       // Relaxed minimal rod tip droop while waiting for a bite
       this.fishingRodBendForward = THREE.MathUtils.damp(
         this.fishingRodBendForward,
-        0.09 + Math.sin(elapsed * 2.4) * 0.02,
+        0.07 + Math.sin(elapsed * 2.4) * 0.018,
         6,
         dt
       );
@@ -10435,40 +10553,72 @@ export class GameEngine {
       this.playerRig.bobber.visible = true;
       this.playerRig.bobber.position.set(bobDrawX, bobDrawY, bobDrawZ);
 
-      // 4. Character rod & arm flex against the fish's random pull direction!
+      // 4. Two-handed rod pull pose & rod lifted between 45-80 degrees against the fish!
       const dx = bobDrawX - actorPos.x;
       const dz = bobDrawZ - actorPos.z;
       const horizLen = Math.max(0.2, Math.hypot(dx, dz));
       const rightX = Math.cos(this.playerYaw);
       const rightZ = -Math.sin(this.playerYaw);
       const lateralDot = (dx * rightX + dz * rightZ) / horizLen;
-      const rodSwivelY = THREE.MathUtils.clamp(-lateralDot * 0.52, -0.45, 0.45) + (fromBoat ? -0.22 : 0);
+      const rodSwivelY = THREE.MathUtils.clamp(-lateralDot * 0.42, -0.38, 0.38) + (fromBoat ? -0.18 : 0);
 
       const tensionNorm = THREE.MathUtils.clamp(this.fishingTension / 100, 0, 1);
       const targetArmX = this.fishingPullHeld
-        ? -1.16 - tensionNorm * 0.32 + Math.sin(elapsed * 18) * 0.06
-        : -0.56 + Math.sin(elapsed * 16) * 0.09;
+        ? -0.98 - tensionNorm * 0.24 + Math.sin(elapsed * 18) * 0.05
+        : -0.72 + Math.sin(elapsed * 14) * 0.06;
       const targetElbowX = this.fishingPullHeld
-        ? -0.78 - tensionNorm * 0.18
-        : -0.44 + Math.sin(elapsed * 18) * 0.06;
+        ? -0.82 - tensionNorm * 0.16
+        : -0.68 + Math.sin(elapsed * 15) * 0.05;
 
+      // Slight lean back while pulling with both hands
+      this.playerRig.torso.rotation.x = THREE.MathUtils.damp(
+        this.playerRig.torso.rotation.x,
+        this.fishingPullHeld ? -0.14 - tensionNorm * 0.06 : -0.05,
+        8,
+        dt
+      );
+
+      // Right arm holds the rod handle pulled slightly inward toward body center
       this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, targetArmX, 11, dt);
-      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.y, rodSwivelY, 9, dt);
+      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.y, rodSwivelY - 0.14, 9, dt);
       this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(
         this.playerRig.rightArmPivot.rotation.z,
-        0.12 + lateralDot * 0.24,
+        -0.08 + lateralDot * 0.16,
         9,
         dt
       );
       this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, targetElbowX, 11, dt);
 
-      // 4b. Bend the flexible rod tip into a deep curved fighting arch when pulling against the fish!
-      const sizeBendBonus = (sizeResist - 0.85) * 0.42; // Bigger fish bend the rod tip even deeper!
+      // Left arm reaches forward & inward to grip and pull the rod shaft with both hands!
+      this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.x, targetArmX - 0.12, 11, dt);
+      this.playerRig.leftArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.y, rodSwivelY + 0.44, 9, dt);
+      this.playerRig.leftArmPivot.rotation.z = THREE.MathUtils.damp(
+        this.playerRig.leftArmPivot.rotation.z,
+        0.36 + lateralDot * 0.12,
+        9,
+        dt
+      );
+      this.playerRig.leftElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbowPivot.rotation.x, targetElbowX - 0.18, 11, dt);
+
+      // Lift rod between 45° and 80° above horizontal while fighting/pulling
+      const pullElevDeg = this.fishingPullHeld
+        ? THREE.MathUtils.clamp(58 + tensionNorm * 19 + Math.sin(elapsed * 14) * 3, 45, 80)
+        : THREE.MathUtils.clamp(47 + Math.sin(elapsed * 10) * 2.5, 45, 55);
+      const pullTargetTheta = Math.PI / 2 - THREE.MathUtils.degToRad(pullElevDeg);
+      const pullArmSumX =
+        this.playerRig.torso.rotation.x +
+        this.playerRig.rightArmPivot.rotation.x +
+        this.playerRig.rightElbowPivot.rotation.x +
+        Math.PI * 0.34;
+      this.playerRig.fishingRod.rotation.set(pullTargetTheta - pullArmSumX, 0, 0);
+
+      // 4b. Bend the flexible rod tip into a deep curved fighting arch (melengkung) when fighting the fish!
+      const sizeBendBonus = (sizeResist - 0.85) * 0.45; // Bigger fish bend the rod tip even deeper!
       const tipTremble = Math.sin(elapsed * 30) * (this.fishingPullHeld ? 0.09 + tensionNorm * 0.08 : 0.05);
       const targetBendFwd = this.fishingPullHeld
-        ? 1.05 + tensionNorm * 0.46 + (isSurging ? 0.22 : 0) + sizeBendBonus + tipTremble
-        : 0.36 + (isSurging ? 0.32 : 0) + sizeBendBonus * 0.5 + tipTremble;
-      const targetBendSide = -lateralDot * (this.fishingPullHeld ? 0.62 + tensionNorm * 0.36 : 0.38);
+        ? 1.24 + tensionNorm * 0.56 + (isSurging ? 0.24 : 0) + sizeBendBonus + tipTremble
+        : 0.72 + (isSurging ? 0.32 : 0) + sizeBendBonus * 0.6 + tipTremble;
+      const targetBendSide = -lateralDot * (this.fishingPullHeld ? 0.58 + tensionNorm * 0.32 : 0.36);
 
       this.fishingRodBendForward = THREE.MathUtils.damp(this.fishingRodBendForward, targetBendFwd, 12, dt);
       this.fishingRodBendSide = THREE.MathUtils.damp(this.fishingRodBendSide, targetBendSide, 10, dt);
@@ -10507,21 +10657,34 @@ export class GameEngine {
       this.fishingCatchAnimTimer += dt;
       const t = this.fishingCatchAnimTimer;
 
-      // Character raises fishing rod high & proudly to showcase the hooked fish!
-      const raiseArmX = fromBoat ? -1.32 : -1.42;
-      const raiseArmY = fromBoat ? -0.18 : 0.12;
+      // Character raises fishing rod proudly with right hand to showcase the hooked fish!
+      const raiseArmX = fromBoat ? -1.12 : -1.18;
+      const raiseArmY = fromBoat ? -0.18 : 0.08;
+      this.playerRig.torso.rotation.x = THREE.MathUtils.damp(this.playerRig.torso.rotation.x, 0, 8, dt);
       this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, raiseArmX, 8.5, dt);
       this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.y, raiseArmY, 8.5, dt);
-      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.z, 0.16, 8.5, dt);
-      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, -0.44, 8.5, dt);
+      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.z, 0.14, 8.5, dt);
+      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, -0.52, 8.5, dt);
+      this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.x, -0.08, 8.5, dt);
+      this.playerRig.leftArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.y, 0, 8.5, dt);
+      this.playerRig.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.z, -0.16, 8.5, dt);
+      this.playerRig.leftElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbowPivot.rotation.x, -0.18, 8.5, dt);
+
+      const caughtTargetTheta = Math.PI / 2 - THREE.MathUtils.degToRad(68);
+      const caughtArmSumX =
+        this.playerRig.torso.rotation.x +
+        this.playerRig.rightArmPivot.rotation.x +
+        this.playerRig.rightElbowPivot.rotation.x +
+        Math.PI * 0.34;
+      this.playerRig.fishingRod.rotation.set(caughtTargetTheta - caughtArmSumX, 0, 0);
 
       // Rod tip bends realistically under the caught fish's weight (tiny fish = slight bend, huge fish = deep droop!)
       const caughtKg = this.hudState.lastCaughtFish?.weight ?? 1.2;
-      const weightDroop = THREE.MathUtils.clamp(0.16 + Math.pow(caughtKg, 0.55) * 0.19, 0.18, 0.72);
+      const weightDroop = THREE.MathUtils.clamp(0.18 + Math.pow(caughtKg, 0.55) * 0.22, 0.2, 0.78);
       const launchDuration = 0.58;
       const targetCaughtBendFwd =
         t < launchDuration
-          ? THREE.MathUtils.lerp(0.95, weightDroop, t / launchDuration)
+          ? THREE.MathUtils.lerp(1.05, weightDroop, t / launchDuration)
           : weightDroop + Math.sin(elapsed * 14) * 0.055;
       const targetCaughtBendSide = t < launchDuration ? 0 : -this.fishingCatchPendulumZ * 0.55;
       this.fishingRodBendForward = THREE.MathUtils.damp(this.fishingRodBendForward, targetCaughtBendFwd, 10, dt);

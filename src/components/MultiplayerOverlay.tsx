@@ -87,6 +87,9 @@ interface MultiplayerOverlayProps {
   onlinePlayers: RemotePlayerState[];
   syncError?: string | null;
   isEn: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
   onSignIn: () => void;
   onTeleportToPlayer: (player: RemotePlayerState) => void;
   onSendChat: (text: string) => void;
@@ -106,12 +109,24 @@ export const MultiplayerOverlay: React.FC<MultiplayerOverlayProps> = ({
   onlinePlayers,
   syncError,
   isEn,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
   onSignIn,
   onTeleportToPlayer,
   onSendChat,
 }) => {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
   const [chatInput, setChatInput] = useState('');
+
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(open) : next;
+    if (controlledOpen === undefined) {
+      setInternalOpen(resolved);
+    }
+    onOpenChange?.(resolved);
+  };
 
   const localCityId = hud.activePersonalCity?.cityId || '';
   const sameWorldPlayers = onlinePlayers.filter(
@@ -128,30 +143,44 @@ export const MultiplayerOverlay: React.FC<MultiplayerOverlayProps> = ({
     setChatInput('');
   };
 
+  if (hideTrigger && !open) {
+    return null;
+  }
+
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="relative flex flex-col items-start shrink-0"
+      className={
+        hideTrigger
+          ? 'fixed top-12 left-2.5 z-40'
+          : 'relative flex flex-col items-start shrink-0'
+      }
     >
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-bold shadow-lg transition cursor-pointer ${
-          open
-            ? 'bg-sky-500 text-slate-950 border-sky-300'
-            : 'bg-[#090d16]/90 hover:bg-[#111827] text-slate-100 border-sky-400/35'
-        }`}
-        title={isEn ? 'Online Players & Meet Up' : 'Pemain Online & Main Bareng'}
-      >
-        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-        <Users className="w-3.5 h-3.5 shrink-0" />
-        <span>
-          {isEn ? 'Online' : 'Pemain'}: {sameWorldPlayers.length + (isSignedIn ? 1 : 0)}
-        </span>
-      </button>
+      {!hideTrigger && (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-bold shadow-lg transition cursor-pointer ${
+            open
+              ? 'bg-sky-500 text-slate-950 border-sky-300'
+              : 'bg-[#090d16]/90 hover:bg-[#111827] text-slate-100 border-sky-400/35'
+          }`}
+          title={isEn ? 'Online Players & Meet Up' : 'Pemain Online & Main Bareng'}
+        >
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+          <Users className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {isEn ? 'Online' : 'Pemain'}: {sameWorldPlayers.length + (isSignedIn ? 1 : 0)}
+          </span>
+        </button>
+      )}
 
       {open && (
-        <div className="absolute left-0 top-full mt-1.5 z-40 w-[min(88vw,310px)] bg-[#0b1220]/95 backdrop-blur-md border border-sky-400/35 rounded-2xl p-3 shadow-2xl text-white space-y-3">
+        <div
+          className={`${
+            hideTrigger ? 'relative' : 'absolute left-0 top-full mt-1.5 z-40'
+          } w-[min(92vw,310px)] bg-[#0b1220]/95 backdrop-blur-md border border-sky-400/35 rounded-2xl p-3 shadow-2xl text-white space-y-3`}
+        >
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
             <div>
               <div className="text-xs font-extrabold text-sky-300 uppercase tracking-wider">
