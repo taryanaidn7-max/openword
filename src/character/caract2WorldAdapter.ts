@@ -459,13 +459,13 @@ export function buildWorldPlayerRig(
             stridePhase += safeDt * 9.5;
             const w = stridePhase;
             const sw = Math.sin(w) * 0.52;
-            pelvisY = basePelvisY + Math.abs(Math.cos(w)) * 0.014;
+            pelvisY = basePelvisY - 0.008 + Math.abs(Math.sin(w)) * 0.018;
             torsoRotX = 0.055;
             torsoRotY = sw * 0.11;
             lLegX = sw;
             rLegX = -sw;
-            lKneeX = 0.08 + Math.max(0, sw) * 0.68 + Math.max(0, -Math.cos(w)) * 0.22;
-            rKneeX = 0.08 + Math.max(0, -sw) * 0.68 + Math.max(0, Math.cos(w)) * 0.22;
+            lKneeX = 0.14 + Math.max(0, sw) * 0.62 + Math.max(0, -sw) * 0.22 + Math.max(0, -Math.cos(w)) * 0.36;
+            rKneeX = 0.14 + Math.max(0, -sw) * 0.62 + Math.max(0, sw) * 0.22 + Math.max(0, Math.cos(w)) * 0.36;
             lArmX = -sw * 0.8;
             rArmX = sw * 0.8;
             lElbowX = -0.22 - Math.max(0, sw) * 0.48;
@@ -476,21 +476,24 @@ export function buildWorldPlayerRig(
             break;
           }
           case 'run': {
-            stridePhase += safeDt * 15.5;
+            stridePhase += safeDt * 14.8;
             const r = stridePhase;
-            const sw = Math.sin(r) * 0.88;
-            pelvisY = basePelvisY + Math.abs(Math.cos(r)) * 0.030;
-            torsoRotX = 0.17;
-            torsoRotY = sw * 0.16;
-            headRotX = -0.1;
+            const sw = Math.sin(r) * 0.92;
+            const cosR = Math.cos(r);
+            const cos2R = Math.cos(2 * r);
+            pelvisY = basePelvisY - 0.015 + Math.abs(Math.sin(r)) * 0.055;
+            torsoRotX = 0.20;
+            torsoRotY = sw * 0.18;
+            headRotX = -0.12;
             lLegX = sw;
             rLegX = -sw;
-            lKneeX = 0.16 + Math.max(0, sw) * 0.92 + Math.max(0, -Math.cos(r)) * 0.34;
-            rKneeX = 0.16 + Math.max(0, -sw) * 0.92 + Math.max(0, Math.cos(r)) * 0.34;
-            lArmX = -sw * 0.95;
-            rArmX = sw * 0.95;
-            lElbowX = -0.82 - Math.max(0, sw) * 0.42;
-            rElbowX = -0.82 - Math.max(0, -sw) * 0.42;
+            // Realistic running knee cycle: slight stance cushion (~16°), deep swing tuck (~90°), bent high-knee drive (~56°)
+            lKneeX = Math.max(0.26, 0.98 - 0.66 * cosR + 0.08 * Math.sin(r) - 0.08 * cos2R);
+            rKneeX = Math.max(0.26, 0.98 + 0.66 * cosR - 0.08 * Math.sin(r) - 0.08 * cos2R);
+            lArmX = -sw * 1.02;
+            rArmX = sw * 1.02;
+            lElbowX = -1.05 - Math.max(0, sw) * 0.45;
+            rElbowX = -1.05 - Math.max(0, -sw) * 0.45;
             lArmZ = -0.2;
             rArmZ = 0.2;
             break;
@@ -565,8 +568,9 @@ export function buildWorldPlayerRig(
         }
       }
 
-      const lambda = 13;
-      baseRig.pelvis.position.y = THREE.MathUtils.damp(baseRig.pelvis.position.y, pelvisY, lambda, safeDt);
+      const lambda = 14;
+      const limbLambda = desired === 'run' ? 28 : desired === 'walk' ? 20 : lambda;
+      baseRig.pelvis.position.y = THREE.MathUtils.damp(baseRig.pelvis.position.y, pelvisY, limbLambda, safeDt);
       baseRig.torsoPivot.position.y = THREE.MathUtils.damp(baseRig.torsoPivot.position.y, 0, lambda, safeDt);
       baseRig.torsoPivot.rotation.x = THREE.MathUtils.damp(baseRig.torsoPivot.rotation.x, torsoRotX, lambda, safeDt);
       baseRig.torsoPivot.rotation.y = THREE.MathUtils.damp(baseRig.torsoPivot.rotation.y, torsoRotY, lambda, safeDt);
@@ -579,21 +583,21 @@ export function buildWorldPlayerRig(
       baseRig.headGroup.rotation.y = THREE.MathUtils.damp(baseRig.headGroup.rotation.y, 0, lambda, safeDt);
       baseRig.headGroup.rotation.z = THREE.MathUtils.damp(baseRig.headGroup.rotation.z, 0, lambda, safeDt);
 
-      baseRig.armLeftPivot.rotation.x = THREE.MathUtils.damp(baseRig.armLeftPivot.rotation.x, lArmX, lambda, safeDt);
+      baseRig.armLeftPivot.rotation.x = THREE.MathUtils.damp(baseRig.armLeftPivot.rotation.x, lArmX, limbLambda, safeDt);
       baseRig.armLeftPivot.rotation.y = THREE.MathUtils.damp(baseRig.armLeftPivot.rotation.y, lArmY, lambda, safeDt);
       baseRig.armLeftPivot.rotation.z = THREE.MathUtils.damp(baseRig.armLeftPivot.rotation.z, lArmZ, lambda, safeDt);
-      baseRig.elbowLeftPivot.rotation.x = THREE.MathUtils.damp(baseRig.elbowLeftPivot.rotation.x, lElbowX, lambda, safeDt);
-      baseRig.armRightPivot.rotation.x = THREE.MathUtils.damp(baseRig.armRightPivot.rotation.x, rArmX, lambda, safeDt);
+      baseRig.elbowLeftPivot.rotation.x = THREE.MathUtils.damp(baseRig.elbowLeftPivot.rotation.x, lElbowX, limbLambda, safeDt);
+      baseRig.armRightPivot.rotation.x = THREE.MathUtils.damp(baseRig.armRightPivot.rotation.x, rArmX, limbLambda, safeDt);
       baseRig.armRightPivot.rotation.y = THREE.MathUtils.damp(baseRig.armRightPivot.rotation.y, rArmY, lambda, safeDt);
       baseRig.armRightPivot.rotation.z = THREE.MathUtils.damp(baseRig.armRightPivot.rotation.z, rArmZ, lambda, safeDt);
-      baseRig.elbowRightPivot.rotation.x = THREE.MathUtils.damp(baseRig.elbowRightPivot.rotation.x, rElbowX, lambda, safeDt);
+      baseRig.elbowRightPivot.rotation.x = THREE.MathUtils.damp(baseRig.elbowRightPivot.rotation.x, rElbowX, limbLambda, safeDt);
 
-      baseRig.legLeftPivot.rotation.x = THREE.MathUtils.damp(baseRig.legLeftPivot.rotation.x, lLegX, lambda, safeDt);
+      baseRig.legLeftPivot.rotation.x = THREE.MathUtils.damp(baseRig.legLeftPivot.rotation.x, lLegX, limbLambda, safeDt);
       baseRig.legLeftPivot.rotation.z = THREE.MathUtils.damp(baseRig.legLeftPivot.rotation.z, lLegZ, lambda, safeDt);
-      baseRig.kneeLeftPivot.rotation.x = THREE.MathUtils.damp(baseRig.kneeLeftPivot.rotation.x, lKneeX, lambda, safeDt);
-      baseRig.legRightPivot.rotation.x = THREE.MathUtils.damp(baseRig.legRightPivot.rotation.x, rLegX, lambda, safeDt);
+      baseRig.kneeLeftPivot.rotation.x = THREE.MathUtils.damp(baseRig.kneeLeftPivot.rotation.x, lKneeX, limbLambda, safeDt);
+      baseRig.legRightPivot.rotation.x = THREE.MathUtils.damp(baseRig.legRightPivot.rotation.x, rLegX, limbLambda, safeDt);
       baseRig.legRightPivot.rotation.z = THREE.MathUtils.damp(baseRig.legRightPivot.rotation.z, rLegZ, lambda, safeDt);
-      baseRig.kneeRightPivot.rotation.x = THREE.MathUtils.damp(baseRig.kneeRightPivot.rotation.x, rKneeX, lambda, safeDt);
+      baseRig.kneeRightPivot.rotation.x = THREE.MathUtils.damp(baseRig.kneeRightPivot.rotation.x, rKneeX, limbLambda, safeDt);
 
       animator.update(safeDt, true);
     },
