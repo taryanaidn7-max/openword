@@ -8583,8 +8583,8 @@ export function createEnterableSkyscraper(opts: {
       }
 
       if (hasInterior) {
-        const lTable = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.72, 1.3), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
-        lTable.position.set(width * 0.25, fTopY + 0.36, depth * 0.18);
+        const lTable = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.72, 1.2), getPBRMat('skyDesk', 0x78350f, 0.5, 0.15));
+        lTable.position.set(width / 2 - wallT - 1.05, fTopY + 0.36, 0.8);
         group.add(lTable);
       }
     }
@@ -8595,10 +8595,10 @@ export function createEnterableSkyscraper(opts: {
       elevFacade.position.set(liftLocalX, fTopY, liftLocalZ);
       group.add(elevFacade);
 
-      // Furnished Cozy Bed cleanly placed along West wall without clipping elevator or entrance doorway
-      if (width >= 6.8) {
-        const bedLocalX = -width / 2 + wallT + 1.55;
-        const bedLocalZ = width < 11.5 ? 0.55 : f === 0 ? -depth / 2 + 3.4 : 1.5;
+      // Furnished Cozy Bed cleanly placed along far West wall ONLY in wide buildings so the doorway & lift stay 100% clear!
+      if (width >= 10.6) {
+        const bedLocalX = -width / 2 + wallT + 1.45;
+        const bedLocalZ = 0.4;
         const bed = createFurnishedBed(duvetColors[f % duvetColors.length]);
         bed.position.set(bedLocalX, fTopY, bedLocalZ);
         group.add(bed);

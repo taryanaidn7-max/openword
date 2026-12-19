@@ -3188,6 +3188,7 @@ export class GameEngine {
       if (
         !getWaterSurfaceAndDepth(tx, tz).inWater &&
         !isNearUndergroundStationEntrance(tx, tz, 22) &&
+        !this.isSpotBlockingDoorOrElevator(tx, tz, checkRad) &&
         (!requireGreenLawn || !this.isPointOnRoadOrSidewalk(tx, tz, lawnPad)) &&
         !this.checkCollision(tx, tz, checkRad) &&
         this.isVehicleSpotClear(tx, tz, minVehClear, excludeVehicle)
@@ -3196,6 +3197,37 @@ export class GameEngine {
       }
     }
     return null;
+  }
+
+  private isSpotBlockingDoorOrElevator(x: number, z: number, pad = 0.5): boolean {
+    const interiors = this.world.getAllActiveInteriors();
+    for (let i = 0; i < interiors.length; i++) {
+      const room = interiors[i];
+      if ((room.floorY ?? 0) > 1.5 || room.ceilingY < 0.2) continue;
+      if (
+        x > room.minX - pad - 0.6 &&
+        x < room.maxX + pad + 0.6 &&
+        z > room.minZ - pad - 0.6 &&
+        z < room.maxZ + pad + 0.6
+      ) {
+        return true;
+      }
+    }
+    const elevs = this.world.getAllActiveElevators();
+    const clearR = 3.2 + pad;
+    const clearRSq = clearR * clearR;
+    for (let i = 0; i < elevs.length; i++) {
+      const ev = elevs[i];
+      const dxL = x - ev.x;
+      const dzL = z - ev.z;
+      if (dxL * dxL + dzL * dzL < clearRSq) return true;
+      if (ev.entranceX !== undefined && ev.entranceZ !== undefined) {
+        const dxE = x - ev.entranceX;
+        const dzE = z - ev.entranceZ;
+        if (dxE * dxE + dzE * dzE < clearRSq) return true;
+      }
+    }
+    return false;
   }
 
   private spawnCitySimulation() {
@@ -7595,6 +7627,9 @@ export class GameEngine {
       if (this.chunkParkedVehicles.size >= maxChunkVehicles) break;
       const slot = nearbySlots[i].slot;
       const ext = getApproxHalfExtents(slot.type, slot.rot);
+      if (this.isSpotBlockingDoorOrElevator(slot.x, slot.z, Math.max(ext.rx, ext.rz) * 0.45)) {
+        continue;
+      }
       let overlapsExisting = false;
       for (let vi = 0; vi < this.vehicles.length; vi++) {
         const other = this.vehicles[vi];
