@@ -252,11 +252,19 @@ interface NPCCar {
 interface DropoffPassenger {
   rig: CharacterRig;
   x: number;
+  y: number;
   z: number;
   dirX: number;
   dirZ: number;
   sidewalkDirX: number;
   sidewalkDirZ: number;
+  phase: 'to_sidewalk' | 'to_door' | 'to_lift' | 'entering';
+  targetDoorX?: number;
+  targetDoorZ?: number;
+  targetLiftX?: number;
+  targetLiftZ?: number;
+  enterTimer: number;
+  stuckTimer: number;
   age: number;
   maxAge: number;
   walkPhase: number;
@@ -10555,6 +10563,23 @@ export class GameEngine {
       const sx = px + rightX * 1.45;
       const sz = pz + rightZ * 1.45;
       if (getWaterSurfaceAndDepth(sx, sz).inWater) return;
+      const sy = this.world.getGroundHeight(sx, sz);
+
+      // Find nearest active building elevator with an open front doorway so passengers enter a real lift!
+      const allElevs = this.world.getAllActiveElevators();
+      let bestElev: (typeof allElevs)[number] | null = null;
+      let bestDist = 90;
+      for (let ei = 0; ei < allElevs.length; ei++) {
+        const ev = allElevs[ei];
+        if (ev.entranceX === undefined || ev.entranceZ === undefined) continue;
+        if (ev.id.startsWith('elev_hs_')) continue;
+        const d = Math.hypot(ev.entranceX - sx, ev.entranceZ - sz);
+        if (d < bestDist) {
+          bestDist = d;
+          bestElev = ev;
+        }
+      }
+
       const seed = this.dropoffPassengers.length + Math.floor(this.elapsedTime * 10);
       const rig = createBlockyCharacter(
         dropShirtPalette[seed % dropShirtPalette.length],
@@ -10563,21 +10588,29 @@ export class GameEngine {
         false
       );
       const walkSign = Math.random() > 0.5 ? 1 : -1;
-      rig.root.position.set(sx, this.world.getGroundHeight(sx, sz), sz);
+      rig.root.position.set(sx, sy, sz);
       rig.root.rotation.y = Math.atan2(rightX, rightZ);
       this.adventureRoot.add(rig.root);
       this.dropoffPassengers.push({
         rig,
         x: sx,
+        y: sy,
         z: sz,
         dirX: rightX,
         dirZ: rightZ,
         sidewalkDirX: fwdX * walkSign,
         sidewalkDirZ: fwdZ * walkSign,
+        phase: 'to_sidewalk',
+        targetDoorX: bestElev?.entranceX,
+        targetDoorZ: bestElev?.entranceZ,
+        targetLiftX: bestElev?.x,
+        targetLiftZ: bestElev?.z,
+        enterTimer: 0,
+        stuckTimer: 0,
         age: 0,
-        maxAge: 5.5 + Math.random() * 2.5,
+        maxAge: bestElev ? 48 : 7.5,
         walkPhase: Math.random() * 6,
-        speed: 1.9 + Math.random() * 0.65,
+        speed: 2.0 + Math.random() * 0.65,
       });
     };
 
@@ -11316,7 +11349,7 @@ export class GameEngine {
       }
     }
 
-    // 3b. Animate Transient Disembarking Drop-Off Passengers walking onto sidewalks
+    // 3b. Animate Disembarking Drop-Off Passengers walking to the nearest building doorway and entering its elevator
     for (let i = this.dropoffPassengers.length - 1; i >= 0; i--) {
       const p = this.dropoffPassengers[i];
       p.age += dt;
@@ -11326,18 +11359,117 @@ export class GameEngine {
         this.dropoffPassengers.splice(i, 1);
         continue;
       }
-      const stepX = p.age < 1.65 ? p.dirX : p.sidewalkDirX;
-      const stepZ = p.age < 1.65 ? p.dirZ : p.sidewalkDirZ;
-      const nx = p.x + stepX * p.speed * dt;
-      const nz = p.z + stepZ * p.speed * dt;
-      if (!this.checkCollision(nx, nz, 0.35)) {
-        p.x = nx;
-        p.z = nz;
-      } else {
-        p.sidewalkDirX = -p.sidewalkDirX;
-        p.sidewalkDirZ = -p.sidewalkDirZ;
+
+      const hasLiftTarget =
+        p.targetDoorX !== undefined &&
+        p.targetDoorZ !== undefined &&
+        p.targetLiftX !== undefined &&
+        p.targetLiftZ !== undefined;
+
+      if (p.phase === 'entering') {
+        p.enterTimer += dt;
+        const tEnter = Math.min(1, p.enterTimer / 0.55);
+        const s = Math.max(0.05, 1 - tEnter * 0.92);
+        p.rig.root.scale.set(s, s, s);
+        if (hasLiftTarget) {
+          p.x = THREE.MathUtils.lerp(p.x, p.targetLiftX!, Math.min(1, dt * 4));
+          p.z = THREE.MathUtils.lerp(p.z, p.targetLiftZ!, Math.min(1, dt * 4));
+        }
+        p.y = this.world.getGroundHeight(p.x, p.z, p.y + 0.6);
+        p.rig.root.position.set(p.x, p.y, p.z);
+        if (p.enterTimer >= 0.55) {
+          this.adventureRoot.remove(p.rig.root);
+          disposeCharacterRig(p.rig);
+          this.dropoffPassengers.splice(i, 1);
+        }
+        continue;
       }
-      p.rig.root.position.set(p.x, this.world.getGroundHeight(p.x, p.z), p.z);
+
+      let stepX = p.sidewalkDirX;
+      let stepZ = p.sidewalkDirZ;
+      let ignoreWalls = false;
+
+      if (p.phase === 'to_sidewalk') {
+        stepX = p.dirX;
+        stepZ = p.dirZ;
+        if (p.age >= 0.85) {
+          if (hasLiftTarget) {
+            p.phase = 'to_door';
+          } else {
+            stepX = p.sidewalkDirX;
+            stepZ = p.sidewalkDirZ;
+          }
+        }
+      } else if (p.phase === 'to_door' && hasLiftTarget) {
+        const dx = p.targetDoorX! - p.x;
+        const dz = p.targetDoorZ! - p.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= 1.35) {
+          p.phase = 'to_lift';
+          p.stuckTimer = 0;
+        } else {
+          stepX = dx / dist;
+          stepZ = dz / dist;
+        }
+      } else if (p.phase === 'to_lift' && hasLiftTarget) {
+        ignoreWalls = true;
+        const dx = p.targetLiftX! - p.x;
+        const dz = p.targetLiftZ! - p.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= 0.85) {
+          p.phase = 'entering';
+          p.enterTimer = 0;
+          continue;
+        }
+        stepX = dx / dist;
+        stepZ = dz / dist;
+      }
+
+      if (ignoreWalls) {
+        p.x += stepX * p.speed * dt;
+        p.z += stepZ * p.speed * dt;
+      } else {
+        const nx = p.x + stepX * p.speed * dt;
+        const nz = p.z + stepZ * p.speed * dt;
+        if (!this.checkCollision(nx, nz, 0.3)) {
+          p.x = nx;
+          p.z = nz;
+          p.stuckTimer = Math.max(0, p.stuckTimer - dt);
+        } else if (p.phase === 'to_door') {
+          // Gently steer around parked cars or building corners toward the open doorway
+          let moved = false;
+          for (const ang of [0.8, -0.8, 1.48, -1.48]) {
+            const c = Math.cos(ang);
+            const s = Math.sin(ang);
+            const rx = stepX * c - stepZ * s;
+            const rz = stepX * s + stepZ * c;
+            const ax = p.x + rx * p.speed * dt;
+            const az = p.z + rz * p.speed * dt;
+            if (!this.checkCollision(ax, az, 0.28)) {
+              p.x = ax;
+              p.z = az;
+              stepX = rx;
+              stepZ = rz;
+              moved = true;
+              break;
+            }
+          }
+          if (!moved) {
+            p.stuckTimer += dt;
+            if (p.stuckTimer > 1.8) {
+              // Fall back cleanly inside doorway if wedged between props
+              p.x = nx;
+              p.z = nz;
+            }
+          }
+        } else {
+          p.sidewalkDirX = -p.sidewalkDirX;
+          p.sidewalkDirZ = -p.sidewalkDirZ;
+        }
+      }
+
+      p.y = this.world.getGroundHeight(p.x, p.z, p.y + 0.6);
+      p.rig.root.position.set(p.x, p.y, p.z);
       p.rig.root.rotation.y = Math.atan2(stepX, stepZ);
       p.walkPhase += dt * 7;
       const sw = Math.sin(p.walkPhase) * 0.45;

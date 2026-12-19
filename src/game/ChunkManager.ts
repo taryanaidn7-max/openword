@@ -6788,15 +6788,16 @@ export class ChunkManager {
         group.add(swDisc, rDisc);
       }
 
-      // Zebra crosswalk stripes at every flat Metropolis intersection (cleanly proud of 0.20 asphalt, only on connected road sides)
+      // Zebra crosswalk stripes strictly at true flat Metropolis intersections (3-way T-junctions & 4-way crossroads only)
       const jCoords = getMacroCellCoords(vx, vz);
+      const jDirs = vertexDirs.get(jKey) ?? [];
       if (
-        !isBridge &&
+        isFlatCross &&
+        jDirs.length >= 3 &&
         isMetropolitanMacroCell(jCoords.mx, jCoords.mz) &&
         Math.abs(vx - jCoords.mx * CELL_SIZE) <= 122 &&
         Math.abs(vz - jCoords.mz * CELL_SIZE) <= 122
       ) {
-        const jDirs = vertexDirs.get(jKey) ?? [];
         const zebraGeo = new THREE.BoxGeometry(0.46, 0.028, 2.1);
         disposables.push(zebraGeo);
         for (const side of [-1, 1]) {
@@ -8956,8 +8957,8 @@ export class ChunkManager {
         const subSteelMat = getPBRMat('subPavSteel', 0x334155, 0.42, 0.65);
         disposables.push(pavPostGeo, pavRoofGeo, pavRailLongGeo, pavRailBackGeo, pavRailPostGeo);
 
-        for (const px of [-3.6, 0.8, 5.2]) {
-          for (const pz of [7.2, 11.4]) {
+        for (const px of [-3.72, 0.8, 5.2]) {
+          for (const pz of [6.96, 11.64]) {
             const post = new THREE.Mesh(pavPostGeo, this.frameWhiteMat);
             post.position.set(px, 1.88, pz);
             stGroup.add(post);
@@ -8968,7 +8969,7 @@ export class ChunkManager {
         pavRoof.castShadow = true;
         stGroup.add(pavRoof);
 
-        for (const pz of [7.25, 11.35]) {
+        for (const pz of [6.96, 11.64]) {
           const rTop = new THREE.Mesh(pavRailLongGeo, subSteelMat);
           rTop.position.set(0.8, 1.0, pz);
           const rMid = new THREE.Mesh(pavRailLongGeo, subSteelMat);
@@ -8981,11 +8982,11 @@ export class ChunkManager {
           }
         }
         const rBackTop = new THREE.Mesh(pavRailBackGeo, subSteelMat);
-        rBackTop.position.set(-3.55, 1.0, 9.3);
+        rBackTop.position.set(-3.72, 1.0, 9.3);
         const rBackMid = new THREE.Mesh(pavRailBackGeo, subSteelMat);
-        rBackMid.position.set(-3.55, 0.56, 9.3);
+        rBackMid.position.set(-3.72, 0.56, 9.3);
         const rBackPost = new THREE.Mesh(pavRailPostGeo, subSteelMat);
-        rBackPost.position.set(-3.55, 0.54, 9.3);
+        rBackPost.position.set(-3.72, 0.54, 9.3);
         stGroup.add(rBackTop, rBackMid, rBackPost);
 
         const stSignMat = getBilingualSignMaterial(
@@ -9036,7 +9037,7 @@ export class ChunkManager {
 
         group.add(stGroup);
 
-        const stairWorldBox = toWorldBox(-3.6, 5.4, 7.2, 11.4);
+        const stairWorldBox = toWorldBox(-3.8, 5.6, 7.05, 11.55);
         const stairAxis: 'x' | 'z' = Math.abs(cosR) > 0.5 ? 'x' : 'z';
         const pTopW = toWorldPt(5.0, 9.3);
         const pBotW = toWorldPt(-3.4, 9.3);
@@ -9064,11 +9065,11 @@ export class ChunkManager {
           { ...toWorldBox(13.4, 46.6, 2.2, 2.8), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
           { ...toWorldBox(-46.6, -45.4, -3.5, 2.5), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
           { ...toWorldBox(45.4, 46.6, -3.5, 2.5), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
-          // Surface lift kiosk solid body & stairwell guardrails
+          // Surface lift kiosk solid body & outer surface-only stairwell guardrails (kept outside stair lane so players never snag!)
           { ...toWorldBox(-10.8, -8.2, 9.7, 11.9), minY: 0, maxY: 3.1, tag: 'subway_lift' },
-          { ...toWorldBox(-3.8, 5.4, 7.0, 7.45), minY: -0.2, maxY: 2.2, tag: 'subway_rail' },
-          { ...toWorldBox(-3.8, 5.4, 11.15, 11.6), minY: -0.2, maxY: 2.2, tag: 'subway_rail' },
-          { ...toWorldBox(-3.8, -3.4, 7.0, 11.6), minY: -0.2, maxY: 2.2, tag: 'subway_rail' }
+          { ...toWorldBox(-3.95, 4.95, 6.72, 7.02), minY: 0.05, maxY: 1.65, tag: 'subway_rail' },
+          { ...toWorldBox(-3.95, 4.95, 11.58, 11.88), minY: 0.05, maxY: 1.65, tag: 'subway_rail' },
+          { ...toWorldBox(-3.95, -3.68, 6.72, 11.88), minY: 0.05, maxY: 1.65, tag: 'subway_rail' }
         );
 
         interiors.push({
@@ -9506,6 +9507,149 @@ export class ChunkManager {
             lot.tier === 'townhouse',
             0
           );
+        }
+
+        // 3) Outskirt Food Shops & Fish Buying/Selling Shops along clear empty flat edges around each Metro hub
+        const outskirtFoodDefs: {
+          shopId: string;
+          title: string;
+          wall: number;
+          awning: number;
+          accent: number;
+          prop: 'ice_cream' | 'coffee' | 'bakso' | 'souvenir';
+        }[] = [
+          { shopId: 'bakso_noodle', title: 'Warung Bakso & Mie', wall: 0xffedd5, awning: 0xdc2626, accent: 0xf97316, prop: 'bakso' },
+          { shopId: 'cafe_bakery', title: 'Kafe Kopi & Bakery', wall: 0xfef3c7, awning: 0x92400e, accent: 0xf59e0b, prop: 'coffee' },
+          { shopId: 'ice_cream', title: 'Kedai Es Krim Gelato', wall: 0xfce7f3, awning: 0xec4899, accent: 0xf472b6, prop: 'ice_cream' },
+          { shopId: 'souvenir_snack', title: 'Toko Suvenir & Jajanan', wall: 0xede9fe, awning: 0x7c3aed, accent: 0x22d3ee, prop: 'souvenir' },
+        ];
+        const metroCityInfo = getCityInfo(mx, mz);
+        const metroCityLabel = `${metroCityInfo.name} [${metroCityInfo.code}]`;
+        const outskirtRing = 150.5;
+        const outskirtSlots: { sx: number; sz: number; rotY: number; kind: 'food' | 'fish'; idx: number }[] = [
+          // North edge (facing South toward city center)
+          { sx: cell.hubX - 96, sz: cell.hubZ - outskirtRing, rotY: 0, kind: 'food', idx: 0 },
+          { sx: cell.hubX - 38, sz: cell.hubZ - outskirtRing, rotY: 0, kind: 'fish', idx: 0 },
+          { sx: cell.hubX + 38, sz: cell.hubZ - outskirtRing, rotY: 0, kind: 'food', idx: 1 },
+          { sx: cell.hubX + 96, sz: cell.hubZ - outskirtRing, rotY: 0, kind: 'fish', idx: 1 },
+          // South edge (facing North toward city center)
+          { sx: cell.hubX - 96, sz: cell.hubZ + outskirtRing, rotY: Math.PI, kind: 'fish', idx: 2 },
+          { sx: cell.hubX - 38, sz: cell.hubZ + outskirtRing, rotY: Math.PI, kind: 'food', idx: 2 },
+          { sx: cell.hubX + 38, sz: cell.hubZ + outskirtRing, rotY: Math.PI, kind: 'fish', idx: 3 },
+          { sx: cell.hubX + 96, sz: cell.hubZ + outskirtRing, rotY: Math.PI, kind: 'food', idx: 3 },
+          // West edge (facing East toward city center)
+          { sx: cell.hubX - outskirtRing, sz: cell.hubZ - 72, rotY: Math.PI / 2, kind: 'food', idx: 0 },
+          { sx: cell.hubX - outskirtRing, sz: cell.hubZ + 72, rotY: Math.PI / 2, kind: 'fish', idx: 0 },
+          // East edge (facing West toward city center)
+          { sx: cell.hubX + outskirtRing, sz: cell.hubZ - 72, rotY: -Math.PI / 2, kind: 'fish', idx: 1 },
+          { sx: cell.hubX + outskirtRing, sz: cell.hubZ + 72, rotY: -Math.PI / 2, kind: 'food', idx: 1 },
+        ];
+        const sideOffsets = [0, 14, -14, 24, -24];
+        for (let oi = 0; oi < outskirtSlots.length; oi++) {
+          const base = outskirtSlots[oi];
+          const halfW = base.kind === 'food' ? 5.2 : 4.8;
+          const halfD = base.kind === 'food' ? 4.4 : 3.9;
+          const cosO = Math.cos(base.rotY);
+          const sinO = Math.sin(base.rotY);
+          const isNS = Math.abs(cosO) > 0.5;
+          let placedX: number | null = null;
+          let placedZ: number | null = null;
+
+          for (const shift of sideOffsets) {
+            const cxCand = isNS ? base.sx + shift : base.sx;
+            const czCand = isNS ? base.sz : base.sz + shift;
+            if (Math.max(Math.abs(cxCand - cell.hubX), Math.abs(czCand - cell.hubZ)) < 145) continue;
+            if (Math.abs(cxCand - cell.hubX) > 155 || Math.abs(czCand - cell.hubZ) > 155) continue;
+            if (isNearUndergroundStationEntrance(cxCand, czCand, 22)) continue;
+            if (!isRotatedBoxClear(cxCand, czCand, base.rotY, -halfW - 1.5, halfW + 1.5, -halfD - 1.5, halfD + 2.5, 9.2, false)) {
+              continue;
+            }
+            const candBox = getRotatedAABB(cxCand, czCand, base.rotY, -halfW, halfW, -halfD, halfD + 1.4);
+            if (
+              placedFootprints.some(
+                (fp) =>
+                  candBox.maxX + 2.6 > fp.minX &&
+                  candBox.minX - 2.6 < fp.maxX &&
+                  candBox.maxZ + 2.6 > fp.minZ &&
+                  candBox.minZ - 2.6 < fp.maxZ
+              ) ||
+              colliders.some(
+                (c) =>
+                  candBox.maxX + 2.6 > c.minX &&
+                  candBox.minX - 2.6 < c.maxX &&
+                  candBox.maxZ + 2.6 > c.minZ &&
+                  candBox.minZ - 2.6 < c.maxZ
+              )
+            ) {
+              continue;
+            }
+            placedX = cxCand;
+            placedZ = czCand;
+            break;
+          }
+
+          if (placedX === null || placedZ === null) continue;
+          if (placedX < startX || placedX >= endX || placedZ < startZ || placedZ >= endZ) continue;
+
+          const sy = Math.max(0, getTerrainHeight(placedX, placedZ));
+          const shopBox = getRotatedAABB(placedX, placedZ, base.rotY, -halfW, halfW, -halfD, halfD + 1.4);
+          placedFootprints.push(shopBox);
+          landmarkBoxes.push(shopBox);
+
+          if (base.kind === 'food') {
+            const def = outskirtFoodDefs[base.idx % outskirtFoodDefs.length];
+            const shopMesh = createRetailShopGroup(def.shopId, def.title, def.wall, def.awning, def.accent, def.prop);
+            shopMesh.position.set(placedX, sy, placedZ);
+            shopMesh.rotation.y = base.rotY;
+            shopMesh.traverse((obj) => {
+              if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+            });
+            group.add(shopMesh);
+            walkables.push({
+              ...getRotatedAABB(placedX, placedZ, base.rotY, -5.2, 5.2, -4.4, 5.8),
+              topY: sy + 0.22,
+            });
+            colliders.push({
+              ...getRotatedAABB(placedX, placedZ, base.rotY, -5.1, 5.1, -4.2, 4.2),
+              tag: 'retail_shop',
+            });
+            interactZones.push({
+              id: `zone_metro_shop_${mx}_${mz}_${oi}_${def.shopId}`,
+              label: `${def.title} (${metroCityLabel}) - Tekan (E) untuk Belanja`,
+              type: 'retail_shop',
+              shopId: def.shopId,
+              x: placedX + sinO * 6.0,
+              y: sy + 0.22,
+              z: placedZ + cosO * 6.0,
+              radius: 7.5,
+            });
+          } else {
+            const fishTitle = `Toko Ikan ${metroCityInfo.code} #${oi + 1}`;
+            const fishMesh = createFishMarketStallGroup(fishTitle, base.idx % 2 === 0 ? 0x0284c7 : 0x0d9488);
+            fishMesh.position.set(placedX, sy, placedZ);
+            fishMesh.rotation.y = base.rotY;
+            fishMesh.traverse((obj) => {
+              if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+            });
+            group.add(fishMesh);
+            walkables.push({
+              ...getRotatedAABB(placedX, placedZ, base.rotY, -4.8, 4.8, -3.9, 5.2),
+              topY: sy + 0.22,
+            });
+            colliders.push({
+              ...getRotatedAABB(placedX, placedZ, base.rotY, -4.5, 4.5, -3.6, 2.8),
+              tag: 'fish_market_stall',
+            });
+            interactZones.push({
+              id: `zone_metro_fish_${mx}_${mz}_${oi}`,
+              label: `${fishTitle} - Tekan (E) Jual Beli Ikan & Daftar Harga`,
+              type: 'fish_market',
+              x: placedX + sinO * 4.4,
+              y: sy + 0.22,
+              z: placedZ + cosO * 4.4,
+              radius: 7.5,
+            });
+          }
         }
       } else {
         const candidates: { bx: number; bz: number; idx: number }[] = [];

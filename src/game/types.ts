@@ -653,6 +653,8 @@ export interface ElevatorDef {
   buildingName: string;
   x: number;
   z: number;
+  entranceX?: number;
+  entranceZ?: number;
   floors: ElevatorFloorDef[];
 }
 

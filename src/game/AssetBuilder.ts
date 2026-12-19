@@ -8849,11 +8849,14 @@ export function createEnterableSkyscraper(opts: {
   );
 
   // Elevator interaction zones on EVERY floor & rooftop
+  const entranceWorld = toWorldPt(0, depth / 2 + 1.4);
   const elevator: ElevatorDef = {
     id: `elev_${id}`,
     buildingName: name,
     x: liftPanelWorld.x,
     z: liftPanelWorld.z,
+    entranceX: entranceWorld.x,
+    entranceZ: entranceWorld.z,
     floors: elevatorFloors,
   };
 
