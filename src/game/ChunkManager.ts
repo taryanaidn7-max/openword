@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BusStopDestination, ColliderBox, ElevatorDef, InteractZone } from './types';
+import { BusStopDestination, ColliderBox, ElevatorDef, InteractZone, VehicleType } from './types';
 import {
   AmusementParkAnimRefs,
   buildInnerFullFoliageCardsGeometry,
@@ -12,10 +12,6 @@ import {
   createCampingTentMesh,
   createEnterableSkyscraper,
   SkyscraperModelVariant,
-  createStaticParkedCarMesh,
-  StaticParkedCarStyle,
-  createStaticParkedMotorbikeMesh,
-  StaticParkedBikeStyle,
   createFishMarketStallGroup,
   createOuterFoliageLeafMaterial,
   createParkBenchMesh,
@@ -5229,6 +5225,18 @@ function buildTwinStemWoodlandArchetype(): TreeArchetypeData {
   return buildArchetypeFromParts(branches, lobes, 6, 1.48, 631);
 }
 
+export interface ChunkParkedVehicleSlot {
+  id: string;
+  cx: number;
+  cz: number;
+  type: VehicleType;
+  color: number;
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+}
+
 interface LoadedChunk {
   key: string;
   cx: number;
@@ -5243,6 +5251,7 @@ interface LoadedChunk {
   busStops: BusStopDestination[];
   campfireFlames: THREE.Group[];
   sakuraSpots: HighlandNatureSpotDef[];
+  parkedVehicles: ChunkParkedVehicleSlot[];
   disposables: THREE.BufferGeometry[];
   hasWater: boolean;
 }
@@ -5275,6 +5284,7 @@ export class ChunkManager {
   private activeBusStopsCache: BusStopDestination[] = [];
   private activeCampfireFlamesCache: THREE.Group[] = [];
   private activeSakuraSpotsCache: HighlandNatureSpotDef[] = [];
+  private activeParkedVehiclesCache: ChunkParkedVehicleSlot[] = [];
   private isMobile: boolean;
   private loadRadius: number;
   private unloadRadius: number;
@@ -5735,6 +5745,7 @@ export class ChunkManager {
     const nextBusStops: BusStopDestination[] = [];
     const nextCampfires: THREE.Group[] = [];
     const nextSakuraSpots: HighlandNatureSpotDef[] = [];
+    const nextParkedVehicles: ChunkParkedVehicleSlot[] = [];
     for (const chunk of this.loadedChunks.values()) {
       for (const c of chunk.colliders) nextColliders.push(c);
       for (const room of chunk.interiors) nextInteriors.push(room);
@@ -5745,6 +5756,7 @@ export class ChunkManager {
       for (const bs of chunk.busStops) nextBusStops.push(bs);
       for (const fl of chunk.campfireFlames) nextCampfires.push(fl);
       for (const sp of chunk.sakuraSpots) nextSakuraSpots.push(sp);
+      for (const pv of chunk.parkedVehicles) nextParkedVehicles.push(pv);
     }
     this.activeCollidersCache = nextColliders;
     this.activeInteriorsCache = nextInteriors;
@@ -5755,6 +5767,7 @@ export class ChunkManager {
     this.activeBusStopsCache = nextBusStops;
     this.activeCampfireFlamesCache = nextCampfires;
     this.activeSakuraSpotsCache = nextSakuraSpots;
+    this.activeParkedVehiclesCache = nextParkedVehicles;
   }
 
   public getActiveColliders(): ColliderBox[] {
@@ -5793,6 +5806,10 @@ export class ChunkManager {
     return this.activeSakuraSpotsCache;
   }
 
+  public getActiveParkedVehicleSlots(): ChunkParkedVehicleSlot[] {
+    return this.activeParkedVehiclesCache;
+  }
+
   public getLoadedChunkCount(): number {
     return this.loadedChunks.size;
   }
@@ -5808,6 +5825,8 @@ export class ChunkManager {
     const busStops: BusStopDestination[] = [];
     const campfireFlames: THREE.Group[] = [];
     const sakuraSpots: HighlandNatureSpotDef[] = [];
+    const parkedVehicles: ChunkParkedVehicleSlot[] = [];
+    const reservedParkedBoxes: { minX: number; maxX: number; minZ: number; maxZ: number; isBike: boolean }[] = [];
     const dynamicRoots = new Set<THREE.Object3D>();
     const disposables: THREE.BufferGeometry[] = [];
     let hasWater = false;
@@ -8668,22 +8687,22 @@ export class ChunkManager {
         return { minX, maxX, minZ, maxZ };
       };
 
-      // Helper to spawn modern glass-window cars and modern parked motorbikes in front of a building facing the road
+      // Helper to spawn drivable modern glass-window cars and motorbikes in front of a building facing the road
       const parkCarColors = [0xfacc15, 0xf8fafc, 0x94a3b8, 0x2563eb, 0xdc2626, 0x0f172a, 0x0d9488, 0xea580c, 0x15803d, 0x0284c7];
-      const parkCarStyles: StaticParkedCarStyle[] = [
+      const parkCarTypes: VehicleType[] = [
         'terios',
         'suv',
         'sedan',
-        'taxi',
+        'sedan',
         'colt_pickup',
         'sedan_cabrio',
         'pickup',
         'jeep_open',
         'sport',
-        'van',
+        'boxtruck',
       ];
       const parkBikeColors = [0xdc2626, 0x0e7490, 0xeab308, 0x22c55e, 0x2563eb, 0xf97316, 0xec4899, 0x0f172a];
-      const parkBikeStyles: StaticParkedBikeStyle[] = ['scooter', 'cub', 'street_naked', 'motorsport'];
+      const parkBikeTypes: VehicleType[] = ['scooter', 'cub', 'street_naked', 'motorsport'];
 
       const tryPlaceFrontCar = (wx: number, wz: number, yaw: number, seed: number) => {
         if (isNearUndergroundStationEntrance(wx, wz, 22)) return;
@@ -8693,10 +8712,13 @@ export class ChunkManager {
         if (landmarkBoxes.some((lb) => wx > lb.minX - 2.0 && wx < lb.maxX + 2.0 && wz > lb.minZ - 2.0 && wz < lb.maxZ + 2.0)) {
           return;
         }
+        if (colliders.some((c) => wx > c.minX - 1.35 && wx < c.maxX + 1.35 && wz > c.minZ - 1.35 && wz < c.maxZ + 1.35)) {
+          return;
+        }
         if (
-          colliders.some((c) => {
-            const margin = c.tag === 'parked_car' ? 1.08 : c.tag === 'parked_bike' ? 0.65 : 1.35;
-            return wx > c.minX - margin && wx < c.maxX + margin && wz > c.minZ - margin && wz < c.maxZ + margin;
+          reservedParkedBoxes.some((rb) => {
+            const margin = rb.isBike ? 0.65 : 1.08;
+            return wx > rb.minX - margin && wx < rb.maxX + margin && wz > rb.minZ - margin && wz < rb.maxZ + margin;
           })
         ) {
           return;
@@ -8704,34 +8726,36 @@ export class ChunkManager {
         const terrainY = getTerrainHeight(wx, wz);
         if (terrainY < -0.05) return;
         const cIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 7) * parkCarColors.length);
-        const sIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 13) * parkCarStyles.length);
-        const style = parkCarStyles[sIdx];
+        const sIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 13) * parkCarTypes.length);
+        const vType = parkCarTypes[sIdx];
         const color =
-          style === 'taxi'
+          sIdx === 3
             ? 0xfacc15
-            : style === 'terios' && cIdx % 2 === 0
+            : vType === 'terios' && cIdx % 2 === 0
               ? 0xf8fafc
               : parkCarColors[cIdx];
-        const py = Math.max(0.14, terrainY + 0.16);
-        const carMesh = createStaticParkedCarMesh(color, style);
-        carMesh.position.set(wx, py, wz);
-        carMesh.rotation.y = yaw;
-        carMesh.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+        const py = Math.max(0.04, terrainY + (isMetroChunk ? 0.04 : 0.10));
+        parkedVehicles.push({
+          id: `cp_${cx}_${cz}_${parkedVehicles.length}`,
+          cx,
+          cz,
+          type: vType,
+          color,
+          x: wx,
+          y: py,
+          z: wz,
+          rot: yaw,
         });
-        group.add(carMesh);
 
         const isAlongZ = Math.abs(Math.cos(yaw)) > 0.7;
         const hw = isAlongZ ? 1.08 : 2.32;
         const hd = isAlongZ ? 2.32 : 1.08;
-        colliders.push({
+        reservedParkedBoxes.push({
           minX: wx - hw,
           maxX: wx + hw,
           minZ: wz - hd,
           maxZ: wz + hd,
-          minY: py,
-          maxY: py + 2.26,
-          tag: 'parked_car',
+          isBike: false,
         });
       };
 
@@ -8746,30 +8770,39 @@ export class ChunkManager {
         if (colliders.some((c) => wx > c.minX - 0.7 && wx < c.maxX + 0.7 && wz > c.minZ - 0.7 && wz < c.maxZ + 0.7)) {
           return;
         }
+        if (
+          reservedParkedBoxes.some(
+            (rb) => wx > rb.minX - 0.7 && wx < rb.maxX + 0.7 && wz > rb.minZ - 0.7 && wz < rb.maxZ + 0.7
+          )
+        ) {
+          return;
+        }
         const terrainY = getTerrainHeight(wx, wz);
         if (terrainY < -0.05) return;
         const cIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 17) * parkBikeColors.length);
-        const sIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 23) * parkBikeStyles.length);
-        const py = Math.max(0.14, terrainY + 0.16);
-        const bikeMesh = createStaticParkedMotorbikeMesh(parkBikeColors[cIdx], parkBikeStyles[sIdx]);
-        bikeMesh.position.set(wx, py, wz);
-        bikeMesh.rotation.y = yaw;
-        bikeMesh.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+        const sIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 23) * parkBikeTypes.length);
+        const py = Math.max(0.04, terrainY + (isMetroChunk ? 0.04 : 0.10));
+        parkedVehicles.push({
+          id: `cp_${cx}_${cz}_${parkedVehicles.length}`,
+          cx,
+          cz,
+          type: parkBikeTypes[sIdx],
+          color: parkBikeColors[cIdx],
+          x: wx,
+          y: py,
+          z: wz,
+          rot: yaw,
         });
-        group.add(bikeMesh);
 
         const isAlongZ = Math.abs(Math.cos(yaw)) > 0.7;
         const hw = isAlongZ ? 0.42 : 0.96;
         const hd = isAlongZ ? 0.96 : 0.42;
-        colliders.push({
+        reservedParkedBoxes.push({
           minX: wx - hw,
           maxX: wx + hw,
           minZ: wz - hd,
           maxZ: wz + hd,
-          minY: py,
-          maxY: py + 1.35,
-          tag: 'parked_bike',
+          isBike: true,
         });
       };
 
@@ -9323,6 +9356,7 @@ export class ChunkManager {
       busStops,
       campfireFlames,
       sakuraSpots,
+      parkedVehicles,
       disposables,
       hasWater,
     };

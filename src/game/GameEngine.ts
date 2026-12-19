@@ -104,6 +104,7 @@ import {
   CABLE_CAR_STATIONS,
   CAMPING_AREA_BOUNDS,
   CHUNK_SIZE,
+  ChunkParkedVehicleSlot,
   CORE_AGRI_SHOP_DEF,
   CORE_BUS_DESTINATIONS,
   CORE_WAREHOUSE_DEF,
@@ -428,6 +429,7 @@ export class GameEngine {
 
   private vehicles: VehicleInstance[] = [];
   private dynamicParkedVehicles: VehicleInstance[] = [];
+  private chunkParkedVehicles = new Map<string, VehicleInstance>();
   private parkedAmbientMeta = new WeakMap<VehicleInstance, { popRank: number; isOuter: boolean }>();
   private activeVehicle: VehicleInstance | null = null;
   private inTrain = false;
@@ -576,6 +578,7 @@ export class GameEngine {
   private hudSyncTimer = 0;
   private promptCheckTimer = 0;
   private outerRelocateTimer = 0;
+  private chunkVehicleSyncTimer = 0;
   private npcSpeedByVeh = new Map<VehicleInstance, number>();
   private cachedRoadSegsChunkKey = '';
   private cachedRoadSegs: RoadSeg[] = [];
@@ -1196,6 +1199,7 @@ export class GameEngine {
         this.world.chunkManager.update(sp.x, sp.z, true);
         const safeY = this.world.getGroundHeight(sp.x, sp.z);
         this.playerPos.set(sp.x, safeY, sp.z);
+        this.syncChunkParkedVehicles(true);
         this.playerYaw = Number.isFinite(sp.yaw) ? sp.yaw : 0;
         this.camYaw = this.playerYaw;
         this.playerRig.root.position.copy(this.playerPos);
@@ -2720,6 +2724,7 @@ export class GameEngine {
     this.playerRig.root.position.copy(this.playerPos);
     if (this.worldMode === 'adventure_city') {
       this.world.chunkManager.update(destX, destZ, true);
+      this.syncChunkParkedVehicles(true);
     }
     soundSystem.playBikeBell();
     this.showNotification(
@@ -2959,6 +2964,7 @@ export class GameEngine {
 
     this.spawnPlayableVehicles();
     this.spawnCitySimulation();
+    this.syncChunkParkedVehicles(true);
     this.initWeatherSystem(isMobile);
     this.initSakuraPetals(isMobile);
     this.applyGraphicsQuality(this.saveData.settings.graphicsQuality);
@@ -3075,6 +3081,7 @@ export class GameEngine {
       const y = isWaterCraft ? 0.04 : this.world.getGroundHeight(px, pz);
       v.group.position.set(px, y, pz);
       v.group.rotation.y = sp.rot;
+      v.homeOrigin = { x: px, y, z: pz, rot: sp.rot };
       this.adventureRoot.add(v.group);
       this.vehicles.push(v);
       this.parkedAmbientMeta.set(v, {
@@ -3416,12 +3423,14 @@ export class GameEngine {
         npcHelmetColor: idx % 2 === 0 ? 0x1e293b : 0xfacc15,
       });
       v.driverDummy.visible = hasOpenDriver;
+      v.hadNpcDriverDummy = hasOpenDriver;
       v.isNpcTraffic = true;
       const targetWp = cfg.waypoints[cfg.startIdx];
       const yaw = Math.atan2(targetWp[0] - cfg.startX, targetWp[1] - cfg.startZ);
       v.group.position.set(cfg.startX, this.world.getGroundHeight(cfg.startX, cfg.startZ), cfg.startZ);
       v.group.rotation.y = yaw;
       this.adventureRoot.add(v.group);
+      this.vehicles.push(v);
       this.npcCars.push({
         vehicle: v,
         laneXOrZ: cfg.startX,
@@ -3581,6 +3590,7 @@ export class GameEngine {
       });
       v.isNpcTraffic = true;
       v.driverDummy.visible = true;
+      v.hadNpcDriverDummy = true;
       v.passengerDummy.visible = false;
       const targetWp = cfg.waypoints[cfg.startIdx];
       const yaw = Math.atan2(targetWp[0] - cfg.startX, targetWp[1] - cfg.startZ);
@@ -3677,6 +3687,7 @@ export class GameEngine {
       });
       v.isNpcTraffic = true;
       v.driverDummy.visible = hasVisibleDriver;
+      v.hadNpcDriverDummy = hasVisibleDriver;
       v.passengerDummy.visible = false;
 
       let sx = isMetroRush ? 0 : -320;
@@ -3724,7 +3735,7 @@ export class GameEngine {
       v.group.rotation.y = yaw;
       if (isMetroRush) v.group.visible = false;
       this.adventureRoot.add(v.group);
-      if (isBike) this.vehicles.push(v);
+      this.vehicles.push(v);
 
       const metroOrder = Math.max(0, idx - outerTypes.length);
       this.npcCars.push({
@@ -6063,7 +6074,7 @@ export class GameEngine {
       for (let i = 0; i < Math.min(2, nearCars.length); i++) {
         const { v, dist } = nearCars[i];
         const spec = VEHICLE_SPECS[v.type];
-        const needsPurchase = spec.price > 0 && !this.saveData.ownedVehicles.includes(v.type);
+        const needsPurchase = v.type === 'helicopter' && spec.price > 0 && !this.saveData.ownedVehicles.includes(v.type);
         const maxP = getVehicleMaxPassengers(v.type);
         const capTag = maxP > 0 ? ` (1+${maxP})` : '';
         const vLabel = needsPurchase
@@ -6715,6 +6726,7 @@ export class GameEngine {
 
     // Synchronously stream & build chunks at destination first so road/bridge elevation is exact!
     this.world.chunkManager.update(dest.busX, dest.busZ, true);
+    this.syncChunkParkedVehicles(true);
     const groundY = this.world.getGroundHeight(dest.busX, dest.busZ, 0.5);
 
     bus.speed = 0;
@@ -7502,13 +7514,82 @@ export class GameEngine {
     this.emitHUD();
   }
 
+  private disposeVehicleInstance(v: VehicleInstance) {
+    if (v.group.parent) {
+      v.group.parent.remove(v.group);
+    }
+    v.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry?.dispose();
+      }
+    });
+  }
+
+  private syncChunkParkedVehicles(force = false) {
+    if (this.worldMode !== 'adventure_city' || !this.world?.chunkManager) return;
+    if (!force && this.chunkVehicleSyncTimer < 0.45) return;
+    this.chunkVehicleSyncTimer = 0;
+
+    const spawnRadius = this.isMobileDevice ? 95 : 140;
+    const despawnRadius = this.isMobileDevice ? 120 : 170;
+    const maxChunkVehicles = this.isMobileDevice ? 55 : 115;
+    const px = this.playerPos.x;
+    const pz = this.playerPos.z;
+
+    const activeSlots = this.world.chunkManager.getActiveParkedVehicleSlots();
+    const activeSlotSet = new Set<string>();
+    for (let i = 0; i < activeSlots.length; i++) {
+      activeSlotSet.add(activeSlots[i].id);
+    }
+
+    for (const [slotId, veh] of this.chunkParkedVehicles.entries()) {
+      if (veh === this.activeVehicle || veh.awaitingAutoReturn) continue;
+      const dist = Math.hypot(veh.group.position.x - px, veh.group.position.z - pz);
+      if (!activeSlotSet.has(slotId) || dist > despawnRadius) {
+        this.chunkParkedVehicles.delete(slotId);
+        const idx = this.vehicles.indexOf(veh);
+        if (idx >= 0) this.vehicles.splice(idx, 1);
+        this.disposeVehicleInstance(veh);
+      }
+    }
+
+    const nearbySlots: { slot: ChunkParkedVehicleSlot; distSq: number }[] = [];
+    const spawnRadSq = spawnRadius * spawnRadius;
+    for (let i = 0; i < activeSlots.length; i++) {
+      const slot = activeSlots[i];
+      if (this.chunkParkedVehicles.has(slot.id)) continue;
+      const dx = slot.x - px;
+      const dz = slot.z - pz;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= spawnRadSq) {
+        nearbySlots.push({ slot, distSq });
+      }
+    }
+    if (nearbySlots.length === 0) return;
+
+    nearbySlots.sort((a, b) => a.distSq - b.distSq);
+    for (let i = 0; i < nearbySlots.length; i++) {
+      if (this.chunkParkedVehicles.size >= maxChunkVehicles) break;
+      const slot = nearbySlots[i].slot;
+      const v = createVehicleMesh(slot.type, slot.color, slot.id, { hasNpcRider: false });
+      v.chunkSlotKey = slot.id;
+      v.homeOrigin = { x: slot.x, y: slot.y, z: slot.z, rot: slot.rot };
+      v.group.position.set(slot.x, slot.y, slot.z);
+      v.group.rotation.y = slot.rot;
+      v.group.visible = true;
+      this.adventureRoot.add(v.group);
+      this.vehicles.push(v);
+      this.chunkParkedVehicles.set(slot.id, v);
+    }
+  }
+
   public enterVehicle(vehicle: VehicleInstance, options?: { skipFare?: boolean }) {
     if (this.ridingDriverUid) {
       this.exitPassengerRide();
     }
 
     const spec = VEHICLE_SPECS[vehicle.type];
-    if (spec.price > 0 && !this.saveData.ownedVehicles.includes(vehicle.type)) {
+    if (vehicle.type === 'helicopter' && spec.price > 0 && !this.saveData.ownedVehicles.includes(vehicle.type)) {
       if (this.saveData.money < spec.price) {
         this.showNotification(
           `${spec.name} kendaraan berbayar! Butuh ${spec.price}$T untuk membeli & mengendarainya (Uangmu: ${this.saveData.money}$T).`
@@ -7536,14 +7617,27 @@ export class GameEngine {
 
     vehicle.awaitingAutoReturn = false;
     vehicle.abandonedTimer = 0;
-    if (!vehicle.isNpcTraffic && !vehicle.hasNpcRider && vehicle.type !== 'bus' && vehicle.type !== 'helicopter') {
-      vehicle.boardOrigin = {
-        x: vehicle.group.position.x,
-        y: vehicle.group.position.y,
-        z: vehicle.group.position.z,
-        rot: vehicle.group.rotation.y,
-      };
+    if (vehicle.type !== 'bus' && vehicle.type !== 'helicopter') {
+      if (vehicle.homeOrigin) {
+        vehicle.boardOrigin = vehicle.homeOrigin;
+      } else if (!vehicle.boardOrigin) {
+        vehicle.boardOrigin = {
+          x: vehicle.group.position.x,
+          y: vehicle.group.position.y,
+          z: vehicle.group.position.z,
+          rot: vehicle.group.rotation.y,
+        };
+      }
     }
+
+    const isTwoWheelerOrBike =
+      vehicle.type === 'motorbike' ||
+      vehicle.type === 'cub' ||
+      vehicle.type === 'street_naked' ||
+      vehicle.type === 'motorsport' ||
+      vehicle.type === 'scooter' ||
+      vehicle.type === 'bicycle' ||
+      vehicle.type === 'motor_roda3';
 
     this.activeVehicle = vehicle;
     this.playerBlockedTimer = 0;
@@ -7558,7 +7652,7 @@ export class GameEngine {
       vehicle.driverDummy.visible = vehicle.type === 'helicopter' && !this.hideCharacter;
       vehicle.passengerDummy.visible = false;
       this.hudState.isPillion = false;
-    } else if (vehicle.hasNpcRider) {
+    } else if (vehicle.hasNpcRider && isTwoWheelerOrBike) {
       // Mount player's exact customized character on the pillion seat behind the NPC rider!
       vehicle.driverDummy.visible = true;
       vehicle.passengerDummy.visible = false;
@@ -7661,7 +7755,16 @@ export class GameEngine {
       this.detachPlayerRigFromVehicle();
     }
 
-    if (v.hasOpenCabin && v.hasNpcRider) {
+    const isTwoWheelerOrBike =
+      v.type === 'motorbike' ||
+      v.type === 'cub' ||
+      v.type === 'street_naked' ||
+      v.type === 'motorsport' ||
+      v.type === 'scooter' ||
+      v.type === 'bicycle' ||
+      v.type === 'motor_roda3';
+
+    if (v.hasOpenCabin && v.hasNpcRider && isTwoWheelerOrBike) {
       v.passengerDummy.visible = false;
       v.driverDummy.visible = true;
       const npcEntry = this.npcCars.find((c) => c.vehicle === v);
@@ -7735,14 +7838,13 @@ export class GameEngine {
     this.activeVehicle = null;
     if (
       this.worldMode === 'adventure_city' &&
-      !v.isNpcTraffic &&
-      !v.hasNpcRider &&
       v.type !== 'bus' &&
       v.type !== 'helicopter' &&
-      v.boardOrigin
+      (v.homeOrigin || v.boardOrigin) &&
+      !(isTwoWheelerOrBike && v.isNpcTraffic && v.hasNpcRider)
     ) {
       v.awaitingAutoReturn = true;
-      v.abandonedTimer = 30;
+      v.abandonedTimer = 20;
     }
     this.hudState.inVehicle = false;
     this.hudState.inBoat = false;
@@ -7776,10 +7878,14 @@ export class GameEngine {
         }
       }
 
-      if (!veh.awaitingAutoReturn || !veh.boardOrigin) continue;
-      veh.abandonedTimer = (veh.abandonedTimer ?? 30) - dt;
-      if (veh.abandonedTimer <= 0) {
-        const orig = veh.boardOrigin;
+      const orig = veh.homeOrigin ?? veh.boardOrigin;
+      if (!veh.awaitingAutoReturn || !orig) continue;
+      veh.abandonedTimer = (veh.abandonedTimer ?? 20) - dt;
+      const distSqFromPlayer =
+        (veh.group.position.x - this.playerPos.x) * (veh.group.position.x - this.playerPos.x) +
+        (veh.group.position.z - this.playerPos.z) * (veh.group.position.z - this.playerPos.z);
+      const playerLeftFar = distSqFromPlayer > 135 * 135;
+      if (veh.abandonedTimer <= 0 || playerLeftFar) {
         veh.group.position.set(orig.x, orig.y, orig.z);
         veh.group.rotation.y = orig.rot;
         veh.bodyGroup.rotation.set(0, 0, 0);
@@ -7788,7 +7894,20 @@ export class GameEngine {
         veh.awaitingAutoReturn = false;
         veh.abandonedTimer = 0;
         veh.boardOrigin = undefined;
-        this.showNotification(`${veh.name} otomatis kembali ke posisi awal karena ditinggalkan 30 detik.`);
+        if (veh.isNpcTraffic) {
+          veh.driverDummy.visible = Boolean(veh.hadNpcDriverDummy);
+          const npcEntry = this.npcCars.find((c) => c.vehicle === veh);
+          if (npcEntry) {
+            npcEntry.resumeCooldown = 1.5;
+            npcEntry.dropState = 'none';
+            npcEntry.dropOffset = 0;
+            npcEntry.avoidOffset = 0;
+            npcEntry.segAx = undefined;
+          }
+        }
+        if (!playerLeftFar) {
+          this.showNotification(`${veh.name} otomatis kembali ke posisi asalnya.`);
+        }
       }
     }
   }
@@ -10028,13 +10147,16 @@ export class GameEngine {
     const popFraction = this.getPopulationFraction();
 
     // 1. Relocate dynamic infinite-world parked vehicles cleanly inside active chunks & gate all parked vehicles by chunk
+    this.chunkVehicleSyncTimer += dt;
+    this.syncChunkParkedVehicles(false);
+
     this.outerRelocateTimer += dt;
     const doRelocatePass = this.outerRelocateTimer >= 0.9;
     if (doRelocatePass) {
       this.outerRelocateTimer = 0;
 
       for (const pv of this.dynamicParkedVehicles) {
-        if (pv === this.activeVehicle) continue;
+        if (pv === this.activeVehicle || pv.awaitingAutoReturn) continue;
         const meta = this.parkedAmbientMeta.get(pv);
         if (meta && meta.popRank >= popFraction) {
           pv.group.visible = false;
@@ -10051,8 +10173,10 @@ export class GameEngine {
               clearSpot = this.findClearParkedSpot(pt.x - rx * 8.8, pt.z - rz * 8.8, pt.yaw, parkRad, pv, true);
             }
             if (clearSpot && cm.isCoordInActiveChunk(clearSpot.x, clearSpot.z, 0)) {
-              pv.group.position.set(clearSpot.x, this.world.getGroundHeight(clearSpot.x, clearSpot.z), clearSpot.z);
+              const newY = this.world.getGroundHeight(clearSpot.x, clearSpot.z);
+              pv.group.position.set(clearSpot.x, newY, clearSpot.z);
               pv.group.rotation.y = pt.yaw;
+              pv.homeOrigin = { x: clearSpot.x, y: newY, z: clearSpot.z, rot: pt.yaw };
             }
           }
         }
@@ -10070,9 +10194,9 @@ export class GameEngine {
         const vz = v.group.position.z;
         const meta = this.parkedAmbientMeta.get(v);
         const allowedByPop = !meta?.isOuter || meta.popRank < popFraction;
-        const inActiveChunk = cm.isCoordInActiveChunk(vx, vz, 0);
+        const inActiveChunk = v.chunkSlotKey ? true : cm.isCoordInActiveChunk(vx, vz, 0);
         v.group.visible = allowedByPop && inActiveChunk;
-        if (!v.group.visible || v.type === 'boat' || v.type === 'jetski') continue;
+        if (!v.group.visible || v.chunkSlotKey || v.type === 'boat' || v.type === 'jetski') continue;
 
         if (Math.hypot(vx - this.playerPos.x, vz - this.playerPos.z) > 185) continue;
         if (v.type === 'bus') {
@@ -10087,7 +10211,9 @@ export class GameEngine {
         if (onRoad || colliding || nearSubwayStairs) {
           const clearSpot = this.findClearParkedSpot(vx, vz, v.group.rotation.y, parkRad + 0.1, v, true);
           if (clearSpot) {
-            v.group.position.set(clearSpot.x, this.world.getGroundHeight(clearSpot.x, clearSpot.z), clearSpot.z);
+            const newY = this.world.getGroundHeight(clearSpot.x, clearSpot.z);
+            v.group.position.set(clearSpot.x, newY, clearSpot.z);
+            v.homeOrigin = { x: clearSpot.x, y: newY, z: clearSpot.z, rot: v.group.rotation.y };
           }
         }
       }
@@ -10347,7 +10473,7 @@ export class GameEngine {
         inspectOther(v);
       }
       for (const nc of this.npcCars) {
-        if (nc.vehicle.hasNpcRider) continue;
+        if (nc.vehicle.hasNpcRider || nc.vehicle.isNpcTraffic) continue;
         inspectOther(nc.vehicle);
       }
       return {
@@ -10363,13 +10489,19 @@ export class GameEngine {
       const fx = Math.sin(yawHint);
       const fz = Math.cos(yawHint);
       let best: RoadSeg | null = null;
-      let bestD = 9999;
+      let bestScore = -1e9;
       for (const s of nearbyRoadSegs) {
         if (s.len < 4) continue;
         const d = Math.hypot(s.mx - px, s.mz - pz);
-        if (d < 42 && d < bestD) {
-          bestD = d;
-          best = s;
+        if (d < 42) {
+          const sux = (s.bx - s.ax) / s.len;
+          const suz = (s.bz - s.az) / s.len;
+          const alignAbs = Math.abs(sux * fx + suz * fz);
+          const score = alignAbs * 18 - d;
+          if (score > bestScore) {
+            bestScore = score;
+            best = s;
+          }
         }
       }
       if (best) {
@@ -10450,7 +10582,7 @@ export class GameEngine {
     };
 
     for (const car of this.npcCars) {
-      if (this.activeVehicle === car.vehicle) {
+      if (this.activeVehicle === car.vehicle || car.vehicle.awaitingAutoReturn) {
         car.vehicle.group.visible = true;
         continue;
       }
@@ -10572,13 +10704,14 @@ export class GameEngine {
             ? 2.15
             : 2.6;
 
-          const proj = ((pos.x - sx) * ux + (pos.z - sz) * uz) / sLen;
+          const rawDistAlong = (pos.x - sx) * ux + (pos.z - sz) * uz;
+          const proj = rawDistAlong / sLen;
           const distToEnd = Math.hypot(ex + rightX * laneOff - pos.x, ez + rightZ * laneOff - pos.z);
 
           // Advance onto next connected road segment when reaching endpoint (with natural city intersection turns!)
           if (
-            (car.dropState === undefined || car.dropState === 'none') &&
-            (proj >= 0.92 || distToEnd < 4.5) &&
+            car.dropState !== 'stopped' &&
+            (proj >= 0.9 || rawDistAlong >= sLen - 1.5 || distToEnd < 4.5) &&
             nearbyRoadSegs.length > 0
           ) {
             let bestNext: RoadSeg | null = null;
@@ -10598,26 +10731,26 @@ export class GameEngine {
 
               const dA = Math.hypot(cand.ax - ex, cand.az - ez);
               const dB = Math.hypot(cand.bx - ex, cand.bz - ez);
-              if (dA < 6.5) {
+              if (dA < 10.5) {
                 const cux = (cand.bx - cand.ax) / cand.len;
                 const cuz = (cand.bz - cand.az) / cand.len;
                 const align = cux * ux + cuz * uz;
-                if (align > -0.25) {
-                  const turnBonus = preferTurn && align < 0.55 ? 0.65 + Math.random() * 0.4 : 0;
-                  const score = align + turnBonus;
+                if (align > -0.45) {
+                  const turnBonus = preferTurn && align < 0.55 && align > -0.2 ? 0.65 + Math.random() * 0.4 : 0;
+                  const score = align + turnBonus - dA * 0.04;
                   if (score > bestScore) {
                     bestScore = score;
                     bestNext = cand;
                     bestNextFwd = true;
                   }
                 }
-              } else if (dB < 6.5) {
+              } else if (dB < 10.5) {
                 const cux = (cand.ax - cand.bx) / cand.len;
                 const cuz = (cand.az - cand.bz) / cand.len;
                 const align = cux * ux + cuz * uz;
-                if (align > -0.25) {
-                  const turnBonus = preferTurn && align < 0.55 ? 0.65 + Math.random() * 0.4 : 0;
-                  const score = align + turnBonus;
+                if (align > -0.45) {
+                  const turnBonus = preferTurn && align < 0.55 && align > -0.2 ? 0.65 + Math.random() * 0.4 : 0;
+                  const score = align + turnBonus - dB * 0.04;
                   if (score > bestScore) {
                     bestScore = score;
                     bestNext = cand;
@@ -10634,9 +10767,16 @@ export class GameEngine {
               car.segBz = bestNext.bz;
               car.forwardAlongSeg = bestNextFwd;
               car.segIsTunnel = Boolean(bestNext.isTunnel);
-            } else {
-              // Dead end: turn smoothly back along the same road in the opposite lane
+              if (car.dropState === 'pulling_over' || car.dropState === 'merging') {
+                car.dropState = 'none';
+                car.dropTimer = 0;
+              }
+            } else if (rawDistAlong >= sLen - 0.4) {
+              // Genuine dead end: reverse onto the opposite lane
               car.forwardAlongSeg = !fwd;
+              car.dropState = 'none';
+              car.dropTimer = 0;
+              car.dropOffset = 0;
             }
           }
 
@@ -10683,16 +10823,20 @@ export class GameEngine {
             : 4.9;
           const activeLaneOff = THREE.MathUtils.clamp(baseActiveLaneOff + totalLatOff, minRoadLat, maxRoadLat);
 
-          const cProj = THREE.MathUtils.clamp(((pos.x - csx) * cux + (pos.z - csz) * cuz) / cLen, 0, 1);
+          const rawProjDist = (pos.x - csx) * cux + (pos.z - csz) * cuz;
+          const cProj = THREE.MathUtils.clamp(rawProjDist / cLen, 0, 1);
           segProj = cProj;
-          const lookT = Math.min(1, cProj + (Math.abs(totalLatOff) > 0.3 ? 3.4 : 4.2) / cLen);
-          const targetX = csx + cdx * lookT + crx * activeLaneOff;
-          const targetZ = csz + cdz * lookT + crz * activeLaneOff;
+          const lateralSigned = (pos.x - csx) * crx + (pos.z - csz) * crz;
+          const latErr = Math.abs(activeLaneOff - lateralSigned);
+          const lookAheadDist = Math.max(4.5, (Math.abs(totalLatOff) > 0.3 ? 4.8 : 5.2) + latErr * 0.9);
+          // Always place lookahead point strictly ahead along segment direction (never behind car!)
+          const targetDistAlong = Math.max(0, rawProjDist) + lookAheadDist;
+          const targetX = csx + cux * targetDistAlong + crx * activeLaneOff;
+          const targetZ = csz + cuz * targetDistAlong + crz * activeLaneOff;
           car.roadYaw = Math.atan2(targetX - pos.x, targetZ - pos.z);
 
           // Hard lane corridor clamp only when NOT actively swerving or pulling over for drop-off
           if (Math.abs(totalLatOff) < 0.25) {
-            const lateralSigned = (pos.x - csx) * crx + (pos.z - csz) * crz;
             const maxDrift = car.segIsTunnel ? 1.4 : activeSegInMetro ? 1.25 : 2.4;
             if (Math.abs(lateralSigned - activeLaneOff) > maxDrift && cProj > 0.05 && cProj < 0.95) {
               const clampedLat = THREE.MathUtils.clamp(lateralSigned, activeLaneOff - 1.1, activeLaneOff + 1.1);
@@ -10711,7 +10855,9 @@ export class GameEngine {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         if (car.dropState !== 'stopped') {
-          car.vehicle.group.rotation.y += diff * Math.min(1, dt * 7.8);
+          const maxYawStep = (1.65 + 1.45 * Math.min(1, (car.lastSpeed ?? car.speed) / 10)) * dt;
+          const yawDelta = THREE.MathUtils.clamp(diff * Math.min(1, dt * 6.5), -maxYawStep, maxYawStep);
+          car.vehicle.group.rotation.y += yawDelta;
         } else {
           diff = 0;
         }
@@ -10919,7 +11065,15 @@ export class GameEngine {
         let toZ = wp[1] - pos.z;
         let distToWp = Math.hypot(toX, toZ);
 
-        if (distToWp < 3.8 && (car.dropState === undefined || car.dropState === 'none')) {
+        let segDx = wp[0] - prevWp[0];
+        let segDz = wp[1] - prevWp[1];
+        let segLen = Math.hypot(segDx, segDz) || 1;
+        let sux = segDx / segLen;
+        let suz = segDz / segLen;
+        const alongLeg = (pos.x - prevWp[0]) * sux + (pos.z - prevWp[1]) * suz;
+        const passedWp = alongLeg >= segLen - 2.6 && distToWp < 12.0;
+
+        if ((distToWp < 4.5 || passedWp) && car.dropState !== 'stopped') {
           wpIdx = (wpIdx + 1) % waypoints.length;
           car.loopIdx = wpIdx;
           wp = waypoints[wpIdx];
@@ -10927,23 +11081,32 @@ export class GameEngine {
           toX = wp[0] - pos.x;
           toZ = wp[1] - pos.z;
           distToWp = Math.hypot(toX, toZ) || 1;
+          segDx = wp[0] - prevWp[0];
+          segDz = wp[1] - prevWp[1];
+          segLen = Math.hypot(segDx, segDz) || 1;
+          sux = segDx / segLen;
+          suz = segDz / segLen;
+          if (car.dropState === 'pulling_over' || car.dropState === 'merging') {
+            car.dropState = 'none';
+            car.dropTimer = 0;
+          }
         }
 
-        const segDx = wp[0] - prevWp[0];
-        const segDz = wp[1] - prevWp[1];
-        const segLen = Math.hypot(segDx, segDz) || 1;
-        const segRightX = -segDz / segLen;
-        const segRightZ = segDx / segLen;
+        const segRightX = -suz;
+        const segRightZ = sux;
         const coreAvoid = THREE.MathUtils.clamp((car.avoidOffset ?? 0) + (car.dropOffset ?? 0), -3.2, 2.5);
-
-        const aimX = wp[0] + segRightX * coreAvoid;
-        const aimZ = wp[1] + segRightZ * coreAvoid;
+        const rawAlong = (pos.x - prevWp[0]) * sux + (pos.z - prevWp[1]) * suz;
+        const aimDist = Math.min(segLen + 3.5, Math.max(0, rawAlong) + 6.5);
+        const aimX = prevWp[0] + sux * aimDist + segRightX * coreAvoid;
+        const aimZ = prevWp[1] + suz * aimDist + segRightZ * coreAvoid;
         const desiredYaw = Math.atan2(aimX - pos.x, aimZ - pos.z);
         let diff = desiredYaw - car.vehicle.group.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         if (car.dropState !== 'stopped') {
-          car.vehicle.group.rotation.y += diff * Math.min(1, dt * 8.0);
+          const maxYawStep = (1.65 + 1.45 * Math.min(1, (car.lastSpeed ?? car.speed) / 10)) * dt;
+          const yawDelta = THREE.MathUtils.clamp(diff * Math.min(1, dt * 6.8), -maxYawStep, maxYawStep);
+          car.vehicle.group.rotation.y += yawDelta;
         } else {
           diff = 0;
         }
@@ -12737,7 +12900,7 @@ export class GameEngine {
     const cullSq = this.isMobileDevice ? 115 * 115 : 220 * 220;
     for (let i = 0; i < this.vehicles.length; i++) {
       const veh = this.vehicles[i];
-      if (veh === this.activeVehicle || veh.isNpcTraffic) continue;
+      if (veh === this.activeVehicle || veh.isNpcTraffic || veh.awaitingAutoReturn) continue;
       const dx = veh.group.position.x - this.playerPos.x;
       const dz = veh.group.position.z - this.playerPos.z;
       veh.group.visible = dx * dx + dz * dz < cullSq;
@@ -12974,11 +13137,19 @@ export class GameEngine {
         canEnter = true;
         if (!prompt) {
           const spec = VEHICLE_SPECS[car.type];
-          const needsPurchase = spec.price > 0 && !this.saveData.ownedVehicles.includes(car.type);
+          const needsPurchase = car.type === 'helicopter' && spec.price > 0 && !this.saveData.ownedVehicles.includes(car.type);
           const maxP = getVehicleMaxPassengers(car.type);
+          const isTwoWheelerOrBike =
+            car.type === 'motorbike' ||
+            car.type === 'cub' ||
+            car.type === 'street_naked' ||
+            car.type === 'motorsport' ||
+            car.type === 'scooter' ||
+            car.type === 'bicycle' ||
+            car.type === 'motor_roda3';
           if (needsPurchase) {
             prompt = `Tekan INTERAKSI (E) untuk Beli & Naik ${car.name} (${spec.price}$T)`;
-          } else if (car.hasOpenCabin && car.hasNpcRider) {
+          } else if (car.hasOpenCabin && car.hasNpcRider && isTwoWheelerOrBike) {
             prompt = `Tekan INTERAKSI (E) untuk Bonceng ${car.name} (Kamu yang Kontrol)`;
           } else if (car.hasOpenCabin) {
             prompt = maxP > 0

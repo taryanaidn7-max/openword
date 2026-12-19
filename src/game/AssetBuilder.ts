@@ -2186,6 +2186,9 @@ export interface VehicleInstance {
   halfLength: number;
   paintColor?: number;
   boardOrigin?: { x: number; y: number; z: number; rot: number };
+  homeOrigin?: { x: number; y: number; z: number; rot: number };
+  chunkSlotKey?: string;
+  hadNpcDriverDummy?: boolean;
   abandonedTimer?: number;
   awaitingAutoReturn?: boolean;
   mainRotorPivot?: THREE.Group;
@@ -3376,23 +3379,23 @@ export function createVehicleMesh(
     const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.22, 0.18), darkTrimMat);
     frontBumper.position.set(0, 0.56, 2.36);
 
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.24, 0.08), darkTrimMat);
-    grille.position.set(0, 0.98, 2.34);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.24, 0.08), darkTrimMat);
+    grille.position.set(0, 0.98, 2.35);
 
-    const emblemBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.09), chromeMat);
-    emblemBar.position.set(0, 1.02, 2.35);
+    const emblemBar = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.05, 0.04), chromeMat);
+    emblemBar.position.set(0, 1.02, 2.39);
 
-    const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.09), headlightMat);
-    hlLeft.position.set(0.76, 0.88, 2.34);
+    const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.08), headlightMat);
+    hlLeft.position.set(0.74, 0.90, 2.35);
     const hlRight = hlLeft.clone();
-    hlRight.position.x = -0.76;
-    addHeadlightBeam(0.76, 0.84, 2.40, 7.6, 1.55);
-    addHeadlightBeam(-0.76, 0.84, 2.40, 7.6, 1.55);
+    hlRight.position.x = -0.74;
+    addHeadlightBeam(0.74, 0.84, 2.42, 7.6, 1.55);
+    addHeadlightBeam(-0.74, 0.84, 2.42, 7.6, 1.55);
 
-    const turnFL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.10), leftTurnMat);
-    turnFL.position.set(0.98, 0.88, 2.33);
-    const turnFR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.10), rightTurnMat);
-    turnFR.position.set(-0.98, 0.88, 2.33);
+    const turnFL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.08), leftTurnMat);
+    turnFL.position.set(0.97, 0.90, 2.35);
+    const turnFR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.08), rightTurnMat);
+    turnFR.position.set(-0.97, 0.90, 2.35);
 
     // Cab Roof, Front/Rear Pillars, Bench Seat, Steering Wheel & Clear Windshield (driver stays visible!)
     const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.11, 1.66), paintMat);
@@ -3403,9 +3406,9 @@ export function createVehicleMesh(
     cabBackWall.position.set(0, 1.62, 0.46);
 
     for (const sx of [-0.99, 0.99]) {
-      const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.82, 0.12), paintMat);
-      aPillar.position.set(sx, 1.62, 2.14);
-      aPillar.rotation.x = 0.28;
+      const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.80, 0.12), paintMat);
+      aPillar.position.set(sx, 1.62, 2.16);
+      aPillar.rotation.x = -0.28;
       const bPillar = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.76, 0.16), paintMat);
       bPillar.position.set(sx, 1.64, 0.50);
       const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.10), darkTrimMat);
@@ -3413,7 +3416,7 @@ export function createVehicleMesh(
       bodyGroup.add(aPillar, bPillar, mirror);
     }
 
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.72, 0.04), clearGlassMat);
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.72, 0.04), clearGlassMat);
     windshield.position.set(0, 1.62, 2.16);
     windshield.rotation.x = -0.28;
 
@@ -3453,14 +3456,14 @@ export function createVehicleMesh(
     const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.20, 0.16), darkTrimMat);
     rearBumper.position.set(0, 0.56, -2.38);
 
-    const tlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.09), brakeMat);
-    tlLeft.position.set(0.70, 0.68, -2.39);
+    const tlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.13, 0.08), brakeMat);
+    tlLeft.position.set(0.72, 0.78, -2.40);
     const tlRight = tlLeft.clone();
-    tlRight.position.x = -0.70;
-    const turnRL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.09), leftTurnMat);
-    turnRL.position.set(0.95, 0.68, -2.39);
-    const turnRR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.09), rightTurnMat);
-    turnRR.position.set(-0.95, 0.68, -2.39);
+    tlRight.position.x = -0.72;
+    const turnRL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.13, 0.08), leftTurnMat);
+    turnRL.position.set(0.96, 0.78, -2.40);
+    const turnRR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.13, 0.08), rightTurnMat);
+    turnRR.position.set(-0.96, 0.78, -2.40);
 
     bodyGroup.add(
       chassisFrame, cabLower, frontBumper, grille, emblemBar, hlLeft, hlRight, turnFL, turnFR,
@@ -3522,8 +3525,8 @@ export function createVehicleMesh(
     frontHood.position.set(0, 0.72, 1.54);
     frontHood.castShadow = true;
 
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.26, 0.10), chromeMat);
-    grille.position.set(0, 0.66, 2.30);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.26, 0.10), chromeMat);
+    grille.position.set(0, 0.66, 2.27);
 
     // Side Body Doors + Rear Quarter Panels + Rear Trunk Lid & Sport Lip Spoiler
     for (const sx of [-0.97, 0.97]) {
@@ -3577,7 +3580,7 @@ export function createVehicleMesh(
     for (const sx of [-0.94, 0.94]) {
       const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.09), chromeMat);
       aPillar.position.set(sx, 1.28, 0.80);
-      aPillar.rotation.x = 0.54;
+      aPillar.rotation.x = -0.54;
       bodyGroup.add(aPillar);
     }
     const headerBar = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.07, 0.09), chromeMat);
@@ -3587,23 +3590,23 @@ export function createVehicleMesh(
     windshield.rotation.x = -0.54;
 
     // Headlights, Tail Light Bar & Turn Signals
-    const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.15, 0.12), headlightMat);
-    hlLeft.position.set(0.72, 0.76, 2.26);
+    const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.15, 0.10), headlightMat);
+    hlLeft.position.set(0.72, 0.76, 2.27);
     const hlRight = hlLeft.clone();
     hlRight.position.x = -0.72;
     addHeadlightBeam(0.72, 0.74, 2.34, 8.0, 1.55);
     addHeadlightBeam(-0.72, 0.74, 2.34, 8.0, 1.55);
 
-    const tlBar = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.13, 0.10), brakeMat);
-    tlBar.position.set(0, 0.84, -2.28);
-    const turnFL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.12), leftTurnMat);
-    turnFL.position.set(0.95, 0.76, 2.24);
-    const turnFR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.12), rightTurnMat);
-    turnFR.position.set(-0.95, 0.76, 2.24);
-    const turnRL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.10), leftTurnMat);
-    turnRL.position.set(0.92, 0.84, -2.28);
-    const turnRR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.10), rightTurnMat);
-    turnRR.position.set(-0.92, 0.84, -2.28);
+    const tlBar = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.13, 0.10), brakeMat);
+    tlBar.position.set(0, 0.84, -2.29);
+    const turnFL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.10), leftTurnMat);
+    turnFL.position.set(0.96, 0.76, 2.26);
+    const turnFR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.10), rightTurnMat);
+    turnFR.position.set(-0.96, 0.76, 2.26);
+    const turnRL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.10), leftTurnMat);
+    turnRL.position.set(0.90, 0.84, -2.29);
+    const turnRR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.10), rightTurnMat);
+    turnRR.position.set(-0.90, 0.84, -2.29);
 
     bodyGroup.add(
       pan, frontHood, grille, trunkDeck, lipSpoiler, cabinFloor, dash, centerConsole,
@@ -3675,8 +3678,8 @@ export function createVehicleMesh(
     const grilleFrame = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.54, 0.14), paintMat);
     grilleFrame.position.set(0, 1.02, 2.26);
     for (let s = -3; s <= 3; s++) {
-      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.36, 0.16), rollBarMat);
-      slot.position.set(s * 0.16, 1.02, 2.27);
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.36, 0.14), rollBarMat);
+      slot.position.set(s * 0.14, 1.02, 2.28);
       bodyGroup.add(slot);
     }
 
@@ -3686,23 +3689,23 @@ export function createVehicleMesh(
     winchDrum.rotation.z = Math.PI / 2;
     winchDrum.position.set(0, 0.78, 2.38);
 
-    // Classic Round LED Headlights + Outboard Fender Turn Signals
+    // Classic Round LED Headlights + Outboard Fender Turn Signals (proud of grille frame front z=2.33)
     for (const sx of [-0.66, 0.66]) {
-      const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.10, 14), chromeMat);
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.10, 14), chromeMat);
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(sx, 1.04, 2.27);
-      const bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.11, 14), headlightMat);
+      ring.position.set(sx, 1.04, 2.31);
+      const bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.10, 14), headlightMat);
       bulb.rotation.x = Math.PI / 2;
-      bulb.position.set(sx, 1.04, 2.28);
+      bulb.position.set(sx, 1.04, 2.33);
       bodyGroup.add(ring, bulb);
     }
-    addHeadlightBeam(0.66, 0.98, 2.36, 8.2, 1.65);
-    addHeadlightBeam(-0.66, 0.98, 2.36, 8.2, 1.65);
+    addHeadlightBeam(0.66, 0.98, 2.40, 8.2, 1.65);
+    addHeadlightBeam(-0.66, 0.98, 2.40, 8.2, 1.65);
 
-    const turnFL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.12), leftTurnMat);
-    turnFL.position.set(0.92, 1.00, 2.26);
-    const turnFR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.12), rightTurnMat);
-    turnFR.position.set(-0.92, 1.00, 2.26);
+    const turnFL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.10), leftTurnMat);
+    turnFL.position.set(0.94, 1.00, 2.30);
+    const turnFR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.10), rightTurnMat);
+    turnFR.position.set(-0.94, 1.00, 2.30);
 
     // Open Half-Doors & Open Rear Cargo/Passenger Bed
     const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.12, 3.04), bedDeckMat);
@@ -3727,7 +3730,7 @@ export function createVehicleMesh(
     // Upright Windshield Frame + Clear Glass + Tubular Steel Rollcage Over Entire Open Cabin
     const wFrameL = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.72, 0.10), paintMat);
     wFrameL.position.set(0.90, 1.58, 0.92);
-    wFrameL.rotation.x = 0.16;
+    wFrameL.rotation.x = -0.16;
     const wFrameR = wFrameL.clone();
     wFrameR.position.x = -0.90;
     const wHeader = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.10, 0.12), paintMat);
@@ -5002,14 +5005,20 @@ export function createVehicleMesh(
     rockerSkirt.position.set(0, 0.42, 0);
     bodyGroup.add(rockerSkirt);
 
-    // Front Chrome Grille
-    const grilleY = isBus ? 0.96 : isCabOver ? 0.98 : isSuv || isPickup ? 0.95 : 0.72;
-    const grille = new THREE.Mesh(
-      new THREE.BoxGeometry(chassisWidth * 0.56, 0.3, 0.14),
-      chromeMat
-    );
-    grille.position.set(0, grilleY, chassisLength / 2 - 0.02);
-    bodyGroup.add(grille);
+    const hullFrontZ = (bodyProfile.reduce((m, p) => Math.max(m, p[0]), -Infinity)) + 0.12;
+    const hullRearZ = (bodyProfile.reduce((m, p) => Math.min(m, p[0]), Infinity)) - 0.12;
+    const rearLightZ = isFiretruck ? -2.90 : isAmbulance ? -2.69 : isBoxTruck ? -2.72 : hullRearZ + 0.01;
+
+    // Front Chrome Grille (for Terios use Terios dark slatted grille instead of duplicate chrome grille)
+    const grilleY = isBus ? 0.96 : isCabOver ? 0.98 : isSuv || isPickup ? 0.95 : 0.74;
+    if (!isTerios) {
+      const grille = new THREE.Mesh(
+        new THREE.BoxGeometry(chassisWidth * 0.40, 0.28, 0.12),
+        chromeMat
+      );
+      grille.position.set(0, grilleY, hullFrontZ - 0.02);
+      bodyGroup.add(grille);
+    }
 
     // Side Rear-View Mirrors
     const mirrorY = isBus ? 2.15 : isCabOver ? 1.66 : isSuv || isPickup ? 1.38 : isSport ? 1.16 : 1.26;
@@ -5043,19 +5052,19 @@ export function createVehicleMesh(
           whiteBelt.position.set(sx, 1.24, 0);
           bodyGroup.add(whiteBelt);
         }
-        // Twin front windshield wipers & central vertical mullion
-        const centerDivider = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.92, 0.08), darkTrimMat);
-        centerDivider.position.set(0, 2.08, 3.60);
-        centerDivider.rotation.x = 0.24;
+        // Twin front windshield wipers & central vertical mullion (tilted backward -0.245 matching glass slope)
+        const centerDivider = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.32, 0.08), darkTrimMat);
+        centerDivider.position.set(0, 2.30, 3.67);
+        centerDivider.rotation.x = -0.245;
         bodyGroup.add(centerDivider);
         for (const wx of [-0.55, 0.55]) {
           const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.62, 0.06), darkTrimMat);
-          wiper.position.set(wx, 1.82, 3.64);
-          wiper.rotation.set(0.24, 0, -0.25);
+          wiper.position.set(wx, 1.94, 3.74);
+          wiper.rotation.set(-0.245, 0, -0.25);
           bodyGroup.add(wiper);
         }
-        const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(chassisWidth + 0.06, 0.24, 0.20), chromeMat);
-        frontBumper.position.set(0, 0.56, chassisLength / 2 - 0.02);
+        const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(chassisWidth + 0.06, 0.24, 0.18), chromeMat);
+        frontBumper.position.set(0, 0.56, hullFrontZ - 0.01);
         bodyGroup.add(frontBumper);
       } else {
         // Lower white skirt + crisp transit livery stripes on both flanks
@@ -5145,13 +5154,13 @@ export function createVehicleMesh(
       }
       const roofSpoiler = new THREE.Mesh(new THREE.BoxGeometry(chassisWidth * 0.84, 0.10, 0.28), paintMat);
       roofSpoiler.position.set(0, 2.16, -2.08);
-      const frontSkid = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.22, 0.14), chromeMat);
-      frontSkid.position.set(0, 0.50, chassisLength / 2 - 0.02);
-      const darkGrille = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.28, 0.16), darkTrimMat);
-      darkGrille.position.set(0, 0.96, chassisLength / 2 - 0.01);
-      for (const fx of [-0.82, 0.82]) {
-        const fogPocket = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.12), darkTrimMat);
-        fogPocket.position.set(fx, 0.58, chassisLength / 2 - 0.02);
+      const frontSkid = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.20, 0.12), chromeMat);
+      frontSkid.position.set(0, 0.54, hullFrontZ - 0.02);
+      const darkGrille = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.28, 0.12), darkTrimMat);
+      darkGrille.position.set(0, 0.96, hullFrontZ - 0.01);
+      for (const fx of [-0.80, 0.80]) {
+        const fogPocket = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.10), darkTrimMat);
+        fogPocket.position.set(fx, 0.58, hullFrontZ - 0.02);
         bodyGroup.add(fogPocket);
       }
       bodyGroup.add(roofSpoiler, frontSkid, darkGrille);
@@ -5281,29 +5290,33 @@ export function createVehicleMesh(
 
     // Headlights, Headlight Beams, Red Brake Lights & Left/Right Amber Turn Signals (+X = LEFT, -X = RIGHT)
     const lightY = isBus ? 0.92 : isCabOver ? 0.86 : isSuv || isPickup ? 0.96 : isSport ? 0.74 : 0.82;
-    const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.18, 0.12), headlightMat);
-    hlLeft.position.set(chassisWidth * 0.31, lightY, chassisLength / 2 - 0.04);
+    const frontLightZ = hullFrontZ - 0.01;
+    const hlX = chassisWidth * 0.30;
+    const hlW = chassisWidth * 0.14;
+    const hlLeft = new THREE.Mesh(new THREE.BoxGeometry(hlW, 0.18, 0.10), headlightMat);
+    hlLeft.position.set(hlX, lightY, frontLightZ);
     const hlRight = hlLeft.clone();
-    hlRight.position.x = -chassisWidth * 0.31;
+    hlRight.position.x = -hlX;
 
-    addHeadlightBeam(chassisWidth * 0.31, lightY, chassisLength / 2 + 0.02, isBus ? 8.8 : 7.4, isBus ? 1.75 : 1.55);
-    addHeadlightBeam(-chassisWidth * 0.31, lightY, chassisLength / 2 + 0.02, isBus ? 8.8 : 7.4, isBus ? 1.75 : 1.55);
+    addHeadlightBeam(hlX, lightY, frontLightZ + 0.07, isBus ? 8.8 : 7.4, isBus ? 1.75 : 1.55);
+    addHeadlightBeam(-hlX, lightY, frontLightZ + 0.07, isBus ? 8.8 : 7.4, isBus ? 1.75 : 1.55);
 
-    const tlLeft = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.12), brakeMat);
-    tlLeft.position.set(chassisWidth * 0.3, lightY + 0.08, -chassisLength / 2 + 0.02);
+    const tlLeft = new THREE.Mesh(new THREE.BoxGeometry(chassisWidth * 0.16, 0.18, 0.10), brakeMat);
+    tlLeft.position.set(hlX, lightY + 0.08, rearLightZ);
     const tlRight = tlLeft.clone();
-    tlRight.position.x = -chassisWidth * 0.3;
+    tlRight.position.x = -hlX;
 
-    // Amber turn signals mounted outboard of headlights & taillights
-    const turnX = chassisWidth * 0.45;
-    const turnFL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.14), leftTurnMat);
-    turnFL.position.set(turnX, lightY, chassisLength / 2 - 0.06);
-    const turnFR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.14), rightTurnMat);
-    turnFR.position.set(-turnX, lightY, chassisLength / 2 - 0.06);
-    const turnRL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.14), leftTurnMat);
-    turnRL.position.set(turnX, lightY + 0.08, -chassisLength / 2 + 0.04);
-    const turnRR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.14), rightTurnMat);
-    turnRR.position.set(-turnX, lightY + 0.08, -chassisLength / 2 + 0.04);
+    // Amber turn signals mounted cleanly outboard of headlights & taillights (zero X overlap!)
+    const turnX = chassisWidth * 0.43;
+    const turnW = chassisWidth * 0.075;
+    const turnFL = new THREE.Mesh(new THREE.BoxGeometry(turnW, 0.16, 0.10), leftTurnMat);
+    turnFL.position.set(turnX, lightY, frontLightZ - 0.01);
+    const turnFR = new THREE.Mesh(new THREE.BoxGeometry(turnW, 0.16, 0.10), rightTurnMat);
+    turnFR.position.set(-turnX, lightY, frontLightZ - 0.01);
+    const turnRL = new THREE.Mesh(new THREE.BoxGeometry(turnW, 0.16, 0.10), leftTurnMat);
+    turnRL.position.set(turnX, lightY + 0.08, rearLightZ);
+    const turnRR = new THREE.Mesh(new THREE.BoxGeometry(turnW, 0.16, 0.10), rightTurnMat);
+    turnRR.position.set(-turnX, lightY + 0.08, rearLightZ);
 
     bodyGroup.add(hlLeft, hlRight, tlLeft, tlRight, turnFL, turnFR, turnRL, turnRR);
 
@@ -8934,10 +8947,10 @@ export function createStaticParkedCarMesh(
     cabLower.position.set(0, 0.92, 1.36);
     const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.22, 0.18), darkMat);
     frontBumper.position.set(0, 0.54, 2.32);
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.22, 0.08), darkMat);
-    grille.position.set(0, 0.96, 2.30);
-    const emblem = new THREE.Mesh(new THREE.BoxGeometry(0.90, 0.05, 0.09), chromeMat);
-    emblem.position.set(0, 1.00, 2.31);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.22, 0.08), darkMat);
+    grille.position.set(0, 0.96, 2.31);
+    const emblem = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.05, 0.04), chromeMat);
+    emblem.position.set(0, 1.00, 2.35);
     const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.11, 1.62), bodyMat);
     cabRoof.position.set(0, 1.98, 1.22);
     const cabBack = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.70, 0.12), bodyMat);
@@ -8967,8 +8980,8 @@ export function createStaticParkedCarMesh(
     );
     for (const sx of [-0.97, 0.97]) {
       const aP = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.80, 0.12), bodyMat);
-      aP.position.set(sx, 1.60, 2.10);
-      aP.rotation.x = 0.28;
+      aP.position.set(sx, 1.60, 2.12);
+      aP.rotation.x = -0.28;
       const bP = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.74, 0.15), bodyMat);
       bP.position.set(sx, 1.62, 0.50);
       const mir = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.10), darkMat);
@@ -8984,15 +8997,15 @@ export function createStaticParkedCarMesh(
         g.add(rib);
       }
     }
-    for (const bx of [-0.72, 0.72]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.09), headMat);
-      hl.position.set(bx, 0.86, 2.30);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.09), tailMat);
-      tl.position.set(bx, 0.66, -2.35);
-      const turnF = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.09), amberMat);
-      turnF.position.set(bx * 1.30, 0.86, 2.30);
-      const turnR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.09), amberMat);
-      turnR.position.set(bx * 1.30, 0.66, -2.35);
+    for (const bx of [-1, 1]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.08), headMat);
+      hl.position.set(bx * 0.72, 0.88, 2.31);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.13, 0.08), tailMat);
+      tl.position.set(bx * 0.70, 0.75, -2.36);
+      const turnF = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.08), amberMat);
+      turnF.position.set(bx * 0.96, 0.88, 2.31);
+      const turnR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.13, 0.08), amberMat);
+      turnR.position.set(bx * 0.94, 0.75, -2.36);
       g.add(hl, tl, turnF, turnR);
     }
     for (const wx of [-0.94, 0.94]) {
@@ -9007,8 +9020,8 @@ export function createStaticParkedCarMesh(
     pan.position.set(0, 0.40, 0);
     const hood = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.46, 1.46), bodyMat);
     hood.position.set(0, 0.72, 1.50);
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.25, 0.10), chromeMat);
-    grille.position.set(0, 0.66, 2.25);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.00, 0.25, 0.10), chromeMat);
+    grille.position.set(0, 0.66, 2.22);
     const trunk = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.52, 1.00), bodyMat);
     trunk.position.set(0, 0.75, -1.74);
     const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.08, 0.15), darkMat);
@@ -9032,8 +9045,8 @@ export function createStaticParkedCarMesh(
     const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.62, 0.04), clearGlassMat);
     windshield.position.set(0, 1.26, 0.78);
     windshield.rotation.x = -0.54;
-    const tlBar = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.13, 0.10), tailMat);
-    tlBar.position.set(0, 0.82, -2.24);
+    const tlBar = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.13, 0.10), tailMat);
+    tlBar.position.set(0, 0.82, -2.25);
     g.add(
       pan, hood, grille, trunk, spoiler, floor, dash, consoleM,
       steer, rearSeat, rearBack, headerBar, windshield, tlBar
@@ -9047,18 +9060,18 @@ export function createStaticParkedCarMesh(
       mir.position.set(sx * 1.18, 1.12, 0.70);
       const aP = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.66, 0.09), chromeMat);
       aP.position.set(sx * 0.97, 1.26, 0.78);
-      aP.rotation.x = 0.54;
+      aP.rotation.x = -0.54;
       const seatB = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.16, 0.54), leatherMat);
       seatB.position.set(sx * 0.42, 0.64, 0.18);
       const seatBk = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.54, 0.14), leatherMat);
       seatBk.position.set(sx * 0.42, 0.92, -0.04);
       seatBk.rotation.x = -0.14;
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.15, 0.12), headMat);
-      hl.position.set(sx * 0.74, 0.75, 2.21);
-      const turnF = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.12, 0.12), amberMat);
-      turnF.position.set(sx * 0.98, 0.75, 2.20);
-      const turnR = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.12, 0.10), amberMat);
-      turnR.position.set(sx * 0.95, 0.82, -2.24);
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.15, 0.10), headMat);
+      hl.position.set(sx * 0.74, 0.75, 2.22);
+      const turnF = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.10), amberMat);
+      turnF.position.set(sx * 0.99, 0.75, 2.21);
+      const turnR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.10), amberMat);
+      turnR.position.set(sx * 0.94, 0.82, -2.25);
       g.add(door, trim, mir, aP, seatB, seatBk, hl, turnF, turnR);
     }
     for (const wx of [-0.94, 0.94]) {
@@ -9076,8 +9089,8 @@ export function createStaticParkedCarMesh(
     const grilleFrame = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.52, 0.14), bodyMat);
     grilleFrame.position.set(0, 1.00, 2.22);
     for (let s = -3; s <= 3; s++) {
-      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.34, 0.16), darkMat);
-      slot.position.set(s * 0.16, 1.00, 2.23);
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.34, 0.14), darkMat);
+      slot.position.set(s * 0.14, 1.00, 2.24);
       g.add(slot);
     }
     const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.22, 0.26), darkMat);
@@ -9124,7 +9137,7 @@ export function createStaticParkedCarMesh(
       rFlare.position.z = -1.42;
       const wPost = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.70, 0.10), bodyMat);
       wPost.position.set(sx * 0.96, 1.56, 0.90);
-      wPost.rotation.x = 0.16;
+      wPost.rotation.x = -0.16;
       const topBar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.70, 8), darkMat);
       topBar.rotation.x = Math.PI / 2;
       topBar.position.set(sx * 0.94, 1.92, -0.52);
@@ -9138,14 +9151,17 @@ export function createStaticParkedCarMesh(
       const seatBk = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.54, 0.14), interiorMat);
       seatBk.position.set(sx * 0.45, 1.16, 0.10);
       seatBk.rotation.x = -0.10;
-      const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.10, 10), headMat);
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.10, 12), chromeMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(sx * 0.70, 1.02, 2.27);
+      const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.10, 12), headMat);
       hl.rotation.x = Math.PI / 2;
-      hl.position.set(sx * 0.70, 1.02, 2.24);
+      hl.position.set(sx * 0.70, 1.02, 2.29);
       const tl = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.22, 0.10), tailMat);
-      tl.position.set(sx * 0.80, 1.00, -2.20);
+      tl.position.set(sx * 0.80, 1.00, -2.21);
       g.add(
         step, door, bedWall, fFlare, rFlare, wPost, topBar, midPost, rearDiag,
-        seatB, seatBk, hl, tl
+        seatB, seatBk, ring, hl, tl
       );
     }
     for (const cz of [-0.22, -1.60]) {
@@ -9308,17 +9324,23 @@ export function createStaticParkedCarMesh(
     g.add(bPillar);
   }
 
+  const hullFrontZ = (bodyProfile.reduce((m, p) => Math.max(m, p[0]), -Infinity)) + 0.102;
+  const hullRearZ = (bodyProfile.reduce((m, p) => Math.min(m, p[0]), Infinity)) - 0.102;
+
   const rockerSkirt = new THREE.Mesh(
     new THREE.BoxGeometry(chassisW + 0.07, 0.22, chassisL * 0.90),
     darkMat
   );
   rockerSkirt.position.set(0, 0.42, 0);
-  const grille = new THREE.Mesh(
-    new THREE.BoxGeometry(chassisW * 0.56, 0.28, 0.14),
-    chromeMat
-  );
-  grille.position.set(0, isSuv || isPickup || isVan ? 0.94 : 0.72, chassisL / 2 - 0.02);
-  g.add(rockerSkirt, grille);
+  g.add(rockerSkirt);
+  if (!isTerios) {
+    const grille = new THREE.Mesh(
+      new THREE.BoxGeometry(chassisW * 0.40, 0.26, 0.12),
+      chromeMat
+    );
+    grille.position.set(0, isSuv || isPickup || isVan ? 0.94 : 0.72, hullFrontZ - 0.02);
+    g.add(grille);
+  }
 
   const mirrorY = isSuv || isPickup || isVan ? 1.36 : isSport ? 1.14 : 1.24;
   const mirrorZ = isPickup ? 0.82 : 0.70;
@@ -9336,13 +9358,13 @@ export function createStaticParkedCarMesh(
     }
     const roofSpoiler = new THREE.Mesh(new THREE.BoxGeometry(chassisW * 0.84, 0.10, 0.26), bodyMat);
     roofSpoiler.position.set(0, 2.14, -2.02);
-    const frontSkid = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.20, 0.14), chromeMat);
-    frontSkid.position.set(0, 0.50, chassisL / 2 - 0.02);
-    const darkGrille = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.26, 0.16), darkMat);
-    darkGrille.position.set(0, 0.94, chassisL / 2 - 0.01);
-    for (const fx of [-0.80, 0.80]) {
-      const fogPocket = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.17, 0.12), darkMat);
-      fogPocket.position.set(fx, 0.58, chassisL / 2 - 0.02);
+    const frontSkid = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.20, 0.12), chromeMat);
+    frontSkid.position.set(0, 0.54, hullFrontZ - 0.02);
+    const darkGrille = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.26, 0.12), darkMat);
+    darkGrille.position.set(0, 0.94, hullFrontZ - 0.01);
+    for (const fx of [-0.78, 0.78]) {
+      const fogPocket = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.10), darkMat);
+      fogPocket.position.set(fx, 0.58, hullFrontZ - 0.02);
       g.add(fogPocket);
     }
     g.add(roofSpoiler, frontSkid, darkGrille);
@@ -9354,7 +9376,7 @@ export function createStaticParkedCarMesh(
     }
     const spareTire = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.22, 12), tireMat);
     spareTire.rotation.x = Math.PI / 2;
-    spareTire.position.set(0, 1.16, -chassisL / 2 - 0.04);
+    spareTire.position.set(0, 1.16, hullRearZ - 0.08);
     g.add(spareTire);
   } else if (isPickup) {
     const bedLiner = new THREE.Mesh(new THREE.BoxGeometry(chassisW * 0.78, 0.12, 1.50), bedMat);
@@ -9381,15 +9403,17 @@ export function createStaticParkedCarMesh(
   }
 
   const lightY = isSuv || isPickup || isVan ? 0.94 : isSport ? 0.72 : 0.80;
-  for (const sx of [-chassisW * 0.31, chassisW * 0.31]) {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.17, 0.12), headMat);
-    hl.position.set(sx, lightY, chassisL / 2 - 0.04);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.17, 0.12), tailMat);
-    tl.position.set(sx, lightY + 0.08, -chassisL / 2 + 0.02);
-    const turnF = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.15, 0.13), amberMat);
-    turnF.position.set(sx * 1.42, lightY, chassisL / 2 - 0.05);
-    const turnR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.15, 0.13), amberMat);
-    turnR.position.set(sx * 1.42, lightY + 0.08, -chassisL / 2 + 0.03);
+  const frontLightZ = hullFrontZ - 0.01;
+  const rearLightZ = hullRearZ + 0.01;
+  for (const sx of [-1, 1]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(chassisW * 0.14, 0.17, 0.10), headMat);
+    hl.position.set(sx * chassisW * 0.30, lightY, frontLightZ);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(chassisW * 0.16, 0.17, 0.10), tailMat);
+    tl.position.set(sx * chassisW * 0.30, lightY + 0.08, rearLightZ);
+    const turnF = new THREE.Mesh(new THREE.BoxGeometry(chassisW * 0.075, 0.15, 0.10), amberMat);
+    turnF.position.set(sx * chassisW * 0.43, lightY, frontLightZ - 0.01);
+    const turnR = new THREE.Mesh(new THREE.BoxGeometry(chassisW * 0.075, 0.15, 0.10), amberMat);
+    turnR.position.set(sx * chassisW * 0.43, lightY + 0.08, rearLightZ);
     g.add(hl, tl, turnF, turnR);
   }
 
@@ -9455,7 +9479,7 @@ export function createStaticParkedMotorbikeMesh(
   for (const fx of [-0.11, 0.11]) {
     const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, forkLen, 6), chromeMat);
     fork.position.set(fx, wheelR + forkLen * 0.42, frontZ - 0.12);
-    fork.rotation.x = 0.28;
+    fork.rotation.x = -0.28;
     g.add(fork);
   }
 
