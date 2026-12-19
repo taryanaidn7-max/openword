@@ -13,6 +13,7 @@ import {
   createEnterableSkyscraper,
   SkyscraperModelVariant,
   createStaticParkedCarMesh,
+  StaticParkedCarStyle,
   createFishMarketStallGroup,
   createOuterFoliageLeafMaterial,
   createParkBenchMesh,
@@ -8415,11 +8416,22 @@ export class ChunkManager {
           placedFootprints.push(lotBox);
         }
 
-        // 3) Curbside Parked Cars lining Metropolis Avenues (busy street canyons!)
+        // 3) Curbside Parked Cars lining Metropolis Avenues (busy street canyons with all modern vehicle designs!)
         const avenues = [-115, -69, -23, 23, 69, 115];
         const blockMids = [-92, -46, 0, 46, 92];
-        const parkCarColors = [0xfacc15, 0xf8fafc, 0x94a3b8, 0x2563eb, 0xdc2626, 0x0f172a, 0x0d9488, 0xea580c];
-        const parkStyles: ('sedan' | 'taxi' | 'suv' | 'van')[] = ['sedan', 'taxi', 'suv', 'sedan', 'van', 'taxi'];
+        const parkCarColors = [0xfacc15, 0xf8fafc, 0x94a3b8, 0x2563eb, 0xdc2626, 0x0f172a, 0x0d9488, 0xea580c, 0x15803d, 0x0284c7];
+        const parkStyles: StaticParkedCarStyle[] = [
+          'terios',
+          'suv',
+          'sedan',
+          'taxi',
+          'colt_pickup',
+          'sedan_cabrio',
+          'pickup',
+          'jeep_open',
+          'sport',
+          'van',
+        ];
 
         const trySpawnParkedCar = (px: number, pz: number, rotY: number, seed: number) => {
           if (px < startX || px >= endX || pz < startZ || pz >= endZ) return;
@@ -8435,8 +8447,17 @@ export class ChunkManager {
           if (roll < 0.18) return; // natural realistic spacing variation along curb
           const cIdx = Math.floor(hash2D(Math.round(px), Math.round(pz), seed + 7) * parkCarColors.length);
           const sIdx = Math.floor(hash2D(Math.round(px), Math.round(pz), seed + 13) * parkStyles.length);
-          const py = Math.max(0.18, getTerrainHeight(px, pz) + 0.24);
-          const carMesh = createStaticParkedCarMesh(parkCarColors[cIdx], parkStyles[sIdx]);
+          const chosenStyle = parkStyles[sIdx];
+          const chosenColor =
+            chosenStyle === 'taxi'
+              ? 0xfacc15
+              : chosenStyle === 'terios' && cIdx % 2 === 0
+                ? 0xf8fafc
+                : parkCarColors[cIdx];
+          const terrainY = getTerrainHeight(px, pz);
+          if (terrainY <= 0.12 || getMinDistToRailLoop(px, pz) < 7.5) return;
+          const py = Math.max(0.18, terrainY + 0.24);
+          const carMesh = createStaticParkedCarMesh(chosenColor, chosenStyle);
           carMesh.position.set(px, py, pz);
           carMesh.rotation.y = rotY;
           carMesh.traverse((obj) => {
@@ -8445,15 +8466,15 @@ export class ChunkManager {
           group.add(carMesh);
 
           const isAlongZ = Math.abs(Math.cos(rotY)) > 0.7;
-          const hw = isAlongZ ? 0.92 : 2.05;
-          const hd = isAlongZ ? 2.05 : 0.92;
+          const hw = isAlongZ ? 1.12 : 2.38;
+          const hd = isAlongZ ? 2.38 : 1.12;
           colliders.push({
             minX: px - hw,
             maxX: px + hw,
             minZ: pz - hd,
             maxZ: pz + hd,
             minY: py,
-            maxY: py + 1.85,
+            maxY: py + 2.26,
             tag: 'parked_car',
           });
         };
@@ -8570,6 +8591,75 @@ export class ChunkManager {
             );
           }
           builtCount++;
+        }
+
+        // Also line standard outer cities (4x4 avenue grid) with modern parked vehicles along curbs
+        if (isDenseCity) {
+          const outerAvenues = [-84, -28, 28, 84];
+          const outerBlockMids = [-56, 0, 56];
+          const outerParkColors = [0xf8fafc, 0x2563eb, 0x0284c7, 0xdc2626, 0x10b981, 0xfacc15, 0x0f172a, 0xea580c];
+          const outerParkStyles: StaticParkedCarStyle[] = [
+            'terios',
+            'colt_pickup',
+            'sedan_cabrio',
+            'suv',
+            'jeep_open',
+            'pickup',
+            'sedan',
+            'taxi',
+            'sport',
+          ];
+          const trySpawnOuterParkedCar = (px: number, pz: number, rotY: number, seed: number) => {
+            if (px < startX || px >= endX || pz < startZ || pz >= endZ) return;
+            if (getMinDistToExpressRail(px, pz) < 6.5) return;
+            if (isBlockedByAnyBusStop(px, pz)) return;
+            if (landmarkBoxes.some((lb) => px > lb.minX - 2.5 && px < lb.maxX + 2.5 && pz > lb.minZ - 2.5 && pz < lb.maxZ + 2.5)) {
+              return;
+            }
+            if (colliders.some((c) => px > c.minX - 1.6 && px < c.maxX + 1.6 && pz > c.minZ - 1.6 && pz < c.maxZ + 1.6)) {
+              return;
+            }
+            if (hash2D(Math.round(px), Math.round(pz), seed) < 0.45) return;
+            const cIdx = Math.floor(hash2D(Math.round(px), Math.round(pz), seed + 7) * outerParkColors.length);
+            const sIdx = Math.floor(hash2D(Math.round(px), Math.round(pz), seed + 13) * outerParkStyles.length);
+            const style = outerParkStyles[sIdx];
+            const color = style === 'taxi' ? 0xfacc15 : outerParkColors[cIdx];
+            const terrainY = getTerrainHeight(px, pz);
+            if (terrainY <= 0.12 || getMinDistToRailLoop(px, pz) < 7.5) return;
+            const py = Math.max(0.18, terrainY + 0.24);
+            const carMesh = createStaticParkedCarMesh(color, style);
+            carMesh.position.set(px, py, pz);
+            carMesh.rotation.y = rotY;
+            carMesh.traverse((obj) => {
+              if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+            });
+            group.add(carMesh);
+            const isAlongZ = Math.abs(Math.cos(rotY)) > 0.7;
+            const hw = isAlongZ ? 1.12 : 2.38;
+            const hd = isAlongZ ? 2.38 : 1.12;
+            colliders.push({
+              minX: px - hw,
+              maxX: px + hw,
+              minZ: pz - hd,
+              maxZ: pz + hd,
+              minY: py,
+              maxY: py + 2.26,
+              tag: 'parked_car',
+            });
+          };
+
+          for (let ai = 0; ai < outerAvenues.length; ai++) {
+            const av = outerAvenues[ai];
+            for (let mi = 0; mi < outerBlockMids.length; mi++) {
+              const bm = outerBlockMids[mi];
+              for (const alongOff of [-9.5, 9.5]) {
+                trySpawnOuterParkedCar(cell.hubX + av - 4.82, cell.hubZ + bm + alongOff, Math.PI, ai * 29 + mi * 7);
+                trySpawnOuterParkedCar(cell.hubX + av + 4.82, cell.hubZ + bm + alongOff, 0, ai * 31 + mi * 11);
+                trySpawnOuterParkedCar(cell.hubX + bm + alongOff, cell.hubZ + av - 4.82, Math.PI / 2, ai * 37 + mi * 13);
+                trySpawnOuterParkedCar(cell.hubX + bm + alongOff, cell.hubZ + av + 4.82, -Math.PI / 2, ai * 41 + mi * 17);
+              }
+            }
+          }
         }
       }
     }

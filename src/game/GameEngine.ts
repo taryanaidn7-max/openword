@@ -2988,15 +2988,21 @@ export class GameEngine {
       // Parked Cars & Motorbikes at Satellite City Stations
       { type: 'terios', x: 318, z: -226, rot: Math.PI / 2, color: 0xf8fafc },
       { type: 'colt_pickup', x: 326, z: -226, rot: Math.PI / 2, color: 0x0284c7 },
+      { type: 'sedan_cabrio', x: 312, z: -226, rot: Math.PI / 2, color: 0xe11d48 },
       { type: 'street_naked', x: 322, z: -252, rot: 0, color: 0xdc2626 },
       { type: 'suv', x: 14, z: -535, rot: 0, color: 0x22c55e },
+      { type: 'jeep_open', x: 22, z: -535, rot: 0, color: 0x15803d },
       { type: 'motor_roda3', x: -18, z: -536, rot: Math.PI / 2, color: 0x16a34a },
       { type: 'cub', x: -12, z: -536, rot: Math.PI / 2, color: 0x0e7490 },
       { type: 'pickup', x: -318, z: -226, rot: -Math.PI / 2, color: 0xeab308 },
+      { type: 'colt_pickup', x: -326, z: -226, rot: -Math.PI / 2, color: 0x0284c7 },
       { type: 'motorsport', x: -322, z: -252, rot: 0.4, color: 0x22c55e },
 
-      // Dynamic Outer Parked Vehicles that stream around the player in infinite districts
+      // Dynamic Outer Parked Vehicles that stream around the player in infinite districts & Metropolis
       { type: 'terios', x: -220, z: -12, rot: 0, color: 0xf8fafc, isOuter: true },
+      { type: 'colt_pickup', x: -206, z: -12, rot: 0, color: 0x0284c7, isOuter: true },
+      { type: 'sedan_cabrio', x: 198, z: -102, rot: Math.PI / 2, color: 0xe11d48, isOuter: true },
+      { type: 'jeep_open', x: -210, z: 12, rot: Math.PI / 2, color: 0x15803d, isOuter: true },
       { type: 'cub', x: 190, z: -100, rot: 0.3, color: 0x0e7490, isOuter: true },
       { type: 'scooter', x: 10, z: -210, rot: Math.PI, color: 0xeab308, isOuter: true },
       { type: 'bicycle', x: -185, z: 10, rot: Math.PI / 2, color: 0x22c55e, isOuter: true },
@@ -3523,19 +3529,19 @@ export class GameEngine {
       });
     });
 
-    // Dynamic Infinite-World Traffic Pool (lively mix of motorbikes, scooters, cyclists & cars!)
+    // Dynamic Infinite-World Traffic Pool (modern tall SUVs, open-bed pickups, cabrios, open jeeps, buses & bikes!)
     const outerTypes: VehicleType[] = [
-      'cub', 'bicycle', 'sedan', 'scooter', 'street_naked', 'bicycle',
-      'terios', 'police', 'scooter', 'bicycle', 'pickup', 'motorsport',
-      'scooter', 'boxtruck', 'ambulance', 'bicycle', 'citybus', 'motorbike',
-      'scooter', 'sport', 'cub', 'bicycle', 'street_naked', 'motorsport',
+      'cub', 'bicycle', 'terios', 'colt_pickup', 'street_naked', 'sedan_cabrio',
+      'suv', 'police', 'scooter', 'jeep_open', 'pickup', 'motorsport',
+      'sedan', 'boxtruck', 'ambulance', 'bicycle', 'citybus', 'motorbike',
+      'colt_pickup', 'sport', 'cub', 'sedan_cabrio', 'street_naked', 'motorsport',
     ];
-    // Extra dense downtown Metropolis rush-hour vehicles (cars, taxis, buses, trucks, SUVs & bikes)
+    // Extra dense downtown Metropolis rush-hour vehicles (tall SUVs, cabrios, open pickups, sedans, buses & bikes)
     const metroRushTypes: VehicleType[] = [
-      'sedan', 'terios', 'sedan', 'citybus', 'sport', 'scooter',
-      'boxtruck', 'sedan', 'pickup', 'terios', 'motorsport', 'sedan',
-      'citybus', 'cub', 'sport', 'sedan', 'police', 'street_naked',
-      'terios', 'boxtruck', 'sedan', 'scooter',
+      'terios', 'suv', 'sedan', 'citybus', 'sedan_cabrio', 'colt_pickup',
+      'boxtruck', 'sport', 'pickup', 'jeep_open', 'motorsport', 'sedan',
+      'citybus', 'cub', 'terios', 'sedan_cabrio', 'police', 'street_naked',
+      'colt_pickup', 'boxtruck', 'suv', 'scooter',
     ];
     const combinedOuterTypes: { vType: VehicleType; isMetroRush: boolean }[] = [
       ...outerTypes.map((vType) => ({ vType, isMetroRush: false })),
@@ -3563,12 +3569,20 @@ export class GameEngine {
         vType === 'motorsport' ||
         vType === 'scooter' ||
         isBicycle;
+      const hasVisibleDriver =
+        isBike || vType === 'colt_pickup' || vType === 'sedan_cabrio' || vType === 'jeep_open';
       const paletteColor = isMetroRush
         ? metroCarColors[idx % metroCarColors.length]
         : outerColors[idx % outerColors.length];
       const npcColor =
         vType === 'terios'
           ? 0xf8fafc
+          : vType === 'colt_pickup'
+          ? 0x0284c7
+          : vType === 'sedan_cabrio'
+          ? 0xe11d48
+          : vType === 'jeep_open'
+          ? 0x15803d
           : vType === 'citybus'
           ? isMetroRush && idx % 2 === 0
             ? 0x2563eb
@@ -3583,12 +3597,12 @@ export class GameEngine {
           ? 0xdc2626
           : paletteColor;
       const v = createVehicleMesh(vType, npcColor, `dyn_npc_${idx}`, {
-        hasNpcRider: isBike,
+        hasNpcRider: hasVisibleDriver,
         npcShirtColor: shirtPalette[idx % shirtPalette.length],
         npcHelmetColor: idx % 3 === 0 ? 0xf8fafc : idx % 3 === 1 ? 0xfacc15 : 0xef4444,
       });
       v.isNpcTraffic = true;
-      v.driverDummy.visible = isBike;
+      v.driverDummy.visible = hasVisibleDriver;
       v.passengerDummy.visible = false;
 
       let sx = isMetroRush ? 0 : -320;
