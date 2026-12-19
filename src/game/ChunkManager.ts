@@ -9564,54 +9564,57 @@ export class ChunkManager {
         const metroCityInfo = getCityInfo(mx, mz);
         const metroCityLabel = `${metroCityInfo.name} [${metroCityInfo.code}]`;
         const roadsideRing = 128.4;
-        const innerAvenueOff = 9.2;
-        const roadsideShops: { sx: number; sz: number; rotY: number; kind: 'food' | 'fish'; idx: number }[] = [
-          // North perimeter avenue (z = -115, facing South straight onto the road)
-          { sx: cell.hubX - 92, sz: cell.hubZ - roadsideRing, rotY: 0, kind: 'food', idx: 0 },
-          { sx: cell.hubX - 46, sz: cell.hubZ - roadsideRing, rotY: 0, kind: 'fish', idx: 0 },
-          { sx: cell.hubX, sz: cell.hubZ - roadsideRing, rotY: 0, kind: 'food', idx: 2 },
-          { sx: cell.hubX + 46, sz: cell.hubZ - roadsideRing, rotY: 0, kind: 'food', idx: 1 },
-          { sx: cell.hubX + 92, sz: cell.hubZ - roadsideRing, rotY: 0, kind: 'fish', idx: 1 },
-          // South perimeter avenue (z = +115, facing North straight onto the road)
-          { sx: cell.hubX - 92, sz: cell.hubZ + roadsideRing, rotY: Math.PI, kind: 'fish', idx: 2 },
-          { sx: cell.hubX - 46, sz: cell.hubZ + roadsideRing, rotY: Math.PI, kind: 'food', idx: 2 },
-          { sx: cell.hubX, sz: cell.hubZ + roadsideRing, rotY: Math.PI, kind: 'fish', idx: 0 },
-          { sx: cell.hubX + 46, sz: cell.hubZ + roadsideRing, rotY: Math.PI, kind: 'fish', idx: 3 },
-          { sx: cell.hubX + 92, sz: cell.hubZ + roadsideRing, rotY: Math.PI, kind: 'food', idx: 3 },
-          // West perimeter avenue (x = -115, facing East straight onto the road)
-          { sx: cell.hubX - roadsideRing, sz: cell.hubZ - 92, rotY: Math.PI / 2, kind: 'food', idx: 3 },
-          { sx: cell.hubX - roadsideRing, sz: cell.hubZ - 46, rotY: Math.PI / 2, kind: 'fish', idx: 0 },
-          { sx: cell.hubX - roadsideRing, sz: cell.hubZ, rotY: Math.PI / 2, kind: 'food', idx: 1 },
-          { sx: cell.hubX - roadsideRing, sz: cell.hubZ + 46, rotY: Math.PI / 2, kind: 'food', idx: 0 },
-          { sx: cell.hubX - roadsideRing, sz: cell.hubZ + 92, rotY: Math.PI / 2, kind: 'fish', idx: 2 },
-          // East perimeter avenue (x = +115, facing West straight onto the road)
-          { sx: cell.hubX + roadsideRing, sz: cell.hubZ - 92, rotY: -Math.PI / 2, kind: 'fish', idx: 1 },
-          { sx: cell.hubX + roadsideRing, sz: cell.hubZ - 46, rotY: -Math.PI / 2, kind: 'food', idx: 2 },
-          { sx: cell.hubX + roadsideRing, sz: cell.hubZ, rotY: -Math.PI / 2, kind: 'fish', idx: 3 },
-          { sx: cell.hubX + roadsideRing, sz: cell.hubZ + 46, rotY: -Math.PI / 2, kind: 'fish', idx: 3 },
-          { sx: cell.hubX + roadsideRing, sz: cell.hubZ + 92, rotY: -Math.PI / 2, kind: 'food', idx: 1 },
-          // Inner Metro avenue frontages (facing directly onto ±23m & ±69m roads)
-          { sx: cell.hubX - 46, sz: cell.hubZ - 46 + innerAvenueOff, rotY: 0, kind: 'food', idx: 0 },
-          { sx: cell.hubX + 46, sz: cell.hubZ - 46 + innerAvenueOff, rotY: 0, kind: 'fish', idx: 1 },
-          { sx: cell.hubX - 46, sz: cell.hubZ + 46 - innerAvenueOff, rotY: Math.PI, kind: 'fish', idx: 2 },
-          { sx: cell.hubX + 46, sz: cell.hubZ + 46 - innerAvenueOff, rotY: Math.PI, kind: 'food', idx: 1 },
-          { sx: cell.hubX, sz: cell.hubZ - 46 + innerAvenueOff, rotY: 0, kind: 'food', idx: 2 },
-          { sx: cell.hubX, sz: cell.hubZ + 46 - innerAvenueOff, rotY: Math.PI, kind: 'food', idx: 3 },
-          { sx: cell.hubX - 46 + innerAvenueOff, sz: cell.hubZ, rotY: Math.PI / 2, kind: 'fish', idx: 0 },
-          { sx: cell.hubX + 46 - innerAvenueOff, sz: cell.hubZ, rotY: -Math.PI / 2, kind: 'fish', idx: 3 },
+        const edgeSides: { fn: (off: number) => { sx: number; sz: number; rotY: number } }[] = [
+          // North outer avenue (z = -115, facing South straight onto the road)
+          { fn: (off) => ({ sx: cell.hubX + off, sz: cell.hubZ - roadsideRing, rotY: 0 }) },
+          // South outer avenue (z = +115, facing North straight onto the road)
+          { fn: (off) => ({ sx: cell.hubX + off, sz: cell.hubZ + roadsideRing, rotY: Math.PI }) },
+          // West outer avenue (x = -115, facing East straight onto the road)
+          { fn: (off) => ({ sx: cell.hubX - roadsideRing, sz: cell.hubZ + off, rotY: Math.PI / 2 }) },
+          // East outer avenue (x = +115, facing West straight onto the road)
+          { fn: (off) => ({ sx: cell.hubX + roadsideRing, sz: cell.hubZ + off, rotY: -Math.PI / 2 }) },
         ];
+        const roadsideShops: { sx: number; sz: number; rotY: number; kind: 'food' | 'fish'; idx: number }[] = [];
+        for (let si = 0; si < edgeSides.length; si++) {
+          const side = edgeSides[si];
+          for (let bi = 0; bi < blockCenters.length; bi++) {
+            const bc = blockCenters[bi];
+            const kind: 'food' | 'fish' = (si + bi) % 2 === 0 ? 'food' : 'fish';
+            const halfW = kind === 'food' ? 5.2 : 4.8;
+            const halfD = kind === 'food' ? 4.4 : 3.9;
+            // Prefer block center, fall back ±7.5m inside the same empty 32m outer roadside lot
+            const offs = [bc, bc - 7.5, bc + 7.5];
+            for (const candOff of offs) {
+              const p = side.fn(candOff);
+              if (isNearUndergroundStationEntrance(p.sx, p.sz, 22)) continue;
+              if (!isRotatedBoxClear(p.sx, p.sz, p.rotY, -halfW - 0.5, halfW + 0.5, -halfD - 0.5, halfD + 1.0, 7.6, false)) {
+                continue;
+              }
+              const candBox = getRotatedAABB(p.sx, p.sz, p.rotY, -halfW - 2.6, halfW + 2.6, -halfD - 1.5, halfD + 2.0);
+              const hitsLandmark = landmarkBoxes.some(
+                (lb) =>
+                  candBox.maxX + 1.0 > lb.minX &&
+                  candBox.minX - 1.0 < lb.maxX &&
+                  candBox.maxZ + 1.0 > lb.minZ &&
+                  candBox.minZ - 1.0 < lb.maxZ
+              );
+              if (hitsLandmark) continue;
+              roadsideShops.push({
+                sx: p.sx,
+                sz: p.sz,
+                rotY: p.rotY,
+                kind,
+                idx: (si * 3 + bi) % outskirtFoodDefs.length,
+              });
+              // Reserve across EVERY chunk covering this Metro cell so outer skyscrapers never clip or block the stall
+              placedFootprints.push(candBox);
+              landmarkBoxes.push(candBox);
+              break;
+            }
+          }
+        }
         for (let oi = 0; oi < roadsideShops.length; oi++) {
           const rs = roadsideShops[oi];
-          const halfW = rs.kind === 'food' ? 5.2 : 4.8;
-          const halfD = rs.kind === 'food' ? 4.4 : 3.9;
-          if (isNearUndergroundStationEntrance(rs.sx, rs.sz, 22)) continue;
-          if (!isRotatedBoxClear(rs.sx, rs.sz, rs.rotY, -halfW - 0.5, halfW + 0.5, -halfD - 0.5, halfD + 1.0, 7.6, false)) {
-            continue;
-          }
-          const shopBox = getRotatedAABB(rs.sx, rs.sz, rs.rotY, -halfW - 2.2, halfW + 2.2, -halfD - 1.2, halfD + 2.0);
-          placedFootprints.push(shopBox);
-          landmarkBoxes.push(shopBox);
-
           if (rs.sx < startX || rs.sx >= endX || rs.sz < startZ || rs.sz >= endZ) continue;
           const cosO = Math.cos(rs.rotY);
           const sinO = Math.sin(rs.rotY);
