@@ -5382,11 +5382,83 @@ export interface TrainInstance {
   group: THREE.Group;
   loco: THREE.Group;
   wagons: THREE.Group[];
+  wheels: THREE.Object3D[];
   passengerDummy: THREE.Group;
 }
 
 /**
- * Creates an articulated multi-car locomotive + passenger wagons train for the multi-city loop railway.
+ * Adds dual-axle flanged steel wheel bogies to a locomotive or passenger wagon.
+ * Each returned object in `wheelsOut` is an axle assembly centered at (x, wheelCenterY, 0)
+ * so rotating `.rotation.z` spins both left/right wheels and spokes smoothly along +X.
+ */
+function attachTrainBogies(
+  carGroup: THREE.Group,
+  wheelsOut: THREE.Object3D[],
+  railHalfGauge: number,
+  wheelCenterY: number,
+  wheelRadius: number,
+  bogieXs: number[] = [-3.5, 3.5]
+) {
+  const wheelTreadMat = getPBRMat('trainWheelTread', 0x94a3b8, 0.28, 0.88);
+  const wheelHubMat = getPBRMat('trainWheelHub', 0x334155, 0.48, 0.72);
+  const bogieFrameMat = getPBRMat('trainBogieFrame', 0x0f172a, 0.65, 0.55);
+
+  const treadGeo = new THREE.CylinderGeometry(wheelRadius, wheelRadius, 0.14, 14);
+  treadGeo.rotateX(Math.PI / 2);
+  const flangeGeo = new THREE.CylinderGeometry(wheelRadius + 0.048, wheelRadius + 0.048, 0.04, 14);
+  flangeGeo.rotateX(Math.PI / 2);
+  const hubGeo = new THREE.CylinderGeometry(wheelRadius * 0.55, wheelRadius * 0.55, 0.165, 10);
+  hubGeo.rotateX(Math.PI / 2);
+  const spokeBarGeo = new THREE.BoxGeometry(wheelRadius * 1.35, 0.052, 0.035);
+  const axleGeo = new THREE.CylinderGeometry(0.06, 0.06, railHalfGauge * 2 + 0.24, 8);
+  axleGeo.rotateX(Math.PI / 2);
+
+  const sideFrameGeo = new THREE.BoxGeometry(2.38, 0.22, 0.14);
+  const bolsterGeo = new THREE.BoxGeometry(0.48, 0.2, railHalfGauge * 2 + 0.36);
+
+  for (const bx of bogieXs) {
+    // Dark steel bogie sideframes & central bolster connecting under the chassis
+    for (const sz of [-(railHalfGauge + 0.15), railHalfGauge + 0.15]) {
+      const sideFrame = new THREE.Mesh(sideFrameGeo, bogieFrameMat);
+      sideFrame.position.set(bx, wheelCenterY + 0.05, sz);
+      carGroup.add(sideFrame);
+    }
+    const bolster = new THREE.Mesh(bolsterGeo, bogieFrameMat);
+    bolster.position.set(bx, wheelCenterY + 0.16, 0);
+    carGroup.add(bolster);
+
+    // Front & rear wheelsets (axles) inside each bogie
+    for (const axOff of [-0.82, 0.82]) {
+      const axleGroup = new THREE.Group();
+      axleGroup.position.set(bx + axOff, wheelCenterY, 0);
+
+      const axleBar = new THREE.Mesh(axleGeo, wheelHubMat);
+      axleGroup.add(axleBar);
+
+      for (const sideSign of [-1, 1]) {
+        const wz = sideSign * railHalfGauge;
+        const tread = new THREE.Mesh(treadGeo, wheelTreadMat);
+        tread.position.z = wz;
+        const flange = new THREE.Mesh(flangeGeo, wheelTreadMat);
+        flange.position.z = wz - sideSign * 0.075;
+        const hub = new THREE.Mesh(hubGeo, wheelHubMat);
+        hub.position.z = wz;
+        const spokeA = new THREE.Mesh(spokeBarGeo, wheelTreadMat);
+        spokeA.position.z = wz + sideSign * 0.075;
+        const spokeB = new THREE.Mesh(spokeBarGeo, wheelTreadMat);
+        spokeB.position.z = wz + sideSign * 0.075;
+        spokeB.rotation.z = Math.PI / 2;
+        axleGroup.add(tread, flange, hub, spokeA, spokeB);
+      }
+
+      carGroup.add(axleGroup);
+      wheelsOut.push(axleGroup);
+    }
+  }
+}
+
+/**
+ * Creates an articulated multi-car locomotive + 3 passenger wagons train for the multi-city loop railway.
  */
 export function createTrainSet(): TrainInstance {
   const trainGroup = new THREE.Group();
@@ -5411,11 +5483,12 @@ export function createTrainSet(): TrainInstance {
   });
   const interiorLightMat = getPBRMat('trainIntLamp', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.4);
   const seatMat = getPBRMat('trainSeat', 0x1d4ed8, 0.72, 0.08);
+  const wheels: THREE.Object3D[] = [];
 
   // Locomotive (origin at center, facing +X)
   const loco = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.BoxGeometry(11, 0.6, 3.2), locoDark);
-  base.position.y = 0.8;
+  const base = new THREE.Mesh(new THREE.BoxGeometry(11, 0.55, 3.2), locoDark);
+  base.position.y = 0.82;
   const nose = new THREE.Mesh(new THREE.BoxGeometry(3.5, 2.2, 3.0), locoRed);
   nose.position.set(3.4, 2.1, 0);
   nose.castShadow = true;
@@ -5434,18 +5507,28 @@ export function createTrainSet(): TrainInstance {
   );
   headlight.rotation.z = Math.PI / 2;
   headlight.position.set(5.2, 2.2, 0);
+  const rearCoupler = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.18, 0.36), locoDark);
+  rearCoupler.position.set(-5.75, 0.78, 0);
 
-  loco.add(base, nose, cab, cabGlass, stripe, chimney, headlight);
+  loco.add(base, nose, cab, cabGlass, stripe, chimney, headlight, rearCoupler);
+  // Rail top sits at local Y = 0.11 (world +0.31 minus trainGroup +0.20), gauge ±0.90m
+  attachTrainBogies(loco, wheels, 0.9, 0.39, 0.28, [-3.4, 3.4]);
   trainGroup.add(loco);
 
   const wagons: THREE.Group[] = [];
   let passengerDummy = new THREE.Group();
+  const wagonColors = [0x2563eb, 0x059669, 0xd97706];
 
-  // 2 Articulated Open-Window Passenger Wagons (with player visibly seated INSIDE wagon 1)
-  for (let w = 1; w <= 2; w++) {
+  // 3 Articulated Open-Window Passenger Wagons (with player visibly seated INSIDE wagon 1)
+  for (let w = 1; w <= 3; w++) {
     const wagon = new THREE.Group();
     wagon.position.x = -w * 12.2;
-    const wagonPaint = getPBRMat('wagonPaint', w === 1 ? 0x2563eb : 0x059669, 0.42, 0.35);
+    const wagonPaint = getPBRMat(
+      `wagonPaint_${w}`,
+      wagonColors[w - 1] ?? 0x2563eb,
+      0.42,
+      0.35
+    );
 
     const wBase = new THREE.Mesh(new THREE.BoxGeometry(11, 0.45, 3.1), locoDark);
     wBase.position.y = 0.8;
@@ -5481,6 +5564,16 @@ export function createTrainSet(): TrainInstance {
         wagon.add(endPost);
       }
       wagon.add(endLower, endHeader, endGlass);
+    }
+
+    // Front & rear couplers linking adjacent cars
+    const frontCoupler = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.18, 0.36), locoDark);
+    frontCoupler.position.set(5.75, 0.78, 0);
+    wagon.add(frontCoupler);
+    if (w < 3) {
+      const backCoupler = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.18, 0.36), locoDark);
+      backCoupler.position.set(-5.75, 0.78, 0);
+      wagon.add(backCoupler);
     }
 
     // Structural window pillars along both sides
@@ -5519,17 +5612,18 @@ export function createTrainSet(): TrainInstance {
     }
 
     wagon.add(wBase, wFloor, ceilingLamp, wRoof);
+    attachTrainBogies(wagon, wheels, 0.9, 0.39, 0.28, [-3.4, 3.4]);
     trainGroup.add(wagon);
     wagons.push(wagon);
   }
 
-  return { group: trainGroup, loco, wagons, passengerDummy };
+  return { group: trainGroup, loco, wagons, wheels, passengerDummy };
 }
 
 /**
  * Builds an aerodynamic High-Speed Bullet Train ("Kereta Cepat Metropolitan")
  * featuring a sculpted white/emerald nose cone, glowing cyan visor strip,
- * rooftop pantograph, and 2 panoramic coaches with seated player dummy in Coach 1.
+ * rooftop pantograph, wheel bogies, and 3 panoramic coaches with seated player dummy in Coach 1.
  */
 export function createExpressTrainSet(): TrainInstance {
   const trainGroup = new THREE.Group();
@@ -5538,6 +5632,7 @@ export function createExpressTrainSet(): TrainInstance {
   const darkChassis = getPBRMat('expChassis', 0x0f172a, 0.65, 0.45);
   const accentCyan = getPBRMat('expCyan', 0x0ea5e9, 0.25, 0.45, 0x0284c7, 0.35);
   const accentEmerald = getPBRMat('expEmerald', 0x10b981, 0.3, 0.35);
+  const accentAmber = getPBRMat('expAmber', 0xf59e0b, 0.3, 0.35);
   const visorGlass = getPBRMat('expVisor', 0x020617, 0.08, 0.88);
   const cabinGlassMat = new THREE.MeshPhysicalMaterial({
     color: 0xbae6fd,
@@ -5552,6 +5647,7 @@ export function createExpressTrainSet(): TrainInstance {
   const interiorLightMat = getPBRMat('expIntLight', 0xfef9c3, 0.2, 0.1, 0xfef08a, 1.2);
   const seatMat = getPBRMat('expSeat', 0x0369a1, 0.65, 0.1);
   const floorMat = getPBRMat('expFloor', 0xe2e8f0, 0.45, 0.1);
+  const wheels: THREE.Object3D[] = [];
 
   const loco = new THREE.Group();
 
@@ -5606,13 +5702,16 @@ export function createExpressTrainSet(): TrainInstance {
     pantoArm,
     pantoShoe
   );
+  // Express rail top sits at local Y = 0.10 (world +0.26 minus loco +0.16), gauge ±0.92m
+  attachTrainBogies(loco, wheels, 0.92, 0.37, 0.27, [-3.4, 3.4]);
   trainGroup.add(loco);
 
   const wagons: THREE.Group[] = [];
   let passengerDummy = new THREE.Group();
+  const expStripes = [accentCyan, accentEmerald, accentAmber];
 
-  // 2 High-Speed Streamlined Coaches (with seated passenger visible in Coach 1)
-  for (let w = 1; w <= 2; w++) {
+  // 3 High-Speed Streamlined Coaches (with seated passenger visible in Coach 1)
+  for (let w = 1; w <= 3; w++) {
     const wagon = new THREE.Group();
     wagon.position.x = -w * 12.2;
 
@@ -5625,7 +5724,10 @@ export function createExpressTrainSet(): TrainInstance {
       const skirt = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.92, 0.18), shellWhite);
       skirt.position.set(0, 1.54, sz);
       skirt.castShadow = true;
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(11.22, 0.24, 0.22), w === 1 ? accentCyan : accentEmerald);
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(11.22, 0.24, 0.22),
+        expStripes[w - 1] ?? accentCyan
+      );
       stripe.position.set(0, 1.58, sz);
       const topHeader = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.44, 0.18), shellWhite);
       topHeader.position.set(0, 3.46, sz);
@@ -5677,7 +5779,7 @@ export function createExpressTrainSet(): TrainInstance {
     const roofSpine = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 1.3), darkChassis);
     roofSpine.position.y = 4.04;
 
-    if (w === 2) {
+    if (w === 3) {
       const tailLight = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 1.8), tailGlow);
       tailLight.position.set(-5.64, 1.65, 0);
       wagon.add(tailLight);
@@ -5692,11 +5794,12 @@ export function createExpressTrainSet(): TrainInstance {
     }
 
     wagon.add(wBase, wFloor, ceilingLamp, wRoof, roofSpine);
+    attachTrainBogies(wagon, wheels, 0.92, 0.37, 0.27, [-3.4, 3.4]);
     trainGroup.add(wagon);
     wagons.push(wagon);
   }
 
-  return { group: trainGroup, loco, wagons, passengerDummy };
+  return { group: trainGroup, loco, wagons, wheels, passengerDummy };
 }
 
 export interface SuspendedMonorailTrainInstance {

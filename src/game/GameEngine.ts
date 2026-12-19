@@ -9669,7 +9669,7 @@ export class GameEngine {
     rw.train.group.visible = trainInActiveChunk;
 
     if (trainInActiveChunk) {
-      // Position articulated locomotive + 2 passenger wagons smoothly along closed loop (including gentle viaduct pitch)
+      // Position articulated locomotive + all passenger wagons smoothly along closed loop (including gentle viaduct pitch)
       const samplePitch = (distAlong: number): number => {
         const ahead = sampleRailAtDist(distAlong + 4.5);
         const behind = sampleRailAtDist(distAlong - 4.5);
@@ -9678,26 +9678,35 @@ export class GameEngine {
         return Math.atan2(yA - yB, 9.0);
       };
 
-      const w1Sample = sampleRailAtDist(rw.trainDist - 12.2);
-      const w2Sample = sampleRailAtDist(rw.trainDist - 24.4);
       const locoY = getRailBridgeY(locoSample.x, locoSample.z);
-      const w1Y = getRailBridgeY(w1Sample.x, w1Sample.z);
-      const w2Y = getRailBridgeY(w2Sample.x, w2Sample.z);
-
       rw.train.loco.position.set(locoSample.x, locoY, locoSample.z);
       rw.train.loco.rotation.order = 'YXZ';
       rw.train.loco.rotation.y = locoSample.yaw;
       rw.train.loco.rotation.z = samplePitch(rw.trainDist);
 
-      rw.train.wagons[0].position.set(w1Sample.x, w1Y, w1Sample.z);
-      rw.train.wagons[0].rotation.order = 'YXZ';
-      rw.train.wagons[0].rotation.y = w1Sample.yaw;
-      rw.train.wagons[0].rotation.z = samplePitch(rw.trainDist - 12.2);
+      let w1Sample = locoSample;
+      let w1Y = locoY;
+      for (let wi = 0; wi < rw.train.wagons.length; wi++) {
+        const wDist = rw.trainDist - (wi + 1) * 12.2;
+        const wSample = sampleRailAtDist(wDist);
+        const wY = getRailBridgeY(wSample.x, wSample.z);
+        const wagon = rw.train.wagons[wi];
+        wagon.position.set(wSample.x, wY, wSample.z);
+        wagon.rotation.order = 'YXZ';
+        wagon.rotation.y = wSample.yaw;
+        wagon.rotation.z = samplePitch(wDist);
+        if (wi === 0) {
+          w1Sample = wSample;
+          w1Y = wY;
+        }
+      }
 
-      rw.train.wagons[1].position.set(w2Sample.x, w2Y, w2Sample.z);
-      rw.train.wagons[1].rotation.order = 'YXZ';
-      rw.train.wagons[1].rotation.y = w2Sample.yaw;
-      rw.train.wagons[1].rotation.z = samplePitch(rw.trainDist - 24.4);
+      if (trainSpeed > 0) {
+        const wheelSpin = (trainSpeed * dt) / 0.28;
+        for (let ai = 0; ai < rw.train.wheels.length; ai++) {
+          rw.train.wheels[ai].rotation.z -= wheelSpin;
+        }
+      }
 
       if (this.inTrain) {
         this.playerPos.set(w1Sample.x, w1Y + 1.65, w1Sample.z);
@@ -9783,23 +9792,30 @@ export class GameEngine {
     exRw.train.group.visible = trainInActiveChunk;
 
     if (trainInActiveChunk) {
-      const w1Sample = sampleExpressRailAtDist(exRw.trainDist - 12.2);
-      const w2Sample = sampleExpressRailAtDist(exRw.trainDist - 24.4);
-
       exRw.train.loco.position.set(locoSample.x, locoSample.y + 0.16, locoSample.z);
       exRw.train.loco.rotation.order = 'YXZ';
       exRw.train.loco.rotation.y = locoSample.yaw;
       exRw.train.loco.rotation.z = locoSample.pitch;
 
-      exRw.train.wagons[0].position.set(w1Sample.x, w1Sample.y + 0.16, w1Sample.z);
-      exRw.train.wagons[0].rotation.order = 'YXZ';
-      exRw.train.wagons[0].rotation.y = w1Sample.yaw;
-      exRw.train.wagons[0].rotation.z = w1Sample.pitch;
+      let w1Sample = locoSample;
+      for (let wi = 0; wi < exRw.train.wagons.length; wi++) {
+        const wSample = sampleExpressRailAtDist(exRw.trainDist - (wi + 1) * 12.2);
+        const wagon = exRw.train.wagons[wi];
+        wagon.position.set(wSample.x, wSample.y + 0.16, wSample.z);
+        wagon.rotation.order = 'YXZ';
+        wagon.rotation.y = wSample.yaw;
+        wagon.rotation.z = wSample.pitch;
+        if (wi === 0) {
+          w1Sample = wSample;
+        }
+      }
 
-      exRw.train.wagons[1].position.set(w2Sample.x, w2Sample.y + 0.16, w2Sample.z);
-      exRw.train.wagons[1].rotation.order = 'YXZ';
-      exRw.train.wagons[1].rotation.y = w2Sample.yaw;
-      exRw.train.wagons[1].rotation.z = w2Sample.pitch;
+      if (trainSpeed > 0) {
+        const wheelSpin = (trainSpeed * dt) / 0.27;
+        for (let ai = 0; ai < exRw.train.wheels.length; ai++) {
+          exRw.train.wheels[ai].rotation.z -= wheelSpin;
+        }
+      }
 
       if (this.inExpressTrain) {
         this.playerPos.set(w1Sample.x, w1Sample.y + 1.8, w1Sample.z);

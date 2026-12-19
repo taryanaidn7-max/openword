@@ -176,6 +176,8 @@ export default function App() {
   const [hud, setHud] = useState<GameHUDState | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [topMenuOpen, setTopMenuOpen] = useState(false);
+  const topMenuScrollRef = useRef<HTMLDivElement | null>(null);
+  const [topMenuScroll, setTopMenuScroll] = useState({ canUp: false, canDown: false });
   const [mpOpen, setMpOpen] = useState(false);
   const [settingsState, setSettingsState] = useState(() => loadGameData().settings);
   const [selectedBusDestId, setSelectedBusDestId] = useState<string>(CORE_BUS_DESTINATIONS[0].id);
@@ -231,6 +233,32 @@ export default function App() {
       window.removeEventListener('contextmenu', preventContextMenu);
     };
   }, []);
+
+  const syncTopMenuScroll = () => {
+    const el = topMenuScrollRef.current;
+    if (!el) {
+      setTopMenuScroll({ canUp: false, canDown: false });
+      return;
+    }
+    const canUp = el.scrollTop > 4;
+    const canDown = el.scrollTop + el.clientHeight < el.scrollHeight - 4;
+    setTopMenuScroll((prev) =>
+      prev.canUp === canUp && prev.canDown === canDown ? prev : { canUp, canDown }
+    );
+  };
+
+  useEffect(() => {
+    if (!topMenuOpen) return;
+    const raf = window.requestAnimationFrame(syncTopMenuScroll);
+    const onResize = () => window.requestAnimationFrame(syncTopMenuScroll);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, [topMenuOpen, hud?.started, hud?.paused, hud?.worldMode, hud?.staminaBonusClaimed]);
 
   // Auto-complete active GPS navigation when player arrives near destination
   useEffect(() => {
@@ -991,12 +1019,63 @@ export default function App() {
               {topMenuOpen && (
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
-                  className="absolute left-0 top-full mt-1 z-40 w-60 max-h-[75vh] overflow-y-auto bg-[#090d16]/95 border border-white/15 rounded-xl p-1.5 shadow-2xl text-xs space-y-0.5 backdrop-blur-md"
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onWheel={(e) => e.stopPropagation()}
+                  className="absolute left-0 top-full mt-1 z-40 w-64 max-h-[calc(100dvh-56px)] flex flex-col overflow-hidden bg-[#090d16]/95 border border-white/15 rounded-xl shadow-2xl text-xs backdrop-blur-md"
                 >
-                  <div className="px-2.5 py-1.5 border-b border-white/10 mb-1 flex items-center justify-between">
-                    <span className="font-bold font-display text-white tracking-wide text-[11px]">MINI LIFE CITY</span>
-                    <span className="text-[10px] text-cyan-300 font-mono-num">[{hud.currentCityCode}]</span>
+                  <div className="shrink-0 px-2.5 py-1.5 border-b border-white/10 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-bold font-display text-white tracking-wide text-[11px] truncate">
+                        MINI LIFE CITY
+                      </span>
+                      <span className="text-[10px] text-cyan-300 font-mono-num">[{hud.currentCityCode}]</span>
+                    </div>
+                    {(topMenuScroll.canUp || topMenuScroll.canDown) && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={t('Gulir ke atas', 'Scroll up')}
+                          disabled={!topMenuScroll.canUp}
+                          onClick={() =>
+                            topMenuScrollRef.current?.scrollBy({ top: -115, behavior: 'smooth' })
+                          }
+                          className="p-1 rounded-md bg-slate-800/90 hover:bg-slate-700 disabled:opacity-30 text-amber-300 disabled:text-slate-500 transition-colors cursor-pointer disabled:cursor-default"
+                        >
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={t('Gulir ke bawah', 'Scroll down')}
+                          disabled={!topMenuScroll.canDown}
+                          onClick={() =>
+                            topMenuScrollRef.current?.scrollBy({ top: 115, behavior: 'smooth' })
+                          }
+                          className="p-1 rounded-md bg-slate-800/90 hover:bg-slate-700 disabled:opacity-30 text-amber-300 disabled:text-slate-500 transition-colors cursor-pointer disabled:cursor-default"
+                        >
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
+
+                  {topMenuScroll.canUp && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        topMenuScrollRef.current?.scrollBy({ top: -115, behavior: 'smooth' })
+                      }
+                      className="shrink-0 w-full py-0.5 bg-slate-900/95 hover:bg-slate-800 border-b border-white/10 text-amber-300 flex items-center justify-center gap-1 text-[10px] font-semibold cursor-pointer"
+                    >
+                      <ChevronUp className="w-3 h-3" />
+                      <span>{t('Atas', 'Up')}</span>
+                    </button>
+                  )}
+
+                  <div
+                    ref={topMenuScrollRef}
+                    onScroll={syncTopMenuScroll}
+                    className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain settings-scroll p-1.5 space-y-0.5"
+                  >
 
                   {hud.started && !hud.paused && !hud.staminaBonusClaimed && (
                     <button
@@ -1245,6 +1324,20 @@ export default function App() {
                     <Settings className="w-4 h-4 text-slate-300 shrink-0" />
                     <span>{t('Pengaturan & Bahasa', 'Settings & Language')}</span>
                   </button>
+                  </div>
+
+                  {topMenuScroll.canDown && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        topMenuScrollRef.current?.scrollBy({ top: 115, behavior: 'smooth' })
+                      }
+                      className="shrink-0 w-full py-0.5 bg-slate-900/95 hover:bg-slate-800 border-t border-white/10 text-amber-300 flex items-center justify-center gap-1 text-[10px] font-semibold cursor-pointer"
+                    >
+                      <ChevronDown className="w-3 h-3" />
+                      <span>{t('Bawah', 'Down')}</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -2231,7 +2324,9 @@ export default function App() {
           {hud.fishingState === 'idle' && hud.interactionMenuOpen && hud.nearbyInteractions.length > 1 && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="w-72 max-w-[88vw] bg-[#090d16]/95 border border-amber-400/60 rounded-xl p-2 shadow-2xl space-y-1"
+              onTouchStart={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+              className="w-72 max-w-[88vw] max-h-[calc(100dvh-96px)] overflow-y-auto touch-pan-y overscroll-contain settings-scroll bg-[#090d16]/95 border border-amber-400/60 rounded-xl p-2 shadow-2xl space-y-1"
             >
               <div className="flex items-center justify-between px-2 py-1 border-b border-white/10 text-[11px]">
                 <span className="font-bold text-amber-300">
