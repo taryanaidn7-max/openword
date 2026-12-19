@@ -45,6 +45,8 @@ import {
   Shield,
   Clock,
   Users,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type { GameEngine } from './game/GameEngine';
@@ -79,12 +81,10 @@ const PropertyPortfolioModal = lazy(() =>
 const ServiceTaskOverlay = lazy(() =>
   import('./components/JobsAndPropertyModals').then((m) => ({ default: m.ServiceTaskOverlay }))
 );
-const MultiplayerOverlay = lazy(() =>
-  import('./components/MultiplayerOverlay').then((m) => ({ default: m.MultiplayerOverlay }))
-);
-const VisitNotificationBanner = lazy(() =>
-  import('./components/MultiplayerOverlay').then((m) => ({ default: m.VisitNotificationBanner }))
-);
+import {
+  MultiplayerOverlay,
+  VisitNotificationBanner,
+} from './components/MultiplayerOverlay';
 import { authManager } from './systems/AuthManager';
 import {
   playerManager,
@@ -226,6 +226,52 @@ export default function App() {
   const handleLanguageChange = (nextLang: AppLanguage) => {
     setSettingsState((prev) => ({ ...prev, language: nextLang }));
     engineRef.current?.updateSettings({ language: nextLang });
+  };
+
+  // Fullscreen display mode toggle (supports standard & WebKit prefixes + safe iframe fallback)
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+      window.setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
+
+  const handleToggleFullscreen = async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const rootEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const activeEl = doc.fullscreenElement || doc.webkitFullscreenElement;
+    try {
+      if (activeEl) {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+        setIsFullscreen(false);
+      } else {
+        if (rootEl.requestFullscreen) {
+          await rootEl.requestFullscreen({ navigationUI: 'hide' });
+        } else if (rootEl.webkitRequestFullscreen) {
+          await rootEl.webkitRequestFullscreen();
+        }
+        setIsFullscreen(true);
+      }
+    } catch {
+      // Fallback safely when host iframe blocks native Fullscreen API
+      setIsFullscreen((prev) => !prev);
+    }
+    window.setTimeout(() => window.dispatchEvent(new Event('resize')), 80);
   };
 
   // Unique overhead character username editor state
@@ -1149,7 +1195,11 @@ export default function App() {
   return (
     <div
       onContextMenu={(e) => e.preventDefault()}
-      className="relative w-full h-full overflow-hidden bg-[#090d16] select-none"
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-50 w-screen h-[100dvh] overflow-hidden bg-[#090d16] select-none'
+          : 'relative w-full h-full overflow-hidden bg-[#090d16] select-none'
+      }
     >
       {/* Isolated WebGL Canvas Container */}
       <div
@@ -1386,6 +1436,30 @@ export default function App() {
                       }`}
                     >
                       {hud.hideCharacter ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      void handleToggleFullscreen();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      {isFullscreen ? (
+                        <Minimize2 className="w-4 h-4 text-sky-400 shrink-0" />
+                      ) : (
+                        <Maximize2 className="w-4 h-4 text-sky-400 shrink-0" />
+                      )}
+                      <span>{t('Tampilan Layar Penuh', 'Fullscreen Mode')}</span>
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                        isFullscreen
+                          ? 'bg-sky-500/25 text-sky-300'
+                          : 'bg-slate-700/70 text-slate-400'
+                      }`}
+                    >
+                      {isFullscreen ? 'ON' : 'OFF'}
                     </span>
                   </button>
                   <button
@@ -2357,8 +2431,27 @@ export default function App() {
               </button>
             </div>
 
-            {/* Pause Toggle Button ("||") directly under Top-Right Minimap */}
-            <div className="w-28 sm:w-36 flex justify-end pt-0.5">
+            {/* Fullscreen & Pause Toggle Buttons directly under Top-Right Minimap */}
+            <div className="w-28 sm:w-36 flex justify-end items-center gap-1 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  void handleToggleFullscreen();
+                }}
+                aria-label={isFullscreen ? t('Keluar Layar Penuh', 'Exit Fullscreen') : t('Layar Penuh', 'Fullscreen')}
+                title={isFullscreen ? t('Keluar Layar Penuh', 'Exit Fullscreen') : t('Layar Penuh', 'Fullscreen')}
+                className={`px-2 py-1 rounded-lg border-0 flex items-center justify-center cursor-pointer transition-colors drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ${
+                  isFullscreen
+                    ? 'bg-sky-500/85 hover:bg-sky-400 text-slate-950'
+                    : 'bg-black/50 hover:bg-black/70 text-white'
+                }`}
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => engineRef.current?.togglePause()}
@@ -3988,6 +4081,20 @@ export default function App() {
                 >
                   {settingsState.soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
                   <span>{settingsState.soundEnabled ? t('Aktif', 'On') : t('Mati', 'Muted')}</span>
+                </button>
+              </div>
+              <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-white/10">
+                <span className="text-white font-medium">{t('Tampilan Layar Penuh', 'Fullscreen Mode')}</span>
+                <button
+                  onClick={() => {
+                    void handleToggleFullscreen();
+                  }}
+                  className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer ${
+                    isFullscreen ? 'bg-sky-500 text-slate-950' : 'bg-slate-700 text-slate-200 hover:bg-slate-600'
+                  }`}
+                >
+                  {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                  <span>{isFullscreen ? t('Keluar', 'Exit') : t('Aktifkan', 'Enable')}</span>
                 </button>
               </div>
 

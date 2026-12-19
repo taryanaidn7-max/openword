@@ -9,7 +9,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {
+import type {
   CityVisitRequest,
   GameHUDState,
   RemotePlayerState,
