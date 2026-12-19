@@ -1158,49 +1158,53 @@ const METRO_SUBWAY_HUBS: readonly { x: number; z: number }[] = [
 
 const EXPRESS_RAIL_CONTROL_PTS: [number, number][] = [
   // K0 Kota Utama elevated viaduct station at (-62, -88), tangent +X
-  [-94, -88],
-  [-62, -88],
-  [-30, -88],
-  [-10, -130],
-  [-18, -280],
-  [-56, -540],
-  [-88, -940],
-  // MU1 Metropolis Utara underground station at (0, -1277), tangent +X
-  [-48, -1277],
-  [0, -1277],
-  [48, -1277],
-  [180, -1277],
-  [520, -1120],
-  [840, -720],
-  [955, -240],
-  // MT1 Metropolis Timur underground station at (955, 328), tangent +Z (rotY = -PI/2)
-  [955, 280],
-  [955, 328],
-  [955, 376],
-  [955, 510],
-  [820, 940],
-  [460, 1230],
-  [160, 1292],
-  // MS1 Metropolis Selatan underground station at (0, 1292), tangent -X (rotY = PI)
-  [48, 1292],
-  [0, 1292],
-  [-48, 1292],
-  [-160, 1292],
-  [-460, 1230],
-  [-820, 940],
-  [-955, 510],
-  // MB1 Metropolis Barat underground station at (-955, 328), tangent -Z (rotY = PI/2)
-  [-955, 376],
-  [-955, 328],
-  [-955, 280],
-  [-955, 140],
-  [-810, -170],
-  [-460, -135],
-  [-185, -88],
+  [-94, -88],    // 0 -> 1 straight
+  [-62, -88],    // 1 -> 2 straight
+  [-30, -88],    // 2
+  [-10, -130],   // 3
+  [-18, -280],   // 4
+  [-56, -540],   // 5
+  [-280, -1100], // 6
+  // MU1 Metropolis Utara underground station at (0, -1277), straight dead-level past X = ±220
+  [-220, -1277], // 7 -> 8 straight
+  [-48, -1277],  // 8 -> 9 straight
+  [0, -1277],    // 9 -> 10 straight
+  [48, -1277],   // 10 -> 11 straight
+  [220, -1277],  // 11
+  [520, -1120],  // 12
+  [840, -720],   // 13
+  [955, -240],   // 14 -> 15 straight
+  // MT1 Metropolis Timur underground station at (955, 328), straight past Z = 100..550
+  [955, 100],    // 15 -> 16 straight
+  [955, 280],    // 16 -> 17 straight
+  [955, 328],    // 17 -> 18 straight
+  [955, 376],    // 18 -> 19 straight
+  [955, 550],    // 19
+  [820, 940],    // 20
+  [460, 1230],   // 21
+  // MS1 Metropolis Selatan underground station at (0, 1292), straight past X = ±220
+  [220, 1292],   // 22 -> 23 straight
+  [48, 1292],    // 23 -> 24 straight
+  [0, 1292],     // 24 -> 25 straight
+  [-48, 1292],   // 25 -> 26 straight
+  [-220, 1292],  // 26
+  [-460, 1230],  // 27
+  [-820, 940],   // 28
+  [-955, 550],   // 29 -> 30 straight
+  // MB1 Metropolis Barat underground station at (-955, 328), straight past Z = 100..550
+  [-955, 376],   // 30 -> 31 straight
+  [-955, 328],   // 31 -> 32 straight
+  [-955, 280],   // 32 -> 33 straight
+  [-955, 100],   // 33
+  [-810, -170],  // 34
+  [-460, -135],  // 35
+  [-185, -88],   // 36
 ];
 
-// Indices inside EXPRESS_RAIL_CONTROL_PTS that define dead-straight station corridors
-const EXPRESS_STRAIGHT_LEG_INDICES = new Set<number>([0, 1, 7, 8, 14, 15, 21, 22, 28, 29]);
+// Indices inside EXPRESS_RAIL_CONTROL_PTS that define dead-straight station & portal corridors
+const EXPRESS_STRAIGHT_LEG_INDICES = new Set<number>([
+  0, 1, 7, 8, 9, 10, 14, 15, 16, 17, 18, 22, 23, 24, 25, 29, 30, 31, 32,
+]);
 
 function getMinDistToMetroSubwayHub(x: number, z: number): number {
   let minD = 999999;
@@ -1216,9 +1220,11 @@ export function getExpressRailY(x: number, z: number): number {
   const highY = getHighlandBaseY(x, z);
   const viaductY = Math.max(7.2, highY + 6.8);
   const dMetro = getMinDistToMetroSubwayHub(x, z);
-  if (dMetro <= 92) return -7.2;
-  if (dMetro < 142) {
-    const t = smoothstep(92, 142, dMetro);
+  // Keep express rail strictly underground (-7.2m) past ±115 avenues & ±136.5 perimeter skyline,
+  // emerging onto open empty countryside ground between dMetro = 148m and 208m.
+  if (dMetro <= 148) return -7.2;
+  if (dMetro < 208) {
+    const t = smoothstep(148, 208, dMetro);
     return -7.2 + (viaductY - -7.2) * t;
   }
   return viaductY;
@@ -2472,6 +2478,11 @@ function getHorizontalPort(mx: number, mz: number): { x: number; z: number } {
   if (mx === 0 && mz === -1) return { x: 0, z: edgeZ };
   if (mx === 0 && mz === 2) return { x: 0, z: edgeZ }; // South Bridge highway alignment
   const centerX = mx * CELL_SIZE;
+  // Route highway border ports well clear of the N/S MT1 & MB1 Express Rail tunnel portals at X = ±955
+  if ((mx === 3 || mx === -3) && (mz === 1 || mz === 2)) {
+    const side = hash2D(mx, mz, 22) < 0.5 ? -1 : 1;
+    return { x: centerX + side * 78, z: edgeZ };
+  }
   const offset = (hash2D(mx, mz, 22) - 0.5) * 140;
   return { x: centerX + offset, z: edgeZ };
 }
@@ -2481,6 +2492,11 @@ function getVerticalPort(mx: number, mz: number): { x: number; z: number } {
   if (mx === 0 && mz === 0) return { x: edgeX, z: 0 }; // West tunnel alignment
   if (mx === 1 && mz === 0) return { x: edgeX, z: -105 }; // East core ring alignment
   const centerZ = mz * CELL_SIZE;
+  // Route highway border ports well clear of the E/W MU1 & MS1 Express Rail tunnel portals at Z = -1277 / +1292
+  if ((mx === 0 || mx === 1) && (mz === -4 || mz === 4)) {
+    const side = hash2D(mx, mz, 11) < 0.5 ? -1 : 1;
+    return { x: edgeX, z: centerZ + side * 78 };
+  }
   const offset = (hash2D(mx, mz, 11) - 0.5) * 140;
   return { x: edgeX, z: centerZ + offset };
 }
@@ -2948,6 +2964,8 @@ function isPointClearOfInfraStatic(wx: number, wz: number, minRoadDist = 7.8): b
   for (const est of EXPRESS_RAIL_STATIONS) {
     if (est.isUnderground && Math.hypot(wx - est.x, wz - est.z) < 18.0) return false;
   }
+  const expY = getExpressRailY(wx, wz);
+  if (expY > -4.8 && expY < 6.4 && getMinDistToExpressRail(wx, wz) < 12.5) return false;
   return true;
 }
 
@@ -4244,29 +4262,41 @@ export function getTerrainHeight(x: number, z: number): number {
   const roadMask = smoothstep(13.5, 29, roadDist);
   const railMask = smoothstep(12, 26, railDist);
   const flatMask = Math.min(roadMask, railMask, plantFlat, cityFlatMask);
-  if (flatMask <= 0.001) {
-    return natureSpotBlend > 0.001
-      ? THREE.MathUtils.lerp(highlandBaseY, natureSpotTargetY, natureSpotBlend)
-      : highlandBaseY;
+  let outY = highlandBaseY;
+  if (flatMask > 0.001) {
+    // Biome-driven elevation amplitude
+    const w1 = Math.sin(x * 0.011) * Math.cos(z * 0.012);
+    const w2 = Math.sin((x * 0.8 + z * 0.6) * 0.024 + 1.1) * 0.55;
+    const w3 = Math.cos(x * 0.045 - z * 0.039) * 0.22;
+
+    let amp = 5.5;
+    if (biome === 'city') amp = 1.4;
+    else if (biome === 'village') amp = 3.2;
+    else if (biome === 'lake') amp = 4.2;
+    else if (biome === 'hills') amp = 12.5;
+
+    const isHigh = getHighlandCoverage(x, z) > 0.35;
+    if (isHigh) amp = Math.max(amp, 4.6);
+
+    const hills = Math.max(0, (w1 + w2 + 0.58) * amp + w3 * 2.1);
+    outY = highlandBaseY + hills * flatMask;
   }
-
-  // Biome-driven elevation amplitude
-  const w1 = Math.sin(x * 0.011) * Math.cos(z * 0.012);
-  const w2 = Math.sin((x * 0.8 + z * 0.6) * 0.024 + 1.1) * 0.55;
-  const w3 = Math.cos(x * 0.045 - z * 0.039) * 0.22;
-
-  let amp = 5.5;
-  if (biome === 'city') amp = 1.4;
-  else if (biome === 'village') amp = 3.2;
-  else if (biome === 'lake') amp = 4.2;
-  else if (biome === 'hills') amp = 12.5;
-
-  const isHigh = getHighlandCoverage(x, z) > 0.35;
-  if (isHigh) amp = Math.max(amp, 4.6);
-
-  const hills = Math.max(0, (w1 + w2 + 0.58) * amp + w3 * 2.1);
-  const finalY = highlandBaseY + hills * flatMask;
-  return natureSpotBlend > 0.001 ? THREE.MathUtils.lerp(finalY, natureSpotTargetY, natureSpotBlend) : finalY;
+  if (natureSpotBlend > 0.001) {
+    outY = THREE.MathUtils.lerp(outY, natureSpotTargetY, natureSpotBlend);
+  }
+  const dMetroRamp = getMinDistToMetroSubwayHub(x, z);
+  if (dMetroRamp > 148 && dMetroRamp < 206) {
+    const expY = getExpressRailY(x, z);
+    if (expY >= highlandBaseY - 4.8 && expY <= outY + 0.5) {
+      const expD = getMinDistToExpressRail(x, z);
+      if (expD < 8.4) {
+        const trenchT = 1 - smoothstep(3.6, 8.4, expD);
+        const baseTrenchY = Math.min(outY, expY - 0.36);
+        return THREE.MathUtils.lerp(outY, baseTrenchY, trenchT);
+      }
+    }
+  }
+  return outY;
 }
 
 const terrainChunkGridCache = new Map<string, Float32Array>();
@@ -6861,13 +6891,15 @@ export class ChunkManager {
         segGrp.rotation.y = angle;
         segGrp.rotation.x = pitch;
 
-        const isSubwayTube = yM < 0.35;
+        const localGroundY = Math.max(0, getHighlandBaseY(midX, midZ));
+        const isSubwayTube = yM < localGroundY - 2.4;
+        const isPortalRamp = !isSubwayTube && yM < localGroundY + 1.4;
         const deckGeo = new THREE.BoxGeometry(5.2, 0.52, segLen);
         const railGeo = new THREE.BoxGeometry(0.16, 0.16, segLen);
         const beamStripeGeo = new THREE.BoxGeometry(0.18, 0.22, segLen);
         disposables.push(deckGeo, railGeo, beamStripeGeo);
 
-        const deck = new THREE.Mesh(deckGeo, isSubwayTube ? subDarkMat : this.tunnelConcMat);
+        const deck = new THREE.Mesh(deckGeo, isSubwayTube || isPortalRamp ? subDarkMat : this.tunnelConcMat);
         deck.position.set(0, -0.18, 0);
         segGrp.add(deck);
 
@@ -6878,7 +6910,7 @@ export class ChunkManager {
         }
 
         if (isSubwayTube) {
-          // Dark illuminated concrete subway tunnel bore (leaves wide open clearance for Express bullet train & camera)
+          // Dark illuminated concrete subway tunnel bore (completely buried beneath city & empty ground collar)
           const wallGeo = new THREE.BoxGeometry(0.45, 6.4, segLen);
           const roofGeo = new THREE.BoxGeometry(8.8, 0.55, segLen);
           const stripGeo = new THREE.BoxGeometry(0.28, 0.14, segLen * 0.65);
@@ -6894,6 +6926,18 @@ export class ChunkManager {
           const tRoof = new THREE.Mesh(roofGeo, subDarkMat);
           tRoof.position.set(0, 5.9, 0);
           segGrp.add(tRoof);
+        } else if (isPortalRamp) {
+          // Open concrete U-trough retaining walls along empty-terrain ramp emergence
+          const rampWallGeo = new THREE.BoxGeometry(0.46, 2.55, segLen);
+          const rampCapGeo = new THREE.BoxGeometry(0.54, 0.16, segLen);
+          disposables.push(rampWallGeo, rampCapGeo);
+          for (const sx of [-2.8, 2.8]) {
+            const rWall = new THREE.Mesh(rampWallGeo, this.tunnelConcMat);
+            rWall.position.set(sx, 0.82, 0);
+            const rCap = new THREE.Mesh(rampCapGeo, this.frameWhiteMat);
+            rCap.position.set(sx, 2.14, 0);
+            segGrp.add(rWall, rCap);
+          }
         } else {
           // High-speed sleek viaduct side parapet
           for (const sx of [-2.45, 2.45]) {
@@ -10026,6 +10070,8 @@ export class ChunkManager {
     for (const est of EXPRESS_RAIL_STATIONS) {
       if (est.isUnderground && Math.hypot(tx - est.x, tz - est.z) < 20) return false;
     }
+    const expY = getExpressRailY(tx, tz);
+    if (expY > -4.8 && expY < 6.4 && getMinDistToExpressRail(tx, tz) < 10.0 + margin) return false;
     // Keep all bus stops & bays clear of trees/rocks
     if (isBlockedByAnyBusStop(tx, tz)) return false;
     // Keep hiking trails & plantation clearings free of stray trees/rocks
