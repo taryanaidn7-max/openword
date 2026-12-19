@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
+  Bus,
   Compass,
   Crosshair,
+  List,
   ListChecks,
   MapPin,
   Minus,
@@ -29,6 +31,7 @@ import {
   getCityInfo,
   getCityInfoAt,
   getEastRiverCenterZ,
+  getHighlandNatureSpotsInBounds,
   getInterCityRiverCenterX,
   getMacroCellCoords,
   getMacroCellData,
@@ -43,13 +46,15 @@ import {
   isMetropolitanMacroCell,
   isSnowMacroCell,
   isSnowRegionAt,
+  resolveBusDestinationAtCoords,
+  resolveBusDestinationForCell,
 } from '../game/ChunkManager';
 import {
   attachLiveStartToRoute,
   computeShortestRoadRoute,
   sampleChevronsAlongPolyline,
 } from '../game/RoadRouter';
-import { AppLanguage, GameHUDState, RemotePlayerState } from '../game/types';
+import { AppLanguage, BusStopDestination, GameHUDState, RemotePlayerState, TRANSIT_FARES } from '../game/types';
 
 export interface MapNavTarget {
   id: string;
@@ -58,6 +63,7 @@ export interface MapNavTarget {
   x: number;
   z: number;
   color: string;
+  busStop?: BusStopDestination;
 }
 
 interface SearchablePlace extends MapNavTarget {
@@ -76,6 +82,9 @@ interface WorldMapModalProps {
   onToggleCourierJob: () => void;
   onToggleMissions: () => void;
   onClose: () => void;
+  busTransportMode?: boolean;
+  onBusDepart?: (dest: BusStopDestination) => void;
+  onSwitchToBusList?: () => void;
 }
 
 function buildRiverPolylinesForMap(centerX: number, centerZ: number, halfSpan: number) {
@@ -107,7 +116,7 @@ function buildRiverPolylinesForMap(centerX: number, centerZ: number, halfSpan: n
   };
 }
 
-const MIN_ZOOM = 0.32;
+const MIN_ZOOM = 0.22;
 const MAX_ZOOM = 4.5;
 const BASE_SPAN = 960;
 
@@ -122,6 +131,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   onToggleCourierJob,
   onToggleMissions,
   onClose,
+  busTransportMode = false,
+  onBusDepart,
+  onSwitchToBusList,
 }) => {
   const isEn = language === 'en';
   const t = (idText: string, enText: string) => (isEn ? enText : idText);
@@ -132,12 +144,14 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   const [panCenter, setPanCenter] = useState<{ x: number; z: number }>(() => {
     if (initialFocusPlace) return { x: initialFocusPlace.x, z: initialFocusPlace.z };
-    if (activeNavTarget) return { x: (px + activeNavTarget.x) * 0.5, z: (pz + activeNavTarget.z) * 0.5 };
+    if (!busTransportMode && activeNavTarget) {
+      return { x: (px + activeNavTarget.x) * 0.5, z: (pz + activeNavTarget.z) * 0.5 };
+    }
     return { x: px, z: pz };
   });
-  const [zoom, setZoom] = useState<number>(1.0);
+  const [zoom, setZoom] = useState<number>(busTransportMode ? 0.5 : 1.0);
   const [selectedPlace, setSelectedPlace] = useState<MapNavTarget | null>(
-    initialFocusPlace || activeNavTarget || null
+    busTransportMode ? initialFocusPlace || null : initialFocusPlace || activeNavTarget || null
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -210,8 +224,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   // Dynamic macro-cells covering visible viewport
   const cells = useMemo(() => {
     const { mx: baseMx, mz: baseMz } = getMacroCellCoords(panCenter.x, panCenter.z);
-    const rx = Math.min(5, Math.max(2, Math.ceil(viewW / 640) + 1));
-    const rz = Math.min(5, Math.max(2, Math.ceil(viewH / 640) + 1));
+    const maxR = busTransportMode ? 7 : 5;
+    const rx = Math.min(maxR, Math.max(2, Math.ceil(viewW / 640) + 1));
+    const rz = Math.min(maxR, Math.max(2, Math.ceil(viewH / 640) + 1));
     const list = [];
     for (let dz = -rz; dz <= rz; dz++) {
       for (let dx = -rx; dx <= rx; dx++) {
@@ -219,7 +234,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       }
     }
     return list;
-  }, [Math.round(panCenter.x / 80), Math.round(panCenter.z / 80), Math.round(viewW / 200), Math.round(viewH / 200)]);
+  }, [Math.round(panCenter.x / 80), Math.round(panCenter.z / 80), Math.round(viewW / 200), Math.round(viewH / 200), busTransportMode]);
 
   const railPointsStr = useMemo(
     () => RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' '),
@@ -253,6 +268,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   );
   const visibleMountainTrails = useMemo(
     () => getMountainTrailsInBounds(panCenter.x, panCenter.z, Math.max(viewW, viewH) * 0.68),
+    [Math.round(panCenter.x / 90), Math.round(panCenter.z / 90), Math.round(Math.max(viewW, viewH) / 180)]
+  );
+  const visibleHighlandSpots = useMemo(
+    () => getHighlandNatureSpotsInBounds(panCenter.x, panCenter.z, Math.max(viewW, viewH) * 0.68),
     [Math.round(panCenter.x / 90), Math.round(panCenter.z / 90), Math.round(Math.max(viewW, viewH) / 180)]
   );
   const visiblePlantations = useMemo(
@@ -293,6 +312,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       x: number;
       z: number;
       color: string;
+      busStop?: BusStopDestination;
     }) => {
       if (seenIds.has(item.id)) return;
       seenIds.add(item.id);
@@ -349,6 +369,28 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         x: Math.round(tr.trailheadX),
         z: Math.round(tr.trailheadZ),
         color: '#f59e0b',
+      });
+    }
+    for (const hs of getHighlandNatureSpotsInBounds(px, pz, 1850)) {
+      pushPlace({
+        id: hs.id,
+        name: hs.title,
+        subtitle:
+          hs.kind === 'camping'
+            ? hs.isSnow
+              ? `[${hs.cityCode}] ` + t('Perkemahan Tepi Sungai Dataran Tinggi Salju', 'Snowy Highland Riverside Camping')
+              : `[${hs.cityCode}] ` + t('Perkemahan Tepi Sungai Dataran Tinggi', 'Highland Riverside Camping')
+            : hs.isSnow
+              ? `[${hs.cityCode}] ` + t('Taman Bunga Sakura Dataran Tinggi Salju', 'Snowy Highland Sakura Park')
+              : `[${hs.cityCode}] ` + t('Taman Bunga Sakura Dataran Tinggi', 'Highland Sakura Park'),
+        keywords:
+          hs.kind === 'camping'
+            ? `kemah perkemahan camping tenda api unggun sungai dataran tinggi ${hs.isSnow ? 'salju snow' : ''} ${hs.cityCode} ${hs.cityName}`
+            : `sakura taman bunga pink sungai dataran tinggi ${hs.isSnow ? 'salju snow' : ''} ${hs.cityCode} ${hs.cityName}`,
+        category: 'landmark',
+        x: Math.round(hs.x),
+        z: Math.round(hs.z),
+        color: hs.kind === 'camping' ? '#10b981' : '#f472b6',
       });
     }
     for (const pl of getPlantationsInBounds(px, pz, 1450)) {
@@ -419,6 +461,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         x: stop.x,
         z: stop.z,
         color: stop.isTerminal ? '#0ea5e9' : '#22d3ee',
+        busStop: stop,
       });
     }
 
@@ -465,27 +508,45 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       });
     }
 
-    const curatedMetroCoords: [number, number][] = [
+    const curatedFarCities: [number, number][] = [
       [3, 1],
       [-3, 1],
       [0, 4],
       [0, -4],
+      [-2, -2],
+      [2, -2],
+      [-1, -3],
+      [1, -3],
+      [-2, 0],
+      [3, -2],
+      [2, 0],
+      [-1, 2],
+      [-2, 2],
+      [1, 3],
     ];
-    for (const [mx, mz] of curatedMetroCoords) {
+    for (const [mx, mz] of curatedFarCities) {
       const info = getCityInfo(mx, mz);
+      const isMetro = isMetropolitanMacroCell(mx, mz);
       const snowCity = isSnowMacroCell(mx, mz);
+      const highlandCity = isHighlandMacroCell(mx, mz);
       pushPlace({
         id: `city_${mx}_${mz}`,
         name: `[${info.code}] ${info.name}`,
-        subtitle: t(
-          'Kota Metropolitan · Blok Rapat & Pencakar Langit 2x',
-          'Metropolitan City · Dense Blocks & 2x Mega-Skyscrapers'
-        ),
-        keywords: `metropolis metropolitan gedung tinggi pencakar langit rapat kota city ${info.code} ${snowCity ? 'salju snow' : ''}`,
+        subtitle: isMetro
+          ? t(
+              'Kota Metropolitan · Blok Rapat & Pencakar Langit 2x',
+              'Metropolitan City · Dense Blocks & 2x Mega-Skyscrapers'
+            )
+          : snowCity && highlandCity
+            ? t('Dataran Tinggi Salju · Sungai, Kemah & Sakura', 'Snowy Highlands · Stream, Camping & Sakura')
+            : highlandCity
+              ? t('Dataran Tinggi · Sungai, Kemah & Sakura', 'Highlands · Stream, Camping & Sakura')
+              : t('Kota & Distrik', 'City District'),
+        keywords: `kota city ${info.code} ${isMetro ? 'metropolis metropolitan gedung tinggi pencakar langit rapat' : ''} ${snowCity ? 'salju snow' : ''} ${highlandCity ? 'dataran tinggi gunung bukit kemah sakura highland' : ''}`,
         category: 'city',
         x: mx * 320,
         z: mz * 320,
-        color: '#a855f7',
+        color: isMetro ? '#a855f7' : snowCity ? '#bae6fd' : highlandCity ? '#f59e0b' : '#34d399',
       });
     }
 
@@ -659,11 +720,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       const tapWorldZ = viewMinZ + ((e.clientY - rect.top) / Math.max(1, rect.height)) * viewH;
 
       // Check if user tapped close to an existing named POI (precision scales cleanly with zoom!)
-      const hitRadius = Math.max(6, 22 * dotScale);
+      const hitRadius = Math.max(8, (busTransportMode ? 28 : 22) * dotScale);
       let nearestPoi: SearchablePlace | null = null;
       let nearestDist = hitRadius;
       for (const pl of searchablePlaces) {
-        if (pl.category === 'city') continue;
+        if (!busTransportMode && pl.category === 'city') continue;
         const d = Math.hypot(pl.x - tapWorldX, pl.z - tapWorldZ);
         if (d < nearestDist) {
           nearestDist = d;
@@ -679,25 +740,59 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           x: nearestPoi.x,
           z: nearestPoi.z,
           color: nearestPoi.color,
+          busStop: nearestPoi.busStop,
         });
       } else {
         const rx = Math.round(tapWorldX);
         const rz = Math.round(tapWorldZ);
         const cInfo = getCityInfoAt(rx, rz);
+        const isMetro = isMetropolitanMacroCell(cInfo.mx, cInfo.mz);
+        const isSnow = isSnowMacroCell(cInfo.mx, cInfo.mz);
+        const isHighland = isHighlandMacroCell(cInfo.mx, cInfo.mz);
         setSelectedPlace({
-          id: `pin_${rx}_${rz}`,
-          name: t(`Titik Peta [${cInfo.code}]`, `Map Pin [${cInfo.code}]`),
-          subtitle: `${cInfo.name} · X:${rx}, Z:${rz}`,
+          id: busTransportMode ? `bus_pick_${cInfo.mx}_${cInfo.mz}_${rx}_${rz}` : `pin_${rx}_${rz}`,
+          name: busTransportMode
+            ? `[${cInfo.code}] ${cInfo.name}`
+            : t(`Titik Peta [${cInfo.code}]`, `Map Pin [${cInfo.code}]`),
+          subtitle: busTransportMode
+            ? `${
+                isMetro
+                  ? t('Kota Metropolitan', 'Metropolitan City')
+                  : isSnow && isHighland
+                    ? t('Dataran Tinggi Salju', 'Snowy Highlands')
+                    : isHighland
+                      ? t('Dataran Tinggi', 'Highlands')
+                      : isSnow
+                        ? t('Wilayah Salju', 'Snow Region')
+                        : t('Tujuan Bus Antar-Kota', 'Inter-City Bus Destination')
+              } · X:${rx}, Z:${rz}`
+            : `${cInfo.name} · X:${rx}, Z:${rz}`,
           x: rx,
           z: rz,
-          color: '#38bdf8',
+          color: isMetro ? '#a855f7' : isSnow ? '#bae6fd' : isHighland ? '#f59e0b' : '#38bdf8',
         });
       }
       setSearchOpen(false);
     }
   };
 
-  const previewTarget = selectedPlace || activeNavTarget;
+  const previewTarget = busTransportMode ? selectedPlace : selectedPlace || activeNavTarget;
+  const resolvedBusTarget = useMemo<BusStopDestination | null>(() => {
+    if (!busTransportMode || !previewTarget) return null;
+    if (previewTarget.busStop) return previewTarget.busStop;
+    const cityMatch = /^city_(-?\d+)_(-?\d+)$/.exec(previewTarget.id);
+    if (cityMatch) {
+      return resolveBusDestinationForCell(Number(cityMatch[1]), Number(cityMatch[2]));
+    }
+    const isCamping = previewTarget.id.startsWith('hspot_camping_') || previewTarget.id === 'lm_camping';
+    const isSakura = previewTarget.id.startsWith('hspot_sakura_') || previewTarget.id === 'lm_sakura';
+    return resolveBusDestinationAtCoords(
+      previewTarget.x,
+      previewTarget.z,
+      previewTarget.id.startsWith('bus_pick_') ? undefined : previewTarget.name,
+      isCamping ? 'kemah' : isSakura ? 'taman' : undefined
+    );
+  }, [busTransportMode, previewTarget]);
   const isSelectedAlreadyGuided = Boolean(
     selectedPlace &&
       activeNavTarget &&
@@ -874,6 +969,42 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 stroke="#ffffff"
                 strokeWidth={1.6 * dotScale}
               />
+            </g>
+          ))}
+          {/* Highland Riverside Camping Grounds & Highland Sakura Blossom Parks */}
+          {visibleHighlandSpots.map((hs) => (
+            <g key={`hs-${hs.id}`} transform={`translate(${hs.x}, ${hs.z})`}>
+              <circle
+                r={11.5 * Math.min(1.25, Math.max(0.75, dotScale))}
+                fill={hs.kind === 'camping' ? '#14532d' : '#831843'}
+                stroke={hs.kind === 'camping' ? '#fb923c' : '#f9a8d4'}
+                strokeWidth={2.4 * dotScale}
+                opacity={0.94}
+              />
+              {hs.kind === 'camping' ? (
+                <polygon
+                  points={`0,${-5.5 * dotScale} ${-5 * dotScale},${4.5 * dotScale} ${5 * dotScale},${4.5 * dotScale}`}
+                  fill="#fb923c"
+                  stroke="#fef3c7"
+                  strokeWidth={1.3 * dotScale}
+                />
+              ) : (
+                <circle r={4.8 * dotScale} fill="#f472b6" stroke="#fce7f3" strokeWidth={1.4 * dotScale} />
+              )}
+              {zoom >= 0.72 && (
+                <text
+                  y={18 * textScale}
+                  textAnchor="middle"
+                  fill={hs.kind === 'camping' ? '#fde68a' : '#fbcfe8'}
+                  fontSize={12.5 * textScale}
+                  fontWeight="bold"
+                  stroke="#090d16"
+                  strokeWidth={2.6 * textScale}
+                  paintOrder="stroke"
+                >
+                  {hs.kind === 'camping' ? 'KEMAH' : 'SAKURA'}
+                </text>
+              )}
             </g>
           ))}
 
@@ -1572,31 +1703,56 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           </div>
 
           <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0b1322]/90 border border-white/10 text-[11px] text-slate-300 w-fit shadow-lg">
-            <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            {busTransportMode ? (
+              <Bus className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            ) : (
+              <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            )}
             <span>
-              {t('Klik lokasi di peta atau cari untuk mulai navigasi · Seret untuk geser', 'Click any spot or search to navigate · Drag to pan')}
+              {busTransportMode
+                ? t(
+                    'Peta Dunia Bus: klik kota jauh mana saja, metropolis, atau dataran tinggi untuk berangkat cepat',
+                    'Bus World Map: tap any distant city, metropolis, or highland to travel fast'
+                  )
+                : t(
+                    'Klik lokasi di peta atau cari untuk mulai navigasi · Seret untuk geser',
+                    'Click any spot or search to navigate · Drag to pan'
+                  )}
             </span>
           </div>
         </div>
 
-        {/* Top-Right Floating Controls: Missions/Jobs Drawer Toggle & Close Full-Screen Map */}
+        {/* Top-Right Floating Controls: Missions/Jobs Drawer (or Bus List Switch) & Close Full-Screen Map */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
           className="fixed top-3 right-3 z-20 flex items-center gap-2"
         >
-          <button
-            type="button"
-            onClick={() => setShowMissionsDrawer((prev) => !prev)}
-            className={`px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 shadow-xl cursor-pointer transition ${
-              showMissionsDrawer
-                ? 'bg-amber-400 text-slate-950 border-amber-300'
-                : 'bg-[#0b1322]/95 text-slate-100 border-white/15 hover:bg-slate-800'
-            }`}
-          >
-            <ListChecks className="w-4 h-4" />
-            <span className="hidden sm:inline">{t('Misi & Kurir', 'Quests & Jobs')}</span>
-          </button>
+          {busTransportMode ? (
+            onSwitchToBusList && (
+              <button
+                type="button"
+                onClick={onSwitchToBusList}
+                className="px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 shadow-xl cursor-pointer transition bg-[#0b1322]/95 text-cyan-200 border-cyan-400/40 hover:bg-slate-800"
+              >
+                <List className="w-4 h-4 text-cyan-400" />
+                <span>{t('Daftar Halte', 'Stop List')}</span>
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowMissionsDrawer((prev) => !prev)}
+              className={`px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 shadow-xl cursor-pointer transition ${
+                showMissionsDrawer
+                  ? 'bg-amber-400 text-slate-950 border-amber-300'
+                  : 'bg-[#0b1322]/95 text-slate-100 border-white/15 hover:bg-slate-800'
+              }`}
+            >
+              <ListChecks className="w-4 h-4" />
+              <span className="hidden sm:inline">{t('Misi & Kurir', 'Quests & Jobs')}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1609,7 +1765,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         </div>
 
         {/* Optional Collapsible Right Drawer: Courier/Missions Toggles & Quest List */}
-        {showMissionsDrawer && (
+        {!busTransportMode && showMissionsDrawer && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
@@ -1800,35 +1956,70 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
 
             <div className="mt-3 flex items-center gap-2">
-              {!isSelectedAlreadyGuided ? (
-                <button
-                  type="button"
-                  onClick={() => onStartNavigation(previewTarget)}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
-                >
-                  <Navigation className="w-4 h-4" />
-                  <span>{t('Mulai Pandu', 'Start Guidance')}</span>
-                </button>
+              {busTransportMode ? (
+                (() => {
+                  const canAffordBus = hud.money >= TRANSIT_FARES.bus;
+                  const directDist = Math.round(Math.hypot(previewTarget.x - px, previewTarget.z - pz));
+                  const distLabel =
+                    directDist >= 1000 ? `${(directDist / 1000).toFixed(1)} km` : `${directDist}m`;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => resolvedBusTarget && onBusDepart?.(resolvedBusTarget)}
+                      className={`flex-1 py-2.5 px-4 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer ${
+                        canAffordBus
+                          ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
+                          : 'bg-slate-800 text-slate-400 border border-red-500/40'
+                      }`}
+                    >
+                      <Bus className="w-4 h-4" />
+                      <span>
+                        {canAffordBus
+                          ? t(
+                              `Berangkat Bus ke Sini (${distLabel} · $${TRANSIT_FARES.bus})`,
+                              `Depart by Bus (${distLabel} · $${TRANSIT_FARES.bus})`
+                            )
+                          : t(
+                              `Saldo Kurang (Tarif $${TRANSIT_FARES.bus})`,
+                              `Insufficient Funds ($${TRANSIT_FARES.bus})`
+                            )}
+                      </span>
+                    </button>
+                  );
+                })()
               ) : (
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
-                >
-                  <Navigation className="w-4 h-4" />
-                  <span>{t('Lanjutkan Perjalanan', 'Continue Journey')}</span>
-                </button>
-              )}
+                <>
+                  {!isSelectedAlreadyGuided ? (
+                    <button
+                      type="button"
+                      onClick={() => onStartNavigation(previewTarget)}
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+                    >
+                      <Navigation className="w-4 h-4" />
+                      <span>{t('Mulai Pandu', 'Start Guidance')}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+                    >
+                      <Navigation className="w-4 h-4" />
+                      <span>{t('Lanjutkan Perjalanan', 'Continue Journey')}</span>
+                    </button>
+                  )}
 
-              {activeNavTarget && (
-                <button
-                  type="button"
-                  onClick={onStopNavigation}
-                  className="py-2.5 px-3.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-200 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>{t('Hentikan Pandu', 'Stop')}</span>
-                </button>
+                  {activeNavTarget && (
+                    <button
+                      type="button"
+                      onClick={onStopNavigation}
+                      className="py-2.5 px-3.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-200 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>{t('Hentikan Pandu', 'Stop')}</span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>

@@ -181,6 +181,7 @@ export default function App() {
   const [mpOpen, setMpOpen] = useState(false);
   const [settingsState, setSettingsState] = useState(() => loadGameData().settings);
   const [selectedBusDestId, setSelectedBusDestId] = useState<string>(CORE_BUS_DESTINATIONS[0].id);
+  const [busTransportView, setBusTransportView] = useState<'list' | 'map'>('list');
   const [mapFocusPlace, setMapFocusPlace] = useState<MapNavTarget | null>(null);
   const [activeNavTarget, setActiveNavTarget] = useState<MapNavTarget | null>(null);
 
@@ -3352,8 +3353,42 @@ export default function App() {
         );
       })()}
 
-      {/* Modal: Bus Transport Mode (Terminal & Halte Bus Jumpto) */}
+      {/* Modal: Bus Transport Mode (Terminal & Halte Bus Jumpto + World Map Fast Travel) */}
       {hud && hud.activeModal === 'bus_transport' && (() => {
+        if (busTransportView === 'map') {
+          return (
+            <Suspense fallback={null}>
+              <WorldMapModal
+                hud={hud}
+                onlinePlayers={onlinePlayers}
+                language={language}
+                initialFocusPlace={null}
+                activeNavTarget={activeNavTarget}
+                busTransportMode
+                onBusDepart={(dest) => {
+                  setBusTransportView('list');
+                  engineRef.current?.teleportBusToDestination(dest);
+                }}
+                onSwitchToBusList={() => setBusTransportView('list')}
+                onStartNavigation={(target) => {
+                  setActiveNavTarget(target);
+                  setMapFocusPlace(target);
+                }}
+                onStopNavigation={() => {
+                  setActiveNavTarget(null);
+                  setMapFocusPlace(null);
+                }}
+                onToggleCourierJob={() => engineRef.current?.toggleCourierJob()}
+                onToggleMissions={() => engineRef.current?.toggleMissions()}
+                onClose={() => {
+                  setBusTransportView('list');
+                  engineRef.current?.toggleModal('none');
+                }}
+              />
+            </Suspense>
+          );
+        }
+
         const destinations = hud.busDestinations.length ? hud.busDestinations : CORE_BUS_DESTINATIONS;
         const selectedDest = destinations.find((d) => d.id === selectedBusDestId) || destinations[0];
         const distMeters = selectedDest
@@ -3384,8 +3419,8 @@ export default function App() {
             };
         const canAffordBus = hud.money >= TRANSIT_FARES.bus;
         return (
-          <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
-            <div className="bg-[#0f172a] border border-cyan-400/30 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+          <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-3 sm:p-4">
+            <div className="bg-[#0f172a] border border-cyan-400/30 rounded-2xl max-w-md w-full max-h-[calc(100dvh-24px)] overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-5 space-y-3.5 shadow-2xl">
               <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">
@@ -3399,10 +3434,33 @@ export default function App() {
                   </div>
                 </div>
                 <button
-                  onClick={() => engineRef.current?.toggleModal('none')}
+                  onClick={() => {
+                    setBusTransportView('list');
+                    engineRef.current?.toggleModal('none');
+                  }}
                   className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
                 >
                   <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Mode Switcher: Stop List vs Interactive World Map for Faraway Cities */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBusTransportView('list')}
+                  className="py-2 px-3 rounded-xl bg-cyan-500/20 border border-cyan-400/60 text-cyan-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-cyan-300" />
+                  <span>{t('Daftar Halte', 'Stop List')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBusTransportView('map')}
+                  className="py-2 px-3 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/50 text-indigo-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Globe className="w-3.5 h-3.5 text-cyan-300" />
+                  <span>{t('Peta Dunia (Kota Jauh)', 'World Map (Far Cities)')}</span>
                 </button>
               </div>
 
@@ -3443,6 +3501,18 @@ export default function App() {
                 </div>
               )}
 
+              <button
+                type="button"
+                onClick={() => setBusTransportView('map')}
+                className="w-full py-2 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/30 text-cyan-200 text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <MapIcon className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>{t('Ingin ke kota lain yang jauh? Pilih langsung di Peta Dunia', 'Going to a distant city? Pick directly on World Map')}</span>
+                </span>
+                <span className="text-[11px] font-bold text-cyan-300 shrink-0">{t('Buka →', 'Open →')}</span>
+              </button>
+
               <div className="flex items-center gap-2.5 pt-1">
                 <button
                   onClick={() => selectedDest && engineRef.current?.teleportBusToDestination(selectedDest.id)}
@@ -3460,7 +3530,10 @@ export default function App() {
                   </span>
                 </button>
                 <button
-                  onClick={() => engineRef.current?.toggleModal('none')}
+                  onClick={() => {
+                    setBusTransportView('list');
+                    engineRef.current?.toggleModal('none');
+                  }}
                   className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs cursor-pointer"
                 >
                   {t('Tutup', 'Close')}

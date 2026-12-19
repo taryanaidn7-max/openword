@@ -8,6 +8,8 @@ import {
   createAgriWarehouseGroup,
   createAmusementParkRides,
   createBusStopMesh,
+  createCampfireGroup,
+  createCampingTentMesh,
   createEnterableSkyscraper,
   SkyscraperModelVariant,
   createStaticParkedCarMesh,
@@ -16,6 +18,7 @@ import {
   createParkBenchMesh,
   createPlantationGroup,
   createRetailShopGroup,
+  createSakuraTreeGroup,
   createTunnelEarthMoundGroup,
   getArchGlassMat,
   getBilingualSignMaterial,
@@ -307,8 +310,17 @@ export function isHighlandMacroCell(mx: number, mz: number): boolean {
   ) {
     return true;
   }
-  // Curated snowy alpine highland city
-  if (mx === -2 && mz === -2) return true;
+  // Curated snowy alpine highland cities & plateaus across northern & western snow zones
+  if (
+    (mx === -2 && mz === -2) ||
+    (mx === 2 && mz === -2) ||
+    (mx === -1 && mz === -3) ||
+    (mx === 1 && mz === -3) ||
+    (mx === -2 && mz === 0) ||
+    (mx === 3 && mz === -2)
+  ) {
+    return true;
+  }
   return hash2D(mx, mz, 977) < 0.28;
 }
 
@@ -382,10 +394,18 @@ export function isSnowMacroCell(mx: number, mz: number): boolean {
   ) {
     return false;
   }
-  // Distant northern snow mountain cities KU2 (0,-2), KTU2 (1,-2), KBU2 (-1,-2) & outer regions
+  // Distant northern snow mountain cities KU2 (0,-2), KTU2 (1,-2), KBU2 (-1,-2) & curated snowy highlands
   if (mz === -2 && Math.abs(mx) <= 1) return true;
-  if (mx === -2 && mz === 0) return true;
-  if (mx === -2 && mz === -2) return true;
+  if (
+    (mx === -2 && mz === 0) ||
+    (mx === -2 && mz === -2) ||
+    (mx === 2 && mz === -2) ||
+    (mx === -1 && mz === -3) ||
+    (mx === 1 && mz === -3) ||
+    (mx === 3 && mz === -2)
+  ) {
+    return true;
+  }
   if (mz <= -2) return hash2D(mx, mz, 919) < 0.72;
   return hash2D(mx, mz, 919) < 0.36;
 }
@@ -428,7 +448,12 @@ export function getCityInfo(mx: number, mz: number): { code: string; name: strin
   if (mx === -1 && mz === 2) return { code: 'KLS', name: 'Kota Lereng Selatan (Dataran Tinggi)' };
   if (mx === -2 && mz === 2) return { code: 'KPB', name: 'Kota Puncak Barat (Dataran Tinggi)' };
   if (mx === 1 && mz === 3) return { code: 'KPT', name: 'Kota Puncak Tenggara (Dataran Tinggi)' };
-  if (mx === -2 && mz === -2) return { code: 'KPS', name: 'Kota Puncak Salju (Dataran Tinggi)' };
+  if (mx === -2 && mz === -2) return { code: 'KPS', name: 'Kota Puncak Salju (Dataran Tinggi Salju)' };
+  if (mx === 2 && mz === -2) return { code: 'KPST', name: 'Kota Puncak Salju Timur (Dataran Tinggi Salju)' };
+  if (mx === -1 && mz === -3) return { code: 'KPSU', name: 'Kota Pegunungan Salju Barat (Dataran Tinggi Salju)' };
+  if (mx === 1 && mz === -3) return { code: 'KPSA', name: 'Kota Pegunungan Salju Timur (Dataran Tinggi Salju)' };
+  if (mx === -2 && mz === 0) return { code: 'KBS', name: 'Kota Bukit Salju Barat (Dataran Tinggi Salju)' };
+  if (mx === 3 && mz === -2) return { code: 'KLST', name: 'Dataran Tinggi Salju Timur' };
   if (mx === 3 && mz === 1) return { code: 'MT1', name: 'Metropolis Timur' };
   if (mx === -3 && mz === 1) return { code: 'MB1', name: 'Metropolis Barat' };
   if (mx === 0 && mz === 4) return { code: 'MS1', name: 'Metropolis Selatan' };
@@ -2400,7 +2425,11 @@ export function getMacroBiome(mx: number, mz: number): MacroBiome {
     (mx === -1 && mz === 2) ||
     (mx === -2 && mz === 2) ||
     (mx === 1 && mz === 3) ||
-    (mx === -2 && mz === -2)
+    (mx === -2 && mz === -2) ||
+    (mx === 2 && mz === -2) ||
+    (mx === -1 && mz === -3) ||
+    (mx === 1 && mz === -3) ||
+    (mx === -2 && mz === 0)
   ) {
     return 'city';
   }
@@ -2794,6 +2823,24 @@ export interface MountainTrailDef {
   bridgeYaw: number;
   bridgeDeckY: number;
   baseHighY: number;
+}
+
+export interface HighlandNatureSpotDef {
+  id: string;
+  kind: 'camping' | 'sakura';
+  mx: number;
+  mz: number;
+  cityCode: string;
+  cityName: string;
+  title: string;
+  isSnow: boolean;
+  x: number;
+  z: number;
+  baseY: number;
+  radius: number;
+  facingYaw: number;
+  streamX: number;
+  streamZ: number;
 }
 
 export interface PlantationDef {
@@ -3332,6 +3379,147 @@ export function getMountainFootbridgeHeight(x: number, z: number): number {
     return tr.bridgeDeckY + arch + 0.14;
   }
   return 0;
+}
+
+const highlandNatureSpotCache = new Map<string, HighlandNatureSpotDef[]>();
+
+/**
+ * Generates riverside Highland Camping Grounds and Highland Sakura Blossom Parks
+ * nestled beside highland mountain streams (both green and snowy highlands).
+ * NOTE: Never calls getTerrainHeight() to avoid circular recursion.
+ */
+export function getHighlandNatureSpotsForCell(mx: number, mz: number): HighlandNatureSpotDef[] {
+  if (!isHighlandMacroCell(mx, mz)) return [];
+  const key = `${mx},${mz}`;
+  const cached = highlandNatureSpotCache.get(key);
+  if (cached) return cached;
+
+  const trail = getMountainTrailForCell(mx, mz);
+  if (!trail) {
+    highlandNatureSpotCache.set(key, []);
+    return [];
+  }
+
+  const cell = getMacroCellData(mx, mz);
+  const cInfo = getCityInfo(mx, mz);
+  const isSnow = isSnowMacroCell(mx, mz);
+  const cellCx = mx * CELL_SIZE;
+  const cellCz = mz * CELL_SIZE;
+  const minHubDist = cell.biome === 'city' ? 114 : 60;
+
+  // Stream tangent vector (streamA -> streamB) and perpendicular bank vector
+  const sdx = trail.streamB.x - trail.streamA.x;
+  const sdz = trail.streamB.z - trail.streamA.z;
+  const sLen = Math.hypot(sdx, sdz) || 1;
+  const sux = sdx / sLen;
+  const suz = sdz / sLen;
+  const bpx = -suz;
+  const bpz = sux;
+
+  // Candidate bank positions flanking the highland river/stream (near streamA, streamB, and upper/lower banks)
+  const candidates: { px: number; pz: number; sx: number; sz: number }[] = [
+    // Bank quadrants flanking streamA & streamB (12-16m from stream bank, clear of trail & bridge)
+    { px: trail.streamA.x + bpx * 12.8 - sux * 2.5, pz: trail.streamA.z + bpz * 12.8 - suz * 2.5, sx: trail.streamA.x, sz: trail.streamA.z },
+    { px: trail.streamB.x - bpx * 12.8 + sux * 2.5, pz: trail.streamB.z - bpz * 12.8 + suz * 2.5, sx: trail.streamB.x, sz: trail.streamB.z },
+    { px: trail.streamA.x - bpx * 12.8 - sux * 2.5, pz: trail.streamA.z - bpz * 12.8 - suz * 2.5, sx: trail.streamA.x, sz: trail.streamA.z },
+    { px: trail.streamB.x + bpx * 12.8 + sux * 2.5, pz: trail.streamB.z + bpz * 12.8 + suz * 2.5, sx: trail.streamB.x, sz: trail.streamB.z },
+    // Extended riverside meadows slightly beyond stream tips
+    { px: trail.streamA.x - sux * 13.5 + bpx * 7.5, pz: trail.streamA.z - suz * 13.5 + bpz * 7.5, sx: trail.streamA.x, sz: trail.streamA.z },
+    { px: trail.streamB.x + sux * 13.5 - bpx * 7.5, pz: trail.streamB.z + suz * 13.5 - bpz * 7.5, sx: trail.streamB.x, sz: trail.streamB.z },
+    { px: trail.streamA.x - sux * 13.5 - bpx * 7.5, pz: trail.streamA.z - suz * 13.5 - bpz * 7.5, sx: trail.streamA.x, sz: trail.streamA.z },
+    { px: trail.streamB.x + sux * 13.5 + bpx * 7.5, pz: trail.streamB.z + suz * 13.5 + bpz * 7.5, sx: trail.streamB.x, sz: trail.streamB.z },
+  ];
+
+  // Rotate starting order deterministically per cell so camping & sakura vary nicely across highlands
+  const startRot = Math.floor(hash2D(mx, mz, 933) * 4);
+  const firstKind: 'camping' | 'sakura' = hash2D(mx, mz, 937) < 0.5 ? 'camping' : 'sakura';
+  const targetKinds: ('camping' | 'sakura')[] = [firstKind, firstKind === 'camping' ? 'sakura' : 'camping'];
+
+  const spots: HighlandNatureSpotDef[] = [];
+  const baseY = trail.bridgeDeckY - 0.05; // Flush riverside terrace ~0.29m above highland stream water
+
+  const isSpotClear = (px: number, pz: number): boolean => {
+    if (Math.abs(px - cellCx) > 138 || Math.abs(pz - cellCz) > 138) return false;
+    if (Math.abs(px - cell.hubX) < minHubDist && Math.abs(pz - cell.hubZ) < minHubDist) return false;
+    if (getHighlandCoverage(px, pz) < 0.8) return false;
+    const mask = getProceduralRoadAndLakeMask(px, pz);
+    if (mask.roadDist < 15.0 || mask.lakeDepth > 0.01) return false;
+    if (
+      getMinDistToRailLoop(px, pz) < 22 ||
+      getInterCityRiverDepth(px, pz) > 0.01 ||
+      getSmallCityRiverInfo(px, pz).depth > 0.01 ||
+      getSeaLakeInfo(px, pz).sea
+    ) {
+      return false;
+    }
+    const tf = getMountainTrailFieldInfo(px, pz);
+    if (tf.trailDist < 10.5 || tf.streamDist < 8.8) return false;
+    for (const existing of spots) {
+      if (Math.hypot(px - existing.x, pz - existing.z) < 25.5) return false;
+    }
+    return true;
+  };
+
+  for (let ki = 0; ki < targetKinds.length; ki++) {
+    const kind = targetKinds[ki];
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const cand = candidates[(ci + startRot + ki * 2) % candidates.length];
+      if (!isSpotClear(cand.px, cand.pz)) continue;
+      const facingYaw = Math.atan2(cand.sx - cand.px, cand.sz - cand.pz);
+      const title =
+        kind === 'camping'
+          ? isSnow
+            ? `Perkemahan Sungai Salju ${cInfo.code}`
+            : `Perkemahan Sungai ${cInfo.name}`
+          : isSnow
+            ? `Taman Sakura Salju ${cInfo.code}`
+            : `Taman Sakura ${cInfo.name}`;
+      spots.push({
+        id: `hspot_${kind}_${mx}_${mz}`,
+        kind,
+        mx,
+        mz,
+        cityCode: cInfo.code,
+        cityName: cInfo.name,
+        title,
+        isSnow,
+        x: cand.px,
+        z: cand.pz,
+        baseY,
+        radius: 10.6,
+        facingYaw,
+        streamX: cand.sx,
+        streamZ: cand.sz,
+      });
+      break;
+    }
+  }
+
+  if (highlandNatureSpotCache.size > 180) {
+    const first = highlandNatureSpotCache.keys().next().value;
+    if (first) highlandNatureSpotCache.delete(first);
+  }
+  highlandNatureSpotCache.set(key, spots);
+  return spots;
+}
+
+export function getHighlandNatureSpotsInBounds(cx: number, cz: number, span = 1400): HighlandNatureSpotDef[] {
+  const res: HighlandNatureSpotDef[] = [];
+  const minMx = Math.floor((cx - span) / CELL_SIZE);
+  const maxMx = Math.ceil((cx + span) / CELL_SIZE);
+  const minMz = Math.floor((cz - span) / CELL_SIZE);
+  const maxMz = Math.ceil((cz + span) / CELL_SIZE);
+  for (let mz = minMz; mz <= maxMz; mz++) {
+    for (let mx = minMx; mx <= maxMx; mx++) {
+      const list = getHighlandNatureSpotsForCell(mx, mz);
+      for (const sp of list) {
+        if (Math.hypot(sp.x - cx, sp.z - cz) <= span + 180) {
+          res.push(sp);
+        }
+      }
+    }
+  }
+  return res;
 }
 
 export function getPlantationForCell(mx: number, mz: number): PlantationDef | null {
@@ -4008,28 +4196,58 @@ export function getTerrainHeight(x: number, z: number): number {
     plantFlat = smoothstep(15.5, 25.5, pDist);
   }
 
-  // Mountain Hiking Trail Ridge + Stream Carving inside Highland Cells
+  // Mountain Hiking Trail Ridge + Stream Carving + Riverside Camping & Sakura Terrace Pads inside Highland Cells
   const trailField = getMountainTrailFieldInfo(x, z);
+  const natureSpots = getHighlandNatureSpotsForCell(mx, mz);
+  let natureSpotBlend = 0;
+  let natureSpotTargetY = highlandBaseY;
+  for (let ni = 0; ni < natureSpots.length; ni++) {
+    const sp = natureSpots[ni];
+    const nd = Math.hypot(x - sp.x, z - sp.z);
+    if (nd < sp.radius + 7.5) {
+      const b = 1 - smoothstep(sp.radius, sp.radius + 7.5, nd);
+      if (b > natureSpotBlend) {
+        natureSpotBlend = b;
+        natureSpotTargetY = sp.baseY;
+      }
+    }
+  }
+
+  let computedTerrainY: number | null = null;
   if (trailField.trail) {
     const ridgeBase = highlandBaseY + trailField.trailElevOffset * trailField.hillEnvelope;
     if (trailField.streamDepth > 0.02) {
       return THREE.MathUtils.lerp(ridgeBase, trailField.streamWaterY - 0.72, trailField.streamDepth);
     }
-    if (trailField.trailDist < 3.6) {
-      return ridgeBase;
+    if (natureSpotBlend >= 0.999) {
+      return natureSpotTargetY;
     }
-    if (trailField.hillEnvelope > 0.02) {
+    if (trailField.trailDist < 3.6) {
+      computedTerrainY = ridgeBase;
+    } else if (trailField.hillEnvelope > 0.02) {
       const roadMaskT = smoothstep(13.5, 24, roadDist);
       const railMaskT = smoothstep(12, 24, railDist);
       const blendT = trailField.hillEnvelope * Math.min(roadMaskT, railMaskT) * plantFlat;
-      return THREE.MathUtils.lerp(highlandBaseY, ridgeBase, blendT);
+      computedTerrainY = THREE.MathUtils.lerp(highlandBaseY, ridgeBase, blendT);
     }
+  } else if (natureSpotBlend >= 0.999) {
+    return natureSpotTargetY;
+  }
+
+  if (computedTerrainY !== null) {
+    return natureSpotBlend > 0.001
+      ? THREE.MathUtils.lerp(computedTerrainY, natureSpotTargetY, natureSpotBlend)
+      : computedTerrainY;
   }
 
   const roadMask = smoothstep(13.5, 29, roadDist);
   const railMask = smoothstep(12, 26, railDist);
   const flatMask = Math.min(roadMask, railMask, plantFlat, cityFlatMask);
-  if (flatMask <= 0.001) return highlandBaseY;
+  if (flatMask <= 0.001) {
+    return natureSpotBlend > 0.001
+      ? THREE.MathUtils.lerp(highlandBaseY, natureSpotTargetY, natureSpotBlend)
+      : highlandBaseY;
+  }
 
   // Biome-driven elevation amplitude
   const w1 = Math.sin(x * 0.011) * Math.cos(z * 0.012);
@@ -4046,7 +4264,8 @@ export function getTerrainHeight(x: number, z: number): number {
   if (isHigh) amp = Math.max(amp, 4.6);
 
   const hills = Math.max(0, (w1 + w2 + 0.58) * amp + w3 * 2.1);
-  return highlandBaseY + hills * flatMask;
+  const finalY = highlandBaseY + hills * flatMask;
+  return natureSpotBlend > 0.001 ? THREE.MathUtils.lerp(finalY, natureSpotTargetY, natureSpotBlend) : finalY;
 }
 
 const terrainChunkGridCache = new Map<string, Float32Array>();
@@ -4221,6 +4440,128 @@ export function getDynamicBusStopForCell(mx: number, mz: number): BusStopDestina
   }
   dynamicBusStopCache.set(key, result);
   return result;
+}
+
+/**
+ * Resolves a safe, drivable BusStopDestination for ANY macro cell (mx, mz) anywhere on the infinite world map,
+ * allowing fast Bus World-Map transport even to faraway cities, Metropolises, and Snowy Highlands whose chunks
+ * have not been streamed yet.
+ */
+export function resolveBusDestinationForCell(mx: number, mz: number): BusStopDestination {
+  if (mx === 0 && mz === 0) return CORE_BUS_DESTINATIONS[0];
+  const cell = getMacroCellData(mx, mz);
+  const cInfo = getCityInfo(mx, mz);
+
+  // 1. Prefer curated static terminal/stop in this macro cell
+  const staticStop = CORE_BUS_DESTINATIONS.find(
+    (d) => d.cityCode !== 'K0' && Math.hypot(d.x - cell.hubX, d.z - cell.hubZ) < 110
+  );
+  if (staticStop) return staticStop;
+
+  // 2. Prefer procedural cell bus stop if valid
+  const dynStop = getDynamicBusStopForCell(mx, mz);
+  if (dynStop) return dynStop;
+
+  // 3. Fallback: pick closest safe road segment point inside this macro cell (never inside buildings or water)
+  const isMetro = isMetropolitanMacroCell(mx, mz);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const rp = sampleNearbyRoadPoint(cell.hubX, cell.hubZ, 4, 115, mx * 41 + mz * 23 + attempt * 67, false);
+    if (
+      rp &&
+      getInterCityRiverDepth(rp.x, rp.z) < 0.02 &&
+      getSmallCityRiverInfo(rp.x, rp.z).depth < 0.02 &&
+      getWaterSurfaceAndDepth(rp.x, rp.z).depth === 0 &&
+      !getSeaLakeInfo(rp.x, rp.z).sea
+    ) {
+      return {
+        id: `bus_world_${mx}_${mz}`,
+        cityCode: cInfo.code,
+        cityName: cInfo.name,
+        name: isMetro ? `Terminal ${cInfo.name}` : `Halte ${cInfo.name}`,
+        category: cell.biome === 'city' ? 'terminal' : cell.biome === 'lake' ? 'danau' : 'layanan',
+        x: rp.x,
+        z: rp.z,
+        busX: rp.x,
+        busZ: rp.z,
+        busYaw: rp.yaw,
+        isTerminal: cell.biome === 'city',
+      };
+    }
+  }
+
+  return {
+    id: `bus_world_${mx}_${mz}`,
+    cityCode: cInfo.code,
+    cityName: cInfo.name,
+    name: isMetro ? `Terminal ${cInfo.name}` : `Halte ${cInfo.name}`,
+    category: cell.biome === 'city' ? 'terminal' : 'layanan',
+    x: cell.hubX,
+    z: cell.hubZ - 14.2,
+    busX: cell.hubX,
+    busZ: cell.hubZ - 18.6,
+    busYaw: Math.PI / 2,
+    isTerminal: cell.biome === 'city',
+  };
+}
+
+/**
+ * Resolves a safe roadside BusStopDestination closest to any clicked world coordinate (wx, wz)
+ * on the Bus World Map (cities, landmarks, highland camping/sakura parks, distant metropolises).
+ */
+export function resolveBusDestinationAtCoords(
+  wx: number,
+  wz: number,
+  customName?: string,
+  customCategory?: BusStopDestination['category']
+): BusStopDestination {
+  // If user clicked close to a curated core bus stop, snap cleanly to it
+  let bestCore: BusStopDestination | null = null;
+  let bestCoreD = 42;
+  for (const d of CORE_BUS_DESTINATIONS) {
+    const dist = Math.hypot(d.x - wx, d.z - wz);
+    if (dist < bestCoreD) {
+      bestCoreD = dist;
+      bestCore = d;
+    }
+  }
+  if (bestCore) return bestCore;
+
+  const { mx, mz } = getMacroCellCoords(wx, wz);
+  const cInfo = getCityInfo(mx, mz);
+
+  // If clicking near a macro cell's downtown hub, prefer that cell's official terminal/stop
+  const cell = getMacroCellData(mx, mz);
+  if (!customName && Math.hypot(wx - cell.hubX, wz - cell.hubZ) < 95) {
+    return resolveBusDestinationForCell(mx, mz);
+  }
+
+  // Otherwise snap to nearest dry road near (wx, wz) so the bus arrives right near the chosen spot
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const rp = sampleNearbyRoadPoint(wx, wz, 2, 125, Math.round(wx) * 13 + Math.round(wz) * 7 + attempt * 59, false);
+    if (
+      rp &&
+      getInterCityRiverDepth(rp.x, rp.z) < 0.02 &&
+      getSmallCityRiverInfo(rp.x, rp.z).depth < 0.02 &&
+      getWaterSurfaceAndDepth(rp.x, rp.z).depth === 0 &&
+      !getSeaLakeInfo(rp.x, rp.z).sea
+    ) {
+      return {
+        id: `bus_map_${Math.round(rp.x)}_${Math.round(rp.z)}`,
+        cityCode: cInfo.code,
+        cityName: cInfo.name,
+        name: customName || `Halte ${cInfo.name}`,
+        category: customCategory || (cell.biome === 'city' ? 'terminal' : 'layanan'),
+        x: rp.x,
+        z: rp.z,
+        busX: rp.x,
+        busZ: rp.z,
+        busYaw: rp.yaw,
+        isTerminal: cell.biome === 'city' && !customName,
+      };
+    }
+  }
+
+  return resolveBusDestinationForCell(mx, mz);
 }
 
 function isPointInBusStopFrontage(px: number, pz: number, dest: BusStopDestination): boolean {
@@ -4797,6 +5138,8 @@ interface LoadedChunk {
   elevators: ElevatorDef[];
   amusementParks: AmusementParkAnimRefs[];
   busStops: BusStopDestination[];
+  campfireFlames: THREE.Group[];
+  sakuraSpots: HighlandNatureSpotDef[];
   disposables: THREE.BufferGeometry[];
   hasWater: boolean;
 }
@@ -4827,6 +5170,8 @@ export class ChunkManager {
   private activeElevatorsCache: ElevatorDef[] = [];
   private activeAmusementParksCache: AmusementParkAnimRefs[] = [];
   private activeBusStopsCache: BusStopDestination[] = [];
+  private activeCampfireFlamesCache: THREE.Group[] = [];
+  private activeSakuraSpotsCache: HighlandNatureSpotDef[] = [];
   private isMobile: boolean;
   private loadRadius: number;
   private unloadRadius: number;
@@ -5285,6 +5630,8 @@ export class ChunkManager {
     const nextElevators: ElevatorDef[] = [];
     const nextParks: AmusementParkAnimRefs[] = [];
     const nextBusStops: BusStopDestination[] = [];
+    const nextCampfires: THREE.Group[] = [];
+    const nextSakuraSpots: HighlandNatureSpotDef[] = [];
     for (const chunk of this.loadedChunks.values()) {
       for (const c of chunk.colliders) nextColliders.push(c);
       for (const room of chunk.interiors) nextInteriors.push(room);
@@ -5293,6 +5640,8 @@ export class ChunkManager {
       for (const el of chunk.elevators) nextElevators.push(el);
       for (const pk of chunk.amusementParks) nextParks.push(pk);
       for (const bs of chunk.busStops) nextBusStops.push(bs);
+      for (const fl of chunk.campfireFlames) nextCampfires.push(fl);
+      for (const sp of chunk.sakuraSpots) nextSakuraSpots.push(sp);
     }
     this.activeCollidersCache = nextColliders;
     this.activeInteriorsCache = nextInteriors;
@@ -5301,6 +5650,8 @@ export class ChunkManager {
     this.activeElevatorsCache = nextElevators;
     this.activeAmusementParksCache = nextParks;
     this.activeBusStopsCache = nextBusStops;
+    this.activeCampfireFlamesCache = nextCampfires;
+    this.activeSakuraSpotsCache = nextSakuraSpots;
   }
 
   public getActiveColliders(): ColliderBox[] {
@@ -5331,6 +5682,14 @@ export class ChunkManager {
     return this.activeBusStopsCache;
   }
 
+  public getActiveCampfireFlames(): THREE.Group[] {
+    return this.activeCampfireFlamesCache;
+  }
+
+  public getActiveSakuraSpots(): HighlandNatureSpotDef[] {
+    return this.activeSakuraSpotsCache;
+  }
+
   public getLoadedChunkCount(): number {
     return this.loadedChunks.size;
   }
@@ -5344,6 +5703,8 @@ export class ChunkManager {
     const elevators: ElevatorDef[] = [];
     const amusementParks: AmusementParkAnimRefs[] = [];
     const busStops: BusStopDestination[] = [];
+    const campfireFlames: THREE.Group[] = [];
+    const sakuraSpots: HighlandNatureSpotDef[] = [];
     const dynamicRoots = new Set<THREE.Object3D>();
     const disposables: THREE.BufferGeometry[] = [];
     let hasWater = false;
@@ -5419,6 +5780,27 @@ export class ChunkManager {
         if (snowCov > 0.01) {
           snowTmp.lerpColors(colSnowHigh, colSnowRock, smoothstep(12.0, 19.0, wy) * 0.5);
           tmpCol.lerp(snowTmp, snowCov * 0.92);
+        }
+        // Soft blossom/meadow tint on Highland Riverside Sakura Parks & Camping Pads
+        const { mx: hMx, mz: hMz } = getMacroCellCoords(wx, wz);
+        const hSpots = getHighlandNatureSpotsForCell(hMx, hMz);
+        for (let hi = 0; hi < hSpots.length; hi++) {
+          const sp = hSpots[hi];
+          const hd = Math.hypot(wx - sp.x, wz - sp.z);
+          if (hd < sp.radius + 3.0) {
+            const m = 1 - smoothstep(sp.radius - 1.5, sp.radius + 3.0, hd);
+            if (sp.kind === 'sakura') {
+              snowTmp.setHex(snowCov > 0.45 ? 0xfce7f3 : 0x5ba868);
+              tmpCol.lerp(snowTmp, m * 0.72);
+              if (Math.sin(wx * 0.25) * Math.cos(wz * 0.25) > 0.1) {
+                snowTmp.setHex(0xf9a8d4);
+                tmpCol.lerp(snowTmp, m * 0.35);
+              }
+            } else {
+              snowTmp.setHex(snowCov > 0.45 ? 0xe2e8f0 : 0x4b7f44);
+              tmpCol.lerp(snowTmp, m * 0.65);
+            }
+          }
         }
       } else if (wy > 10.5) {
         tmpCol.lerpColors(colHighland, colRock, smoothstep(10.5, 17, wy));
@@ -7182,6 +7564,260 @@ export class ChunkManager {
       }
     }
 
+    // 4b-4. Highland Riverside Camping Grounds & Sakura Blossom Parks (Perkemahan & Taman Bunga Sakura Dataran Tinggi)
+    const highlandSpots = getHighlandNatureSpotsForCell(mx, mz);
+    for (const spot of highlandSpots) {
+      if (spot.x < startX || spot.x >= endX || spot.z < startZ || spot.z >= endZ) continue;
+      const py = spot.baseY;
+      const spotGroup = new THREE.Group();
+      const padMat = getPBRMat(
+        spot.kind === 'sakura' ? 'hSakuraPad' : 'hCampPad',
+        spot.kind === 'sakura' ? 0xe7e5e4 : spot.isSnow ? 0xdbeafe : 0x6b5b43,
+        0.85,
+        0.04
+      );
+      const padRimMat = getPBRMat(
+        spot.kind === 'sakura' ? 'hSakuraRim' : 'hCampRim',
+        spot.kind === 'sakura' ? 0xf9a8d4 : 0x854d0e,
+        0.72,
+        0.05
+      );
+
+      const rimGeo = new THREE.CylinderGeometry(spot.radius + 0.45, spot.radius + 0.85, 0.14, 20);
+      const padGeo = new THREE.CylinderGeometry(spot.radius, spot.radius + 0.25, 0.18, 20);
+      disposables.push(rimGeo, padGeo);
+      const rimMesh = new THREE.Mesh(rimGeo, padRimMat);
+      rimMesh.position.set(spot.x, py + 0.05, spot.z);
+      rimMesh.receiveShadow = true;
+      const padMesh = new THREE.Mesh(padGeo, padMat);
+      padMesh.position.set(spot.x, py + 0.08, spot.z);
+      padMesh.receiveShadow = true;
+      spotGroup.add(rimMesh, padMesh);
+
+      walkables.push({
+        shape: 'circle',
+        centerX: spot.x,
+        centerZ: spot.z,
+        radius: spot.radius + 0.3,
+        minX: spot.x - spot.radius - 0.3,
+        maxX: spot.x + spot.radius + 0.3,
+        minZ: spot.z - spot.radius - 0.3,
+        maxZ: spot.z + spot.radius + 0.3,
+        topY: py + 0.17,
+      });
+      landmarkBoxes.push({
+        minX: spot.x - spot.radius - 1.5,
+        maxX: spot.x + spot.radius + 1.5,
+        minZ: spot.z - spot.radius - 1.5,
+        maxZ: spot.z + spot.radius + 1.5,
+      });
+
+      // Entrance bilingual signboard facing the highland river/trail
+      const signAng = spot.facingYaw + 0.45;
+      const signX = spot.x + Math.sin(signAng) * (spot.radius - 1.1);
+      const signZ = spot.z + Math.cos(signAng) * (spot.radius - 1.1);
+      const signPostGeo = new THREE.CylinderGeometry(0.09, 0.11, 2.5, 6);
+      const signBoardGeo = new THREE.BoxGeometry(3.2, 0.96, 0.14);
+      disposables.push(signPostGeo, signBoardGeo);
+      const sPost = new THREE.Mesh(signPostGeo, this.woodMat);
+      sPost.position.set(signX, py + 1.25, signZ);
+      const sMat = getBilingualSignMaterial(
+        `hspot_sign_${spot.id}`,
+        spot.kind === 'camping'
+          ? spot.isSnow
+            ? 'PERKEMAHAN SALJU SUNGAI'
+            : 'PERKEMAHAN DATARAN TINGGI'
+          : spot.isSnow
+            ? 'TAMAN SAKURA SALJU'
+            : 'TAMAN BUNGA SAKURA',
+        spot.kind === 'camping' ? 'HIGHLAND RIVER CAMPING' : 'HIGHLAND SAKURA PARK',
+        spot.kind === 'camping' ? '#0f766e' : '#db2777'
+      );
+      const sBoard = new THREE.Mesh(signBoardGeo, sMat);
+      sBoard.position.set(signX, py + 2.35, signZ);
+      sBoard.rotation.y = spot.facingYaw;
+      spotGroup.add(sPost, sBoard);
+
+      if (spot.kind === 'camping') {
+        // Central glowing campfire with animated flames kept directly under chunk group as dynamicRoot
+        const fireRes = createCampfireGroup();
+        fireRes.group.position.set(spot.x, py + 0.16, spot.z);
+        group.add(fireRes.group);
+        dynamicRoots.add(fireRes.group);
+        campfireFlames.push(fireRes.flameGroup);
+        colliders.push({
+          minX: spot.x - 1.15,
+          maxX: spot.x + 1.15,
+          minZ: spot.z - 1.15,
+          maxZ: spot.z + 1.15,
+          minY: py,
+          maxY: py + 1.8,
+          tag: 'campfire',
+        });
+
+        // 3 rustic wooden log benches around the campfire (all interactive via E!)
+        const logSeatGeo = new THREE.CylinderGeometry(0.24, 0.26, 2.1, 8);
+        disposables.push(logSeatGeo);
+        for (let li = 0; li < 3; li++) {
+          const lAng = spot.facingYaw + (li * Math.PI * 2) / 3 + 0.35;
+          const lx = spot.x + Math.sin(lAng) * 2.9;
+          const lz = spot.z + Math.cos(lAng) * 2.9;
+          const seat = new THREE.Mesh(logSeatGeo, this.woodMat);
+          seat.rotation.z = Math.PI / 2;
+          seat.rotation.y = lAng;
+          seat.position.set(lx, py + 0.38, lz);
+          spotGroup.add(seat);
+          interactZones.push({
+            id: `zone_hcamp_log_${spot.id}_${li}`,
+            label: `Batang Kayu Api Unggun (${spot.cityCode}) - Tekan (E) untuk Duduk`,
+            type: 'park_bench',
+            x: lx,
+            y: py + 0.65,
+            z: lz,
+            seatYaw: Math.atan2(spot.x - lx, spot.z - lz),
+            radius: 2.8,
+          });
+        }
+
+        // 3 colorful enterable camping tents arranged around the back arc facing campfire & river
+        const tentPalette: [number, number][] = [
+          [0xea580c, 0xfef08a],
+          [0x059669, 0xd1fae5],
+          [0x0284c7, 0xe0f2fe],
+        ];
+        const tentArc = [-1.95, Math.PI, 1.95];
+        for (let ti = 0; ti < 3; ti++) {
+          const tAng = spot.facingYaw + tentArc[ti];
+          const tx = spot.x + Math.sin(tAng) * 6.8;
+          const tz = spot.z + Math.cos(tAng) * 6.8;
+          const tRotY = Math.atan2(spot.x - tx, spot.z - tz);
+          const [tCol, tTrim] = tentPalette[(ti + Math.abs(mx + mz)) % tentPalette.length];
+          const tent = createCampingTentMesh(tCol, tTrim);
+          tent.position.set(tx, py + 0.16, tz);
+          tent.rotation.y = tRotY;
+          spotGroup.add(tent);
+
+          const tCos = Math.cos(tRotY);
+          const tSin = Math.sin(tRotY);
+          const addTentWall = (lx: number, lz: number, rad: number) => {
+            const wx = tx + lx * tCos + lz * tSin;
+            const wz = tz - lx * tSin + lz * tCos;
+            colliders.push({
+              minX: wx - rad,
+              maxX: wx + rad,
+              minZ: wz - rad,
+              maxZ: wz + rad,
+              minY: py,
+              maxY: py + 2.6,
+              tag: 'camping_tent_wall',
+            });
+          };
+          for (const lz of [-1.45, -0.35, 0.75]) {
+            addTentWall(-1.92, lz, 0.26);
+            addTentWall(1.92, lz, 0.26);
+          }
+          for (const lx of [-1.15, 0, 1.15]) {
+            addTentWall(lx, -1.92, 0.34);
+          }
+          interiors.push({
+            minX: tx - 1.65,
+            maxX: tx + 1.65,
+            minZ: tz - 1.65,
+            maxZ: tz + 1.65,
+            floorY: py + 0.16,
+            ceilingY: py + 2.75,
+            name: `Tenda Perkemahan ${spot.cityCode} #${ti + 1}`,
+          });
+          interactZones.push({
+            id: `zone_hcamp_bed_${spot.id}_${ti}`,
+            label: `Tenda Kemah Dataran Tinggi #${ti + 1} - Tekan (E) untuk Tidur Malam -> Pagi`,
+            type: 'bed',
+            x: tx + Math.sin(tRotY) * 0.4,
+            y: py + 0.2,
+            z: tz + Math.cos(tRotY) * 0.4,
+            radius: 3.5,
+          });
+        }
+      } else {
+        // Highland Sakura Blossom Park (Taman Bunga Sakura Dataran Tinggi)
+        sakuraSpots.push(spot);
+        const sPetalGroundMat = getPBRMat('hSakuraPetal', 0xfbcfe8, 0.85, 0.02);
+        const sPondMat = getPBRMat('hSakuraPond', spot.isSnow ? 0x7dd3fc : 0x38bdf8, 0.2, 0.15);
+
+        // Central ornamental blossom fountain basin
+        const basinRimGeo = new THREE.CylinderGeometry(2.65, 2.95, 0.48, 16);
+        const basinWaterGeo = new THREE.CylinderGeometry(2.25, 2.25, 0.38, 16);
+        const petalGeo = new THREE.CircleGeometry(2.85, 10);
+        disposables.push(basinRimGeo, basinWaterGeo, petalGeo);
+        const basinRim = new THREE.Mesh(basinRimGeo, padRimMat);
+        basinRim.position.set(spot.x, py + 0.36, spot.z);
+        const basinWater = new THREE.Mesh(basinWaterGeo, sPondMat);
+        basinWater.position.set(spot.x, py + 0.44, spot.z);
+        spotGroup.add(basinRim, basinWater);
+        colliders.push({
+          minX: spot.x - 2.7,
+          maxX: spot.x + 2.7,
+          minZ: spot.z - 2.7,
+          maxZ: spot.z + 2.7,
+          minY: py,
+          maxY: py + 1.2,
+          tag: 'sakura_pond',
+        });
+
+        // 8 Lush Sakura Blossom Trees framing the riverside terrace with pink petal carpets
+        for (let si = 0; si < 8; si++) {
+          const ang = spot.facingYaw + (si / 8) * Math.PI * 2 + 0.22;
+          const dist = si % 2 === 0 ? 7.8 : 9.4;
+          const sx = spot.x + Math.cos(ang) * dist;
+          const sz = spot.z + Math.sin(ang) * dist;
+          const sc = 0.92 + (si % 3) * 0.1;
+          const sTree = createSakuraTreeGroup(sc);
+          sTree.position.set(sx, py + 0.12, sz);
+          sTree.rotation.y = si * 1.15;
+          spotGroup.add(sTree);
+
+          const carpet = new THREE.Mesh(petalGeo, sPetalGroundMat);
+          carpet.rotation.x = -Math.PI / 2;
+          carpet.position.set(sx, py + 0.185, sz);
+          spotGroup.add(carpet);
+
+          colliders.push({
+            minX: sx - 0.45,
+            maxX: sx + 0.45,
+            minZ: sz - 0.45,
+            maxZ: sz + 0.45,
+            minY: py,
+            maxY: py + 5.0,
+            tag: 'tree',
+          });
+        }
+
+        // 3 Interactive Sakura Park Benches facing the central pond & highland river
+        for (let bi = 0; bi < 3; bi++) {
+          const bAng = spot.facingYaw + (bi * Math.PI * 2) / 3 + 0.7;
+          const bx = spot.x + Math.sin(bAng) * 4.8;
+          const bz = spot.z + Math.cos(bAng) * 4.8;
+          const bRotY = Math.atan2(spot.x - bx, spot.z - bz);
+          const bench = createParkBenchMesh(0xb45309);
+          bench.position.set(bx, py + 0.16, bz);
+          bench.rotation.y = bRotY;
+          spotGroup.add(bench);
+          interactZones.push({
+            id: `zone_hsakura_bench_${spot.id}_${bi}`,
+            label: `Bangku Taman Sakura ${spot.cityCode} - Tekan (E) untuk Duduk`,
+            type: 'park_bench',
+            x: bx,
+            y: py + 0.68,
+            z: bz,
+            seatYaw: bRotY,
+            radius: 3.0,
+          });
+        }
+      }
+
+      group.add(spotGroup);
+    }
+
     // 4c. Outer Bus Terminals & Halte Bus (CORE_BUS_DESTINATIONS + procedural city/village/lake stops)
     if (!isCoreChunk) {
       for (const dest of CORE_BUS_DESTINATIONS) {
@@ -8128,7 +8764,23 @@ export class ChunkManager {
     // Batch all static chunk meshes by material into merged draw calls (keep dynamicRoots unmerged!)
     this.mergeChunkStaticMeshes(group, disposables, dynamicRoots);
 
-    return { key, cx, cz, group, colliders, interiors, walkables, interactZones, elevators, amusementParks, busStops, disposables, hasWater };
+    return {
+      key,
+      cx,
+      cz,
+      group,
+      colliders,
+      interiors,
+      walkables,
+      interactZones,
+      elevators,
+      amusementParks,
+      busStops,
+      campfireFlames,
+      sakuraSpots,
+      disposables,
+      hasWater,
+    };
   }
 
   /**
@@ -9294,6 +9946,12 @@ export class ChunkManager {
     const pl = getPlantationForCell(pmx, pmz);
     if (pl && Math.abs(tx - pl.x) < 14 + margin && Math.abs(tz - pl.z) < 14 + margin) {
       return false;
+    }
+    const hSpots = getHighlandNatureSpotsForCell(pmx, pmz);
+    for (let hi = 0; hi < hSpots.length; hi++) {
+      if (Math.hypot(tx - hSpots[hi].x, tz - hSpots[hi].z) < hSpots[hi].radius + 2.5 + margin) {
+        return false;
+      }
     }
     // Keep curvy procedural roads & lakes clear (extra margin so tall tree canopies never overhang onto asphalt!)
     const { roadDist, lakeDepth } = getProceduralRoadAndLakeMask(tx, tz);

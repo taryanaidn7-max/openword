@@ -127,6 +127,7 @@ import {
   getWaterSurfaceAndDepth,
   isMetropolitanMacroCell,
   isSnowRegionAt,
+  resolveBusDestinationForCell,
   sampleCableCarAtDist,
   sampleExpressRailAtDist,
   sampleNearbyRoadPoint,
@@ -597,6 +598,7 @@ export class GameEngine {
   private snowSpriteTex: THREE.CanvasTexture | null = null;
   private sakuraPoints!: THREE.Points;
   private sakuraCoords!: Float32Array;
+  private activeSakuraZoneId = 'core_sakura';
   private sakuraPositions!: Float32Array;
   private sakuraSpeeds!: Float32Array;
   private sakuraPhases!: Float32Array;
@@ -6539,12 +6541,24 @@ export class GameEngine {
     this.emitHUD();
   }
 
-  public teleportBusToDestination(destId: string) {
-    const allStops = this.world.getAllActiveBusStops();
-    const dest: BusStopDestination =
-      allStops.find((d) => d.id === destId) ||
-      CORE_BUS_DESTINATIONS.find((d) => d.id === destId) ||
-      CORE_BUS_DESTINATIONS[0];
+  public teleportBusToDestination(destOrId: string | BusStopDestination) {
+    let dest: BusStopDestination | undefined;
+    if (typeof destOrId === 'string') {
+      const allStops = this.world.getAllActiveBusStops();
+      dest =
+        allStops.find((d) => d.id === destOrId) ||
+        CORE_BUS_DESTINATIONS.find((d) => d.id === destOrId);
+      if (!dest) {
+        const dynMatch = /^bus_(?:dyn|world)_(-?\d+)_(-?\d+)$/.exec(destOrId);
+        if (dynMatch) {
+          dest = resolveBusDestinationForCell(Number(dynMatch[1]), Number(dynMatch[2]));
+        } else {
+          dest = CORE_BUS_DESTINATIONS[0];
+        }
+      }
+    } else {
+      dest = destOrId;
+    }
     if (!dest) return;
 
     if (!this.tryPayTransitFare(TRANSIT_FARES.bus, 'Bus Transport')) {
@@ -11842,7 +11856,7 @@ export class GameEngine {
 
   private updateSakuraAndCampfires(dt: number, elapsed: number) {
     const cm = this.world.chunkManager;
-    // 1. Flicker Camping Area campfires gently only when chunk is active
+    // 1. Flicker Core Camping Area campfires + active Highland Riverside campfires
     const campMidX = (CAMPING_AREA_BOUNDS.minX + CAMPING_AREA_BOUNDS.maxX) * 0.5;
     const campMidZ = (CAMPING_AREA_BOUNDS.minZ + CAMPING_AREA_BOUNDS.maxZ) * 0.5;
     if (cm.isCoordInActiveChunk(campMidX, campMidZ, 0)) {
@@ -11854,22 +11868,68 @@ export class GameEngine {
         fl.rotation.y += dt * 1.6;
       }
     }
+    const chunkCampFlames = cm.getActiveCampfireFlames();
+    for (let i = 0; i < chunkCampFlames.length; i++) {
+      const fl = chunkCampFlames[i];
+      const flickerY = 0.86 + Math.sin(elapsed * 13.5 + (i + 7) * 2.1) * 0.18 + Math.sin(elapsed * 23 + i + 3) * 0.08;
+      const flickerXZ = 0.92 + Math.cos(elapsed * 10.2 + (i + 5) * 1.4) * 0.1;
+      fl.scale.set(flickerXZ, flickerY, flickerXZ);
+      fl.rotation.y += dt * 1.6;
+    }
 
-    // 2. Drifting & swirling falling cherry blossoms inside Taman Bunga Sakura (chunk-gated)
+    // 2. Drifting & swirling falling cherry blossoms inside Core Sakura Park OR nearest Highland Sakura Park
+    let zoneId: string | null = null;
+    let minX = SAKURA_PARK_BOUNDS.minX - 2;
+    let maxX = SAKURA_PARK_BOUNDS.maxX + 2;
+    let minZ = SAKURA_PARK_BOUNDS.minZ - 2;
+    let maxZ = SAKURA_PARK_BOUNDS.maxZ + 2;
+    let baseY = 0;
+
     const parkCx = (SAKURA_PARK_BOUNDS.minX + SAKURA_PARK_BOUNDS.maxX) * 0.5;
     const parkCz = (SAKURA_PARK_BOUNDS.minZ + SAKURA_PARK_BOUNDS.maxZ) * 0.5;
-    const nearSakura =
+    if (
       cm.isCoordInActiveChunk(parkCx, parkCz, 1) &&
-      Math.hypot(this.playerPos.x - parkCx, this.playerPos.z - parkCz) < 245;
+      Math.hypot(this.playerPos.x - parkCx, this.playerPos.z - parkCz) < 245
+    ) {
+      zoneId = 'core_sakura';
+    } else {
+      const activeHighlandSakuras = cm.getActiveSakuraSpots();
+      let bestDist = 140;
+      for (let i = 0; i < activeHighlandSakuras.length; i++) {
+        const sp = activeHighlandSakuras[i];
+        const d = Math.hypot(this.playerPos.x - sp.x, this.playerPos.z - sp.z);
+        if (d < bestDist) {
+          bestDist = d;
+          zoneId = sp.id;
+          const pad = sp.radius + 5;
+          minX = sp.x - pad;
+          maxX = sp.x + pad;
+          minZ = sp.z - pad;
+          maxZ = sp.z + pad;
+          baseY = sp.baseY;
+        }
+      }
+    }
+
+    const nearSakura = zoneId !== null;
     this.sakuraPoints.visible = nearSakura;
     if (!nearSakura) return;
 
-    const minX = SAKURA_PARK_BOUNDS.minX - 2;
-    const maxX = SAKURA_PARK_BOUNDS.maxX + 2;
     const spanX = maxX - minX;
-    const minZ = SAKURA_PARK_BOUNDS.minZ - 2;
-    const maxZ = SAKURA_PARK_BOUNDS.maxZ + 2;
     const spanZ = maxZ - minZ;
+
+    if (this.activeSakuraZoneId !== zoneId) {
+      this.activeSakuraZoneId = zoneId!;
+      for (let i = 0; i < this.sakuraCount; i++) {
+        const idx = i * 3;
+        const rx = minX + Math.random() * spanX;
+        const ry = baseY + 0.25 + Math.random() * 9.5;
+        const rz = minZ + Math.random() * spanZ;
+        this.sakuraCoords[idx] = rx;
+        this.sakuraCoords[idx + 1] = ry;
+        this.sakuraCoords[idx + 2] = rz;
+      }
+    }
 
     for (let i = 0; i < this.sakuraCount; i++) {
       const idx = i * 3;
@@ -11882,7 +11942,7 @@ export class GameEngine {
       else if (x > maxX) x -= spanX;
       if (z < minZ) z += spanZ;
       else if (z > maxZ) z -= spanZ;
-      if (y < 0.18) y = 9.2 + Math.random() * 1.2;
+      if (y < baseY + 0.18) y = baseY + 9.2 + Math.random() * 1.2;
 
       this.sakuraCoords[idx] = x;
       this.sakuraCoords[idx + 1] = y;
