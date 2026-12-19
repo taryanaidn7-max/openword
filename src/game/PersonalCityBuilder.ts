@@ -133,6 +133,7 @@ export const PERSONAL_CITY_SPAWN = {
 };
 
 export const PERSONAL_CITY_TUNNEL_TRIGGER = {
+  minZ: -156.0,
   maxZ: -121.5,
   halfWidth: 7.4,
 };
@@ -144,7 +145,9 @@ export const ADVENTURE_TUNNEL_SPAWN_EXIT = {
 };
 
 export const ADVENTURE_TUNNEL_TRIGGER = {
+  minX: -160.0,
   maxX: -140.5,
+  maxY: -2.0,
   centerZ: 72,
   halfWidth: 6.2,
 };

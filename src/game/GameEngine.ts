@@ -1172,13 +1172,16 @@ export class GameEngine {
 
       const shouldHideRig =
         this.hideCharacter ||
-        this.inTrain ||
-        this.inExpressTrain ||
-        this.inCableCar ||
+        ((this.inTrain || this.inExpressTrain || this.inCableCar) && this.cameraMode === 'hood') ||
         (this.inFerrisWheel && this.cameraMode !== 'far_chase') ||
-        (!this.ridingDriverUid && this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
+        (!this.ridingDriverUid &&
+          this.activeVehicle !== null &&
+          (!this.activeVehicle.hasOpenCabin ||
+            (this.activeVehicle.type === 'helicopter' && this.cameraMode === 'hood')));
 
-      if (this.activeVehicle && this.activeVehicle.hasOpenCabin) {
+      if (this.inTrain || this.inExpressTrain || this.inCableCar) {
+        this.syncActiveTransitPlayerRig();
+      } else if (this.activeVehicle && this.activeVehicle.hasOpenCabin) {
         this.attachPlayerRigToVehicle(this.activeVehicle);
       } else {
         this.playerRig.root.position.copy(this.playerPos);
@@ -1369,19 +1372,27 @@ export class GameEngine {
     this.portalTriggerCooldown = 3.5;
     this.hudState.activeModal = 'none';
     if (this.worldMode === 'adventure_city') {
-      const targetX = ADVENTURE_TUNNEL_SPAWN_EXIT.x;
-      const targetZ = ADVENTURE_TUNNEL_SPAWN_EXIT.z;
-      const targetY = this.world.getGroundHeight(targetX, targetZ);
-      if (this.activeVehicle) {
-        this.activeVehicle.speed = 0;
-        this.activeVehicle.group.position.set(targetX, targetY, targetZ);
-        this.activeVehicle.group.rotation.y = ADVENTURE_TUNNEL_SPAWN_EXIT.yaw;
+      const actor = this.activeVehicle ? this.activeVehicle.group.position : this.playerPos;
+      const isInOrAtTunnel =
+        actor.x >= ADVENTURE_TUNNEL_TRIGGER.minX - 6 &&
+        actor.x <= -102 &&
+        Math.abs(actor.z - ADVENTURE_TUNNEL_TRIGGER.centerZ) < 15 &&
+        actor.y < 1.2;
+      if (isInOrAtTunnel) {
+        const targetX = ADVENTURE_TUNNEL_SPAWN_EXIT.x;
+        const targetZ = ADVENTURE_TUNNEL_SPAWN_EXIT.z;
+        const targetY = this.world.getGroundHeight(targetX, targetZ);
+        if (this.activeVehicle) {
+          this.activeVehicle.speed = 0;
+          this.activeVehicle.group.position.set(targetX, targetY, targetZ);
+          this.activeVehicle.group.rotation.y = ADVENTURE_TUNNEL_SPAWN_EXIT.yaw;
+        }
+        this.playerPos.set(targetX, targetY, targetZ);
+        this.playerYaw = ADVENTURE_TUNNEL_SPAWN_EXIT.yaw;
+        this.camYaw = this.playerYaw;
+        this.playerRig.root.position.copy(this.playerPos);
+        this.playerRig.root.rotation.y = this.playerYaw;
       }
-      this.playerPos.set(targetX, targetY, targetZ);
-      this.playerYaw = ADVENTURE_TUNNEL_SPAWN_EXIT.yaw;
-      this.camYaw = this.playerYaw;
-      this.playerRig.root.position.copy(this.playerPos);
-      this.playerRig.root.rotation.y = this.playerYaw;
     } else {
       const targetX = PERSONAL_CITY_SPAWN.x;
       const targetZ = PERSONAL_CITY_SPAWN.z;
@@ -2806,13 +2817,16 @@ export class GameEngine {
 
     if (this.worldMode === 'adventure_city') {
       if (
+        actor.x >= ADVENTURE_TUNNEL_TRIGGER.minX &&
         actor.x < ADVENTURE_TUNNEL_TRIGGER.maxX &&
+        actor.y < ADVENTURE_TUNNEL_TRIGGER.maxY &&
         Math.abs(actor.z - ADVENTURE_TUNNEL_TRIGGER.centerZ) < ADVENTURE_TUNNEL_TRIGGER.halfWidth
       ) {
         this.openTunnelPortalModal();
       }
     } else if (this.worldMode === 'personal_city') {
       if (
+        actor.z >= PERSONAL_CITY_TUNNEL_TRIGGER.minZ &&
         actor.z < PERSONAL_CITY_TUNNEL_TRIGGER.maxZ &&
         Math.abs(actor.x) < PERSONAL_CITY_TUNNEL_TRIGGER.halfWidth
       ) {
@@ -4540,11 +4554,12 @@ export class GameEngine {
     this.playerRig.root.rotation.y = this.playerYaw;
     const shouldHideRig =
       this.hideCharacter ||
-      this.inTrain ||
-      this.inExpressTrain ||
-      this.inCableCar ||
+      ((this.inTrain || this.inExpressTrain || this.inCableCar) && this.cameraMode === 'hood') ||
       (this.inFerrisWheel && this.cameraMode !== 'far_chase') ||
-      (!this.ridingDriverUid && this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
+      (!this.ridingDriverUid &&
+        this.activeVehicle !== null &&
+        (!this.activeVehicle.hasOpenCabin ||
+          (this.activeVehicle.type === 'helicopter' && this.cameraMode === 'hood')));
     this.playerRig.root.visible = !shouldHideRig;
     this.playerRig.fishingRod.visible = wasRodVisible;
     this.playerRig.bobber.position.copy(oldBobberPos);
@@ -4552,9 +4567,12 @@ export class GameEngine {
     this.scene.add(this.playerRig.root);
     this.scene.add(this.playerRig.bobber);
 
-    if (this.activeVehicle && this.activeVehicle.hasOpenCabin) {
+    if (this.inTrain || this.inExpressTrain || this.inCableCar) {
+      this.syncActiveTransitPlayerRig();
+    } else if (this.activeVehicle && this.activeVehicle.hasOpenCabin) {
       this.attachPlayerRigToVehicle(this.activeVehicle);
     }
+    this.playerRig.root.visible = !shouldHideRig;
   }
 
   public toggleDockCollapse() {
@@ -4616,11 +4634,12 @@ export class GameEngine {
       }
       if (this.playerRig) {
         const shouldHideRig =
-          this.inTrain ||
-          this.inExpressTrain ||
-          this.inCableCar ||
+          ((this.inTrain || this.inExpressTrain || this.inCableCar) && this.cameraMode === 'hood') ||
           this.inFerrisWheel ||
-          (!this.ridingDriverUid && this.activeVehicle !== null && !this.activeVehicle.hasOpenCabin);
+          (!this.ridingDriverUid &&
+            this.activeVehicle !== null &&
+            (!this.activeVehicle.hasOpenCabin ||
+              (this.activeVehicle.type === 'helicopter' && this.cameraMode === 'hood')));
         this.playerRig.root.visible = !shouldHideRig;
       }
       this.camPitch = 0.34;
@@ -6845,8 +6864,7 @@ export class GameEngine {
     }
     this.inTrain = true;
     this.trainSpeedBoost = false;
-    this.playerRig.root.visible = false;
-    rw.train.passengerDummy.visible = !(this.hideCharacter || this.cameraMode === 'hood');
+    this.syncActiveTransitPlayerRig();
     this.hudState.inTrain = true;
     this.hudState.trainSpeedBoost = false;
     this.hudState.trainStationName = stationName || 'Kereta Wisata Kota';
@@ -6861,6 +6879,7 @@ export class GameEngine {
     this.inTrain = false;
     this.trainSpeedBoost = false;
     rw.train.passengerDummy.visible = false;
+    this.detachPlayerRigFromVehicle();
 
     // If stopped at a station, step directly onto the station platform
     const nearStation = TRAIN_STATIONS.find(
@@ -6918,8 +6937,7 @@ export class GameEngine {
     }
     this.inExpressTrain = true;
     this.expressTrainSpeedBoost = false;
-    this.playerRig.root.visible = false;
-    exRw.train.passengerDummy.visible = !(this.hideCharacter || this.cameraMode === 'hood');
+    this.syncActiveTransitPlayerRig();
     this.hudState.inExpressTrain = true;
     this.hudState.expressTrainSpeedBoost = false;
     this.hudState.expressTrainStationName = stationName || 'Kereta Cepat Metropolitan';
@@ -6936,6 +6954,7 @@ export class GameEngine {
     this.inExpressTrain = false;
     this.expressTrainSpeedBoost = false;
     exRw.train.passengerDummy.visible = false;
+    this.detachPlayerRigFromVehicle();
 
     const nearStation = EXPRESS_RAIL_STATIONS.find(
       (st) => Math.hypot(exRw.trainX - st.x, exRw.trainZ - st.z) < 42
@@ -7013,14 +7032,9 @@ export class GameEngine {
       }
     }
     cc.activeTrainIdx = bestIdx;
-    const insideCableNow = this.hideCharacter || this.cameraMode === 'hood';
-    cc.trains.forEach((tr, idx) => {
-      tr.passengerDummy.visible = idx === bestIdx && !insideCableNow;
-    });
-
     this.inCableCar = true;
     this.cableCarSpeedBoost = false;
-    this.playerRig.root.visible = false;
+    this.syncActiveTransitPlayerRig();
     this.hudState.inCableCar = true;
     this.hudState.cableCarSpeedBoost = false;
     this.hudState.cableCarStationName = stationName || 'Monorel / KRL Gantung Antar-Kota';
@@ -7037,6 +7051,7 @@ export class GameEngine {
     cc.trains.forEach((tr) => {
       tr.passengerDummy.visible = false;
     });
+    this.detachPlayerRigFromVehicle();
 
     const nearStation = CABLE_CAR_STATIONS.find(
       (st) => Math.hypot(cc.leadX - st.x, cc.leadZ - st.z) < 48
@@ -7426,11 +7441,96 @@ export class GameEngine {
     }
   }
 
+  private isOpenPassengerRideVehicle(type: VehicleType): boolean {
+    return (
+      type === 'motorbike' ||
+      type === 'cub' ||
+      type === 'street_naked' ||
+      type === 'motorsport' ||
+      type === 'scooter' ||
+      type === 'bicycle' ||
+      type === 'motor_roda3' ||
+      type === 'colt_pickup' ||
+      type === 'jeep_open' ||
+      type === 'sedan_cabrio'
+    );
+  }
+
+  private attachPlayerRigToTransitSeat(
+    parent: THREE.Object3D,
+    x: number,
+    seatTopY: number,
+    z: number,
+    yaw: number,
+    visible: boolean
+  ) {
+    const rig = this.playerRig;
+    rig.root.parent?.remove(rig.root);
+    parent.add(rig.root);
+    rig.contactShadow.visible = false;
+    rig.root.scale.setScalar(1.48);
+    rig.root.position.set(x, seatTopY, z);
+    rig.root.rotation.set(0, yaw, 0);
+    poseVehicleCharacterRig(rig, 'car_seat');
+    this.alignRigSeatedBottomToLocalY(rig, seatTopY, true);
+    rig.root.visible = visible;
+  }
+
+  private syncActiveTransitPlayerRig(): boolean {
+    const insideTransit = this.hideCharacter || this.cameraMode === 'hood';
+    if (this.inTrain) {
+      const rw = this.world.railway;
+      rw.train.passengerDummy.visible = false;
+      this.attachPlayerRigToTransitSeat(
+        rw.train.wagons[0],
+        0.05,
+        1.51,
+        0.88,
+        Math.PI / 2,
+        !insideTransit
+      );
+      return true;
+    }
+    if (this.inExpressTrain) {
+      const exRw = this.world.expressRailway;
+      exRw.train.passengerDummy.visible = false;
+      this.attachPlayerRigToTransitSeat(
+        exRw.train.wagons[0],
+        0.05,
+        1.52,
+        0.9,
+        Math.PI / 2,
+        !insideTransit
+      );
+      return true;
+    }
+    if (this.inCableCar) {
+      const cc = this.world.cableCar;
+      cc.trains.forEach((tr) => {
+        tr.passengerDummy.visible = false;
+      });
+      const activeTrain = cc.trains[cc.activeTrainIdx];
+      if (activeTrain) {
+        this.attachPlayerRigToTransitSeat(
+          activeTrain.carPivots[0],
+          0.86,
+          -3.18,
+          1.35,
+          -Math.PI / 2,
+          !insideTransit
+        );
+      }
+      return true;
+    }
+    return false;
+  }
+
   private attachPlayerRigToVehicle(vehicle: VehicleInstance) {
     const rig = this.playerRig;
     rig.root.parent?.remove(rig.root);
     vehicle.bodyGroup.add(rig.root);
-    rig.root.visible = !this.hideCharacter;
+    rig.root.visible =
+      !this.hideCharacter && !(vehicle.type === 'helicopter' && this.cameraMode === 'hood');
     rig.contactShadow.visible = false;
     rig.root.scale.setScalar(1.48);
 
@@ -7719,14 +7819,7 @@ export class GameEngine {
       }
     }
 
-    const isTwoWheelerOrBike =
-      vehicle.type === 'motorbike' ||
-      vehicle.type === 'cub' ||
-      vehicle.type === 'street_naked' ||
-      vehicle.type === 'motorsport' ||
-      vehicle.type === 'scooter' ||
-      vehicle.type === 'bicycle' ||
-      vehicle.type === 'motor_roda3';
+    const isOpenPassengerRide = this.isOpenPassengerRideVehicle(vehicle.type);
 
     this.activeVehicle = vehicle;
     this.playerBlockedTimer = 0;
@@ -7738,19 +7831,24 @@ export class GameEngine {
 
     if (!vehicle.hasOpenCabin) {
       this.playerRig.root.visible = false;
-      vehicle.driverDummy.visible = vehicle.type === 'helicopter' && !this.hideCharacter;
+      vehicle.driverDummy.visible = false;
       vehicle.passengerDummy.visible = false;
       this.hudState.isPillion = false;
-    } else if (vehicle.hasNpcRider && isTwoWheelerOrBike) {
-      // Mount player's exact customized character on the pillion seat behind the NPC rider!
+    } else if (vehicle.hasNpcRider && isOpenPassengerRide) {
+      // Keep original NPC driver in the driver seat and mount the player's own customized character on the passenger/pillion seat!
       vehicle.driverDummy.visible = true;
       vehicle.passengerDummy.visible = false;
       this.attachPlayerRigToVehicle(vehicle);
       this.hudState.isPillion = true;
-      const vehKind = vehicle.type === 'bicycle' ? 'sepeda' : 'motor';
-      this.showNotification(`Bonceng ${vehicle.name}! Kamu yang mengendalikan ${vehKind}.`);
+      const vehKind =
+        vehicle.type === 'bicycle'
+          ? 'sepeda'
+          : vehicle.type === 'colt_pickup' || vehicle.type === 'jeep_open' || vehicle.type === 'sedan_cabrio'
+          ? 'mobil'
+          : 'motor';
+      this.showNotification(`Bonceng ${vehicle.name}! Supir asli tetap mengemudi, kamu ikut mengatur arah ${vehKind}.`);
     } else {
-      // Mount player's exact customized character directly onto the open vehicle / cargo pickup / cabrio / jeep!
+      // Mount player's exact customized character directly onto the open vehicle / cargo pickup / cabrio / jeep / helicopter!
       vehicle.driverDummy.visible = false;
       vehicle.passengerDummy.visible = false;
       this.attachPlayerRigToVehicle(vehicle);
@@ -7844,16 +7942,9 @@ export class GameEngine {
       this.detachPlayerRigFromVehicle();
     }
 
-    const isTwoWheelerOrBike =
-      v.type === 'motorbike' ||
-      v.type === 'cub' ||
-      v.type === 'street_naked' ||
-      v.type === 'motorsport' ||
-      v.type === 'scooter' ||
-      v.type === 'bicycle' ||
-      v.type === 'motor_roda3';
+    const isOpenPassengerRide = this.isOpenPassengerRideVehicle(v.type);
 
-    if (v.hasOpenCabin && v.hasNpcRider && isTwoWheelerOrBike) {
+    if (v.hasOpenCabin && v.hasNpcRider && isOpenPassengerRide) {
       v.passengerDummy.visible = false;
       v.driverDummy.visible = true;
       const npcEntry = this.npcCars.find((c) => c.vehicle === v);
@@ -7930,7 +8021,7 @@ export class GameEngine {
       v.type !== 'bus' &&
       v.type !== 'helicopter' &&
       (v.homeOrigin || v.boardOrigin) &&
-      !(isTwoWheelerOrBike && v.isNpcTraffic && v.hasNpcRider)
+      !(isOpenPassengerRide && v.isNpcTraffic && v.hasNpcRider)
     ) {
       v.awaitingAutoReturn = true;
       v.abandonedTimer = 20;
@@ -8971,8 +9062,9 @@ export class GameEngine {
       v.bodyGroup.rotation.z = THREE.MathUtils.damp(v.bodyGroup.rotation.z, targetRoll, 5.5, dt);
       v.bodyGroup.position.y = isAirborne ? Math.sin(this.elapsedTime * 3.1) * 0.06 : 0;
 
-      // Pilot visibility (visible through glass in 3rd-person, hidden in POV/hood)
-      v.driverDummy.visible = !this.hideCharacter && this.cameraMode !== 'hood';
+      // Show user's own customized pilot rig through cockpit glass in 3rd-person, hide in POV/hood
+      v.driverDummy.visible = false;
+      this.playerRig.root.visible = !this.hideCharacter && this.cameraMode !== 'hood';
 
       // Auto-follow chase camera smoothly behind flying helicopter
       if (!this.hideCharacter && Math.abs(v.speed) > 2.5) {
@@ -9461,10 +9553,10 @@ export class GameEngine {
       const rw = this.world.railway;
       const w1 = rw.train.wagons[0];
       const trainTarget = w1.position;
-      // Hide character / masinis whenever interior camera (POV or Hood) is active so view stays 100% clear
+      // Show user's own customized character in external view, hide in POV/Hood interior camera
       const insideTrain = this.hideCharacter || this.cameraMode === 'hood';
-      rw.train.passengerDummy.visible = !insideTrain;
-      this.playerRig.root.visible = false;
+      rw.train.passengerDummy.visible = false;
+      this.playerRig.root.visible = !insideTrain;
       if (this.hideCharacter) {
         const yaw = w1.rotation.y;
         const cosY = Math.cos(yaw);
@@ -9533,8 +9625,8 @@ export class GameEngine {
       const w1 = exRw.train.wagons[0];
       const trainTarget = w1.position;
       const insideTrain = this.hideCharacter || this.cameraMode === 'hood';
-      exRw.train.passengerDummy.visible = !insideTrain;
-      this.playerRig.root.visible = false;
+      exRw.train.passengerDummy.visible = false;
+      this.playerRig.root.visible = !insideTrain;
       if (this.hideCharacter) {
         const yaw = w1.rotation.y;
         const cosY = Math.cos(yaw);
@@ -9606,10 +9698,10 @@ export class GameEngine {
       const activeTrain = cc.trains[cc.activeTrainIdx];
       const leadCar = activeTrain.cars[0];
       const cPos = leadCar.position;
-      // Hide masinis/character inside suspended monorail when interior camera (POV or Hood) is active
+      // Show user's own customized character inside suspended monorail in external view, hide in POV/Hood
       const insideCable = this.hideCharacter || this.cameraMode === 'hood';
-      activeTrain.passengerDummy.visible = !insideCable;
-      this.playerRig.root.visible = false;
+      activeTrain.passengerDummy.visible = false;
+      this.playerRig.root.visible = !insideCable;
       if (this.hideCharacter) {
         const yaw = leadCar.rotation.y;
         const fx = Math.sin(yaw);
@@ -9864,7 +9956,9 @@ export class GameEngine {
       }
       const shouldShowRig = ridingValid
         ? !this.hideCharacter
-        : !this.activeVehicle || this.activeVehicle.hasOpenCabin;
+        : !this.activeVehicle ||
+          (this.activeVehicle.hasOpenCabin &&
+            !(this.activeVehicle.type === 'helicopter' && this.cameraMode === 'hood'));
       this.playerRig.root.visible = shouldShowRig;
     }
 
@@ -9973,6 +10067,7 @@ export class GameEngine {
       if (
         this.worldMode === 'adventure_city' &&
         targetObjPos.y < -2.0 &&
+        targetObjPos.x > -162 &&
         targetObjPos.x < -129 &&
         Math.abs(targetObjPos.z - 72) < 7.5 &&
         _desiredCamPos.x < -130.5
@@ -13440,18 +13535,11 @@ export class GameEngine {
           const spec = VEHICLE_SPECS[car.type];
           const needsPurchase = car.type === 'helicopter' && spec.price > 0 && !this.saveData.ownedVehicles.includes(car.type);
           const maxP = getVehicleMaxPassengers(car.type);
-          const isTwoWheelerOrBike =
-            car.type === 'motorbike' ||
-            car.type === 'cub' ||
-            car.type === 'street_naked' ||
-            car.type === 'motorsport' ||
-            car.type === 'scooter' ||
-            car.type === 'bicycle' ||
-            car.type === 'motor_roda3';
+          const isOpenPassengerRide = this.isOpenPassengerRideVehicle(car.type);
           if (needsPurchase) {
             prompt = `Tekan INTERAKSI (E) untuk Beli & Naik ${car.name} (${spec.price}$T)`;
-          } else if (car.hasOpenCabin && car.hasNpcRider && isTwoWheelerOrBike) {
-            prompt = `Tekan INTERAKSI (E) untuk Bonceng ${car.name} (Kamu yang Kontrol)`;
+          } else if (car.hasOpenCabin && car.hasNpcRider && isOpenPassengerRide) {
+            prompt = `Tekan INTERAKSI (E) untuk Bonceng ${car.name} (Supir Asli Tetap Ada)`;
           } else if (car.hasOpenCabin) {
             prompt = maxP > 0
               ? `Tekan INTERAKSI (E) untuk Naik ${car.name} (Supir + ${maxP} Bonceng)`
@@ -13769,6 +13857,9 @@ export class GameEngine {
             speedRatio: this.playerIsMovingNow ? (this.effectiveSprint ? 1 : 0.55) : 0,
             inStudio: false,
           });
+          if (this.inTrain || this.inExpressTrain || this.inCableCar) {
+            poseVehicleCharacterRig(this.playerRig, 'car_seat');
+          }
         }
 
         if (this.worldMode === 'adventure_city') {

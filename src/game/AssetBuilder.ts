@@ -2316,6 +2316,12 @@ export const VEHICLE_SEAT_CONFIG: Partial<Record<VehicleType, VehicleSeatConfigE
     driver: { x: 0, y: 0.13, z: -0.16, pose: 'moto_driver' },
     passengers: [],
   },
+  helicopter: {
+    driver: { x: 0.32, y: 0.62, z: 1.62, pose: 'car_seat' },
+    passengers: [
+      { x: -0.32, y: 0.62, z: 1.62, pose: 'car_seat' },
+    ],
+  },
 };
 
 export function getVehicleMaxPassengers(type: VehicleType | null | undefined): number {
@@ -2437,7 +2443,8 @@ export function createVehicleMesh(
     type === 'boat' ||
     type === 'colt_pickup' ||
     type === 'sedan_cabrio' ||
-    type === 'jeep_open';
+    type === 'jeep_open' ||
+    type === 'helicopter';
 
   const group = new THREE.Group();
   group.rotation.order = 'YXZ';
