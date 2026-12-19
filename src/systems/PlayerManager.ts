@@ -1,7 +1,8 @@
-import { User } from 'firebase/auth';
+import { updateProfile, User } from 'firebase/auth';
 import {
   doc,
   getDoc,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -57,6 +58,54 @@ export function resolvePlayerDisplayName(
 
 function sanitizeDisplayName(user: User, username?: string | null): string {
   return resolvePlayerDisplayName(username, user);
+}
+
+export interface UsernameValidationResult {
+  valid: boolean;
+  clean: string;
+  key: string;
+  errorCode?: 'too_short' | 'too_long' | 'invalid_chars' | 'key_too_short';
+}
+
+export interface UsernameUpdateResult {
+  ok: boolean;
+  displayName?: string;
+  usernameKey?: string;
+  syncedToServer?: boolean;
+  reason?:
+    | 'too_short'
+    | 'too_long'
+    | 'invalid_chars'
+    | 'key_too_short'
+    | 'taken'
+    | 'server_error';
+}
+
+const USERNAME_ALLOWED_REGEX = /^[a-zA-Z0-9 _-]+$/;
+
+export function normalizeUsernameKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24);
+}
+
+export function validateUsernameInput(raw: string): UsernameValidationResult {
+  const clean = (raw || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  const key = normalizeUsernameKey(clean);
+  if (clean.length < 3) {
+    return { valid: false, clean, key, errorCode: 'too_short' };
+  }
+  if (clean.length > 24) {
+    return { valid: false, clean, key, errorCode: 'too_long' };
+  }
+  if (!USERNAME_ALLOWED_REGEX.test(clean)) {
+    return { valid: false, clean, key, errorCode: 'invalid_chars' };
+  }
+  if (key.length < 3) {
+    return { valid: false, clean, key, errorCode: 'key_too_short' };
+  }
+  return { valid: true, clean, key };
 }
 
 export function buildPersonalCityId(uid: string): string {
@@ -312,12 +361,172 @@ class PlayerManagerImpl {
     if (isReturningPlayer && user.emailVerified) {
       await this.syncPublicProfile(user, hydrated);
     }
+    if (user.emailVerified) {
+      void this.ensureUsernameReserved(
+        user,
+        resolvePlayerDisplayName(hydrated.settings?.username, user)
+      );
+    }
     return {
       isReturningPlayer,
       saveData: hydrated,
       personalCityId: hydrated.personalCityId || defaultCityId,
       vaultProtected,
       vaultSnapshot,
+    };
+  }
+
+  /**
+   * Best-effort reservation of a returning/new player's current display name in `/usernames/{key}`
+   * so other players cannot duplicate it on the server.
+   */
+  public async ensureUsernameReserved(user: User, displayName: string): Promise<void> {
+    if (!user.emailVerified) return;
+    const check = validateUsernameInput(displayName);
+    if (!check.valid) return;
+    const uid = sanitizeId(user.uid, 'player');
+    const claimRef = doc(db, 'usernames', check.key);
+    try {
+      const snap = await getDoc(claimRef);
+      if (!snap.exists()) {
+        await setDoc(claimRef, {
+          usernameKey: check.key,
+          displayName: check.clean,
+          uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-blocking best-effort reservation (e.g., if already taken by an older player)
+    }
+  }
+
+  /**
+   * Atomically validates and claims a globally unique username on the server (`/usernames/{key}`),
+   * releases the player's previous reservation, and syncs `users/{uid}` + `publicProfiles/{uid}`.
+   */
+  public async claimAndUpdateUsername(
+    user: User | null,
+    rawInput: string,
+    activeOnlinePlayers: Array<{ uid: string; displayName: string }> = []
+  ): Promise<UsernameUpdateResult> {
+    const check = validateUsernameInput(rawInput);
+    if (!check.valid) {
+      return { ok: false, reason: check.errorCode };
+    }
+
+    const myUid = user ? sanitizeId(user.uid, 'player') : '';
+    const conflictOnline = activeOnlinePlayers.some(
+      (p) => p.uid !== myUid && normalizeUsernameKey(p.displayName) === check.key
+    );
+    if (conflictOnline) {
+      return { ok: false, reason: 'taken' };
+    }
+
+    if (!user || !user.emailVerified) {
+      return {
+        ok: true,
+        displayName: check.clean,
+        usernameKey: check.key,
+        syncedToServer: false,
+      };
+    }
+
+    const newClaimRef = doc(db, 'usernames', check.key);
+    const userRef = doc(db, 'users', myUid);
+
+    try {
+      await runTransaction(db, async (tx) => {
+        const newSnap = await tx.get(newClaimRef);
+        if (newSnap.exists() && newSnap.data().uid !== myUid) {
+          throw new Error('USERNAME_TAKEN');
+        }
+
+        const userSnap = await tx.get(userRef);
+        const prevSettingsName =
+          typeof userSnap.data()?.settings?.username === 'string'
+            ? userSnap.data()?.settings?.username
+            : '';
+        const prevProfileName =
+          typeof userSnap.data()?.displayName === 'string' ? userSnap.data()?.displayName : '';
+        const oldKeyCandidate =
+          normalizeUsernameKey(prevSettingsName) || normalizeUsernameKey(prevProfileName);
+        const oldKey =
+          oldKeyCandidate && oldKeyCandidate.length >= 3 && oldKeyCandidate !== check.key
+            ? oldKeyCandidate
+            : '';
+
+        let oldClaimRef = null;
+        let oldSnap = null;
+        if (oldKey) {
+          oldClaimRef = doc(db, 'usernames', oldKey);
+          oldSnap = await tx.get(oldClaimRef);
+        }
+
+        if (oldClaimRef && oldSnap && oldSnap.exists() && oldSnap.data().uid === myUid) {
+          tx.delete(oldClaimRef);
+        }
+
+        if (newSnap.exists()) {
+          tx.update(newClaimRef, {
+            displayName: check.clean,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(newClaimRef, {
+            usernameKey: check.key,
+            displayName: check.clean,
+            uid: myUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'USERNAME_TAKEN') {
+        return { ok: false, reason: 'taken' };
+      }
+      console.warn('[PlayerManager] Username claim transaction failed:', err);
+      return { ok: false, reason: 'server_error' };
+    }
+
+    // Sync user profile, public directory card, and Firebase Auth profile (best-effort after atomic lock)
+    try {
+      await updateDoc(userRef, {
+        displayName: check.clean,
+        'settings.username': check.clean,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      console.warn('[PlayerManager] users/{uid} username update skipped:', err);
+    }
+
+    try {
+      const pubRef = doc(db, 'publicProfiles', myUid);
+      const pubSnap = await getDoc(pubRef);
+      if (pubSnap.exists()) {
+        await updateDoc(pubRef, {
+          displayName: check.clean,
+          updatedAt: serverTimestamp(),
+        });
+        this.lastPublicKey = '';
+      }
+    } catch (err) {
+      console.warn('[PlayerManager] publicProfiles/{uid} username update skipped:', err);
+    }
+
+    try {
+      await updateProfile(user, { displayName: check.clean });
+    } catch {
+      // Non-fatal if auth profile update is throttled
+    }
+
+    return {
+      ok: true,
+      displayName: check.clean,
+      usernameKey: check.key,
+      syncedToServer: true,
     };
   }
 

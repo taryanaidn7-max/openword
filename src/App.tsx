@@ -86,7 +86,11 @@ const VisitNotificationBanner = lazy(() =>
   import('./components/MultiplayerOverlay').then((m) => ({ default: m.VisitNotificationBanner }))
 );
 import { authManager } from './systems/AuthManager';
-import { playerManager } from './systems/PlayerManager';
+import {
+  playerManager,
+  resolvePlayerDisplayName,
+  validateUsernameInput,
+} from './systems/PlayerManager';
 import { cityPortalManager, createOfflineDemoCity } from './systems/CityPortalManager';
 import { multiplayerManager } from './systems/MultiplayerManager';
 import { soundSystem } from './game/SoundSystem';
@@ -222,6 +226,116 @@ export default function App() {
   const handleLanguageChange = (nextLang: AppLanguage) => {
     setSettingsState((prev) => ({ ...prev, language: nextLang }));
     engineRef.current?.updateSettings({ language: nextLang });
+  };
+
+  // Unique overhead character username editor state
+  const [usernameDraft, setUsernameDraft] = useState<string>(() =>
+    resolvePlayerDisplayName(loadGameData().settings?.username, null)
+  );
+  const [usernameSaving, setUsernameSaving] = useState(false);
+  const [usernameFeedback, setUsernameFeedback] = useState<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+
+  const currentOverheadUsername = resolvePlayerDisplayName(settingsState.username, authUser);
+
+  useEffect(() => {
+    if (hud?.activeModal === 'settings') {
+      setUsernameDraft(resolvePlayerDisplayName(settingsState.username, authUser));
+      setUsernameFeedback(null);
+    }
+  }, [hud?.activeModal, settingsState.username, authUser?.uid, authUser?.displayName]);
+
+  const handleSaveUsername = async () => {
+    if (usernameSaving) return;
+    const precheck = validateUsernameInput(usernameDraft);
+    const mapReasonToText = (
+      reason?:
+        | 'too_short'
+        | 'too_long'
+        | 'invalid_chars'
+        | 'key_too_short'
+        | 'taken'
+        | 'server_error'
+    ) => {
+      switch (reason) {
+        case 'too_short':
+          return t('Minimal 3 karakter.', 'Minimum 3 characters.');
+        case 'too_long':
+          return t('Maksimal 24 karakter.', 'Maximum 24 characters.');
+        case 'invalid_chars':
+          return t(
+            'Hanya boleh huruf, angka, spasi, _ atau -.',
+            'Only letters, numbers, spaces, _ or - are allowed.'
+          );
+        case 'key_too_short':
+          return t(
+            'Minimal harus berisi 3 huruf atau angka.',
+            'Must contain at least 3 letters or numbers.'
+          );
+        case 'taken':
+          return t(
+            'Username ini sudah dipakai pemain lain di server. Pilih nama lain!',
+            'This username is already taken by another player. Please choose another!'
+          );
+        default:
+          return t(
+            'Gagal memverifikasi username di server. Coba lagi.',
+            'Failed to verify username on server. Please try again.'
+          );
+      }
+    };
+
+    if (!precheck.valid) {
+      setUsernameFeedback({ type: 'error', text: mapReasonToText(precheck.errorCode) });
+      return;
+    }
+
+    setUsernameSaving(true);
+    setUsernameFeedback(null);
+    try {
+      const res = await playerManager.claimAndUpdateUsername(
+        authUser,
+        precheck.clean,
+        onlinePlayers.map((p) => ({ uid: p.uid, displayName: p.displayName }))
+      );
+
+      if (!res.ok || !res.displayName) {
+        setUsernameFeedback({ type: 'error', text: mapReasonToText(res.reason) });
+        return;
+      }
+
+      const finalName = res.displayName;
+      setSettingsState((prev) => ({ ...prev, username: finalName }));
+      setUsernameDraft(finalName);
+      engineRef.current?.updateSettings({ username: finalName });
+      if (authUser && engineRef.current) {
+        engineRef.current.setLocalPlayerIdentity(authUser.uid, finalName);
+        const snap = engineRef.current.getLocalPresenceSnapshot();
+        void multiplayerManager.publishPresence(authUser, { ...snap, displayName: finalName }, { force: true });
+      }
+      if (authUser && ownCity) {
+        const updatedCity = { ...ownCity, ownerName: finalName };
+        setOwnCity(updatedCity);
+        void cityPortalManager.syncOwnCityDirectory(authUser, updatedCity);
+      }
+      soundSystem.playWakeUpChime();
+      setUsernameFeedback({
+        type: res.syncedToServer ? 'success' : 'info',
+        text: res.syncedToServer
+          ? t(
+              `Username "${finalName}" tersimpan & terdaftar unik di server!`,
+              `Username "${finalName}" saved & uniquely reserved on server!`
+            )
+          : t(
+              `Username "${finalName}" diterapkan (masuk akun untuk kunci unik di server).`,
+              `Username "${finalName}" applied (sign in to lock it uniquely on server).`
+            ),
+      });
+    } finally {
+      setUsernameSaving(false);
+    }
   };
 
   // Disable browser right-click context menu across the entire app
@@ -482,6 +596,15 @@ export default function App() {
         setIsReturningPlayer(result.isReturningPlayer);
         engineRef.current?.setVaultProtected(result.vaultProtected);
         engineRef.current?.applyCloudProfile(result.saveData, result.isReturningPlayer);
+        if (result.saveData.settings) {
+          setSettingsState(result.saveData.settings);
+        }
+        const hydratedDisplayName = resolvePlayerDisplayName(
+          result.saveData.settings?.username,
+          user
+        );
+        setUsernameDraft(hydratedDisplayName);
+        engineRef.current?.setLocalPlayerIdentity(user.uid, hydratedDisplayName);
         if (!hasAutoStartedRef.current) {
           hasAutoStartedRef.current = true;
           engineRef.current?.startGame();
@@ -601,8 +724,10 @@ export default function App() {
       setMpSyncError(errMsg);
     });
 
-    const localDisplayName =
-      authUser.displayName || authUser.email?.split('@')[0] || 'Pemain';
+    const localDisplayName = resolvePlayerDisplayName(
+      settingsState.username,
+      authUser
+    );
     engineRef.current.setLocalPlayerIdentity(authUser.uid, localDisplayName);
 
     let lastUiSyncMs = 0;
@@ -3698,6 +3823,81 @@ export default function App() {
             </div>
 
             <div className="p-5 pt-4 overflow-y-scroll settings-scroll touch-pan-y space-y-3 text-xs">
+              {/* Overhead Character Username (Globally Unique on Server) */}
+              <div className="bg-[#090d16] p-3.5 rounded-xl border border-indigo-400/35 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-white font-semibold flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>{t('Username Karakter (Nama di Atas Kepala)', 'Character Username (Overhead Name)')}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      {t(
+                        'Bebas huruf & angka (3–24 karakter), harus unik dan tidak boleh sama dengan pemain lain di server.',
+                        'Letters & numbers allowed (3–24 chars), must be unique across all players on the server.'
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={usernameDraft}
+                    maxLength={24}
+                    disabled={usernameSaving}
+                    onChange={(e) => {
+                      setUsernameDraft(e.target.value);
+                      if (usernameFeedback) setUsernameFeedback(null);
+                    }}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleSaveUsername();
+                      }
+                    }}
+                    placeholder={t('Contoh: RajaKota99', 'Example: CityKing99')}
+                    className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs font-semibold placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+                    aria-label={t('Username Karakter', 'Character Username')}
+                  />
+                  <button
+                    onClick={() => void handleSaveUsername()}
+                    disabled={usernameSaving || !usernameDraft.trim()}
+                    className="px-3.5 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white font-bold cursor-pointer shrink-0 transition-colors"
+                  >
+                    {usernameSaving ? t('Mengecek...', 'Checking...') : t('Simpan', 'Save')}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>
+                    {t('Nama aktif:', 'Active name:')}{' '}
+                    <strong className="text-slate-200">{currentOverheadUsername}</strong>
+                  </span>
+                  <span className="tabular-nums">{usernameDraft.trim().length}/24</span>
+                </div>
+
+                {usernameFeedback && (
+                  <div
+                    className={`flex items-start gap-1.5 text-[11px] px-2.5 py-2 rounded-lg border ${
+                      usernameFeedback.type === 'error'
+                        ? 'bg-rose-500/15 border-rose-400/40 text-rose-200'
+                        : usernameFeedback.type === 'success'
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                          : 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                    }`}
+                  >
+                    {usernameFeedback.type === 'error' ? (
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-300" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-300" />
+                    )}
+                    <span>{usernameFeedback.text}</span>
+                  </div>
+                )}
+              </div>
+
               {/* Quick Full-Screen Interactive Map & Navigation Launcher */}
               <div className="flex items-center justify-between bg-[#090d16] p-3 rounded-xl border border-emerald-400/35">
                 <div>
@@ -4267,7 +4467,7 @@ export default function App() {
                         : t('Akun Cloud Aktif · Siap Memulai!', 'Cloud Account Connected · Ready to Play!')}
                     </div>
                     <div className="text-xs text-white font-semibold truncate mt-0.5">
-                      {authUser.displayName || authUser.email} · Lv.{hud.level} · {hud.money}$T (+{hud.bankBalance}$T Bank)
+                      {currentOverheadUsername} · Lv.{hud.level} · {hud.money}$T (+{hud.bankBalance}$T Bank)
                     </div>
                   </div>
                   <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">

@@ -516,7 +516,7 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
   };
 
   return (
-    <aside className="w-76 shrink-0 bg-white border-l border-slate-200 flex flex-col h-full overflow-hidden">
+    <aside className="w-[min(19rem,85vw)] shrink-0 bg-white border-l border-slate-200 flex flex-col h-full min-h-0 overflow-hidden">
       {/* Selected Target Switcher */}
       <div className="p-3 border-b border-slate-200 space-y-2">
         <div className="flex items-center justify-between">

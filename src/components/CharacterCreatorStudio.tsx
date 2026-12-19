@@ -11,10 +11,15 @@ import {
   Image as ImageIcon,
   LayoutGrid,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Redo2,
   RotateCcw,
   SlidersHorizontal,
   Undo2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -118,6 +123,13 @@ export default function CharacterCreatorStudio({
   const [selectedSlot, setSelectedSlot] = useState<string>('top');
   const [activeAnimation, setActiveAnimation] = useState<AnimationId>('idle');
   const [background, setBackground] = useState<BackgroundId>('sunny_village');
+  const checkCompactViewport = () =>
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 1024 || window.innerHeight > window.innerWidth);
+
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(checkCompactViewport);
+  const [showLeftPanel, setShowLeftPanel] = useState<boolean>(() => !checkCompactViewport());
+  const [showRightPanel, setShowRightPanel] = useState<boolean>(() => !checkCompactViewport());
   const [showAnimationStrip, setShowAnimationStrip] = useState<boolean>(false);
   const [zenMode, setZenMode] = useState<boolean>(false);
   const [stats, setStats] = useState<StudioStats>({
@@ -151,6 +163,50 @@ export default function CharacterCreatorStudio({
       if (toastTimer.current) window.clearTimeout(toastTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    let wasCompact = checkCompactViewport();
+    const handleResize = () => {
+      const nextCompact = checkCompactViewport();
+      setIsCompactViewport(nextCompact);
+      if (nextCompact && !wasCompact) {
+        setShowLeftPanel(false);
+        setShowRightPanel(false);
+      } else if (!nextCompact && wasCompact) {
+        setShowLeftPanel(true);
+        setShowRightPanel(true);
+      }
+      wasCompact = nextCompact;
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+    };
+  }, []);
+
+  const toggleLeftPanel = useCallback(() => {
+    setZenMode(false);
+    setShowLeftPanel((prev) => {
+      const next = !prev;
+      if (next && isCompactViewport) {
+        setShowRightPanel(false);
+      }
+      return next;
+    });
+  }, [isCompactViewport]);
+
+  const toggleRightPanel = useCallback(() => {
+    setZenMode(false);
+    setShowRightPanel((prev) => {
+      const next = !prev;
+      if (next && isCompactViewport) {
+        setShowLeftPanel(false);
+      }
+      return next;
+    });
+  }, [isCompactViewport]);
 
   // Load & sync per-user character templates whenever signed-in profile changes
   const refreshUserTemplates = useCallback(async () => {
@@ -981,36 +1037,74 @@ export default function CharacterCreatorStudio({
         />
       ) : (
         <div className="flex-1 flex min-h-0 overflow-hidden relative">
-          {/* Left Panel (hidden in sandbox or zen mode) */}
-          {viewMode === 'creator' && !zenMode && (
-            <LeftCatalogPanel
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              catalog={catalog}
-              config={config}
-              selectedSlotForInspect={selectedSlot}
-              onSelectSlotForInspect={setSelectedSlot}
-              onSelectBase={handleSelectBase}
-              onSelectClothing={handleSelectClothing}
-              onSelectHair={handleSelectHair}
-              onToggleAccessory={handleToggleAccessory}
-              onToggleSpecial={handleToggleSpecial}
-              onSelectSignature={handleSelectSignature}
-              onSetEmotion={handleSetEmotion}
-              onUpdateFacePart={handleUpdateFace}
-              onUpdateHeadModel={handleUpdateHeadModel}
-              onUpdateCustomHead={handleUpdateCustomHead}
-              onUpdateProportions={handleUpdateProportions}
-              onEquipCustomHairGlb={handleEquipCustomHairGlb}
-              onUpdateCustomHairGlb={handleUpdateCustomHairGlb}
-              onUpdateHairColors={(colors) => handleUpdateSlotColors('hair', colors)}
-              onUpdateHairTransform={(transform) => handleUpdateSlotTransform('hair', transform)}
-              presets={[...userTemplates.map((t) => t.config), ...CHARACTER_PRESETS]}
-              onLoadPreset={(preset) => {
-                commitConfig(() => cloneConfig(preset));
-                showToast(`Memuat karakter "${preset.name}"!`);
-              }}
-            />
+          {/* Backdrop to close mobile overlay sidebar */}
+          {viewMode === 'creator' &&
+            !zenMode &&
+            isCompactViewport &&
+            (showLeftPanel || showRightPanel) && (
+              <div
+                onClick={() => {
+                  setShowLeftPanel(false);
+                  setShowRightPanel(false);
+                }}
+                className="absolute inset-0 z-20 bg-slate-950/35 backdrop-blur-[1px]"
+                aria-hidden="true"
+              />
+            )}
+
+          {/* Left Panel (hidden by default on mobile portrait; slides over cleanly when shown) */}
+          {viewMode === 'creator' && !zenMode && showLeftPanel && (
+            <div
+              className={
+                isCompactViewport
+                  ? 'absolute inset-y-0 left-0 z-30 flex flex-col max-w-[85vw] bg-white shadow-2xl'
+                  : 'h-full shrink-0 flex flex-col'
+              }
+            >
+              {isCompactViewport && (
+                <div className="flex items-center justify-between px-3 py-2 border-b border-slate-200 bg-slate-50 shrink-0">
+                  <span className="text-xs font-bold text-slate-800">Katalog Karakter</span>
+                  <button
+                    onClick={() => setShowLeftPanel(false)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    aria-label="Sembunyikan sidebar kiri"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Tutup
+                  </button>
+                </div>
+              )}
+              <div className="flex-1 min-h-0 flex">
+                <LeftCatalogPanel
+                  activeTab={activeTab}
+                  onTabChange={setActiveTab}
+                  catalog={catalog}
+                  config={config}
+                  selectedSlotForInspect={selectedSlot}
+                  onSelectSlotForInspect={setSelectedSlot}
+                  onSelectBase={handleSelectBase}
+                  onSelectClothing={handleSelectClothing}
+                  onSelectHair={handleSelectHair}
+                  onToggleAccessory={handleToggleAccessory}
+                  onToggleSpecial={handleToggleSpecial}
+                  onSelectSignature={handleSelectSignature}
+                  onSetEmotion={handleSetEmotion}
+                  onUpdateFacePart={handleUpdateFace}
+                  onUpdateHeadModel={handleUpdateHeadModel}
+                  onUpdateCustomHead={handleUpdateCustomHead}
+                  onUpdateProportions={handleUpdateProportions}
+                  onEquipCustomHairGlb={handleEquipCustomHairGlb}
+                  onUpdateCustomHairGlb={handleUpdateCustomHairGlb}
+                  onUpdateHairColors={(colors) => handleUpdateSlotColors('hair', colors)}
+                  onUpdateHairTransform={(transform) => handleUpdateSlotTransform('hair', transform)}
+                  presets={[...userTemplates.map((t) => t.config), ...CHARACTER_PRESETS]}
+                  onLoadPreset={(preset) => {
+                    commitConfig(() => cloneConfig(preset));
+                    showToast(`Memuat karakter "${preset.name}"!`);
+                  }}
+                />
+              </div>
+            </div>
           )}
 
           {/* Center 3D Viewport */}
@@ -1026,17 +1120,60 @@ export default function CharacterCreatorStudio({
               onSandboxStateChange={setSandboxInfo}
             />
 
+            {/* Left & Right Sidebar Show/Hide Edge Controls */}
+            {viewMode === 'creator' && (
+              <>
+                <button
+                  onClick={toggleLeftPanel}
+                  title={showLeftPanel && !zenMode ? 'Sembunyikan Katalog' : 'Tampilkan Katalog'}
+                  className={`absolute left-2 top-1/2 -translate-y-1/2 z-10 pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold rounded-xl border shadow-md backdrop-blur-xs cursor-pointer transition-colors ${
+                    showLeftPanel && !zenMode
+                      ? 'bg-blue-600 text-white border-blue-500 hover:bg-blue-700'
+                      : 'bg-white/92 text-slate-800 border-slate-200 hover:bg-blue-50 hover:text-blue-700'
+                  }`}
+                >
+                  {showLeftPanel && !zenMode ? (
+                    <PanelLeftClose className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <PanelLeftOpen className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className={showLeftPanel && !zenMode ? 'hidden sm:inline' : 'inline'}>
+                    Katalog
+                  </span>
+                </button>
+
+                <button
+                  onClick={toggleRightPanel}
+                  title={showRightPanel && !zenMode ? 'Sembunyikan Inspektor' : 'Tampilkan Inspektor'}
+                  className={`absolute right-2 top-1/2 -translate-y-1/2 z-10 pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold rounded-xl border shadow-md backdrop-blur-xs cursor-pointer transition-colors ${
+                    showRightPanel && !zenMode
+                      ? 'bg-blue-600 text-white border-blue-500 hover:bg-blue-700'
+                      : 'bg-white/92 text-slate-800 border-slate-200 hover:bg-blue-50 hover:text-blue-700'
+                  }`}
+                >
+                  <span className={showRightPanel && !zenMode ? 'hidden sm:inline' : 'inline'}>
+                    Style
+                  </span>
+                  {showRightPanel && !zenMode ? (
+                    <PanelRightClose className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <PanelRightOpen className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+              </>
+            )}
+
             {/* Top-Left Floating Character Name + Quick Randomize/Reset */}
-            <div className="absolute top-3 left-3 flex items-center gap-2 pointer-events-auto">
-              <div className="bg-white/90 backdrop-blur-xs border border-slate-200 rounded-xl px-3 py-1.5 shadow-xs flex items-center gap-2">
+            <div className="absolute top-2.5 sm:top-3 left-2.5 sm:left-3 flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+              <div className="bg-white/90 backdrop-blur-xs border border-slate-200 rounded-xl px-2.5 sm:px-3 py-1.5 shadow-xs flex items-center gap-1.5 sm:gap-2">
                 <input
                   type="text"
                   value={config.name}
                   onChange={(e) => commitConfig((prev) => ({ ...prev, name: e.target.value }))}
-                  className="text-xs font-bold text-slate-900 bg-transparent outline-none w-32 sm:w-40"
+                  className="text-xs font-bold text-slate-900 bg-transparent outline-none w-24 sm:w-40"
                   aria-label="Character Name"
                 />
-                <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md inline-flex items-center gap-1">
+                <span className="hidden sm:inline-flex text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md items-center gap-1">
                   <Check className="w-3 h-3" />
                   Live
                 </span>
@@ -1047,7 +1184,7 @@ export default function CharacterCreatorStudio({
                   <button
                     onClick={handleRandomize}
                     title="Randomize Character"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-white/90 backdrop-blur-xs border border-slate-200 text-slate-700 rounded-xl hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 shadow-xs cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-semibold bg-white/90 backdrop-blur-xs border border-slate-200 text-slate-700 rounded-xl hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 shadow-xs cursor-pointer"
                   >
                     <Dices className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Random</span>
@@ -1065,14 +1202,14 @@ export default function CharacterCreatorStudio({
 
             {/* Top-Right Floating Camera & Background Controls */}
             {viewMode === 'creator' && (
-              <div className="absolute top-3 right-3 flex flex-col items-end gap-1.5 pointer-events-auto">
+              <div className="absolute top-13 sm:top-3 right-2.5 sm:right-3 flex flex-col items-end gap-1.5 pointer-events-auto">
                 <div className="bg-white/90 backdrop-blur-xs border border-slate-200 rounded-xl p-1 shadow-xs flex items-center gap-0.5">
-                  <Camera className="w-3.5 h-3.5 text-slate-400 mx-1.5" />
+                  <Camera className="w-3.5 h-3.5 text-slate-400 mx-1 sm:mx-1.5" />
                   {CAMERA_BUTTONS.map((cam) => (
                     <button
                       key={cam.id}
                       onClick={() => viewportRef.current?.setCameraPreset(cam.id)}
-                      className="px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 rounded-lg cursor-pointer"
+                      className="px-1.5 sm:px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 rounded-lg cursor-pointer"
                     >
                       {cam.label}
                     </button>
@@ -1099,7 +1236,7 @@ export default function CharacterCreatorStudio({
                     <button
                       key={bg.id}
                       onClick={() => setBackground(bg.id)}
-                      className={`px-2 py-0.5 text-[11px] font-medium rounded-lg cursor-pointer ${
+                      className={`px-1.5 sm:px-2 py-0.5 text-[11px] font-medium rounded-lg cursor-pointer ${
                         background === bg.id
                           ? 'bg-slate-900 text-white'
                           : 'text-slate-600 hover:bg-slate-100'
@@ -1157,32 +1294,55 @@ export default function CharacterCreatorStudio({
             </div>
           </main>
 
-          {/* Right Panel (hidden in sandbox or zen mode) */}
-          {viewMode === 'creator' && !zenMode && (
-            <RightInspectorPanel
-              config={config}
-              catalog={catalog}
-              selectedSlot={selectedSlot}
-              onSelectSlot={setSelectedSlot}
-              onUpdateSlotColors={handleUpdateSlotColors}
-              onUpdateSlotTransform={handleUpdateSlotTransform}
-              onUpdateHairStyle={handleUpdateHairStyle}
-              onUpdateProportions={handleUpdateProportions}
-              onResetProportions={handleResetProportions}
-              onUpdateSkinColor={(hex) => commitConfig((prev) => ({ ...prev, skinColor: hex }))}
-              onUpdateHeadModel={handleUpdateHeadModel}
-              onUpdateCustomHead={handleUpdateCustomHead}
-              onUpdateFaceConfig={handleUpdateFace}
-              onUpdateShirtDecals={handleUpdateShirtDecals}
-              onSelectPlainTee={handleSelectPlainTee}
-              onUpdatePersonality={(p: PersonalityId) =>
-                commitConfig((prev) => ({ ...prev, personality: p }))
+          {/* Right Panel (hidden by default on mobile portrait; slides over cleanly when shown) */}
+          {viewMode === 'creator' && !zenMode && showRightPanel && (
+            <div
+              className={
+                isCompactViewport
+                  ? 'absolute inset-y-0 right-0 z-30 flex flex-col max-w-[85vw] bg-white shadow-2xl'
+                  : 'h-full shrink-0 flex flex-col'
               }
-              onUpdateMood={(m: MoodId) => commitConfig((prev) => ({ ...prev, mood: m }))}
-              onQuickSave={() => handleSaveCurrent(config.name)}
-              onRemoveHat={handleRemoveHat}
-              onOpenHatCatalog={handleOpenHatEditor}
-            />
+            >
+              {isCompactViewport && (
+                <div className="flex items-center justify-between px-3 py-2 border-b border-slate-200 bg-slate-50 shrink-0">
+                  <span className="text-xs font-bold text-slate-800">Inspektor & Warna</span>
+                  <button
+                    onClick={() => setShowRightPanel(false)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    aria-label="Sembunyikan sidebar kanan"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Tutup
+                  </button>
+                </div>
+              )}
+              <div className="flex-1 min-h-0 flex">
+                <RightInspectorPanel
+                  config={config}
+                  catalog={catalog}
+                  selectedSlot={selectedSlot}
+                  onSelectSlot={setSelectedSlot}
+                  onUpdateSlotColors={handleUpdateSlotColors}
+                  onUpdateSlotTransform={handleUpdateSlotTransform}
+                  onUpdateHairStyle={handleUpdateHairStyle}
+                  onUpdateProportions={handleUpdateProportions}
+                  onResetProportions={handleResetProportions}
+                  onUpdateSkinColor={(hex) => commitConfig((prev) => ({ ...prev, skinColor: hex }))}
+                  onUpdateHeadModel={handleUpdateHeadModel}
+                  onUpdateCustomHead={handleUpdateCustomHead}
+                  onUpdateFaceConfig={handleUpdateFace}
+                  onUpdateShirtDecals={handleUpdateShirtDecals}
+                  onSelectPlainTee={handleSelectPlainTee}
+                  onUpdatePersonality={(p: PersonalityId) =>
+                    commitConfig((prev) => ({ ...prev, personality: p }))
+                  }
+                  onUpdateMood={(m: MoodId) => commitConfig((prev) => ({ ...prev, mood: m }))}
+                  onQuickSave={() => handleSaveCurrent(config.name)}
+                  onRemoveHat={handleRemoveHat}
+                  onOpenHatCatalog={handleOpenHatEditor}
+                />
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -1194,6 +1354,10 @@ export default function CharacterCreatorStudio({
           onSelectTab={(tab) => {
             setActiveTab(tab);
             setZenMode(false);
+            setShowLeftPanel(true);
+            if (isCompactViewport) {
+              setShowRightPanel(false);
+            }
           }}
           activeAnimation={activeAnimation}
           onSelectAnimation={setActiveAnimation}

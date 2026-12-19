@@ -201,7 +201,7 @@ export const LeftCatalogPanel: React.FC<LeftCatalogPanelProps> = ({
   };
 
   return (
-    <aside className="w-76 shrink-0 bg-white border-r border-slate-200 flex flex-col h-full overflow-hidden">
+    <aside className="w-[min(19rem,85vw)] shrink-0 bg-white border-r border-slate-200 flex flex-col h-full min-h-0 overflow-hidden">
       {/* Category selector */}
       <div className="p-3 border-b border-slate-200">
         <div className="flex flex-wrap gap-1">

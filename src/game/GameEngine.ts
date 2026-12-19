@@ -1113,6 +1113,17 @@ export class GameEngine {
     this.missions = hydrateMissions(this.saveData);
     saveGameData(this.saveData);
 
+    const savedUsername = this.saveData.settings?.username
+      ?.replace(/[\r\n\t]+/g, ' ')
+      .trim()
+      .slice(0, 24);
+    if (savedUsername) {
+      this.localPlayerName = savedUsername;
+      this.lastLocalLabelKey = '';
+      this.ensureLocalLabelSprite();
+      this.drawLocalLabel();
+    }
+
     // Rebuild character mesh if appearance loaded from cloud differs
     if (this.sittingBench) {
       this.standUpFromBench();
@@ -1830,10 +1841,18 @@ export class GameEngine {
   public setLocalPlayerUid(uid: string) {
     this.localPlayerUid = uid;
     if (!uid) {
-      this.localPlayerName = '';
+      const savedCustom = (this.saveData.settings?.username || '')
+        .replace(/[\r\n\t]+/g, ' ')
+        .trim()
+        .slice(0, 24);
+      this.localPlayerName = savedCustom;
       this.localChatText = '';
       this.localChatAtMs = 0;
-      if (this.localLabelSprite) {
+      if (savedCustom) {
+        this.ensureLocalLabelSprite();
+        this.lastLocalLabelKey = '';
+        this.drawLocalLabel();
+      } else if (this.localLabelSprite) {
         this.localLabelSprite.visible = false;
       }
     }
@@ -1841,15 +1860,21 @@ export class GameEngine {
 
   public setLocalPlayerIdentity(uid: string, displayName: string) {
     this.localPlayerUid = uid;
+    const savedCustom = (this.saveData.settings?.username || '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .trim()
+      .slice(0, 24);
     const clean = (displayName || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 60);
-    this.localPlayerName = uid ? clean || 'Pemain' : '';
-    if (!uid) {
+    const effectiveName = savedCustom || (uid ? clean || 'Pemain' : '');
+    this.localPlayerName = effectiveName;
+    if (!effectiveName) {
       this.localChatText = '';
       this.localChatAtMs = 0;
       if (this.localLabelSprite) this.localLabelSprite.visible = false;
       return;
     }
     this.ensureLocalLabelSprite();
+    this.lastLocalLabelKey = '';
     this.drawLocalLabel();
   }
 
@@ -2384,8 +2409,8 @@ export class GameEngine {
   private updateRemotePlayersFrame(dt: number) {
     this.remoteAnimElapsed += Math.min(dt, 0.05);
 
-    // 0. Keep local logged-in player's overhead identity badge positioned cleanly in 3rd-person view
-    if (this.localLabelSprite && this.localPlayerUid && this.localPlayerName) {
+    // 0. Keep local player's overhead identity badge positioned cleanly in 3rd-person view
+    if (this.localLabelSprite && this.localPlayerName) {
       const hiddenInsideTransit =
         this.inTrain ||
         this.inExpressTrain ||
@@ -5398,10 +5423,11 @@ export class GameEngine {
     this.saveData.settings = { ...this.saveData.settings, ...partial };
     soundSystem.setEnabled(this.saveData.settings.soundEnabled);
     soundSystem.setVehicleVolume(this.saveData.settings.vehicleVolume ?? 0.5);
-    if (partial.username !== undefined && this.localPlayerUid) {
+    if (partial.username !== undefined) {
       const cleanName = partial.username.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 24);
       if (cleanName) {
         this.localPlayerName = cleanName;
+        this.ensureLocalLabelSprite();
         this.lastLocalLabelKey = '';
         this.drawLocalLabel();
       }

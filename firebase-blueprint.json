@@ -503,6 +503,19 @@
         "requestId", "cityId", "cityName", "ownerId", "visitorUid", "visitorName",
         "status", "createdAtMs", "updatedAtMs", "createdAt", "updatedAt"
       ]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Globally unique case-insensitive username reservation mapped to a player UID so no two players share the same overhead username.",
+      "type": "object",
+      "properties": {
+        "usernameKey": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9]+$" },
+        "displayName": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["usernameKey", "displayName", "uid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -565,6 +578,12 @@
         "$ref": "#/entities/CityVisitRequest"
       },
       "description": "Real-time visit approval requests between visitor and Personal City owner."
+    },
+    "/usernames/{usernameKey}": {
+      "schema": {
+        "$ref": "#/entities/UsernameClaim"
+      },
+      "description": "Global unique username registry ensuring every player's overhead name is unique across the server."
     }
   }
 }

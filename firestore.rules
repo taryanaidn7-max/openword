@@ -276,6 +276,26 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUsernameClaim(data, usernameKey) {
+      return data.keys().hasAll([
+          'usernameKey', 'displayName', 'uid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'usernameKey', 'displayName', 'uid', 'createdAt', 'updatedAt'
+        ])
+        && data.usernameKey is string
+        && data.usernameKey == usernameKey
+        && data.usernameKey.size() >= 3 && data.usernameKey.size() <= 24
+        && data.usernameKey.matches('^[a-z0-9]+$')
+        && data.displayName is string
+        && data.displayName.size() >= 3 && data.displayName.size() <= 24
+        && data.displayName.matches('^[a-zA-Z0-9 _\\-]+$')
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // 1. Private User Profiles (Financial & Vehicle Fields Locked to Backend)
     // -------------------------------------------------------------------------
@@ -562,6 +582,34 @@ service cloud.firestore {
       allow delete: if isVerified()
         && isValidId(requestId)
         && (existing().visitorUid == request.auth.uid || existing().ownerId == request.auth.uid);
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Global Unique Username Registry (/usernames/{usernameKey})
+    // -------------------------------------------------------------------------
+    match /usernames/{usernameKey} {
+      // Single-document lookup allows checking username availability without exposing PII or listing all users
+      allow get: if isSignedIn() && isValidId(usernameKey);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(usernameKey)
+        && isValidUsernameClaim(incoming(), usernameKey)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update: if isVerified()
+        && isValidId(usernameKey)
+        && isValidUsernameClaim(incoming(), usernameKey)
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().usernameKey == existing().usernameKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if isVerified()
+        && isValidId(usernameKey)
+        && existing().uid == request.auth.uid;
     }
   }
 }
