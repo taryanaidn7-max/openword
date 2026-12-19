@@ -261,9 +261,71 @@ export default function App() {
     };
   }, [topMenuOpen, hud?.started, hud?.paused, hud?.worldMode, hud?.staminaBonusClaimed]);
 
-  // Auto-complete active GPS navigation when player arrives near destination
+  const handleStartNavigation = (target: MapNavTarget) => {
+    setActiveNavTarget(target);
+    setMapFocusPlace(target);
+    soundSystem.playBikeBell();
+    engineRef.current?.toggleModal('none');
+    engineRef.current?.showNotification(
+      t(
+        `Mulai pandu menuju ${target.name} — ikuti garis navigasi di peta kanan atas!`,
+        `Guidance started to ${target.name} — follow the route line on the top-right minimap!`
+      )
+    );
+  };
+
+  const handleStopNavigation = () => {
+    setActiveNavTarget(null);
+    engineRef.current?.showNotification(t('Panduan navigasi dihentikan.', 'Navigation guidance stopped.'));
+  };
+
+  // Auto-sync GPS navigation with active job stages (pickup -> dropoff) and clear on completion
   useEffect(() => {
     if (!activeNavTarget || !hud) return;
+
+    if (activeNavTarget.id.startsWith('job_active:')) {
+      const trackedJobId = activeNavTarget.id.slice('job_active:'.length);
+      const job = hud.activeCourierJob;
+      if (!job || job.id !== trackedJobId) {
+        setActiveNavTarget(null);
+        return;
+      }
+      const isService = job.jobKind === 'clean_house' || job.jobKind === 'repair_house';
+      const wantPos = isService || !job.pickedUp ? job.pickupPos : job.dropoffPos;
+      const wantName = isService || !job.pickedUp ? job.pickupLabel : job.dropoffLabel;
+      if (
+        Math.abs(activeNavTarget.x - wantPos.x) > 0.5 ||
+        Math.abs(activeNavTarget.z - wantPos.z) > 0.5 ||
+        activeNavTarget.name !== wantName
+      ) {
+        setActiveNavTarget({
+          ...activeNavTarget,
+          name: wantName,
+          x: wantPos.x,
+          z: wantPos.z,
+        });
+      }
+      return;
+    }
+
+    if (activeNavTarget.id.startsWith('rush_active:')) {
+      const trackedRushId = activeNavTarget.id.slice('rush_active:'.length);
+      if (!hud.timedRushMission || hud.timedRushMission.id !== trackedRushId || hud.timedRushMission.status !== 'active') {
+        setActiveNavTarget(null);
+      }
+      return;
+    }
+
+    if (activeNavTarget.id.startsWith('mission:')) {
+      const trackedMissionId = activeNavTarget.id.slice('mission:'.length);
+      const m = hud.missions.find((item) => item.id === trackedMissionId);
+      if (!m || m.completed) {
+        setActiveNavTarget(null);
+      }
+      return;
+    }
+
+    // Standard map landmark target: auto-complete GPS guidance upon arrival
     const dist = Math.hypot(hud.playerPos.x - activeNavTarget.x, hud.playerPos.z - activeNavTarget.z);
     if (dist <= 18) {
       soundSystem.playWakeUpChime();
@@ -272,7 +334,16 @@ export default function App() {
       );
       setActiveNavTarget(null);
     }
-  }, [activeNavTarget, hud?.playerPos.x, hud?.playerPos.z]);
+  }, [
+    activeNavTarget,
+    hud?.playerPos.x,
+    hud?.playerPos.z,
+    hud?.activeCourierJob?.id,
+    hud?.activeCourierJob?.pickedUp,
+    hud?.timedRushMission?.id,
+    hud?.timedRushMission?.status,
+    hud?.missions,
+  ]);
 
   // Cached shortest road-following A* route for active top-right minimap guidance ("Mulai Pandu")
   const navStartBucketX = Math.round((hud?.playerPos.x ?? 0) / 6);
@@ -1263,7 +1334,7 @@ export default function App() {
                       <Landmark className="w-4 h-4 text-emerald-400 shrink-0" />
                       <span>{t('Profil, Bank & Kota Pribadi', 'Profile, Bank & City')}</span>
                     </span>
-                    <span className="text-[10px] font-mono text-emerald-300">${hud.bankBalance}</span>
+                    <span className="text-[10px] font-mono text-emerald-300">{hud.bankBalance}$T</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1369,7 +1440,7 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 bg-transparent border-0">
                 <span className="font-mono-num text-amber-300 font-bold">Lv.{hud.level}</span>
                 <span className="text-white/40">·</span>
-                <span className="font-mono-num text-emerald-400 font-bold">${hud.money}</span>
+                <span className="font-mono-num text-emerald-400 font-bold" title="TAR">{hud.money}$T</span>
                 <span className="text-white/40">·</span>
                 <span className="font-mono-num text-slate-100 font-semibold">{formatClock(hud.timeOfDay)}</span>
                 {(hud.weather !== 'clear' || hud.inSnowRegion) && (
@@ -1565,7 +1636,7 @@ export default function App() {
                         <strong className="font-mono-num text-amber-300">
                           {Math.ceil(hud.timedRushMission.timeLeftSec)}s
                         </strong>{' '}
-                        (+${hud.timedRushMission.reward})
+                        (+{hud.timedRushMission.reward}$T)
                       </span>
                     </div>
                   )}
@@ -1596,7 +1667,7 @@ export default function App() {
                                     ? t(`Cari/Beli Ikan ${hud.activeCourierJob.requiredFishRarity}`, `Catch/Buy ${hud.activeCourierJob.requiredFishRarity} Fish`)
                                     : `${t('Jemput di', 'Pick up at')} ${hud.activeCourierJob.pickupLabel}`}
                         {' · '}
-                        <strong className="text-emerald-400">+${hud.activeCourierJob.reward}</strong>
+                        <strong className="text-emerald-400">+{hud.activeCourierJob.reward}$T</strong>
                       </span>
                     </div>
                   )}
@@ -1617,6 +1688,7 @@ export default function App() {
       {hud && hud.started && !hud.paused && hud.activeModal !== 'character' && (() => {
         const px = hud.playerPos.x;
         const pz = hud.playerPos.z;
+        const normRot = Math.atan2(Math.sin(hud.playerPos.rot), Math.cos(hud.playerPos.rot));
         const headingDeg = 180 - (hud.playerPos.rot * 180) / Math.PI;
         const { mx: baseMx, mz: baseMz } = getMacroCellCoords(px, pz);
 
@@ -1648,6 +1720,7 @@ export default function App() {
 
         // Active GPS manual guidance target ("Mulai Pandu") following shortest road route
         const navTarget = activeNavTarget;
+        const isMinimapHeadingUp = Boolean(navTarget);
         const liveNavRoute =
           navTarget && baseActiveNavRoute ? attachLiveStartToRoute(baseActiveNavRoute, px, pz) : null;
         const navRoutePoints =
@@ -1668,21 +1741,38 @@ export default function App() {
           : navTarget
           ? Math.hypot(navTarget.x - px, navTarget.z - pz)
           : 0;
-        const navExit =
-          navTarget && navRoutePoints.length >= 2
-            ? findPolylineMinimapExit(navRoutePoints, px, pz, 108)
-            : { x: 0, z: 0, angle: 0, isClamped: false };
+        // In heading-up guidance mode, transform route points to rotated screen coordinates so exit arrow hugs the visible square border
+        let navExit = { x: 0, z: 0, angle: 0, isClamped: false };
+        if (navTarget && navRoutePoints.length >= 2) {
+          if (isMinimapHeadingUp) {
+            const theta = (-headingDeg * Math.PI) / 180;
+            const cosT = Math.cos(theta);
+            const sinT = Math.sin(theta);
+            const screenRoutePts = navRoutePoints.map((pt) => {
+              const dx = pt.x - px;
+              const dz = pt.z - pz;
+              return {
+                x: px + dx * cosT - dz * sinT,
+                z: pz + dx * sinT + dz * cosT,
+              };
+            });
+            navExit = findPolylineMinimapExit(screenRoutePts, px, pz, 108);
+          } else {
+            navExit = findPolylineMinimapExit(navRoutePoints, px, pz, 108);
+          }
+        }
         const navPinX = navExit.x;
         const navPinZ = navExit.z;
         const navAngleDeg = navExit.angle;
         const isNavClamped = navExit.isClamped;
+        const chevronHalfBound = isMinimapHeadingUp ? 175 : 115;
         const navChevrons =
           navTarget && navRoutePoints.length >= 2
             ? sampleChevronsAlongPolyline(navRoutePoints, 32, 10, {
-                minX: px - 115,
-                maxX: px + 115,
-                minZ: pz - 115,
-                maxZ: pz + 115,
+                minX: px - chevronHalfBound,
+                maxX: px + chevronHalfBound,
+                minZ: pz - chevronHalfBound,
+                maxZ: pz + chevronHalfBound,
               })
             : [];
 
@@ -1698,8 +1788,9 @@ export default function App() {
         const railPointsStr = RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const expressRailPointsStr = EXPRESS_RAIL_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
         const cableCarPointsStr = CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' ');
-        const miniRivers = buildRiverPolylines(px, pz, 145);
-        const miniSmallRivers = getSmallRiverPolylinesInBounds(px, pz, 145);
+        const miniRiverRadius = isMinimapHeadingUp ? 190 : 145;
+        const miniRivers = buildRiverPolylines(px, pz, miniRiverRadius);
+        const miniSmallRivers = getSmallRiverPolylinesInBounds(px, pz, miniRiverRadius);
         const miniSeaLakes = getSeaLakesInBounds(px, pz, 260).map((sea) => ({
           sea,
           polys: getSeaLakeSvgPolygons(sea),
@@ -1714,14 +1805,14 @@ export default function App() {
         return (
           <div className="fixed top-2.5 right-2.5 z-20 flex flex-col items-end gap-0.5">
             <div className="relative w-28 h-28 sm:w-36 sm:h-36 rounded-xl bg-[#1b3a2a]/85 border-0 overflow-hidden">
-              <div className="absolute top-1 left-1 z-10 flex items-center gap-0.5 text-[9px] font-mono-num font-bold text-amber-300 bg-transparent border-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-                <Compass className="w-2.5 h-2.5 text-amber-300" />
+              <div className={`absolute top-1 left-1 z-10 flex items-center gap-0.5 text-[9px] font-mono-num font-bold ${isMinimapHeadingUp ? 'text-cyan-300' : 'text-amber-300'} bg-transparent border-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]`}>
+                <Compass className={`w-2.5 h-2.5 ${isMinimapHeadingUp ? 'text-cyan-300' : 'text-amber-300'}`} />
                 <span>
-                  {Math.abs(hud.playerPos.rot) < 0.8
+                  {Math.abs(normRot) < 0.8
                     ? 'S'
-                    : Math.abs(hud.playerPos.rot - Math.PI / 2) < 0.8
+                    : Math.abs(normRot - Math.PI / 2) < 0.8
                     ? 'T'
-                    : Math.abs(hud.playerPos.rot + Math.PI / 2) < 0.8
+                    : Math.abs(normRot + Math.PI / 2) < 0.8
                     ? 'B'
                     : 'U'}
                 </span>
@@ -1739,6 +1830,7 @@ export default function App() {
                   className="w-full h-full block"
                   preserveAspectRatio="xMidYMid slice"
                 >
+                  <g transform={isMinimapHeadingUp ? `rotate(${(-headingDeg).toFixed(1)} ${px} ${pz})` : undefined}>
                   {/* Infinite Procedural Snow & Highland Regions, City Hubs & Small Lakes */}
                   {radarCells.map((cell) => {
                     const isSnow = isSnowMacroCell(cell.mx, cell.mz);
@@ -2090,17 +2182,6 @@ export default function App() {
                           />
                         </g>
                       ))}
-                      {isNavClamped ? (
-                        <g transform={`translate(${navPinX}, ${navPinZ}) rotate(${navAngleDeg})`}>
-                          <circle r={8.5} fill="#0891b2" fillOpacity={0.45} />
-                          <polygon points="8,0 -5,-5.5 -2.5,0 -5,5.5" fill="#38bdf8" stroke="#ffffff" strokeWidth={1.6} />
-                        </g>
-                      ) : (
-                        <g transform={`translate(${navPinX}, ${navPinZ})`}>
-                          <circle r={11.5} fill="none" stroke="#38bdf8" strokeWidth={2.2} strokeDasharray="4 3" />
-                          <circle r={6.8} fill={navTarget.color} stroke="#ffffff" strokeWidth={2} />
-                        </g>
-                      )}
                     </g>
                   )}
 
@@ -2114,9 +2195,25 @@ export default function App() {
                     .map((p) => (
                       <circle key={p.uid} cx={p.x} cy={p.z} r={6.5} fill="#22c55e" stroke="#ffffff" strokeWidth={2} />
                     ))}
+                  </g>
 
-                  {/* Player Marker & Heading Arrow */}
-                  <g transform={`translate(${px}, ${pz}) rotate(${headingDeg})`}>
+                  {/* Active GPS Clamped Border Arrow / Destination Pin (Rendered in Screen Space so it never clips during Heading-Up rotation) */}
+                  {navTarget && (
+                    isNavClamped ? (
+                      <g transform={`translate(${navPinX}, ${navPinZ}) rotate(${navAngleDeg})`}>
+                        <circle r={8.5} fill="#0891b2" fillOpacity={0.45} />
+                        <polygon points="8,0 -5,-5.5 -2.5,0 -5,5.5" fill="#38bdf8" stroke="#ffffff" strokeWidth={1.6} />
+                      </g>
+                    ) : (
+                      <g transform={`translate(${navPinX}, ${navPinZ})`}>
+                        <circle r={11.5} fill="none" stroke="#38bdf8" strokeWidth={2.2} strokeDasharray="4 3" />
+                        <circle r={6.8} fill={navTarget.color} stroke="#ffffff" strokeWidth={2} />
+                      </g>
+                    )
+                  )}
+
+                  {/* Player Marker & Heading Arrow (Always points straight UP / forward in Heading-Up Guidance mode) */}
+                  <g transform={`translate(${px}, ${pz}) rotate(${isMinimapHeadingUp ? 0 : headingDeg.toFixed(1)})`}>
                     <polygon points="0,-10 7,7 0,3.5 -7,7" fill="#38bdf8" stroke="#0f172a" strokeWidth={1.8} />
                   </g>
                 </svg>
@@ -2315,7 +2412,7 @@ export default function App() {
                   {t('Ikan Terangkat!', 'Fish Caught!')} · {hud.lastCaughtFish.name}
                 </div>
                 <div className="text-[11px] text-slate-300 font-mono-num">
-                  {hud.lastCaughtFish.size} · {hud.lastCaughtFish.weight} kg · ${hud.lastCaughtFish.price}
+                  {hud.lastCaughtFish.size} · {hud.lastCaughtFish.weight} kg · {hud.lastCaughtFish.price}$T
                 </div>
               </div>
             </div>
@@ -2819,22 +2916,8 @@ export default function App() {
             language={language}
             initialFocusPlace={mapFocusPlace}
             activeNavTarget={activeNavTarget}
-            onStartNavigation={(target) => {
-              setActiveNavTarget(target);
-              setMapFocusPlace(target);
-              soundSystem.playBikeBell();
-              engineRef.current?.toggleModal('none');
-              engineRef.current?.showNotification(
-                t(
-                  `Mulai pandu menuju ${target.name} — ikuti garis navigasi di peta kanan atas!`,
-                  `Guidance started to ${target.name} — follow the route line on the top-right minimap!`
-                )
-              );
-            }}
-            onStopNavigation={() => {
-              setActiveNavTarget(null);
-              engineRef.current?.showNotification(t('Panduan navigasi dihentikan.', 'Navigation guidance stopped.'));
-            }}
+            onStartNavigation={handleStartNavigation}
+            onStopNavigation={handleStopNavigation}
             onToggleCourierJob={() => engineRef.current?.toggleCourierJob()}
             onToggleMissions={() => engineRef.current?.toggleMissions()}
             onClose={() => {
@@ -2883,7 +2966,7 @@ export default function App() {
                         Kelangkaan: {item.rarity} · Berat: {item.weight} kg
                       </div>
                     </div>
-                    <div className="font-mono-num font-bold text-emerald-400">${item.price}</div>
+                    <div className="font-mono-num font-bold text-emerald-400">{item.price}$T</div>
                   </div>
                 ))}
               </div>
@@ -2892,7 +2975,7 @@ export default function App() {
             <div className="text-xs text-slate-400 border-t border-white/10 pt-3 flex items-center justify-between">
               <span>Jual ikan di Toko Ikan (maks 2 per kota · lihat harga lengkap di toko)</span>
               <span className="font-mono-num text-white font-semibold">
-                Total Nilai: ${hud.inventory.reduce((s, f) => s + f.price, 0)}
+                Total Nilai: {hud.inventory.reduce((s, f) => s + f.price, 0)}$T
               </span>
             </div>
           </div>
@@ -2930,8 +3013,8 @@ export default function App() {
               {/* Wallet & Sell All Action */}
               <div className="flex flex-wrap items-center justify-between gap-2 bg-[#090d16] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs">
                 <div className="flex items-center gap-2">
-                  <span className="text-slate-300">Saldo Dompet:</span>
-                  <span className="font-mono-num font-bold text-emerald-400 text-sm">${hud.money}</span>
+                  <span className="text-slate-300">Saldo Dompet (TAR):</span>
+                  <span className="font-mono-num font-bold text-emerald-400 text-sm">{hud.money}$T</span>
                 </div>
                 <button
                   onClick={() => engineRef.current?.sellAllFish()}
@@ -2942,7 +3025,7 @@ export default function App() {
                       : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                   }`}
                 >
-                  Jual Semua Ikan ({hud.inventory.length}) · +${totalSellValue}
+                  Jual Semua Ikan ({hud.inventory.length}) · +{totalSellValue}$T
                 </button>
               </div>
 
@@ -2977,7 +3060,7 @@ export default function App() {
                           onClick={() => engineRef.current?.sellFishById(item.id)}
                           className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer shrink-0 font-mono-num"
                         >
-                          Jual +${item.price}
+                          Jual +{item.price}$T
                         </button>
                       </div>
                     ))}
@@ -3036,7 +3119,7 @@ export default function App() {
                               : 'bg-slate-900 text-slate-600 cursor-not-allowed'
                           }`}
                         >
-                          {canAfford ? `Beli $${buyPrice}` : `Kurang ($${buyPrice})`}
+                          {canAfford ? `Beli ${buyPrice}$T` : `Kurang (${buyPrice}$T)`}
                         </button>
                       </div>
                     );
@@ -3070,7 +3153,7 @@ export default function App() {
                           </td>
                           {FISH_SIZE_TIERS.map((tier) => (
                             <td key={tier.size} className="py-2 px-2 text-right font-mono-num font-bold text-emerald-400">
-                              ${getFishSizePrice(fish.price, tier.size)}
+                              {getFishSizePrice(fish.price, tier.size)}$T
                             </td>
                           ))}
                         </tr>
@@ -3143,7 +3226,7 @@ export default function App() {
                     >
                       {isOwned
                         ? 'Panggil Kendaraan (Gratis)'
-                        : `Beli & Panggil ($${spec.price}) · Berbayar`}
+                        : `Beli & Panggil (${spec.price}$T) · Berbayar`}
                     </button>
                   </div>
                 );
@@ -3184,16 +3267,16 @@ export default function App() {
               <div className="flex items-center justify-between bg-[#090d16] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs">
                 <span className="text-slate-300 flex items-center gap-1.5">
                   <Store className="w-4 h-4 text-amber-400" />
-                  <span>Saldo Dompet Kamu</span>
+                  <span>Saldo Dompet Kamu (TAR)</span>
                 </span>
-                <span className="font-mono-num font-bold text-emerald-400 text-sm">${hud.money}</span>
+                <span className="font-mono-num font-bold text-emerald-400 text-sm">{hud.money}$T</span>
               </div>
 
               {(hud.activeCourierJob?.jobKind === 'food_shop' || hud.activeCourierJob?.jobKind === 'farm_supply') &&
                 !hud.activeCourierJob.pickedUp && (
                 <div className="bg-pink-500/15 border border-pink-400/45 rounded-xl px-3.5 py-2.5 text-xs text-pink-100">
                   <div className="font-bold text-pink-300">
-                    Order Kurir Aktif: Beli {hud.activeCourierJob.requiredItemName} (+${hud.activeCourierJob.reward})
+                    Order Kurir Aktif: Beli {hud.activeCourierJob.requiredItemName} (+{hud.activeCourierJob.reward}$T)
                   </div>
                   <div className="text-[11px] text-pink-200/80 mt-0.5">
                     {hud.activeCourierJob.jobKind === 'farm_supply'
@@ -3261,11 +3344,11 @@ export default function App() {
                       >
                         {canAfford
                           ? matchesOrder
-                            ? t(`Beli Pesanan ($${item.price})`, `Buy Order ($${item.price})`)
+                            ? t(`Beli Pesanan (${item.price}$T)`, `Buy Order (${item.price}$T)`)
                             : refillsStamina
-                              ? t(`Beli & Makan ($${item.price})`, `Buy & Eat ($${item.price})`)
-                              : t(`Beli Sekarang ($${item.price})`, `Buy Now ($${item.price})`)
-                          : t(`Uang Kurang ($${item.price})`, `Not Enough ($${item.price})`)}
+                              ? t(`Beli & Makan (${item.price}$T)`, `Buy & Eat (${item.price}$T)`)
+                              : t(`Beli Sekarang (${item.price}$T)`, `Buy Now (${item.price}$T)`)
+                          : t(`Uang Kurang (${item.price}$T)`, `Not Enough (${item.price}$T)`)}
                       </button>
                     </div>
                   );
@@ -3525,8 +3608,8 @@ export default function App() {
                   <Navigation className="w-4 h-4" />
                   <span>
                     {canAffordBus
-                      ? t(`Berangkat Otomatis ($${TRANSIT_FARES.bus})`, `Auto Depart ($${TRANSIT_FARES.bus})`)
-                      : t(`Saldo Kurang (Tarif $${TRANSIT_FARES.bus})`, `Insufficient Funds ($${TRANSIT_FARES.bus})`)}
+                      ? t(`Berangkat Otomatis (${TRANSIT_FARES.bus}$T)`, `Auto Depart (${TRANSIT_FARES.bus}$T)`)
+                      : t(`Saldo Kurang (Tarif ${TRANSIT_FARES.bus}$T)`, `Insufficient Funds (${TRANSIT_FARES.bus}$T)`)}
                   </span>
                 </button>
                 <button
@@ -3577,10 +3660,10 @@ export default function App() {
                 <p><strong className="text-white">W, A, S, D / Arrows:</strong> Walk (including house stairs), Drive (automatic headlights at night, red brake lights, & amber turn signals), or accelerate the City Train.</p>
                 <p><strong className="text-white">Space:</strong> Jump (on foot) / Handbrake (driving).</p>
                 <p><strong className="text-white">Shift:</strong> Sprint faster.</p>
-                <p><strong className="text-white">E (Interact):</strong> Enter/Exit Vehicles, Sit on Sakura Park Benches, Open Shops, Ride Amusement Park Rides (${TRANSIT_FARES.park_ride}), Train (${TRANSIT_FARES.train}), Sky Monorail (${TRANSIT_FARES.cable_car}), or Bus (${TRANSIT_FARES.bus}).</p>
+                <p><strong className="text-white">E (Interact):</strong> Enter/Exit Vehicles, Sit on Sakura Park Benches, Open Shops, Ride Amusement Park Rides ({TRANSIT_FARES.park_ride}$T), Train ({TRANSIT_FARES.train}$T), Sky Monorail ({TRANSIT_FARES.cable_car}$T), or Bus ({TRANSIT_FARES.bus}$T).</p>
                 <p><strong className="text-white">F (Fish) & Fish Market:</strong> Catch random fish (Small to Giant) and sell them at Fish Market stalls in any city.</p>
                 <p><strong className="text-white">Camping & Sakura Park:</strong> Cross the East wooden bridge (Z: 82) for Riverside Camping, or cycle through the blooming Sakura Blossom Park.</p>
-                <p><strong className="text-white">Helicopter (Helipad Kota Utama):</strong> Buy ($3500) at Helipad (-86, 62) or Showroom. Hold <strong className="text-sky-300">Space / R</strong> to ascend, <strong className="text-amber-300">Shift / Q</strong> to descend, <strong className="text-white">W/A/S/D</strong> to fly anywhere, and press <strong className="text-white">E</strong> when close to the ground to exit.</p>
+                <p><strong className="text-white">Helicopter (Helipad Kota Utama):</strong> Buy (3500$T) at Helipad (-86, 62) or Showroom. Hold <strong className="text-sky-300">Space / R</strong> to ascend, <strong className="text-amber-300">Shift / Q</strong> to descend, <strong className="text-white">W/A/S/D</strong> to fly anywhere, and press <strong className="text-white">E</strong> when close to the ground to exit.</p>
                 <p><strong className="text-white">C / V / M / Drag Screen:</strong> Switch Camera (C), Hide Character / First-Person POV Cockpit (V), World Map & Quests (M), Rotate Camera 360° (also look left/right inside Ferris Wheel cabin).</p>
               </div>
             ) : (
@@ -3588,8 +3671,8 @@ export default function App() {
                 <p><strong className="text-white">W, A, S, D / Panah:</strong> Berjalan (termasuk naik tangga dalam rumah), Mengemudi (lampu depan otomatis malam, lampu rem merah, & sein kuning saat belok), atau menengok kanan-kiri saat naik Bianglala</p>
                 <p><strong className="text-white">Spasi (Space):</strong> Melompat (Saat jalan kaki) / Rem Tangan (Saat mengemudi) / Naik Terbang (Helikopter)</p>
                 <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint) / Turun Terbang (Helikopter)</p>
-                <p><strong className="text-white">Helikopter VIP (Helipad -86, 62):</strong> Beli seharga $3500 di Helipad atau Showroom. Tahan <strong className="text-sky-300">Space / R</strong> untuk naik, <strong className="text-amber-300">Shift / Q</strong> untuk turun, <strong className="text-white">W/A/S/D</strong> terbang bebas keliling peta, lalu tekan <strong className="text-white">E</strong> saat rendah untuk keluar.</p>
-                <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan, Duduk di Bangku Taman Sakura, Buka Toko Ikan, Naik Wahana Bermain (${TRANSIT_FARES.park_ride}), Kereta (${TRANSIT_FARES.train}), KRL Gantung (${TRANSIT_FARES.cable_car}), atau Bus (${TRANSIT_FARES.bus}). Mobil, motor, sepeda & perahu gratis dan otomatis kembali ke posisi awal bila ditinggal 30 detik!</p>
+                <p><strong className="text-white">Helikopter VIP (Helipad -86, 62):</strong> Beli seharga 3500$T di Helipad atau Showroom. Tahan <strong className="text-sky-300">Space / R</strong> untuk naik, <strong className="text-amber-300">Shift / Q</strong> untuk turun, <strong className="text-white">W/A/S/D</strong> terbang bebas keliling peta, lalu tekan <strong className="text-white">E</strong> saat rendah untuk keluar.</p>
+                <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan, Duduk di Bangku Taman Sakura, Buka Toko Ikan, Naik Wahana Bermain ({TRANSIT_FARES.park_ride}$T), Kereta ({TRANSIT_FARES.train}$T), KRL Gantung ({TRANSIT_FARES.cable_car}$T), atau Bus ({TRANSIT_FARES.bus}$T). Mobil, motor, sepeda & perahu gratis dan otomatis kembali ke posisi awal bila ditinggal 30 detik!</p>
                 <p><strong className="text-white">F (Mancing) & Toko Ikan:</strong> Memancing ikan acak (Kecil hingga Sangat Besar) lalu jual di maksimal 2 Toko Ikan di setiap kota.</p>
                 <p><strong className="text-white">Kemah Sungai & Taman Bunga Sakura:</strong> Seberangi jembatan kayu Timur (Z: 82) menuju 5 Tenda Kemah & Api Unggun di tepi sungai, atau bersepeda santai di jalur Taman Bunga Sakura.</p>
                 <p><strong className="text-white">C / V / M / Drag Layar:</strong> Ganti Sudut Kamera (C), Hide Karakter / Mode POV Kokpit Stang & Stir (V), Peta Dunia & Misi (M), Putar Kamera 360 Derajat.</p>
@@ -3945,6 +4028,23 @@ export default function App() {
             <IncomingJobOfferBanner
               offer={hud.pendingJobOffer}
               onAccept={() => engineRef.current?.acceptPendingJobOffer()}
+              onAcceptAndGuide={() => {
+                const offer = hud.pendingJobOffer;
+                engineRef.current?.acceptPendingJobOffer();
+                if (offer) {
+                  const isService = offer.jobKind === 'clean_house' || offer.jobKind === 'repair_house';
+                  const pos = isService || !offer.pickedUp ? offer.pickupPos : offer.dropoffPos;
+                  const label = isService || !offer.pickedUp ? offer.pickupLabel : offer.dropoffLabel;
+                  handleStartNavigation({
+                    id: `job_active:${offer.id}`,
+                    name: label,
+                    subtitle: offer.title,
+                    x: pos.x,
+                    z: pos.z,
+                    color: '#10b981',
+                  });
+                }
+              }}
               onNext={() => engineRef.current?.declineOrNextJobOffer(false)}
               onDismiss={() => engineRef.current?.declineOrNextJobOffer(true)}
             />
@@ -3963,7 +4063,10 @@ export default function App() {
         <Suspense fallback={null}>
           <JobsAndQuestsModal
             hud={hud}
+            activeNavTargetId={activeNavTarget?.id ?? null}
             onClose={() => engineRef.current?.toggleModal('none')}
+            onStartNavigation={(target) => handleStartNavigation(target)}
+            onStopNavigation={handleStopNavigation}
             onToggleCourier={() => engineRef.current?.toggleCourierJob()}
             onToggleService={() => engineRef.current?.toggleServiceJob()}
             onToggleMissions={() => engineRef.current?.toggleMissions()}
@@ -4164,7 +4267,7 @@ export default function App() {
                         : t('Akun Cloud Aktif · Siap Memulai!', 'Cloud Account Connected · Ready to Play!')}
                     </div>
                     <div className="text-xs text-white font-semibold truncate mt-0.5">
-                      {authUser.displayName || authUser.email} · Lv.{hud.level} · ${hud.money} (+${hud.bankBalance} Bank)
+                      {authUser.displayName || authUser.email} · Lv.{hud.level} · {hud.money}$T (+{hud.bankBalance}$T Bank)
                     </div>
                   </div>
                   <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">

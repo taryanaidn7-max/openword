@@ -34,9 +34,19 @@ import {
   PropertyKind,
 } from '../game/types';
 
+export interface JobNavTargetPayload {
+  id: string;
+  name: string;
+  subtitle: string;
+  x: number;
+  z: number;
+  color: string;
+}
+
 interface IncomingJobOfferBannerProps {
   offer: NonNullable<GameHUDState['pendingJobOffer']>;
   onAccept: () => void;
+  onAcceptAndGuide?: () => void;
   onNext: () => void;
   onDismiss: () => void;
 }
@@ -58,6 +68,7 @@ const JOB_KIND_META: Record<
 export const IncomingJobOfferBanner: React.FC<IncomingJobOfferBannerProps> = ({
   offer,
   onAccept,
+  onAcceptAndGuide,
   onNext,
   onDismiss,
 }) => {
@@ -96,7 +107,7 @@ export const IncomingJobOfferBanner: React.FC<IncomingJobOfferBannerProps> = ({
       <div className="mt-2 flex items-baseline justify-between gap-2">
         <h3 className="text-sm font-bold text-white leading-snug">{offer.title}</h3>
         <span className="font-mono-num font-extrabold text-emerald-400 text-base shrink-0">
-          +${offer.reward}
+          +{offer.reward}$T
         </span>
       </div>
 
@@ -113,13 +124,23 @@ export const IncomingJobOfferBanner: React.FC<IncomingJobOfferBannerProps> = ({
         </div>
       </div>
 
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
           onClick={onAccept}
           className="flex-1 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition-colors cursor-pointer"
         >
-          Terima Tugas (+${offer.reward})
+          Terima Tugas (+{offer.reward}$T)
         </button>
+        {onAcceptAndGuide && (
+          <button
+            onClick={onAcceptAndGuide}
+            className="py-2 px-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs transition-colors flex items-center gap-1 cursor-pointer"
+            title="Terima tugas dan langsung nyalakan garis navigasi jalan di peta kecil"
+          >
+            <Navigation className="w-3.5 h-3.5" />
+            <span>Pandu</span>
+          </button>
+        )}
         <button
           onClick={onNext}
           className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-semibold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -172,7 +193,7 @@ export const ServiceTaskOverlay: React.FC<{
             {task.mode === 'repair_house' ? 'Memperbaiki atap & dinding...' : 'Membersihkan halaman & ruangan...'}
           </span>
           <span className="font-mono-num font-bold text-emerald-400">
-            {pct}% (+${task.reward})
+            {pct}% (+{task.reward}$T)
           </span>
         </div>
       </div>
@@ -182,7 +203,10 @@ export const ServiceTaskOverlay: React.FC<{
 
 interface JobsAndQuestsModalProps {
   hud: GameHUDState;
+  activeNavTargetId?: string | null;
   onClose: () => void;
+  onStartNavigation: (target: JobNavTargetPayload) => void;
+  onStopNavigation: () => void;
   onToggleCourier: () => void;
   onToggleService: () => void;
   onToggleMissions: () => void;
@@ -197,7 +221,10 @@ interface JobsAndQuestsModalProps {
 
 export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
   hud,
+  activeNavTargetId,
   onClose,
+  onStartNavigation,
+  onStopNavigation,
   onToggleCourier,
   onToggleService,
   onToggleMissions,
@@ -287,7 +314,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                       <span className="font-bold text-white text-sm">{hud.activeCourierJob.title}</span>
                     </div>
                     <span className="font-mono-num font-bold text-emerald-400 text-sm">
-                      +${hud.activeCourierJob.reward}
+                      +{hud.activeCourierJob.reward}$T
                     </span>
                   </div>
                   <p className="text-slate-200">{hud.activeCourierJob.hintId}</p>
@@ -301,12 +328,48 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                           ? `Siap diantar! Menuju ${hud.activeCourierJob.dropoffLabel}`
                           : `Belum diambil (${hud.activeCourierJob.pickupLabel})`}
                     </span>
-                    <button
-                      onClick={onCancelActiveJob}
-                      className="px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 hover:bg-rose-500/30 font-semibold cursor-pointer"
-                    >
-                      Batalkan Tugas
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {(() => {
+                        const job = hud.activeCourierJob!;
+                        const navId = `job_active:${job.id}`;
+                        const isGuided = activeNavTargetId === navId;
+                        const isService = job.jobKind === 'clean_house' || job.jobKind === 'repair_house';
+                        const targetPos = isService || !job.pickedUp ? job.pickupPos : job.dropoffPos;
+                        const targetName = isService || !job.pickedUp ? job.pickupLabel : job.dropoffLabel;
+                        return (
+                          <button
+                            onClick={() => {
+                              if (isGuided) {
+                                onStopNavigation();
+                              } else {
+                                onStartNavigation({
+                                  id: navId,
+                                  name: targetName,
+                                  subtitle: job.title,
+                                  x: targetPos.x,
+                                  z: targetPos.z,
+                                  color: '#10b981',
+                                });
+                              }
+                            }}
+                            className={`px-3 py-1 rounded-lg font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                              isGuided
+                                ? 'bg-amber-400/20 border border-amber-400/50 text-amber-200 hover:bg-amber-400/30'
+                                : 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
+                            }`}
+                          >
+                            <Navigation className="w-3.5 h-3.5" />
+                            <span>{isGuided ? 'Hentikan Pandu' : 'Pandu Navigasi'}</span>
+                          </button>
+                        );
+                      })()}
+                      <button
+                        onClick={onCancelActiveJob}
+                        className="px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 hover:bg-rose-500/30 font-semibold cursor-pointer"
+                      >
+                        Batalkan Tugas
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -378,7 +441,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                     <Package className="w-4 h-4 text-sky-400 mt-0.5 shrink-0" />
                     <div>
                       <div className="font-bold text-white">Antar Barang / Paket</div>
-                      <div className="text-[11px] text-slate-400">Ambil paket lalu antar ke tujuan · $110–$650</div>
+                      <div className="text-[11px] text-slate-400">Ambil paket lalu antar ke tujuan · 110$T–650$T</div>
                     </div>
                   </button>
 
@@ -392,7 +455,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                     <UserCheck className="w-4 h-4 text-indigo-400 mt-0.5 shrink-0" />
                     <div>
                       <div className="font-bold text-white">Antar Orang (Driver)</div>
-                      <div className="text-[11px] text-slate-400">Jemput penumpang ke lokasi tujuan · $130–$680</div>
+                      <div className="text-[11px] text-slate-400">Jemput penumpang ke lokasi tujuan · 130$T–680$T</div>
                     </div>
                   </button>
 
@@ -406,7 +469,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                     <Coffee className="w-4 h-4 text-pink-400 mt-0.5 shrink-0" />
                     <div>
                       <div className="font-bold text-white">Antar Makanan (Donat / Kedai)</div>
-                      <div className="text-[11px] text-slate-400">Beli donat di kedai mana aja lalu antar · $110–$620</div>
+                      <div className="text-[11px] text-slate-400">Beli donat di kedai mana aja lalu antar · 110$T–620$T</div>
                     </div>
                   </button>
 
@@ -420,7 +483,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                     <Fish className="w-4 h-4 text-cyan-400 mt-0.5 shrink-0" />
                     <div>
                       <div className="font-bold text-white">Pesanan Ikan Segar</div>
-                      <div className="text-[11px] text-slate-400">Mancing sendiri atau beli di Pasar Ikan · $140–$720</div>
+                      <div className="text-[11px] text-slate-400">Mancing sendiri atau beli di Pasar Ikan · 140$T–720$T</div>
                     </div>
                   </button>
 
@@ -434,7 +497,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                     <Sprout className="w-4 h-4 text-lime-400 mt-0.5 shrink-0" />
                     <div>
                       <div className="font-bold text-white">Antar Pupuk & Bibit Tani</div>
-                      <div className="text-[11px] text-slate-400">Beli di Toko Pupuk & Bibit lalu antar ke perkebunan · $150–$760</div>
+                      <div className="text-[11px] text-slate-400">Beli di Toko Pupuk & Bibit lalu antar ke perkebunan · 150$T–760$T</div>
                     </div>
                   </button>
 
@@ -448,7 +511,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                     <Warehouse className="w-4 h-4 text-yellow-400 mt-0.5 shrink-0" />
                     <div>
                       <div className="font-bold text-white">Angkut Hasil Perkebunan</div>
-                      <div className="text-[11px] text-slate-400">Ambil panen kebun ke Gudang Tani atau Rumah Warga · $170–$820</div>
+                      <div className="text-[11px] text-slate-400">Ambil panen kebun ke Gudang Tani atau Rumah Warga · 170$T–820$T</div>
                     </div>
                   </button>
                 </div>
@@ -489,7 +552,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                     <Sparkles className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
                     <div>
                       <div className="font-bold text-white">Order Bersihkan Rumah</div>
-                      <div className="text-[11px] text-slate-400">Datang ke rumah warga & bersihkan · $150–$320</div>
+                      <div className="text-[11px] text-slate-400">Datang ke rumah warga & bersihkan · 150$T–320$T</div>
                     </div>
                   </button>
 
@@ -503,7 +566,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                     <Hammer className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
                     <div>
                       <div className="font-bold text-white">Order Perbaiki Rumah</div>
-                      <div className="text-[11px] text-slate-400">Perbaiki kerusakan rumah klien · $190–$420</div>
+                      <div className="text-[11px] text-slate-400">Perbaiki kerusakan rumah klien · 190$T–420$T</div>
                     </div>
                   </button>
                 </div>
@@ -543,15 +606,48 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                       </div>
                       <div className="text-[11px]">
                         {hud.timedRushMission.status === 'active'
-                          ? `Sisa Waktu: ${Math.ceil(hud.timedRushMission.timeLeftSec)} detik · Hadiah +$${hud.timedRushMission.reward}`
+                          ? `Sisa Waktu: ${Math.ceil(hud.timedRushMission.timeLeftSec)} detik · Hadiah +${hud.timedRushMission.reward}$T`
                           : hud.timedRushMission.status === 'completed'
-                            ? `Berhasil diselesaikan! (+$${hud.timedRushMission.reward})`
+                            ? `Berhasil diselesaikan! (+${hud.timedRushMission.reward}$T)`
                             : 'Waktu habis! Coba mulai tantangan lagi.'}
                       </div>
                     </div>
-                    <span className="font-mono-num font-extrabold text-base">
-                      {Math.ceil(hud.timedRushMission.timeLeftSec)}s
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {hud.timedRushMission.status === 'active' && (() => {
+                        const rush = hud.timedRushMission!;
+                        const navId = `rush_active:${rush.id}`;
+                        const isGuided = activeNavTargetId === navId;
+                        return (
+                          <button
+                            onClick={() => {
+                              if (isGuided) {
+                                onStopNavigation();
+                              } else {
+                                onStartNavigation({
+                                  id: navId,
+                                  name: rush.destinationName,
+                                  subtitle: rush.title,
+                                  x: rush.targetPos.x,
+                                  z: rush.targetPos.z,
+                                  color: '#f59e0b',
+                                });
+                              }
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg font-extrabold text-[11px] flex items-center gap-1 cursor-pointer transition-colors ${
+                              isGuided
+                                ? 'bg-amber-400/25 border border-amber-400/60 text-amber-200'
+                                : 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
+                            }`}
+                          >
+                            <Navigation className="w-3.5 h-3.5" />
+                            <span>{isGuided ? 'Hentikan Pandu' : 'Pandu Navigasi'}</span>
+                          </button>
+                        );
+                      })()}
+                      <span className="font-mono-num font-extrabold text-base">
+                        {Math.ceil(hud.timedRushMission.timeLeftSec)}s
+                      </span>
+                    </div>
                   </div>
                 )}
 
@@ -618,24 +714,58 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                           )}
                         </div>
                         <span className="font-mono-num font-bold text-emerald-400 shrink-0">
-                          {m.completed ? 'SELESAI ✓' : `+$${m.reward}`}
+                          {m.completed ? 'SELESAI ✓' : `+${m.reward}$T`}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-400 mt-1">{m.description}</p>
-                      {m.timeLimitSec && !m.completed && (
-                        <div className="mt-2 flex items-center justify-between gap-2">
+                      {!m.completed && (m.timeLimitSec || m.targetPos) && (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[10px] text-slate-400">
                             Progress: {Math.min(m.goal, Math.round(m.progress))}/{m.goal}
                           </span>
-                          <button
-                            onClick={() => {
-                              onRestartTimedMission(m.id);
-                              onClose();
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[10px] cursor-pointer"
-                          >
-                            Mulai / Ulangi Timer ({m.timeLimitSec}s)
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            {m.targetPos && (() => {
+                              const navId = `mission:${m.id}`;
+                              const isGuided = activeNavTargetId === navId;
+                              return (
+                                <button
+                                  onClick={() => {
+                                    if (isGuided) {
+                                      onStopNavigation();
+                                    } else {
+                                      onStartNavigation({
+                                        id: navId,
+                                        name: m.title,
+                                        subtitle: m.description,
+                                        x: m.targetPos!.x,
+                                        z: m.targetPos!.z,
+                                        color: '#fbbf24',
+                                      });
+                                    }
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg font-extrabold text-[10px] flex items-center gap-1 cursor-pointer transition-colors ${
+                                    isGuided
+                                      ? 'bg-amber-400/25 border border-amber-400/60 text-amber-200'
+                                      : 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
+                                  }`}
+                                >
+                                  <Navigation className="w-3 h-3" />
+                                  <span>{isGuided ? 'Hentikan Pandu' : 'Pandu Navigasi'}</span>
+                                </button>
+                              );
+                            })()}
+                            {m.timeLimitSec && (
+                              <button
+                                onClick={() => {
+                                  onRestartTimedMission(m.id);
+                                  onClose();
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[10px] cursor-pointer"
+                              >
+                                Mulai / Ulangi Timer ({m.timeLimitSec}s)
+                              </button>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -655,7 +785,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                     <span>Bonus Modal Mengisi & Menjaga Stamina</span>
                   </div>
                   <p className="text-[11px] text-slate-200 leading-relaxed">
-                    Klaim modal awal gratis: <strong>+$150 Tunai</strong>, <strong>2x Eliksir Turbo</strong> (lari & kendaraan jauh lebih cepat), <strong>1x Penjaga Stamina</strong>, dan <strong>2x Paket Makan Instan</strong>!
+                    Klaim modal awal gratis: <strong>+150$T Tunai (TAR)</strong>, <strong>2x Eliksir Turbo</strong> (lari & kendaraan jauh lebih cepat), <strong>1x Penjaga Stamina</strong>, dan <strong>2x Paket Makan Instan</strong>!
                   </p>
                 </div>
                 <button
@@ -754,7 +884,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                       onClick={() => onBuyBoostPack('st_shield')}
                       className="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold cursor-pointer"
                     >
-                      Beli $35
+                      Beli 35$T
                     </button>
                   </div>
                 </div>
@@ -790,7 +920,7 @@ export const JobsAndQuestsModal: React.FC<JobsAndQuestsModalProps> = ({
                       onClick={() => onBuyBoostPack('st_turbo')}
                       className="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold cursor-pointer"
                     >
-                      Beli $45
+                      Beli 45$T
                     </button>
                   </div>
                 </div>
@@ -883,17 +1013,17 @@ export const PropertyPortfolioModal: React.FC<PropertyPortfolioModalProps> = ({
         <div className="bg-[#090d16] border border-white/10 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
           <div className="space-y-0.5">
             <div className="text-slate-300">
-              Saldo Tunai: <strong className="font-mono-num text-emerald-400 text-sm">${hud.money}</strong> · Dimiliki:{' '}
+              Saldo Tunai: <strong className="font-mono-num text-emerald-400 text-sm">{hud.money}$T</strong> · Dimiliki:{' '}
               <strong className="text-cyan-300">{hud.ownedProperties.length} Properti</strong>
             </div>
             <div className="text-[11px] text-slate-400">
               {hud.ownedProperties.length > 0
-                ? `Estimasi Pendapatan Sewa Variatif: $${minTotalPotential} – $${maxTotalPotential} per panen`
+                ? `Estimasi Pendapatan Sewa Variatif: ${minTotalPotential}$T – ${maxTotalPotential}$T per panen`
                 : 'Belum ada properti yang dimiliki.'}
             </div>
             {hud.lastRentSummary && (
               <div className="text-[11px] text-emerald-300 font-semibold">
-                Panen terakhir: +${hud.lastRentSummary.total} ({hud.lastRentSummary.count} properti · Pasar:{' '}
+                Panen terakhir: +{hud.lastRentSummary.total}$T ({hud.lastRentSummary.count} properti · Pasar:{' '}
                 {hud.lastRentSummary.marketLabel})
               </div>
             )}
@@ -936,7 +1066,7 @@ export const PropertyPortfolioModal: React.FC<PropertyPortfolioModalProps> = ({
                       <div>
                         <div className="font-bold text-sm text-white">{prop.nameId}</div>
                         <div className="text-[11px] text-cyan-300 font-semibold">
-                          {prop.floors} Lantai · Sewa ${prop.rentMin}–${prop.rentMax}/panen
+                          {prop.floors} Lantai · Sewa {prop.rentMin}$T–{prop.rentMax}$T/panen
                         </div>
                       </div>
                     </div>
@@ -949,7 +1079,7 @@ export const PropertyPortfolioModal: React.FC<PropertyPortfolioModalProps> = ({
                   <p className="text-[11px] text-slate-400 mt-2 leading-snug">{prop.descId}</p>
                   {info?.lastRoll !== undefined && (
                     <div className="mt-1.5 text-[10px] text-emerald-300 font-mono-num">
-                      Sewa terakhir diterima: +${info.lastRoll}
+                      Sewa terakhir diterima: +{info.lastRoll}$T
                     </div>
                   )}
                 </div>
@@ -965,7 +1095,7 @@ export const PropertyPortfolioModal: React.FC<PropertyPortfolioModalProps> = ({
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>
-                    {canAfford ? `Beli Properti ($${prop.price})` : `Butuh $${prop.price}`}
+                    {canAfford ? `Beli Properti (${prop.price}$T)` : `Butuh ${prop.price}$T`}
                   </span>
                 </button>
               </div>

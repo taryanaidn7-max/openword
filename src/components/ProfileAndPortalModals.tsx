@@ -897,14 +897,14 @@ export const ProfileBankModal: React.FC<ProfileBankModalProps> = ({
             <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
                 <Landmark className="w-4 h-4" />
-                {isEn ? 'City Bank Account' : 'Rekening Bank Kota'}
+                {isEn ? 'City Bank Account (TAR)' : 'Rekening Bank Kota (TAR)'}
               </span>
               <div className="flex items-center gap-3 text-xs font-mono">
                 <span className="flex items-center gap-1 text-amber-300">
-                  <Wallet className="w-3.5 h-3.5" /> {isEn ? 'Cash' : 'Tunai'}: ${hud.money}
+                  <Wallet className="w-3.5 h-3.5" /> {isEn ? 'Cash' : 'Tunai'}: {hud.money}$T
                 </span>
                 <span className="flex items-center gap-1 text-emerald-300">
-                  <Landmark className="w-3.5 h-3.5" /> Bank: ${hud.bankBalance}
+                  <Landmark className="w-3.5 h-3.5" /> Bank: {hud.bankBalance}$T
                 </span>
               </div>
             </div>

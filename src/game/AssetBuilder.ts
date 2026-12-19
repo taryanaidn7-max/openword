@@ -7134,10 +7134,10 @@ export function getShopDisplayWindowMaterial(shopId: string): THREE.MeshStandard
         bannerBg: '#db2777',
         bannerText: 'ETALASE ES KRIM & GELATO',
         items: [
-          { icon: '🍦', name: 'Cone Cokelat', price: '$8', badge: '#be185d' },
-          { icon: '🍨', name: 'Sundae Berry', price: '$12', badge: '#db2777' },
-          { icon: '🍧', name: 'Gelato Matcha', price: '$15', badge: '#059669' },
-          { icon: '🧇', name: 'Waffle Es', price: '$18', badge: '#d97706' },
+          { icon: '🍦', name: 'Cone Cokelat', price: '8$T', badge: '#be185d' },
+          { icon: '🍨', name: 'Sundae Berry', price: '12$T', badge: '#db2777' },
+          { icon: '🍧', name: 'Gelato Matcha', price: '15$T', badge: '#059669' },
+          { icon: '🧇', name: 'Waffle Es', price: '18$T', badge: '#d97706' },
         ],
       },
       cafe_bakery: {
@@ -7147,10 +7147,10 @@ export function getShopDisplayWindowMaterial(shopId: string): THREE.MeshStandard
         bannerBg: '#92400e',
         bannerText: 'KOPI HANGAT & ROTI BAKERY',
         items: [
-          { icon: '🧋', name: 'Kopi Aren', price: '$10', badge: '#78350f' },
-          { icon: '🥐', name: 'Croissant', price: '$12', badge: '#d97706' },
-          { icon: '🍩', name: 'Donat Glaze', price: '$9', badge: '#db2777' },
-          { icon: '🍰', name: 'Kue Tart', price: '$16', badge: '#e11d48' },
+          { icon: '🧋', name: 'Kopi Aren', price: '10$T', badge: '#78350f' },
+          { icon: '🥐', name: 'Croissant', price: '12$T', badge: '#d97706' },
+          { icon: '🍩', name: 'Donat Glaze', price: '9$T', badge: '#db2777' },
+          { icon: '🍰', name: 'Kue Tart', price: '16$T', badge: '#e11d48' },
         ],
       },
       bakso_noodle: {
@@ -7160,10 +7160,10 @@ export function getShopDisplayWindowMaterial(shopId: string): THREE.MeshStandard
         bannerBg: '#dc2626',
         bannerText: 'MENU BAKSO, MIE & SATE',
         items: [
-          { icon: '🍜', name: 'Bakso Urat', price: '$14', badge: '#b91c1c' },
-          { icon: '🍝', name: 'Mie Ayam', price: '$12', badge: '#ea580c' },
-          { icon: '🧋', name: 'Es Teh Jumbo', price: '$6', badge: '#0284c7' },
-          { icon: '🍢', name: 'Sate Ayam', price: '$15', badge: '#a16207' },
+          { icon: '🍜', name: 'Bakso Urat', price: '14$T', badge: '#b91c1c' },
+          { icon: '🍝', name: 'Mie Ayam', price: '12$T', badge: '#ea580c' },
+          { icon: '🧋', name: 'Es Teh Jumbo', price: '6$T', badge: '#0284c7' },
+          { icon: '🍢', name: 'Sate Ayam', price: '15$T', badge: '#a16207' },
         ],
       },
       souvenir_snack: {
@@ -7173,10 +7173,10 @@ export function getShopDisplayWindowMaterial(shopId: string): THREE.MeshStandard
         bannerBg: '#6d28d9',
         bannerText: 'JAJANAN & SUVENIR WAHANA',
         items: [
-          { icon: '🍭', name: 'Permen Kapas', price: '$8', badge: '#ec4899' },
-          { icon: '🍿', name: 'Popcorn', price: '$10', badge: '#d97706' },
-          { icon: '⚡', name: 'Turbo Drink', price: '$14', badge: '#0284c7' },
-          { icon: '🧸', name: 'Boneka Kota', price: '$25', badge: '#7c3aed' },
+          { icon: '🍭', name: 'Permen Kapas', price: '8$T', badge: '#ec4899' },
+          { icon: '🍿', name: 'Popcorn', price: '10$T', badge: '#d97706' },
+          { icon: '⚡', name: 'Turbo Drink', price: '14$T', badge: '#0284c7' },
+          { icon: '🧸', name: 'Boneka Kota', price: '25$T', badge: '#7c3aed' },
         ],
       },
       agri_supply: {
@@ -7186,10 +7186,10 @@ export function getShopDisplayWindowMaterial(shopId: string): THREE.MeshStandard
         bannerBg: '#4d7c0f',
         bannerText: 'TOKO PUPUK & BIBIT PERTANIAN',
         items: [
-          { icon: '🧪', name: 'Pupuk NPK', price: '$14', badge: '#65a30d' },
-          { icon: '🌱', name: 'Bibit Unggul', price: '$16', badge: '#16a34a' },
-          { icon: '🍵', name: 'Teh Kebun', price: '$8', badge: '#0d9488' },
-          { icon: '🛡️', name: 'Jamu Tani', price: '$35', badge: '#d97706' },
+          { icon: '🧪', name: 'Pupuk NPK', price: '14$T', badge: '#65a30d' },
+          { icon: '🌱', name: 'Bibit Unggul', price: '16$T', badge: '#16a34a' },
+          { icon: '🍵', name: 'Teh Kebun', price: '8$T', badge: '#0d9488' },
+          { icon: '🛡️', name: 'Jamu Tani', price: '35$T', badge: '#d97706' },
         ],
       },
     };

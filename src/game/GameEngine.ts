@@ -1228,7 +1228,7 @@ export class GameEngine {
     this.hudState.money = this.saveData.money;
     if (leveledUp) {
       soundSystem.playMissionComplete();
-      this.showNotification(`Naik ke Level ${level}! Bonus +$75 telah ditambahkan.`);
+      this.showNotification(`Naik ke Level ${level}! Bonus +75$T telah ditambahkan.`);
     }
     this.syncVaultInBackground({ action: 'add_xp', amount: cleanXp });
     this.persistProgress(false);
@@ -1248,7 +1248,7 @@ export class GameEngine {
     this.hudState.money = this.saveData.money;
     this.hudState.bankBalance = this.saveData.bankBalance;
     soundSystem.playCashRegister();
-    this.showNotification(`Setor $${clean} ke Rekening Bank berhasil!`);
+    this.showNotification(`Setor ${clean}$T ke Rekening Bank berhasil!`);
     this.syncVaultInBackground({ action: 'bank_deposit', amount: clean });
     this.persistProgress(true);
     this.emitHUD();
@@ -1268,7 +1268,7 @@ export class GameEngine {
     this.hudState.money = this.saveData.money;
     this.hudState.bankBalance = this.saveData.bankBalance;
     soundSystem.playCashRegister();
-    this.showNotification(`Tarik tunai $${clean} dari Bank berhasil!`);
+    this.showNotification(`Tarik tunai ${clean}$T dari Bank berhasil!`);
     this.syncVaultInBackground({ action: 'bank_withdraw', amount: clean });
     this.persistProgress(true);
     this.emitHUD();
@@ -1293,7 +1293,7 @@ export class GameEngine {
       this.saveData.money += 150;
       this.hudState.money = this.saveData.money;
       soundSystem.playMissionComplete();
-      this.showNotification('Tutorial Awal Selesai! Hadiah +$150 · Kota Pribadi siap kamu kembangkan!');
+      this.showNotification('Tutorial Awal Selesai! Hadiah +150$T · Kota Pribadi siap kamu kembangkan!');
     }
     this.hudState.tutorialSteps = this.buildTutorialStepItems();
     this.persistProgress(true);
@@ -1596,7 +1596,7 @@ export class GameEngine {
     }
 
     if (this.saveData.money < def.price) {
-      this.showNotification(`Saldo tidak cukup untuk membangun ${def.nameId} ($${def.price})!`);
+      this.showNotification(`Saldo tidak cukup untuk membangun ${def.nameId} (${def.price}$T)!`);
       return false;
     }
 
@@ -1659,8 +1659,8 @@ export class GameEngine {
     soundSystem.playCashRegister();
     this.showNotification(
       def.category !== 'infrastructure'
-        ? `${def.emoji} ${def.nameId} dibangun dengan pintu depan menghadap jalan (-$${def.price})!`
-        : `${def.emoji} ${def.nameId} dibangun di Kota Pribadi (-$${def.price})!`
+        ? `${def.emoji} ${def.nameId} dibangun dengan pintu depan menghadap jalan (-${def.price}$T)!`
+        : `${def.emoji} ${def.nameId} dibangun di Kota Pribadi (-${def.price}$T)!`
     );
     this.persistProgress(true);
     this.emitHUD();
@@ -1682,7 +1682,7 @@ export class GameEngine {
     }
     const upgradeCost = Math.round(def.price * target.level * 0.85);
     if (this.saveData.money < upgradeCost) {
-      this.showNotification(`Saldo tidak cukup untuk upgrade ($${upgradeCost}).`);
+      this.showNotification(`Saldo tidak cukup untuk upgrade (${upgradeCost}$T).`);
       return false;
     }
 
@@ -1723,7 +1723,7 @@ export class GameEngine {
       const refund = typeof res.actionResult?.refund === 'number' ? res.actionResult.refund : 0;
       this.applyAuthoritativeVault(res.vault);
       soundSystem.playCashRegister();
-      this.showNotification(`Bangunan dibongkar · Refund +$${refund}.`);
+      this.showNotification(`Bangunan dibongkar · Refund +${refund}$T.`);
       return true;
     }
 
@@ -1742,7 +1742,7 @@ export class GameEngine {
     this.hudState.money = this.saveData.money;
     this.hudState.personalCityObjects = [...list];
     soundSystem.playCashRegister();
-    this.showNotification(`Bangunan dibongkar · Refund +$${refund}.`);
+    this.showNotification(`Bangunan dibongkar · Refund +${refund}$T.`);
     this.persistProgress(true);
     this.emitHUD();
     return true;
@@ -1759,7 +1759,7 @@ export class GameEngine {
       const earned = typeof res.actionResult?.rentCollected === 'number' ? res.actionResult.rentCollected : 0;
       this.applyAuthoritativeVault(res.vault);
       soundSystem.playCashRegister();
-      this.showNotification(`Pendapatan sewa Kota Pribadi +$${earned} berhasil masuk brankas!`);
+      this.showNotification(`Pendapatan sewa Kota Pribadi +${earned}$T berhasil masuk brankas!`);
       return true;
     }
 
@@ -1776,7 +1776,7 @@ export class GameEngine {
     this.saveData.money += rent;
     this.hudState.money = this.saveData.money;
     soundSystem.playCashRegister();
-    this.showNotification(`Pendapatan sewa Kota Pribadi +$${rent}!`);
+    this.showNotification(`Pendapatan sewa Kota Pribadi +${rent}$T!`);
     this.persistProgress(true);
     this.emitHUD();
     return true;
@@ -4116,8 +4116,8 @@ export class GameEngine {
     if (this.saveData.money < item.price) {
       this.showNotification(
         isEn
-          ? `Not enough money to buy ${item.name} ($${item.price})!`
-          : `Uang tidak cukup untuk membeli ${item.name} ($${item.price})!`
+          ? `Not enough money to buy ${item.name} (${item.price}$T)!`
+          : `Uang tidak cukup untuk membeli ${item.name} (${item.price}$T)!`
       );
       return;
     }
@@ -4142,7 +4142,7 @@ export class GameEngine {
       saveGameData(this.saveData);
       soundSystem.playCashRegister();
       this.showNotification(
-        `Membeli ${item.emoji} ${item.name} (-$${item.price})! Stamina 100% + Perisai Stamina Aktif (75% lebih hemat tenaga)!`
+        `Membeli ${item.emoji} ${item.name} (-${item.price}$T)! Stamina 100% + Perisai Stamina Aktif (75% lebih hemat tenaga)!`
       );
       this.emitHUD();
       return;
@@ -4201,15 +4201,15 @@ export class GameEngine {
       this.hudState.activeModal = 'none';
       this.hudState.activeRetailShopId = null;
       this.showNotification(
-        `Pesanan ${item.emoji} ${item.name} cocok dengan order kurir! Antar ke ${this.activeCourierJob.dropoffLabel} (+$${this.activeCourierJob.reward}).`
+        `Pesanan ${item.emoji} ${item.name} cocok dengan order kurir! Antar ke ${this.activeCourierJob.dropoffLabel} (+${this.activeCourierJob.reward}$T).`
       );
     } else if (item.boostType === 'speed') {
       this.speedBoostTimer = Math.max(this.speedBoostTimer, 30);
       this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);
       this.showNotification(
         isEn
-          ? `Ate ${item.emoji} ${item.name}! (-$${item.price}) · Stamina 100% + Sprint Boost 30s!`
-          : `Menikmati ${item.emoji} ${item.name}! (-$${item.price}) · Stamina 100% + Lari Cepat 30 dtk!`
+          ? `Ate ${item.emoji} ${item.name}! (-${item.price}$T) · Stamina 100% + Sprint Boost 30s!`
+          : `Menikmati ${item.emoji} ${item.name}! (-${item.price}$T) · Stamina 100% + Lari Cepat 30 dtk!`
       );
     } else if (isFoodOrDrink) {
       if (item.boostType === 'energy') {
@@ -4218,14 +4218,14 @@ export class GameEngine {
       }
       this.showNotification(
         isEn
-          ? `Delicious ${item.emoji} ${item.name}! (-$${item.price}) · Stamina restored to 100%!`
-          : `Nikmatnya ${item.emoji} ${item.name}! (-$${item.price}) · Stamina Penuh 100%!`
+          ? `Delicious ${item.emoji} ${item.name}! (-${item.price}$T) · Stamina restored to 100%!`
+          : `Nikmatnya ${item.emoji} ${item.name}! (-${item.price}$T) · Stamina Penuh 100%!`
       );
     } else {
       this.showNotification(
         isEn
-          ? `Purchased ${item.emoji} ${item.name}! (-$${item.price}) · Thank you!`
-          : `Membeli ${item.emoji} ${item.name}! (-$${item.price}) · Terima kasih sudah berbelanja!`
+          ? `Purchased ${item.emoji} ${item.name}! (-${item.price}$T) · Thank you!`
+          : `Membeli ${item.emoji} ${item.name}! (-${item.price}$T) · Terima kasih sudah berbelanja!`
       );
     }
     this.emitHUD();
@@ -4841,7 +4841,7 @@ export class GameEngine {
     if (announce) {
       soundSystem.playBikeBell();
       this.showNotification(
-        `🔔 Order Masuk [${offer.cityLabel}]: ${offer.title} (+$${offer.reward})! Tekan Terima Tugas.`
+        `🔔 Order Masuk [${offer.cityLabel}]: ${offer.title} (+${offer.reward}$T)! Tekan Terima Tugas.`
       );
     }
     this.emitHUD();
@@ -4897,7 +4897,7 @@ export class GameEngine {
       soundSystem.playBikeBell();
       if (accepted.pickedUp) {
         this.showNotification(
-          `Tugas Diterima! Pesanan sudah ada di tasmu — langsung antar ke ${accepted.dropoffLabel} (+$${accepted.reward})!`
+          `Tugas Diterima! Pesanan sudah ada di tasmu — langsung antar ke ${accepted.dropoffLabel} (+${accepted.reward}$T)!`
         );
       } else {
         this.showNotification(`Tugas Diterima [${accepted.cityLabel}]: ${accepted.hintId}`);
@@ -4987,7 +4987,7 @@ export class GameEngine {
     this.completeTutorialStep('earn');
     this.persistProgress(true);
     soundSystem.playMissionComplete();
-    this.showNotification(`${task.title} selesai! Bayaran +$${reward}${streakMsg}`);
+    this.showNotification(`${task.title} selesai! Bayaran +${reward}$T${streakMsg}`);
 
     this.activeCourierJob = null;
     this.hudState.activeCourierJob = null;
@@ -5016,7 +5016,7 @@ export class GameEngine {
     this.hudState.timedRushMission = { ...this.timedRushMission };
     soundSystem.playBikeBell();
     this.showNotification(
-      `⏱️ Misi Kilat Dimulai: Pergi ke ${chosen.label} dalam ${chosen.sec} detik (+$${chosen.reward})!`
+      `⏱️ Misi Kilat Dimulai: Pergi ke ${chosen.label} dalam ${chosen.sec} detik (+${chosen.reward}$T)!`
     );
     this.emitHUD();
   }
@@ -5064,7 +5064,7 @@ export class GameEngine {
     this.persistProgress(true);
     soundSystem.playMissionComplete();
     this.showNotification(
-      '🎁 Bonus Modal Stamina Diklaim! +$150, +2x Eliksir Turbo, +1x Penjaga Stamina, +2x Paket Makan!'
+      '🎁 Bonus Modal Stamina Diklaim! +150$T, +2x Eliksir Turbo, +1x Penjaga Stamina, +2x Paket Makan!'
     );
     this.emitHUD();
   }
@@ -5119,7 +5119,7 @@ export class GameEngine {
     const baseSell = getFishSizePrice(template.price, size || 'Sedang');
     const buyPrice = Math.max(10, Math.round(baseSell * 1.18));
     if (this.saveData.money < buyPrice) {
-      this.showNotification(`Uang tidak cukup untuk membeli ${template.name} ($${buyPrice})!`);
+      this.showNotification(`Uang tidak cukup untuk membeli ${template.name} (${buyPrice}$T)!`);
       return;
     }
     this.saveData.money -= buyPrice;
@@ -5149,10 +5149,10 @@ export class GameEngine {
       this.hudState.activeCourierJob = { ...this.activeCourierJob };
       soundSystem.playBikeBell();
       this.showNotification(
-        `Ikan segar ${template.name} dibeli (-$${buyPrice}) & siap diantar ke ${this.activeCourierJob.dropoffLabel}!`
+        `Ikan segar ${template.name} dibeli (-${buyPrice}$T) & siap diantar ke ${this.activeCourierJob.dropoffLabel}!`
       );
     } else {
-      this.showNotification(`Membeli ${template.name} [${size}] (-$${buyPrice}) ke tas.`);
+      this.showNotification(`Membeli ${template.name} [${size}] (-${buyPrice}$T) ke tas.`);
     }
     saveGameData(this.saveData);
     this.emitHUD();
@@ -5162,7 +5162,7 @@ export class GameEngine {
     const def = PROPERTY_CATALOG.find((p) => p.kind === kind);
     if (!def) return;
     if (this.saveData.money < def.price) {
-      this.showNotification(`Saldo tidak cukup untuk membeli ${def.nameId} ($${def.price})!`);
+      this.showNotification(`Saldo tidak cukup untuk membeli ${def.nameId} (${def.price}$T)!`);
       return;
     }
     const list = Array.isArray(this.saveData.ownedProperties) ? [...this.saveData.ownedProperties] : [];
@@ -5186,7 +5186,7 @@ export class GameEngine {
     this.persistProgress(true);
     soundSystem.playMissionComplete();
     this.showNotification(
-      `🏠 Berhasil membeli ${def.nameId} (-$${def.price})! Potensi sewa $${def.rentMin}–$${def.rentMax}/panen.`
+      `🏠 Berhasil membeli ${def.nameId} (-${def.price}$T)! Potensi sewa ${def.rentMin}$T–${def.rentMax}$T/panen.`
     );
     this.emitHUD();
   }
@@ -5233,7 +5233,7 @@ export class GameEngine {
     this.gainXp(25);
     this.persistProgress(true);
     soundSystem.playCashRegister();
-    this.showNotification(`💰 Sewa ${updated.length} Properti Terkumpul: +$${total} (Pasar: ${marketLabel})!`);
+    this.showNotification(`💰 Sewa ${updated.length} Properti Terkumpul: +${total}$T (Pasar: ${marketLabel})!`);
     this.emitHUD();
   }
 
@@ -5480,7 +5480,7 @@ export class GameEngine {
     const owned = this.saveData.ownedVehicles.includes(type) || spec.price === 0;
     if (!owned) {
       if (this.saveData.money < spec.price) {
-        this.showNotification(`Uang tidak cukup! Butuh $${spec.price}`);
+        this.showNotification(`Uang tidak cukup! Butuh ${spec.price}$T`);
         return;
       }
       this.saveData.money -= spec.price;
@@ -5590,22 +5590,22 @@ export class GameEngine {
       case 'fish_market':
         return isEn ? `Sell Fish (${cleanHead})` : `Buka ${cleanHead}`;
       case 'gas_station':
-        return isEn ? 'Refuel Vehicle ($25)' : 'Isi Bensin ($25)';
+        return isEn ? 'Refuel Vehicle (25$T)' : 'Isi Bensin (25$T)';
       case 'workshop':
-        return isEn ? 'Repair Vehicle ($30)' : 'Perbaiki Kendaraan ($30)';
+        return isEn ? 'Repair Vehicle (30$T)' : 'Perbaiki Kendaraan (30$T)';
       case 'car_shop':
         return isEn ? 'Open Car Showroom' : 'Buka Showroom Mobil';
       case 'bus_stop':
       case 'bus_terminal':
-        return isEn ? `Board City Bus ($${TRANSIT_FARES.bus})` : `Naik Bus Kota ($${TRANSIT_FARES.bus})`;
+        return isEn ? `Board City Bus (${TRANSIT_FARES.bus}$T)` : `Naik Bus Kota (${TRANSIT_FARES.bus}$T)`;
       case 'train_station':
-        return isEn ? `Board City Train ($${TRANSIT_FARES.train})` : `Naik Kereta Wisata ($${TRANSIT_FARES.train})`;
+        return isEn ? `Board City Train (${TRANSIT_FARES.train}$T)` : `Naik Kereta Wisata (${TRANSIT_FARES.train}$T)`;
       case 'express_train_station':
         return isEn
-          ? `Board Metro Express Bullet Train ($${TRANSIT_FARES.train})`
-          : `Naik Kereta Cepat Metropolitan ($${TRANSIT_FARES.train})`;
+          ? `Board Metro Express Bullet Train (${TRANSIT_FARES.train}$T)`
+          : `Naik Kereta Cepat Metropolitan (${TRANSIT_FARES.train}$T)`;
       case 'cable_car_station':
-        return isEn ? `Board Sky Monorail ($${TRANSIT_FARES.cable_car})` : `Naik KRL Gantung ($${TRANSIT_FARES.cable_car})`;
+        return isEn ? `Board Sky Monorail (${TRANSIT_FARES.cable_car}$T)` : `Naik KRL Gantung (${TRANSIT_FARES.cable_car}$T)`;
       case 'park_bench':
         if (/batang kayu|api unggun/i.test(zone.label)) {
           return isEn ? 'Sit on Campfire Log' : 'Duduk di Batang Kayu';
@@ -5618,13 +5618,13 @@ export class GameEngine {
         }
         return isEn ? 'Sit on Park Bench' : 'Duduk di Bangku Taman';
       case 'ferris_wheel':
-        return isEn ? `Ride Ferris Wheel ($${TRANSIT_FARES.park_ride})` : `Naik Bianglala ($${TRANSIT_FARES.park_ride})`;
+        return isEn ? `Ride Ferris Wheel (${TRANSIT_FARES.park_ride}$T)` : `Naik Bianglala (${TRANSIT_FARES.park_ride}$T)`;
       case 'carousel':
-        return isEn ? `Ride Carousel ($${TRANSIT_FARES.park_ride})` : `Naik Komidi Putar ($${TRANSIT_FARES.park_ride})`;
+        return isEn ? `Ride Carousel (${TRANSIT_FARES.park_ride}$T)` : `Naik Komidi Putar (${TRANSIT_FARES.park_ride}$T)`;
       case 'swing':
-        return isEn ? `Ride Park Swing ($${TRANSIT_FARES.park_ride})` : `Naik Ayunan Taman ($${TRANSIT_FARES.park_ride})`;
+        return isEn ? `Ride Park Swing (${TRANSIT_FARES.park_ride}$T)` : `Naik Ayunan Taman (${TRANSIT_FARES.park_ride}$T)`;
       case 'pirate_ship':
-        return isEn ? `Ride Pirate Ship ($${TRANSIT_FARES.park_ride})` : `Naik Kapal Kora-Kora ($${TRANSIT_FARES.park_ride})`;
+        return isEn ? `Ride Pirate Ship (${TRANSIT_FARES.park_ride}$T)` : `Naik Kapal Kora-Kora (${TRANSIT_FARES.park_ride}$T)`;
       case 'giant_slide':
         return isEn ? 'Slide Down Giant Spiral Slide (Free)' : 'Meluncur di Perosotan Raksasa (Gratis)';
       case 'skateboard_rack':
@@ -5680,8 +5680,8 @@ export class GameEngine {
         let canDeliverOrPick = true;
         let actionLabel = job.pickedUp
           ? isEn
-            ? `Deliver Order to ${job.dropoffLabel} (+$${job.reward})`
-            : `Serahkan Pesanan ke ${job.dropoffLabel} (+$${job.reward})`
+            ? `Deliver Order to ${job.dropoffLabel} (+${job.reward}$T)`
+            : `Serahkan Pesanan ke ${job.dropoffLabel} (+${job.reward}$T)`
           : isEn
             ? `Pick Up Cargo at ${job.pickupLabel}`
             : `Ambil Muatan di ${job.pickupLabel}`;
@@ -5758,7 +5758,7 @@ export class GameEngine {
                 this.completeTutorialStep('earn');
                 saveGameData(this.saveData);
                 soundSystem.playMissionComplete();
-                this.showNotification(`Pengantaran Selesai! Bayaran +$${reward}${streakNote}`);
+                this.showNotification(`Pengantaran Selesai! Bayaran +${reward}$T${streakNote}`);
                 this.activeCourierJob = null;
                 this.hudState.activeCourierJob = null;
                 if (this.saveData.courierJobActive) {
@@ -5796,7 +5796,7 @@ export class GameEngine {
       if (distToTrain < 16) {
         options.push({
           id: 'board_moving_train',
-          label: isEn ? `Board City Train ($${TRANSIT_FARES.train})` : `Naik Kereta Wisata ($${TRANSIT_FARES.train})`,
+          label: isEn ? `Board City Train (${TRANSIT_FARES.train}$T)` : `Naik Kereta Wisata (${TRANSIT_FARES.train}$T)`,
           kind: 'train',
           distance: distToTrain,
           execute: () => this.boardTrain(),
@@ -5810,8 +5810,8 @@ export class GameEngine {
         options.push({
           id: 'board_moving_express_train',
           label: isEn
-            ? `Board Metro Express Bullet Train ($${TRANSIT_FARES.train})`
-            : `Naik Kereta Cepat Metropolitan ($${TRANSIT_FARES.train})`,
+            ? `Board Metro Express Bullet Train (${TRANSIT_FARES.train}$T)`
+            : `Naik Kereta Cepat Metropolitan (${TRANSIT_FARES.train}$T)`,
           kind: 'train',
           distance: distToExpress,
           execute: () => this.boardExpressTrain(),
@@ -5954,8 +5954,8 @@ export class GameEngine {
         const capTag = maxP > 0 ? ` (1+${maxP})` : '';
         const vLabel = needsPurchase
           ? isEn
-            ? `Buy & Drive ${v.name} ($${spec.price})`
-            : `Beli & Naik ${v.name} ($${spec.price})`
+            ? `Buy & Drive ${v.name} (${spec.price}$T)`
+            : `Beli & Naik ${v.name} (${spec.price}$T)`
           : v.type === 'helicopter'
           ? isEn
             ? `Fly ${v.name}`
@@ -6115,7 +6115,7 @@ export class GameEngine {
   private tryPayTransitFare(fare: number, serviceLabel: string): boolean {
     if (this.saveData.money < fare) {
       soundSystem.playRailwayBell();
-      this.showNotification(`Uang tidak cukup untuk naik ${serviceLabel}! Butuh $${fare} (jual ikan di Toko Ikan dulu).`);
+      this.showNotification(`Uang tidak cukup untuk naik ${serviceLabel}! Butuh ${fare}$T (jual ikan di Toko Ikan dulu).`);
       return false;
     }
     this.saveData.money -= fare;
@@ -6173,7 +6173,7 @@ export class GameEngine {
       this.camYaw = 0;
       this.camPitch = 0.05;
       this.showNotification(
-        `Naik Bianglala Raksasa (-$${TRANSIT_FARES.park_ride})! Geser layar / A-D untuk menengok kanan-kiri, E untuk turun.`
+        `Naik Bianglala Raksasa (-${TRANSIT_FARES.park_ride}$T)! Geser layar / A-D untuk menengok kanan-kiri, E untuk turun.`
       );
     } else if (rideType === 'carousel') {
       const horse = bestPark.carouselHorses[0];
@@ -6195,7 +6195,7 @@ export class GameEngine {
         rig.rightElbowPivot.rotation.set(-0.48, 0, 0);
         this.alignRigSeatedBottomToLocalY(rig, 0.30, false);
       }
-      this.showNotification(`Naik Komidi Putar (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
+      this.showNotification(`Naik Komidi Putar (-${TRANSIT_FARES.park_ride}$T)! Tekan E untuk turun.`);
     } else if (rideType === 'swing') {
       const swing = bestPark.swingPivots[0];
       if (swing) {
@@ -6216,7 +6216,7 @@ export class GameEngine {
         rig.rightElbowPivot.rotation.set(-0.55, 0, 0);
         this.alignRigSeatedBottomToLocalY(rig, -2.79, true);
       }
-      this.showNotification(`Naik Ayunan Taman (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
+      this.showNotification(`Naik Ayunan Taman (-${TRANSIT_FARES.park_ride}$T)! Tekan E untuk turun.`);
     } else {
       rig.root.parent?.remove(rig.root);
       bestPark.pirateShipPivot.add(rig.root);
@@ -6234,7 +6234,7 @@ export class GameEngine {
       rig.leftElbowPivot.rotation.set(-0.45, 0, 0);
       rig.rightElbowPivot.rotation.set(-0.45, 0, 0);
       this.alignRigSeatedBottomToLocalY(rig, -3.94, true);
-      this.showNotification(`Naik Kapal Kora-Kora (-$${TRANSIT_FARES.park_ride})! Tekan E untuk turun.`);
+      this.showNotification(`Naik Kapal Kora-Kora (-${TRANSIT_FARES.park_ride}$T)! Tekan E untuk turun.`);
     }
 
     soundSystem.playBikeBell();
@@ -6628,7 +6628,7 @@ export class GameEngine {
     this.hudState.busDestinations = this.world.getAllActiveBusStops();
     this.hudState.activeModal = 'none';
     soundSystem.playTrainHorn();
-    this.showNotification(`Bus tiba di [${dest.cityCode}] ${dest.name} (-$${TRANSIT_FARES.bus})!`);
+    this.showNotification(`Bus tiba di [${dest.cityCode}] ${dest.name} (-${TRANSIT_FARES.bus}$T)!`);
     this.emitHUD();
   }
 
@@ -6672,7 +6672,7 @@ export class GameEngine {
     this.hudState.trainSpeedBoost = false;
     this.hudState.trainStationName = stationName || 'Kereta Wisata Kota';
     soundSystem.playTrainHorn();
-    this.showNotification(`Naik Kereta Wisata (-$${TRANSIT_FARES.train})! Tekan E untuk turun atau W untuk percepat.`);
+    this.showNotification(`Naik Kereta Wisata (-${TRANSIT_FARES.train}$T)! Tekan E untuk turun atau W untuk percepat.`);
     this.emitHUD();
   }
 
@@ -6746,7 +6746,7 @@ export class GameEngine {
     this.hudState.expressTrainStationName = stationName || 'Kereta Cepat Metropolitan';
     soundSystem.playTrainHorn();
     this.showNotification(
-      `Naik Kereta Cepat Metropolitan (-$${TRANSIT_FARES.train})! Tekan E untuk turun atau W untuk percepat.`
+      `Naik Kereta Cepat Metropolitan (-${TRANSIT_FARES.train}$T)! Tekan E untuk turun atau W untuk percepat.`
     );
     this.emitHUD();
   }
@@ -6846,7 +6846,7 @@ export class GameEngine {
     this.hudState.cableCarSpeedBoost = false;
     this.hudState.cableCarStationName = stationName || 'Monorel / KRL Gantung Antar-Kota';
     soundSystem.playBikeBell();
-    this.showNotification(`Naik Monorel / KRL Gantung (-$${TRANSIT_FARES.cable_car})! Tekan C kamera, W percepat, E turun.`);
+    this.showNotification(`Naik Monorel / KRL Gantung (-${TRANSIT_FARES.cable_car}$T)! Tekan C kamera, W percepat, E turun.`);
     this.emitHUD();
   }
 
@@ -6937,7 +6937,7 @@ export class GameEngine {
       }
       const cost = 25;
       if (this.saveData.money < cost) {
-        this.showNotification('Uang tidak cukup untuk isi bensin ($25)!');
+        this.showNotification('Uang tidak cukup untuk isi bensin (25$T)!');
         return;
       }
       this.saveData.money -= cost;
@@ -6958,7 +6958,7 @@ export class GameEngine {
         this.hudState.money = this.saveData.money;
         this.syncVaultInBackground({ action: 'claim_delivery_reward' });
         soundSystem.playCashRegister();
-        this.showNotification('Paket suku cadang diterima Bengkel! Bonus +$120');
+        this.showNotification('Paket suku cadang diterima Bengkel! Bonus +120$T');
         this.advanceMission('m_delivery', 2);
         saveGameData(this.saveData);
         this.emitHUD();
@@ -7397,7 +7397,7 @@ export class GameEngine {
     if (spec.price > 0 && !this.saveData.ownedVehicles.includes(vehicle.type)) {
       if (this.saveData.money < spec.price) {
         this.showNotification(
-          `${spec.name} kendaraan berbayar! Butuh $${spec.price} untuk membeli & mengendarainya (Uangmu: $${this.saveData.money}).`
+          `${spec.name} kendaraan berbayar! Butuh ${spec.price}$T untuk membeli & mengendarainya (Uangmu: ${this.saveData.money}$T).`
         );
         return;
       }
@@ -7506,7 +7506,7 @@ export class GameEngine {
     } else if (vehicle.type === 'boat') {
       this.showNotification('Naik Perahu Mancing (Gratis)! Tekan F kapan saja di atas air.');
     } else if (vehicle.type === 'bus' && !options?.skipFare) {
-      this.showNotification(`Naik Bus Kota (-$${TRANSIT_FARES.bus})! Tekan tombol Tujuan Bus untuk langsung ke kota/lokasi tujuan.`);
+      this.showNotification(`Naik Bus Kota (-${TRANSIT_FARES.bus}$T)! Tekan tombol Tujuan Bus untuk langsung ke kota/lokasi tujuan.`);
     } else if (maxP > 0 && !vehicle.hasNpcRider) {
       this.showNotification(
         `Mengemudikan ${vehicle.name}! Kamu supir pertama · Hingga ${maxP} teman bisa ikut naik bonceng (Tekan E dekat kendaraanmu).`
@@ -7984,11 +7984,11 @@ export class GameEngine {
       this.hudState.activeCourierJob = { ...this.activeCourierJob };
       soundSystem.playBikeBell();
       this.showNotification(
-        `🐟 Tangkapan ${caught.name} cocok dengan pesanan kurir! Antar ke ${this.activeCourierJob.dropoffLabel} (+$${this.activeCourierJob.reward}).`
+        `🐟 Tangkapan ${caught.name} cocok dengan pesanan kurir! Antar ke ${this.activeCourierJob.dropoffLabel} (+${this.activeCourierJob.reward}$T).`
       );
     } else {
       soundSystem.playMissionComplete();
-      this.showNotification(`Berhasil menangkap ${caught.name} [${caught.size}] (${caught.weight} kg) senilai $${caught.price}!`);
+      this.showNotification(`Berhasil menangkap ${caught.name} [${caught.size}] (${caught.weight} kg) senilai ${caught.price}$T!`);
     }
 
     this.advanceMission('m_fish3', 1);
@@ -8009,7 +8009,7 @@ export class GameEngine {
       items: [{ rarity: fish.rarity, size: fish.size || 'Sedang' }],
     });
     soundSystem.playCashRegister();
-    this.showNotification(`Menjual ${fish.name} [${fish.size || 'Sedang'}] seharga +$${fish.price}!`);
+    this.showNotification(`Menjual ${fish.name} [${fish.size || 'Sedang'}] seharga +${fish.price}$T!`);
     this.advanceMission('m_sell_fish', 1);
     this.gainXp(12);
     this.completeTutorialStep('work');
@@ -8035,7 +8035,7 @@ export class GameEngine {
     this.hudState.inventory = [];
     this.syncVaultInBackground({ action: 'claim_fish_sale', items: itemsForVault });
     soundSystem.playCashRegister();
-    this.showNotification(`Terjual semua ${count} ekor ikan seharga +$${totalEarned}!`);
+    this.showNotification(`Terjual semua ${count} ekor ikan seharga +${totalEarned}$T!`);
     this.advanceMission('m_sell_fish', 1);
     this.gainXp(Math.min(80, count * 10));
     this.completeTutorialStep('work');
@@ -8106,7 +8106,7 @@ export class GameEngine {
       this.completeTutorialStep('earn');
       this.persistProgress(true);
       soundSystem.playMissionComplete();
-      this.showNotification(`Misi Selesai: ${m.title}! Hadiah +$${m.reward}`);
+      this.showNotification(`Misi Selesai: ${m.title}! Hadiah +${m.reward}$T`);
     }
     this.emitHUD();
   }
@@ -8467,13 +8467,9 @@ export class GameEngine {
       if (isBlockedOnFoot) {
         this.playerBlockedTimer += dt;
         if (this.playerBlockedTimer >= 1.25) {
-          // Hold 1-2s continuously while trapped/blocked -> cleanly phase through the obstacle
+          // Hold 1-2s continuously while trapped/blocked -> cleanly phase through the obstacle silently
           this.playerPos.x = prevX + stepX;
           this.playerPos.z = prevZ + stepZ;
-          if (this.phaseToastCooldown <= 0) {
-            this.showNotification('Menembus objek penghalang...');
-            this.phaseToastCooldown = 4.0;
-          }
         }
       } else if (!this.checkCollision(this.playerPos.x, this.playerPos.z, 0.52, undefined, this.playerPos.y)) {
         this.playerBlockedTimer = 0;
@@ -8897,14 +8893,6 @@ export class GameEngine {
         v.speed = THREE.MathUtils.damp(v.speed, phaseTarget, isSkateboard ? 11 : 8, dt);
         finalX = currX + Math.sin(heading) * v.speed * dt;
         finalZ = currZ + Math.cos(heading) * v.speed * dt;
-        if (this.phaseToastCooldown <= 0) {
-          this.showNotification(
-            isSkateboard
-              ? 'Skateboard menembus objek penghalang...'
-              : 'Kendaraan menembus objek penghalang...'
-          );
-          this.phaseToastCooldown = 4.0;
-        }
       }
     } else if (!holdingDrive) {
       this.vehicleBlockedTimer = 0;
@@ -12472,11 +12460,11 @@ export class GameEngine {
         if (isService) {
           prompt =
             job.jobKind === 'clean_house'
-              ? `Tekan (E) Bersihkan Rumah (${job.pickupLabel}) (+$${job.reward})`
-              : `Tekan (E) Perbaiki Rumah (${job.pickupLabel}) (+$${job.reward})`;
+              ? `Tekan (E) Bersihkan Rumah (${job.pickupLabel}) (+${job.reward}$T)`
+              : `Tekan (E) Perbaiki Rumah (${job.pickupLabel}) (+${job.reward}$T)`;
           actionType = 'service';
         } else if (job.pickedUp) {
-          prompt = `Tekan (E) Serahkan Pesanan ke ${job.dropoffLabel} (+$${job.reward})`;
+          prompt = `Tekan (E) Serahkan Pesanan ke ${job.dropoffLabel} (+${job.reward}$T)`;
           actionType = 'courier';
         } else if (job.jobKind === 'food_shop') {
           const hasTag =
@@ -12586,7 +12574,7 @@ export class GameEngine {
           const needsPurchase = spec.price > 0 && !this.saveData.ownedVehicles.includes(car.type);
           const maxP = getVehicleMaxPassengers(car.type);
           if (needsPurchase) {
-            prompt = `Tekan INTERAKSI (E) untuk Beli & Naik ${car.name} ($${spec.price})`;
+            prompt = `Tekan INTERAKSI (E) untuk Beli & Naik ${car.name} (${spec.price}$T)`;
           } else if (car.hasOpenCabin && car.hasNpcRider) {
             prompt = `Tekan INTERAKSI (E) untuk Bonceng ${car.name} (Kamu yang Kontrol)`;
           } else if (car.hasOpenCabin) {
@@ -12758,7 +12746,7 @@ export class GameEngine {
               this.gainXp(35);
               this.persistProgress(true);
               soundSystem.playMissionComplete();
-              this.showNotification(`🏆 Misi Kilat Berhasil ke ${dest}! Hadiah +$${r}!`);
+              this.showNotification(`🏆 Misi Kilat Berhasil ke ${dest}! Hadiah +${r}$T!`);
             } else if (this.timedRushMission.timeLeftSec <= 0) {
               this.timedRushMission.status = 'expired';
               this.showNotification(`⏱️ Waktu Misi Kilat ke ${this.timedRushMission.destinationName} habis!`);
@@ -12948,9 +12936,9 @@ export class GameEngine {
           this.persistProgress(false);
         }
 
-        // Throttle React HUD & minimap sync to ~7 Hz with zero per-frame object allocations
+        // Throttle React HUD & minimap sync to ~10 Hz for responsive heading-up minimap rotation
         this.hudSyncTimer += dt;
-        if (this.hudSyncTimer >= 0.14) {
+        if (this.hudSyncTimer >= 0.1) {
           this.hudSyncTimer = 0;
           this.hudState.stamina = Math.round(this.stamina);
           this.hudState.speedBoostTimer = Math.ceil(this.speedBoostTimer);

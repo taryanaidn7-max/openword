@@ -351,7 +351,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       { id: 'lm_minimarket', name: t('Minimarket Barat', 'West Minimarket'), subtitle: '[K0] ' + t('Belanja & Kurir', 'Groceries & Courier'), keywords: 'minimarket toko belanja kurir', category: 'shop', x: -82, z: -18, color: '#22c55e' },
       { id: 'lm_agri_core', name: CORE_AGRI_SHOP_DEF.title, subtitle: '[K0] ' + t('Beli Pupuk & Bibit Pertanian', 'Fertilizer & Farm Seeds Shop'), keywords: 'pupuk bibit tani pertanian toko agri kebun', category: 'shop', x: CORE_AGRI_SHOP_DEF.dropX, z: CORE_AGRI_SHOP_DEF.dropZ, color: '#84cc16' },
       { id: 'lm_warehouse_core', name: CORE_WAREHOUSE_DEF.title, subtitle: '[K0] ' + t('Gudang Hasil Panen Pertanian', 'Farm Harvest Warehouse'), keywords: 'gudang warehouse panen tani kebun hasil pertanian', category: 'landmark', x: CORE_WAREHOUSE_DEF.dropX, z: CORE_WAREHOUSE_DEF.dropZ, color: '#f59e0b' },
-      { id: 'lm_helipad', name: t('Helipad Kota Utama', 'Main City Helipad'), subtitle: '[K0] ' + t('Lapangan Helikopter VIP ($3500)', 'VIP Helicopter Pad ($3500)'), keywords: 'helipad helicopter helikopter lapangan terbang udara vip', category: 'transit', x: -86, z: 62, color: '#ef4444' },
+      { id: 'lm_helipad', name: t('Helipad Kota Utama', 'Main City Helipad'), subtitle: '[K0] ' + t('Lapangan Helikopter VIP (3500$T)', 'VIP Helicopter Pad (3500$T)'), keywords: 'helipad helicopter helikopter lapangan terbang udara vip', category: 'transit', x: -86, z: 62, color: '#ef4444' },
       { id: 'lm_valley_tunnel', name: t('Terowongan Lembah Gelap', 'Dark Valley Tunnel'), subtitle: '[PORTAL] ' + t('Portal Kota Pribadi & Kota Pemain', 'Personal City & Player Cities Portal'), keywords: 'terowongan lembah gelap tunnel portal kota pribadi valley', category: 'landmark', x: -115, z: 72, color: '#06b6d4' },
     ];
     coreLandmarks.forEach(pushPlace);
@@ -1839,7 +1839,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   <div className="flex items-center justify-between font-semibold gap-2">
                     <span className="truncate">{m.title}</span>
                     <span className="font-mono-num text-emerald-400 shrink-0">
-                      {m.completed ? '✓' : `+$${m.reward}`}
+                      {m.completed ? '✓' : `+${m.reward}$T`}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-2">{m.description}</p>
@@ -1976,12 +1976,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       <span>
                         {canAffordBus
                           ? t(
-                              `Berangkat Bus ke Sini (${distLabel} · $${TRANSIT_FARES.bus})`,
-                              `Depart by Bus (${distLabel} · $${TRANSIT_FARES.bus})`
+                              `Berangkat Bus ke Sini (${distLabel} · ${TRANSIT_FARES.bus}$T)`,
+                              `Depart by Bus (${distLabel} · ${TRANSIT_FARES.bus}$T)`
                             )
                           : t(
-                              `Saldo Kurang (Tarif $${TRANSIT_FARES.bus})`,
-                              `Insufficient Funds ($${TRANSIT_FARES.bus})`
+                              `Saldo Kurang (Tarif ${TRANSIT_FARES.bus}$T)`,
+                              `Insufficient Funds (${TRANSIT_FARES.bus}$T)`
                             )}
                       </span>
                     </button>

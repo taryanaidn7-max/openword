@@ -2941,7 +2941,7 @@ export function buildOpenWorld(
 
   interactZones.push({
     id: 'zone_gas',
-    label: 'Pom Bensin Pertamina Mini - Tekan INTERAKSI (E) Isi Bensin ($25)',
+    label: 'Pom Bensin Pertamina Mini - Tekan INTERAKSI (E) Isi Bensin (25$T)',
     type: 'gas_station',
     x: -55,
     z: -18,

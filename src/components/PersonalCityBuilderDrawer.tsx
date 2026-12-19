@@ -92,7 +92,7 @@ export const PersonalCityBuilderDrawer: React.FC<PersonalCityBuilderDrawerProps>
               className="flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 disabled:opacity-60 text-white text-xs font-bold px-3 py-2 shadow-lg border border-emerald-300/30 transition"
             >
               <Coins className="w-3.5 h-3.5" />
-              <span>{isEn ? `Rent +$${estimatedRent}` : `Sewa +$${estimatedRent}`}</span>
+              <span>{isEn ? `Rent +${estimatedRent}$T` : `Sewa +${estimatedRent}$T`}</span>
             </button>
           )}
           <button
@@ -247,7 +247,7 @@ export const PersonalCityBuilderDrawer: React.FC<PersonalCityBuilderDrawerProps>
                         </div>
                         <div className="text-[10px] text-slate-400">
                           {item.rentPerCycle > 0
-                            ? `+$${item.rentPerCycle}/${isEn ? 'cycle' : 'sewa'}`
+                            ? `+${item.rentPerCycle}$T/${isEn ? 'cycle' : 'sewa'}`
                             : isEn
                               ? 'City Infrastructure (Free Place)'
                               : 'Infrastruktur Jalan (Bebas Taruh)'}
@@ -271,7 +271,7 @@ export const PersonalCityBuilderDrawer: React.FC<PersonalCityBuilderDrawerProps>
                           : undefined
                       }
                     >
-                      {busyId === item.kind ? '...' : `$${item.price}`}
+                      {busyId === item.kind ? '...' : `${item.price}$T`}
                     </button>
                   </div>
                 );
@@ -324,7 +324,7 @@ export const PersonalCityBuilderDrawer: React.FC<PersonalCityBuilderDrawerProps>
                             title={isEn ? 'Upgrade building' : 'Upgrade bangunan'}
                           >
                             <ArrowUpCircle className="w-3 h-3" />
-                            <span>${upgradeCost}</span>
+                            <span>{upgradeCost}$T</span>
                           </button>
                         )}
                         <button
@@ -357,8 +357,8 @@ export const PersonalCityBuilderDrawer: React.FC<PersonalCityBuilderDrawerProps>
                 <Coins className="w-3.5 h-3.5" />
                 <span>
                   {isEn
-                    ? `Collect City Rent (+$${estimatedRent})`
-                    : `Ambil Pendapatan Sewa Kota (+$${estimatedRent})`}
+                    ? `Collect City Rent (+${estimatedRent}$T)`
+                    : `Ambil Pendapatan Sewa Kota (+${estimatedRent}$T)`}
                 </span>
               </button>
             </div>
