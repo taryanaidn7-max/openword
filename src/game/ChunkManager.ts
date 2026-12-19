@@ -6595,6 +6595,43 @@ export class ChunkManager {
       group.add(new THREE.Mesh(geo, riverMat));
     };
 
+    const riverBoatPalette = [0x0ea5e9, 0x10b981, 0xf59e0b, 0xef4444, 0x3b82f6, 0x14b8a6, 0xf97316];
+    const postGeo = new THREE.CylinderGeometry(0.14, 0.16, 1.35, 6);
+    disposables.push(postGeo);
+
+    const tryAttachRiverBoat = (
+      boatX: number,
+      boatZ: number,
+      boatRot: number,
+      seedId: string
+    ): { ok: boolean; waterY: number } => {
+      const boatWater = getWaterSurfaceAndDepth(boatX, boatZ);
+      if (!boatWater.inWater || boatWater.depth < 0.42) return { ok: false, waterY: WATER_SURFACE_Y };
+      const bMask = getProceduralRoadAndLakeMask(boatX, boatZ);
+      if (
+        bMask.roadDist < 12 ||
+        getMinDistToRailLoop(boatX, boatZ) < 12 ||
+        getMinDistToExpressRail(boatX, boatZ) < 10
+      ) {
+        return { ok: false, waterY: boatWater.waterSurfaceY };
+      }
+      const colorIdx = Math.floor(
+        hash2D(Math.round(boatX), Math.round(boatZ), 719) * riverBoatPalette.length
+      );
+      parkedVehicles.push({
+        id: `rboat_${cx}_${cz}_${seedId}`,
+        cx,
+        cz,
+        type: 'boat',
+        color: riverBoatPalette[colorIdx],
+        x: boatX,
+        y: boatWater.waterSurfaceY + 0.04,
+        z: boatZ,
+        rot: boatRot,
+      });
+      return { ok: true, waterY: boatWater.waterSurfaceY };
+    };
+
     // North-South Navigable River Channel (skipping middle of Danau Raya where Grand Lake renders water)
     const riverStep = 16;
     for (let z0 = startZ; z0 < endZ; z0 += riverStep) {
@@ -6607,7 +6644,7 @@ export class ChunkManager {
       if (xm < startX || xm >= endX) continue;
       addRiverStrip(x0, z0, x1, z1, INTER_CITY_RIVER_HALF_WIDTH + 3.8);
 
-      // Periodic wooden riverside fishing deck on West bank (keep away from roads & rail!)
+      // Periodic wooden riverside fishing & boat-boarding deck on West bank (keep away from roads & rail!)
       if (Math.abs(Math.round(zm)) % 128 < riverStep) {
         const deckX = xm - (INTER_CITY_RIVER_HALF_WIDTH + 3.2);
         const mask = getProceduralRoadAndLakeMask(deckX, zm);
@@ -6625,9 +6662,37 @@ export class ChunkManager {
             maxZ: zm + 4.75,
             topY: 0.39,
           });
+
+          const boatX = xm - (INTER_CITY_RIVER_HALF_WIDTH - 3.4);
+          const boatRot = Math.atan2(x1 - x0, z1 - z0);
+          const boatRes = tryAttachRiverBoat(boatX, zm, boatRot, `ns_${Math.round(zm)}`);
+          if (boatRes.ok) {
+            const jettyX = deckX + 3.75;
+            const jettyGeo = new THREE.BoxGeometry(2.7, 0.24, 3.0);
+            disposables.push(jettyGeo);
+            const jMesh = new THREE.Mesh(jettyGeo, this.woodMat);
+            jMesh.position.set(jettyX, 0.23, zm);
+            jMesh.receiveShadow = true;
+            group.add(jMesh);
+            walkables.push({
+              minX: jettyX - 1.35,
+              maxX: jettyX + 1.35,
+              minZ: zm - 1.5,
+              maxZ: zm + 1.5,
+              topY: 0.35,
+            });
+            for (const dzPost of [-1.25, 1.25]) {
+              const post = new THREE.Mesh(postGeo, this.woodMat);
+              post.position.set(jettyX + 1.15, 0.32, zm + dzPost);
+              group.add(post);
+            }
+          }
+
           interactZones.push({
             id: `zone_river_ns_${cx}_${cz}_${Math.round(zm)}`,
-            label: 'Dermaga Sungai Lintas Kota - Tekan MEMANCING (F) / (E)',
+            label: boatRes.ok
+              ? 'Dermaga Perahu Sungai - Naik Perahu (E) / Mancing (F)'
+              : 'Dermaga Sungai Lintas Kota - Tekan MEMANCING (F) / (E)',
             type: 'fishing',
             x: deckX,
             z: zm,
@@ -6665,9 +6730,37 @@ export class ChunkManager {
               maxZ: deckZ + 2.6,
               topY: 0.39,
             });
+
+            const boatZ = zm + (INTER_CITY_RIVER_HALF_WIDTH - 3.4);
+            const boatRot = Math.atan2(x1 - x0, z1 - z0);
+            const boatRes = tryAttachRiverBoat(xm, boatZ, boatRot, `ew_${Math.round(xm)}`);
+            if (boatRes.ok) {
+              const jettyZ = deckZ - 3.75;
+              const jettyGeo = new THREE.BoxGeometry(3.0, 0.24, 2.7);
+              disposables.push(jettyGeo);
+              const jMesh = new THREE.Mesh(jettyGeo, this.woodMat);
+              jMesh.position.set(xm, 0.23, jettyZ);
+              jMesh.receiveShadow = true;
+              group.add(jMesh);
+              walkables.push({
+                minX: xm - 1.5,
+                maxX: xm + 1.5,
+                minZ: jettyZ - 1.35,
+                maxZ: jettyZ + 1.35,
+                topY: 0.35,
+              });
+              for (const dxPost of [-1.25, 1.25]) {
+                const post = new THREE.Mesh(postGeo, this.woodMat);
+                post.position.set(xm + dxPost, 0.32, jettyZ - 1.15);
+                group.add(post);
+              }
+            }
+
             interactZones.push({
               id: `zone_river_ew_${cx}_${cz}_${Math.round(xm)}`,
-              label: 'Dermaga Sungai Timur - Tekan MEMANCING (F) / (E)',
+              label: boatRes.ok
+                ? 'Dermaga Perahu Sungai Timur - Naik Perahu (E) / Mancing (F)'
+                : 'Dermaga Sungai Timur - Tekan MEMANCING (F) / (E)',
               type: 'fishing',
               x: xm,
               z: deckZ,
@@ -6678,7 +6771,7 @@ export class ChunkManager {
       }
     }
 
-    // 2c. Render Deep Small City Rivers ("Sungai Kecil Antar Kota") & Bank Fishing Decks
+    // 2c. Render Deep Small City Rivers ("Sungai Kecil Antar Kota"), Boarding Steps & Small Boats
     const smallRowMinMz = Math.floor((startZ - 48 + CELL_SIZE / 2) / CELL_SIZE);
     const smallRowMaxMz = Math.floor((endZ + 48 + CELL_SIZE / 2) / CELL_SIZE);
     for (let smz = smallRowMinMz; smz <= smallRowMaxMz; smz++) {
@@ -6693,7 +6786,7 @@ export class ChunkManager {
         if (getSmallRiverCoreExclusionFade(xm, zm) < 0.25) continue;
         addRiverStrip(x0, z0, x1, z1, SMALL_RIVER_HALF_WIDTH + 2.4, getSmallRiverWaterSurfaceY);
 
-        // Wooden fishing deck perched cleanly on the small river bank
+        // Wooden riverside deck + boarding stairs down to small city river boat
         if (Math.abs(Math.round(xm)) % 112 < riverStep) {
           const deckZ = zm + (SMALL_RIVER_HALF_WIDTH + 4.4);
           const mask = getProceduralRoadAndLakeMask(xm, deckZ);
@@ -6711,9 +6804,62 @@ export class ChunkManager {
               maxZ: deckZ + 1.9,
               topY: 0.32,
             });
+
+            const boatZ = zm + 1.35;
+            const boatRot = Math.atan2(x1 - x0, z1 - z0);
+            const boatRes = tryAttachRiverBoat(xm, boatZ, boatRot, `srew_${smz}_${Math.round(xm)}`);
+            if (boatRes.ok) {
+              const lowTopY = boatRes.waterY + 0.32;
+              const stairMinZ = zm + 4.8;
+              const stairMaxZ = deckZ - 1.85;
+              const stairSteps = 6;
+              const treadDepth = (stairMaxZ - stairMinZ) / stairSteps;
+              const treadGeo = new THREE.BoxGeometry(2.6, 0.22, treadDepth + 0.14);
+              disposables.push(treadGeo);
+              for (let s = 0; s < stairSteps; s++) {
+                const t = (s + 0.5) / stairSteps;
+                const tz = THREE.MathUtils.lerp(stairMinZ, stairMaxZ, t);
+                const ty = THREE.MathUtils.lerp(lowTopY, 0.32, t) - 0.11;
+                const tread = new THREE.Mesh(treadGeo, this.woodMat);
+                tread.position.set(xm, ty, tz);
+                tread.receiveShadow = true;
+                group.add(tread);
+              }
+              walkables.push({
+                minX: xm - 1.35,
+                maxX: xm + 1.35,
+                minZ: stairMinZ,
+                maxZ: stairMaxZ,
+                topY: 0.32,
+                rampAxis: 'z',
+                rampStartY: lowTopY,
+                rampEndY: 0.32,
+              });
+              const lowLandingGeo = new THREE.BoxGeometry(4.6, 0.24, 1.55);
+              disposables.push(lowLandingGeo);
+              const lowMesh = new THREE.Mesh(lowLandingGeo, this.woodMat);
+              lowMesh.position.set(xm, lowTopY - 0.12, zm + 4.15);
+              lowMesh.receiveShadow = true;
+              group.add(lowMesh);
+              walkables.push({
+                minX: xm - 2.3,
+                maxX: xm + 2.3,
+                minZ: zm + 3.38,
+                maxZ: zm + 4.92,
+                topY: lowTopY,
+              });
+              for (const dxPost of [-2.05, 2.05]) {
+                const post = new THREE.Mesh(postGeo, this.woodMat);
+                post.position.set(xm + dxPost, lowTopY + 0.12, zm + 3.55);
+                group.add(post);
+              }
+            }
+
             interactZones.push({
               id: `zone_small_river_ew_${cx}_${cz}_${smz}_${Math.round(xm)}`,
-              label: 'Tepi Sungai Kecil Kota - Tekan MEMANCING (F) / (E)',
+              label: boatRes.ok
+                ? 'Dermaga Perahu Sungai Kota - Naik Perahu (E) / Mancing (F)'
+                : 'Tepi Sungai Kecil Kota - Tekan MEMANCING (F) / (E)',
               type: 'fishing',
               x: xm,
               z: deckZ,
@@ -6755,9 +6901,62 @@ export class ChunkManager {
               maxZ: zm + 3.6,
               topY: 0.32,
             });
+
+            const boatX = xm - 1.35;
+            const boatRot = Math.atan2(x1 - x0, z1 - z0);
+            const boatRes = tryAttachRiverBoat(boatX, zm, boatRot, `srns_${smx}_${Math.round(zm)}`);
+            if (boatRes.ok) {
+              const lowTopY = boatRes.waterY + 0.32;
+              const stairMinX = deckX + 1.85;
+              const stairMaxX = xm - 4.8;
+              const stairSteps = 6;
+              const treadWidth = (stairMaxX - stairMinX) / stairSteps;
+              const treadGeo = new THREE.BoxGeometry(treadWidth + 0.14, 0.22, 2.6);
+              disposables.push(treadGeo);
+              for (let s = 0; s < stairSteps; s++) {
+                const t = (s + 0.5) / stairSteps;
+                const tx = THREE.MathUtils.lerp(stairMinX, stairMaxX, t);
+                const ty = THREE.MathUtils.lerp(0.32, lowTopY, t) - 0.11;
+                const tread = new THREE.Mesh(treadGeo, this.woodMat);
+                tread.position.set(tx, ty, zm);
+                tread.receiveShadow = true;
+                group.add(tread);
+              }
+              walkables.push({
+                minX: stairMinX,
+                maxX: stairMaxX,
+                minZ: zm - 1.35,
+                maxZ: zm + 1.35,
+                topY: 0.32,
+                rampAxis: 'x',
+                rampStartY: 0.32,
+                rampEndY: lowTopY,
+              });
+              const lowLandingGeo = new THREE.BoxGeometry(1.55, 0.24, 4.6);
+              disposables.push(lowLandingGeo);
+              const lowMesh = new THREE.Mesh(lowLandingGeo, this.woodMat);
+              lowMesh.position.set(xm - 4.15, lowTopY - 0.12, zm);
+              lowMesh.receiveShadow = true;
+              group.add(lowMesh);
+              walkables.push({
+                minX: xm - 4.92,
+                maxX: xm - 3.38,
+                minZ: zm - 2.3,
+                maxZ: zm + 2.3,
+                topY: lowTopY,
+              });
+              for (const dzPost of [-2.05, 2.05]) {
+                const post = new THREE.Mesh(postGeo, this.woodMat);
+                post.position.set(xm - 3.55, lowTopY + 0.12, zm + dzPost);
+                group.add(post);
+              }
+            }
+
             interactZones.push({
               id: `zone_small_river_ns_${cx}_${cz}_${smx}_${Math.round(zm)}`,
-              label: 'Tepi Anak Sungai Kota - Tekan MEMANCING (F) / (E)',
+              label: boatRes.ok
+                ? 'Dermaga Perahu Anak Sungai - Naik Perahu (E) / Mancing (F)'
+                : 'Tepi Anak Sungai Kota - Tekan MEMANCING (F) / (E)',
               type: 'fishing',
               x: deckX,
               z: zm,

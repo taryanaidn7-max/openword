@@ -94,10 +94,7 @@ import {
 import { cityPortalManager, createOfflineDemoCity } from './systems/CityPortalManager';
 import { multiplayerManager } from './systems/MultiplayerManager';
 import { soundSystem } from './game/SoundSystem';
-import type { MapNavTarget } from './components/WorldMapModal';
-const WorldMapModal = lazy(() =>
-  import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal }))
-);
+import { WorldMapModal, type MapNavTarget } from './components/WorldMapModal';
 import {
   CABLE_CAR_LOOP_POINTS,
   CABLE_CAR_STATIONS,

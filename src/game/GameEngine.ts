@@ -3113,14 +3113,19 @@ export class GameEngine {
           pz = clearSpot.z;
         }
       }
-      const y = isWaterCraft ? 0.04 : this.world.getGroundHeight(px, pz);
+      const spawnWaterInfo = isWaterCraft ? getWaterSurfaceAndDepth(px, pz) : null;
+      const y = isWaterCraft
+        ? spawnWaterInfo?.inWater
+          ? spawnWaterInfo.waterSurfaceY + 0.04
+          : 0.04
+        : this.world.getGroundHeight(px, pz);
       v.group.position.set(px, y, pz);
       v.group.rotation.y = sp.rot;
       v.homeOrigin = { x: px, y, z: pz, rot: sp.rot };
       this.adventureRoot.add(v.group);
       this.vehicles.push(v);
       this.parkedAmbientMeta.set(v, {
-        popRank: isHelipadCraft || isSkateSpawn ? 0 : (i * 0.61803398875) % 1,
+        popRank: isHelipadCraft || isSkateSpawn || isWaterCraft ? 0 : (i * 0.61803398875) % 1,
         isOuter: Boolean(sp.isOuter),
       });
       if (sp.isOuter) {
@@ -6137,7 +6142,8 @@ export class GameEngine {
         const v = this.vehicles[i];
         if (!this.isVehicleInActiveWorld(v)) continue;
         const d = Math.hypot(v.group.position.x - this.playerPos.x, v.group.position.z - this.playerPos.z);
-        const reach = v.type === 'helicopter' ? 6.8 : 4.9;
+        const reach =
+          v.type === 'helicopter' ? 6.8 : v.type === 'boat' || v.type === 'jetski' ? 6.4 : 4.9;
         if (d < reach) {
           nearCars.push({ v, dist: d });
         }
@@ -7728,19 +7734,43 @@ export class GameEngine {
         vType === 'motorbike' ||
         vType === 'street_naked' ||
         vType === 'motorsport';
-      const hw = isBike ? 0.52 : vType === 'boxtruck' ? 1.24 : vType === 'bus' || vType === 'citybus' ? 1.38 : 1.12;
-      const hd = isBike ? 1.12 : vType === 'boxtruck' ? 3.02 : vType === 'bus' || vType === 'citybus' ? 4.4 : 2.46;
+      const isWaterCraft = vType === 'boat' || vType === 'jetski';
+      const hw = isBike
+        ? 0.52
+        : isWaterCraft
+          ? 1.05
+          : vType === 'boxtruck'
+            ? 1.24
+            : vType === 'bus' || vType === 'citybus'
+              ? 1.38
+              : 1.12;
+      const hd = isBike
+        ? 1.12
+        : isWaterCraft
+          ? 2.35
+          : vType === 'boxtruck'
+            ? 3.02
+            : vType === 'bus' || vType === 'citybus'
+              ? 4.4
+              : 2.46;
       const c = Math.abs(Math.cos(yaw));
       const s = Math.abs(Math.sin(yaw));
       return { rx: hw * c + hd * s, rz: hw * s + hd * c };
     };
 
-    nearbySlots.sort((a, b) => a.distSq - b.distSq);
+    // Prioritize river boats & jetskis before regular street cars so city river boats are never culled by caps
+    nearbySlots.sort((a, b) => {
+      const aWater = a.slot.type === 'boat' || a.slot.type === 'jetski' ? 0 : 1;
+      const bWater = b.slot.type === 'boat' || b.slot.type === 'jetski' ? 0 : 1;
+      if (aWater !== bWater) return aWater - bWater;
+      return a.distSq - b.distSq;
+    });
     for (let i = 0; i < nearbySlots.length; i++) {
       if (this.chunkParkedVehicles.size >= maxChunkVehicles) break;
       const slot = nearbySlots[i].slot;
+      const isWaterSlot = slot.type === 'boat' || slot.type === 'jetski';
       const ext = getApproxHalfExtents(slot.type, slot.rot);
-      if (this.isSpotBlockingDoorOrElevator(slot.x, slot.z, Math.max(ext.rx, ext.rz) * 0.45)) {
+      if (!isWaterSlot && this.isSpotBlockingDoorOrElevator(slot.x, slot.z, Math.max(ext.rx, ext.rz) * 0.45)) {
         continue;
       }
       let overlapsExisting = false;
@@ -7760,10 +7790,17 @@ export class GameEngine {
       }
       if (overlapsExisting) continue;
 
+      let spawnY = slot.y;
+      if (isWaterSlot) {
+        const wInfo = getWaterSurfaceAndDepth(slot.x, slot.z);
+        if (!wInfo.inWater) continue;
+        spawnY = wInfo.waterSurfaceY + 0.04;
+      }
+
       const v = createVehicleMesh(slot.type, slot.color, slot.id, { hasNpcRider: false });
       v.chunkSlotKey = slot.id;
-      v.homeOrigin = { x: slot.x, y: slot.y, z: slot.z, rot: slot.rot };
-      v.group.position.set(slot.x, slot.y, slot.z);
+      v.homeOrigin = { x: slot.x, y: spawnY, z: slot.z, rot: slot.rot };
+      v.group.position.set(slot.x, spawnY, slot.z);
       v.group.rotation.y = slot.rot;
       v.group.visible = true;
       this.adventureRoot.add(v.group);
@@ -7899,7 +7936,7 @@ export class GameEngine {
         'Memakai Skateboard Gratis! WASD meluncur bebas di jalan raya atau arena · Space lompat Ollie · E turun.'
       );
     } else if (vehicle.type === 'boat') {
-      this.showNotification('Naik Perahu Mancing (Gratis)! Tekan F kapan saja di atas air.');
+      this.showNotification('Naik Perahu (Gratis)! Gunakan WASD untuk berkeliling sungai & danau · F untuk memancing · E turun.');
     } else if (vehicle.type === 'bus' && !options?.skipFare) {
       this.showNotification(`Naik Bus Kota (-${TRANSIT_FARES.bus}$T)! Tekan tombol Tujuan Bus untuk langsung ke kota/lokasi tujuan.`);
     } else if (maxP > 0 && !vehicle.hasNpcRider) {
@@ -7981,15 +8018,15 @@ export class GameEngine {
 
     // If disembarking a boat or jetski near a pier or shoreline, step neatly onto dry land/pier
     if (v.type === 'boat' || v.type === 'jetski') {
-      for (const rad of [2.4, 4.2, 6.0]) {
+      for (const rad of [2.4, 4.0, 5.8, 7.6, 9.4]) {
         let foundDry = false;
-        for (let a = 0; a < 8; a++) {
-          const ang = angle + (a / 8) * Math.PI * 2;
+        for (let a = 0; a < 12; a++) {
+          const ang = angle + (a / 12) * Math.PI * 2;
           const tx = v.group.position.x + Math.cos(ang) * rad;
           const tz = v.group.position.z + Math.sin(ang) * rad;
           const gy = this.world.getGroundHeight(tx, tz);
           const wInfo = getWaterSurfaceAndDepth(tx, tz);
-          if ((!wInfo.inWater || gy > wInfo.waterSurfaceY + 0.25) && !this.checkCollision(tx, tz, 0.55)) {
+          if ((!wInfo.inWater || gy > wInfo.waterSurfaceY + 0.22) && !this.checkCollision(tx, tz, 0.55)) {
             targetX = tx;
             targetZ = tz;
             foundDry = true;
@@ -9160,16 +9197,30 @@ export class GameEngine {
           : 0;
     this.updateVehicleLighting(v, isNightNow, brakingNow, stoppedNow, playerTurnDir, blinkOn, false);
 
-    // Allow steering to pivot smoothly even at low speed when pressing throttle (prevents getting pinned on trees)
+    // Allow steering to pivot smoothly even at low speed (and let boats pivot effortlessly inside narrow city rivers)
     const turnAuthority =
       Math.abs(v.speed) > 0.25
-        ? Math.min(1, Math.abs(v.speed) / 5.5)
+        ? Math.min(1, Math.abs(v.speed) / (isWaterVehicle ? 3.5 : 5.5))
         : Math.abs(throttle) > 0.1
-        ? 0.62
-        : 0;
+          ? isWaterVehicle
+            ? 0.85
+            : 0.62
+          : isWaterVehicle && Math.abs(steerInput) > 0.12
+            ? 0.72
+            : 0;
     if (turnAuthority > 0) {
-      const dirSign = Math.abs(v.speed) > 0.25 ? (v.speed >= 0 ? 1 : -1) : throttle >= 0 ? 1 : -1;
-      const deltaHeading = v.steering * v.handling * dirSign * dt * turnAuthority;
+      const dirSign =
+        Math.abs(v.speed) > 0.25
+          ? v.speed >= 0
+            ? 1
+            : -1
+          : Math.abs(throttle) > 0.1
+            ? throttle >= 0
+              ? 1
+              : -1
+            : 1;
+      const boatTurnBoost = v.type === 'boat' && Math.abs(v.speed) < 8 ? 1.28 : 1.0;
+      const deltaHeading = v.steering * v.handling * boatTurnBoost * dirSign * dt * turnAuthority;
       v.group.rotation.y += deltaHeading;
       if (this.hideCharacter) {
         this.camYaw += deltaHeading;
@@ -13528,10 +13579,18 @@ export class GameEngine {
         }
       }
 
-      const car = this.findNearestVehicle(this.playerPos.x, this.playerPos.z, 5.2);
+      const nearLandCar = this.findNearestVehicle(this.playerPos.x, this.playerPos.z, 5.2);
+      const nearWaterCraft =
+        nearLandCar && (nearLandCar.type === 'boat' || nearLandCar.type === 'jetski')
+          ? nearLandCar
+          : (() => {
+              const cand = this.findNearestVehicle(this.playerPos.x, this.playerPos.z, 6.4);
+              return cand && (cand.type === 'boat' || cand.type === 'jetski') ? cand : null;
+            })();
+      const car = nearLandCar || nearWaterCraft;
       if (car) {
         canEnter = true;
-        if (!prompt) {
+        if (!prompt || (actionType === 'fishing' && (car.type === 'boat' || car.type === 'jetski'))) {
           const spec = VEHICLE_SPECS[car.type];
           const needsPurchase = car.type === 'helicopter' && spec.price > 0 && !this.saveData.ownedVehicles.includes(car.type);
           const maxP = getVehicleMaxPassengers(car.type);

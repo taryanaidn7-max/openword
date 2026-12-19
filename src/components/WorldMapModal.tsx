@@ -138,13 +138,16 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const isEn = language === 'en';
   const t = (idText: string, enText: string) => (isEn ? enText : idText);
 
-  const px = hud.playerPos.x;
-  const pz = hud.playerPos.z;
-  const headingDeg = 180 - (hud.playerPos.rot * 180) / Math.PI;
+  const px = Number.isFinite(hud?.playerPos?.x) ? hud.playerPos.x : 0;
+  const pz = Number.isFinite(hud?.playerPos?.z) ? hud.playerPos.z : 0;
+  const rawRot = Number.isFinite(hud?.playerPos?.rot) ? hud.playerPos.rot : 0;
+  const headingDeg = 180 - (rawRot * 180) / Math.PI;
 
   const [panCenter, setPanCenter] = useState<{ x: number; z: number }>(() => {
-    if (initialFocusPlace) return { x: initialFocusPlace.x, z: initialFocusPlace.z };
-    if (!busTransportMode && activeNavTarget) {
+    if (initialFocusPlace && Number.isFinite(initialFocusPlace.x) && Number.isFinite(initialFocusPlace.z)) {
+      return { x: initialFocusPlace.x, z: initialFocusPlace.z };
+    }
+    if (!busTransportMode && activeNavTarget && Number.isFinite(activeNavTarget.x) && Number.isFinite(activeNavTarget.z)) {
       return { x: (px + activeNavTarget.x) * 0.5, z: (pz + activeNavTarget.z) * 0.5 };
     }
     return { x: px, z: pz };
@@ -160,8 +163,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({
-    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
-    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+    w: typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720,
   });
 
   // Pointer drag + pinch-zoom tracking
@@ -187,24 +190,35 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     const el = viewportRef.current;
     if (!el) return;
     const syncSize = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setViewportSize({ w: rect.width, h: rect.height });
+      try {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          setViewportSize({ w: rect.width, h: rect.height });
+        }
+      } catch {
+        // Ignore transient layout read errors
       }
     };
     syncSize();
-    const ro = new ResizeObserver(syncSize);
-    ro.observe(el);
-    return () => ro.disconnect();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncSize);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', syncSize);
+    return () => window.removeEventListener('resize', syncSize);
   }, []);
 
-  // Compute aspect-matched world viewBox
-  const aspect = Math.max(0.4, viewportSize.w / Math.max(1, viewportSize.h));
-  const minDimSpan = BASE_SPAN / zoom;
+  // Compute aspect-matched world viewBox with strict finite guards
+  const safePanX = Number.isFinite(panCenter.x) ? panCenter.x : px;
+  const safePanZ = Number.isFinite(panCenter.z) ? panCenter.z : pz;
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1.0;
+  const aspect = Math.max(0.4, (viewportSize.w || 1280) / Math.max(1, viewportSize.h || 720));
+  const minDimSpan = BASE_SPAN / safeZoom;
   const viewW = aspect >= 1 ? minDimSpan * aspect : minDimSpan;
   const viewH = aspect >= 1 ? minDimSpan : minDimSpan / aspect;
-  const viewMinX = panCenter.x - viewW * 0.5;
-  const viewMinZ = panCenter.z - viewH * 0.5;
+  const viewMinX = safePanX - viewW * 0.5;
+  const viewMinZ = safePanZ - viewH * 0.5;
 
   // Screen-consistent marker scaling: when zooming IN (zoom >= 1), dots scale by 1/zoom
   // so they NEVER grow huge and stay razor-sharp & precise; when zooming OUT, cap max size so dots stay visible.
@@ -248,14 +262,20 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     () => CABLE_CAR_LOOP_POINTS.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(' '),
     []
   );
-  const worldRivers = useMemo(
-    () => buildRiverPolylinesForMap(panCenter.x, panCenter.z, Math.max(viewW, viewH) * 0.65),
-    [Math.round(panCenter.x / 60), Math.round(panCenter.z / 60), Math.round(Math.max(viewW, viewH) / 150)]
-  );
-  const smallRivers = useMemo(
-    () => getSmallRiverPolylinesInBounds(panCenter.x, panCenter.z, Math.max(viewW, viewH) * 0.65),
-    [Math.round(panCenter.x / 60), Math.round(panCenter.z / 60), Math.round(Math.max(viewW, viewH) / 150)]
-  );
+  const worldRivers = useMemo(() => {
+    try {
+      return buildRiverPolylinesForMap(safePanX, safePanZ, Math.max(viewW, viewH) * 0.65);
+    } catch {
+      return { northRiver: '', southRiver: '', eastRiver: '' };
+    }
+  }, [Math.round(safePanX / 60), Math.round(safePanZ / 60), Math.round(Math.max(viewW, viewH) / 150)]);
+  const smallRivers = useMemo(() => {
+    try {
+      return getSmallRiverPolylinesInBounds(safePanX, safePanZ, Math.max(viewW, viewH) * 0.65);
+    } catch {
+      return [];
+    }
+  }, [Math.round(safePanX / 60), Math.round(safePanZ / 60), Math.round(Math.max(viewW, viewH) / 150)]);
   const visibleSeaLakes = useMemo(
     () =>
       getSeaLakesInBounds(panCenter.x, panCenter.z, Math.max(viewW, viewH) * 0.68).map((sea) => ({
@@ -297,7 +317,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const missionTarget =
     rushTarget || (hud.missionsActive ? hud.activeMission?.targetPos : undefined);
 
-  const allBusStops = hud.busDestinations.length ? hud.busDestinations : CORE_BUS_DESTINATIONS;
+  const allBusStops = hud?.busDestinations?.length ? hud.busDestinations : CORE_BUS_DESTINATIONS;
 
   // Build searchable catalog of all landmarks, shops, stations, bus stops, and surrounding cities
   const searchablePlaces = useMemo<SearchablePlace[]>(() => {
@@ -645,7 +665,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore synthetic/cancelled pointer capture errors on mobile browsers
+    }
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointersRef.current.size === 1) {
@@ -802,8 +826,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   // Shortest road-following A* route from player to selected/guided destination
   const baseRoadRoute = useMemo(() => {
-    if (!previewTarget) return null;
-    return computeShortestRoadRoute(px, pz, previewTarget.x, previewTarget.z);
+    if (!previewTarget || !Number.isFinite(previewTarget.x) || !Number.isFinite(previewTarget.z)) return null;
+    try {
+      return computeShortestRoadRoute(px, pz, previewTarget.x, previewTarget.z);
+    } catch {
+      return null;
+    }
   }, [
     previewTarget?.id,
     previewTarget?.x,
@@ -814,7 +842,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   const liveRoadRoute = useMemo(() => {
     if (!baseRoadRoute) return null;
-    return attachLiveStartToRoute(baseRoadRoute, px, pz);
+    try {
+      return attachLiveStartToRoute(baseRoadRoute, px, pz);
+    } catch {
+      return baseRoadRoute;
+    }
   }, [baseRoadRoute, px, pz]);
 
   const routePointsStr = useMemo(() => {
