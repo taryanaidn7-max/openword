@@ -14,6 +14,8 @@ import {
   SkyscraperModelVariant,
   createStaticParkedCarMesh,
   StaticParkedCarStyle,
+  createStaticParkedMotorbikeMesh,
+  StaticParkedBikeStyle,
   createFishMarketStallGroup,
   createOuterFoliageLeafMaterial,
   createParkBenchMesh,
@@ -1371,6 +1373,27 @@ export const EXPRESS_RAIL_STATIONS: ExpressStationDef[] = [
     loopDist: findClosestExpressRailDist(-955, 328),
   },
 ];
+
+/**
+ * Returns true if world coordinate (x, z) is on or directly in front of any Underground Station
+ * staircase, pavilion, elevator entrance, or surrounding plaza apron.
+ */
+export function isNearUndergroundStationEntrance(x: number, z: number, pad = 22): boolean {
+  for (let i = 0; i < EXPRESS_RAIL_STATIONS.length; i++) {
+    const est = EXPRESS_RAIL_STATIONS[i];
+    if (!est.isUnderground) continue;
+    const dx = x - est.x;
+    const dz = z - est.z;
+    if (Math.abs(dx) > pad + 18 || Math.abs(dz) > pad + 18) continue;
+    if (Math.hypot(dx, dz) < pad) return true;
+    const cosR = Math.cos(est.rotY);
+    const sinR = Math.sin(est.rotY);
+    const lx = dx * cosR - dz * sinR;
+    const lz = dx * sinR + dz * cosR;
+    if (lx >= -12 && lx <= 16 && lz >= 2 && lz <= 18) return true;
+  }
+  return false;
+}
 
 export function sampleExpressRailAtDist(distInput: number): ExpressRailSample {
   const len = EXPRESS_RAIL_LOOP_LENGTH;
@@ -4677,13 +4700,13 @@ export function getWorldGroundHeight(x: number, z: number, refY?: number): numbe
     return 0.02;
   }
 
-  // 0b. Metropolitan Underground Stations ("Stasiun Bawah Tanah"): Stairwell Ramp, Underground Platform, and Surface Apron
+  // 0b. Metropolitan Underground Stations ("Stasiun Bawah Tanah"): Stairwell Ramp, Underground Platform, 1-Block Dark Track Tunnel & Surface Apron
   for (let i = 0; i < EXPRESS_RAIL_STATIONS.length; i++) {
     const est = EXPRESS_RAIL_STATIONS[i];
     if (!est.isUnderground) continue;
     const dx = x - est.x;
     const dz = z - est.z;
-    if (Math.abs(dx) > 22 || Math.abs(dz) > 22) continue;
+    if (Math.abs(dx) > 52 || Math.abs(dz) > 52) continue;
     const cosR = Math.cos(est.rotY);
     const sinR = Math.sin(est.rotY);
     const lx = dx * cosR - dz * sinR;
@@ -4693,9 +4716,14 @@ export function getWorldGroundHeight(x: number, z: number, refY?: number): numbe
       const t = THREE.MathUtils.clamp((5.0 - lx) / 8.4, 0, 1);
       return THREE.MathUtils.lerp(0.02, est.platformY, t);
     }
-    // Underground platform / concourse deck when player is subterranean
-    if (refY !== undefined && refY < -1.2 && lx >= -13.5 && lx <= 13.5 && lz >= 2.2 && lz <= 12.8) {
-      return est.platformY;
+    // Underground platform & enterable 1-block train track corridor when player is subterranean
+    if (refY !== undefined && refY < -1.2) {
+      if (lx >= -13.5 && lx <= 13.5 && lz >= 2.2 && lz <= 12.8) {
+        return est.platformY;
+      }
+      if (lx >= -46.5 && lx <= 46.5 && lz >= -3.4 && lz <= 2.2) {
+        return est.trackY + 0.08;
+      }
     }
     // Surface flat sidewalk/plaza slab covering the underground station excavation
     if (lx >= -16 && lx <= 16 && lz >= -10 && lz <= 18) {
@@ -6910,22 +6938,40 @@ export class ChunkManager {
         }
 
         if (isSubwayTube) {
-          // Dark illuminated concrete subway tunnel bore (completely buried beneath city & empty ground collar)
-          const wallGeo = new THREE.BoxGeometry(0.45, 6.4, segLen);
-          const roofGeo = new THREE.BoxGeometry(8.8, 0.55, segLen);
-          const stripGeo = new THREE.BoxGeometry(0.28, 0.14, segLen * 0.65);
-          disposables.push(wallGeo, roofGeo, stripGeo);
-
-          for (const sx of [-4.2, 4.2]) {
-            const tWall = new THREE.Mesh(wallGeo, this.tunnelConcMat);
-            tWall.position.set(sx, 2.8, 0);
-            const ledLine = new THREE.Mesh(stripGeo, this.tunnelLightMat);
-            ledLine.position.set(sx - Math.sign(sx) * 0.3, 4.85, 0);
-            segGrp.add(tWall, ledLine);
+          // Skip spline tube enclosure inside any underground station + 1-block dark hall (built cleanly in 4d.)
+          let insideSubStationHall = false;
+          for (const est of EXPRESS_RAIL_STATIONS) {
+            if (!est.isUnderground) continue;
+            const sdx = midX - est.x;
+            const sdz = midZ - est.z;
+            if (Math.abs(sdx) > 50 || Math.abs(sdz) > 50) continue;
+            const cosS = Math.cos(est.rotY);
+            const sinS = Math.sin(est.rotY);
+            const slx = sdx * cosS - sdz * sinS;
+            const slz = sdx * sinS + sdz * cosS;
+            if (Math.abs(slx) < 47.0 && Math.abs(slz) < 7.5) {
+              insideSubStationHall = true;
+              break;
+            }
           }
-          const tRoof = new THREE.Mesh(roofGeo, subDarkMat);
-          tRoof.position.set(0, 5.9, 0);
-          segGrp.add(tRoof);
+          if (!insideSubStationHall) {
+            // Dark illuminated concrete subway tunnel bore (completely buried beneath city & empty ground collar)
+            const wallGeo = new THREE.BoxGeometry(0.45, 6.4, segLen);
+            const roofGeo = new THREE.BoxGeometry(8.8, 0.55, segLen);
+            const stripGeo = new THREE.BoxGeometry(0.28, 0.14, segLen * 0.65);
+            disposables.push(wallGeo, roofGeo, stripGeo);
+
+            for (const sx of [-4.2, 4.2]) {
+              const tWall = new THREE.Mesh(wallGeo, this.tunnelConcMat);
+              tWall.position.set(sx, 2.8, 0);
+              const ledLine = new THREE.Mesh(stripGeo, this.tunnelLightMat);
+              ledLine.position.set(sx - Math.sign(sx) * 0.3, 4.85, 0);
+              segGrp.add(tWall, ledLine);
+            }
+            const tRoof = new THREE.Mesh(roofGeo, subDarkMat);
+            tRoof.position.set(0, 5.9, 0);
+            segGrp.add(tRoof);
+          }
         } else if (isPortalRamp) {
           // Open concrete U-trough retaining walls along empty-terrain ramp emergence
           const rampWallGeo = new THREE.BoxGeometry(0.46, 2.55, segLen);
@@ -8071,16 +8117,20 @@ export class ChunkManager {
 
         const platMat = getPBRMat('subPlat', 0xcbd5e1, 0.55, 0.12);
         const darkFloorMat = getPBRMat('subWall', 0x1e293b, 0.72, 0.18);
+        const deepDarkMat = getPBRMat('subDeepDark', 0x0b0f19, 0.85, 0.1);
+        const pitchBlackMat = getPBRMat('subPitchBlack', 0x000000, 1.0, 0.0);
         const cyanAccentMat = getPBRMat('subCyan', 0x0ea5e9, 0.3, 0.4, 0x0284c7, 0.45);
         const glassMat = getArchGlassMat(0x7dd3fc, 0.36);
 
         // 1) Underground Concourse & Train Boarding Platform (lz in [2.2..12.6], lx in [-13.5..+13.5], topY = -6.80)
+        // Track bed sits directly alongside at lz in [-3.2..+2.2], y = -7.20, extending 1 full Metropolis block (±46m) into darkness!
         const platGeo = new THREE.BoxGeometry(27.0, 0.85, 10.4);
         const edgeWarnGeo = new THREE.BoxGeometry(27.0, 0.06, 0.42);
         const backWallGeo = new THREE.BoxGeometry(28.0, 7.2, 0.6);
         const endWallGeo = new THREE.BoxGeometry(0.6, 7.2, 10.6);
-        const trackWallGeo = new THREE.BoxGeometry(28.0, 7.2, 0.55);
-        disposables.push(platGeo, edgeWarnGeo, backWallGeo, endWallGeo, trackWallGeo);
+        const sleeperGeo = new THREE.BoxGeometry(0.45, 0.12, 2.75);
+        const trackBallastGeo = new THREE.BoxGeometry(92.4, 0.32, 5.6);
+        disposables.push(platGeo, edgeWarnGeo, backWallGeo, endWallGeo, sleeperGeo, trackBallastGeo);
 
         const plat = new THREE.Mesh(platGeo, platMat);
         plat.position.set(0, est.platformY - 0.425, 7.4);
@@ -8091,17 +8141,75 @@ export class ChunkManager {
 
         const frontBackWall = new THREE.Mesh(backWallGeo, darkFloorMat);
         frontBackWall.position.set(0, -3.6, 12.8);
-        const trackSideWall = new THREE.Mesh(trackWallGeo, darkFloorMat);
-        trackSideWall.position.set(0, -3.6, -3.2);
 
+        const ballast = new THREE.Mesh(trackBallastGeo, deepDarkMat);
+        ballast.position.set(0, est.trackY - 0.08, -0.5);
+        ballast.receiveShadow = true;
+        stGroup.add(ballast);
+
+        for (let sx = -45.0; sx <= 45.0; sx += 2.0) {
+          const sleeper = new THREE.Mesh(sleeperGeo, this.tunnelConcMat);
+          sleeper.position.set(sx, est.trackY + 0.07, 0);
+          stGroup.add(sleeper);
+        }
+
+        // Platform side end walls cover ONLY platform depth (lz in [2.2..12.8]), keeping train track corridors wide open!
         for (const ex of [-13.8, 13.8]) {
           const eWall = new THREE.Mesh(endWallGeo, darkFloorMat);
           eWall.position.set(ex, -3.6, 7.5);
           stGroup.add(eWall);
         }
 
+        // Continuous track-side walls & 1-block progressively darkening corridors ([-46..-13.5] & [+13.5..+46])
+        const hallSideGeo = new THREE.BoxGeometry(28.0, 7.2, 0.55);
+        const midTunnelWallGeo = new THREE.BoxGeometry(10.0, 7.2, 0.55);
+        const deepTunnelWallGeo = new THREE.BoxGeometry(13.0, 7.2, 0.55);
+        const darkEndWallGeo = new THREE.BoxGeometry(10.5, 7.2, 0.55);
+        const tunRoofMidGeo = new THREE.BoxGeometry(10.0, 0.55, 6.4);
+        const tunRoofDeepGeo = new THREE.BoxGeometry(23.2, 0.55, 6.4);
+        const deadEndCurtainGeo = new THREE.BoxGeometry(0.9, 7.4, 6.4);
+        disposables.push(
+          hallSideGeo,
+          midTunnelWallGeo,
+          deepTunnelWallGeo,
+          darkEndWallGeo,
+          tunRoofMidGeo,
+          tunRoofDeepGeo,
+          deadEndCurtainGeo
+        );
+
+        const trackSideWall = new THREE.Mesh(hallSideGeo, darkFloorMat);
+        trackSideWall.position.set(0, -3.6, -3.45);
+        stGroup.add(trackSideWall);
+
+        for (const dir of [-1, 1]) {
+          // Near station entrance zone (|lx| in [13.5..23.5]) -> dimly lit mouth inviting player in
+          for (const tz of [-3.45, 2.45]) {
+            const w1 = new THREE.Mesh(midTunnelWallGeo, darkFloorMat);
+            w1.position.set(dir * 18.5, -3.6, tz);
+            const w2 = new THREE.Mesh(deepTunnelWallGeo, deepDarkMat);
+            w2.position.set(dir * 30.0, -3.6, tz);
+            const w3 = new THREE.Mesh(darkEndWallGeo, pitchBlackMat);
+            w3.position.set(dir * 41.2, -3.6, tz);
+            stGroup.add(w1, w2, w3);
+          }
+          const r1 = new THREE.Mesh(tunRoofMidGeo, darkFloorMat);
+          r1.position.set(dir * 18.5, -0.35, -0.5);
+          const r2 = new THREE.Mesh(tunRoofDeepGeo, pitchBlackMat);
+          r2.position.set(dir * 34.8, -0.35, -0.5);
+          const blackFloorCap = new THREE.Mesh(darkEndWallGeo, pitchBlackMat);
+          blackFloorCap.rotation.x = Math.PI / 2;
+          blackFloorCap.scale.set(1, 0.88, 0.08);
+          blackFloorCap.position.set(dir * 41.2, est.trackY + 0.09, -0.5);
+          // Pitch-black solid dead-end wall ("mentok gelap") at ±46m (1 full Metropolis block deep)
+          const deadEnd = new THREE.Mesh(deadEndCurtainGeo, pitchBlackMat);
+          deadEnd.position.set(dir * 46.0, -3.6, -0.5);
+          stGroup.add(r1, r2, blackFloorCap, deadEnd);
+        }
+
         const subLampGeo = new THREE.BoxGeometry(4.4, 0.14, 0.9);
-        disposables.push(subLampGeo);
+        const dimLampGeo = new THREE.BoxGeometry(2.8, 0.12, 0.55);
+        disposables.push(subLampGeo, dimLampGeo);
         for (const lx of [-8.0, 0, 8.0]) {
           const lampA = new THREE.Mesh(subLampGeo, this.tunnelLightMat);
           lampA.position.set(lx, -0.52, 4.6);
@@ -8109,7 +8217,13 @@ export class ChunkManager {
           lampB.position.set(lx, -0.52, 9.6);
           stGroup.add(lampA, lampB);
         }
-        stGroup.add(plat, yellowWarn, frontBackWall, trackSideWall);
+        // Single dim guide strip near tunnel mouth before fading into total darkness
+        for (const dir of [-1, 1]) {
+          const mouthLamp = new THREE.Mesh(dimLampGeo, this.tunnelLightMat);
+          mouthLamp.position.set(dir * 16.5, -0.70, -0.5);
+          stGroup.add(mouthLamp);
+        }
+        stGroup.add(plat, yellowWarn, frontBackWall);
 
         const addDeckCap = (cxL: number, czL: number, wL: number, dL: number, yVal = -0.18, mat: THREE.Material = darkFloorMat) => {
           const gCap = new THREE.BoxGeometry(wL, 0.38, dL);
@@ -8205,6 +8319,7 @@ export class ChunkManager {
         const topGreater = stairAxis === 'x' ? pTopW.x > pBotW.x : pTopW.z > pBotW.z;
         walkables.push(
           { ...toWorldBox(-13.5, 13.5, 2.2, 12.8), topY: est.platformY },
+          { ...toWorldBox(-46.5, 46.5, -3.4, 2.2), topY: est.trackY + 0.08 },
           {
             ...stairWorldBox,
             topY: 0.02,
@@ -8215,18 +8330,26 @@ export class ChunkManager {
         );
 
         colliders.push(
+          // Platform back wall & end walls (track side [2.2..-3.2] stays open for train corridor entry!)
           { ...toWorldBox(-14.2, 14.2, 12.5, 13.2), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
           { ...toWorldBox(-14.2, -13.4, 2.2, 13.0), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
           { ...toWorldBox(13.4, 14.2, 2.2, 13.0), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
+          // Continuous 1-block subterranean tunnel walls & dark dead-end caps at ±46m
+          { ...toWorldBox(-46.6, 46.6, -3.8, -3.1), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
+          { ...toWorldBox(-46.6, -13.4, 2.2, 2.8), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
+          { ...toWorldBox(13.4, 46.6, 2.2, 2.8), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
+          { ...toWorldBox(-46.6, -45.4, -3.5, 2.5), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
+          { ...toWorldBox(45.4, 46.6, -3.5, 2.5), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
+          // Surface stairwell guardrails
           { ...toWorldBox(-3.8, 5.4, 7.0, 7.45), minY: -0.2, maxY: 2.2, tag: 'subway_rail' },
           { ...toWorldBox(-3.8, 5.4, 11.15, 11.6), minY: -0.2, maxY: 2.2, tag: 'subway_rail' },
           { ...toWorldBox(-3.8, -3.4, 7.0, 11.6), minY: -0.2, maxY: 2.2, tag: 'subway_rail' }
         );
 
         interiors.push({
-          ...toWorldBox(-14.0, 14.0, -2.8, 12.8),
+          ...toWorldBox(-46.5, 46.5, -3.2, 12.8),
           floorY: -7.5,
-          ceilingY: -0.4,
+          ceilingY: -0.35,
           name: est.name,
         });
 
@@ -8277,7 +8400,7 @@ export class ChunkManager {
           radius: 12.0,
         });
 
-        landmarkBoxes.push(toWorldBox(-10, 10, 4, 14));
+        landmarkBoxes.push(toWorldBox(-12, 12, 2, 16));
       }
     }
 
@@ -8319,9 +8442,155 @@ export class ChunkManager {
         return { minX, maxX, minZ, maxZ };
       };
 
+      // Helper to spawn modern glass-window cars and modern parked motorbikes in front of a building facing the road
+      const parkCarColors = [0xfacc15, 0xf8fafc, 0x94a3b8, 0x2563eb, 0xdc2626, 0x0f172a, 0x0d9488, 0xea580c, 0x15803d, 0x0284c7];
+      const parkCarStyles: StaticParkedCarStyle[] = [
+        'terios',
+        'suv',
+        'sedan',
+        'taxi',
+        'colt_pickup',
+        'sedan_cabrio',
+        'pickup',
+        'jeep_open',
+        'sport',
+        'van',
+      ];
+      const parkBikeColors = [0xdc2626, 0x0e7490, 0xeab308, 0x22c55e, 0x2563eb, 0xf97316, 0xec4899, 0x0f172a];
+      const parkBikeStyles: StaticParkedBikeStyle[] = ['scooter', 'cub', 'street_naked', 'motorsport'];
+
+      const tryPlaceFrontCar = (wx: number, wz: number, yaw: number, seed: number) => {
+        if (isNearUndergroundStationEntrance(wx, wz, 22)) return;
+        if (!isPointClearOfInfraStatic(wx, wz, 7.6)) return;
+        if (getMinDistToExpressRail(wx, wz) < 6.8 || getMinDistToRailLoop(wx, wz) < 7.5) return;
+        if (isBlockedByAnyBusStop(wx, wz)) return;
+        if (landmarkBoxes.some((lb) => wx > lb.minX - 2.0 && wx < lb.maxX + 2.0 && wz > lb.minZ - 2.0 && wz < lb.maxZ + 2.0)) {
+          return;
+        }
+        if (colliders.some((c) => wx > c.minX - 1.4 && wx < c.maxX + 1.4 && wz > c.minZ - 1.4 && wz < c.maxZ + 1.4)) {
+          return;
+        }
+        const terrainY = getTerrainHeight(wx, wz);
+        if (terrainY < -0.05) return;
+        const cIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 7) * parkCarColors.length);
+        const sIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 13) * parkCarStyles.length);
+        const style = parkCarStyles[sIdx];
+        const color =
+          style === 'taxi'
+            ? 0xfacc15
+            : style === 'terios' && cIdx % 2 === 0
+              ? 0xf8fafc
+              : parkCarColors[cIdx];
+        const py = Math.max(0.14, terrainY + 0.16);
+        const carMesh = createStaticParkedCarMesh(color, style);
+        carMesh.position.set(wx, py, wz);
+        carMesh.rotation.y = yaw;
+        carMesh.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+        });
+        group.add(carMesh);
+
+        const isAlongZ = Math.abs(Math.cos(yaw)) > 0.7;
+        const hw = isAlongZ ? 1.12 : 2.38;
+        const hd = isAlongZ ? 2.38 : 1.12;
+        colliders.push({
+          minX: wx - hw,
+          maxX: wx + hw,
+          minZ: wz - hd,
+          maxZ: wz + hd,
+          minY: py,
+          maxY: py + 2.26,
+          tag: 'parked_car',
+        });
+      };
+
+      const tryPlaceFrontBike = (wx: number, wz: number, yaw: number, seed: number) => {
+        if (isNearUndergroundStationEntrance(wx, wz, 22)) return;
+        if (!isPointClearOfInfraStatic(wx, wz, 7.4)) return;
+        if (getMinDistToExpressRail(wx, wz) < 6.5 || getMinDistToRailLoop(wx, wz) < 7.5) return;
+        if (isBlockedByAnyBusStop(wx, wz)) return;
+        if (landmarkBoxes.some((lb) => wx > lb.minX - 1.5 && wx < lb.maxX + 1.5 && wz > lb.minZ - 1.5 && wz < lb.maxZ + 1.5)) {
+          return;
+        }
+        if (colliders.some((c) => wx > c.minX - 0.7 && wx < c.maxX + 0.7 && wz > c.minZ - 0.7 && wz < c.maxZ + 0.7)) {
+          return;
+        }
+        const terrainY = getTerrainHeight(wx, wz);
+        if (terrainY < -0.05) return;
+        const cIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 17) * parkBikeColors.length);
+        const sIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 23) * parkBikeStyles.length);
+        const py = Math.max(0.14, terrainY + 0.16);
+        const bikeMesh = createStaticParkedMotorbikeMesh(parkBikeColors[cIdx], parkBikeStyles[sIdx]);
+        bikeMesh.position.set(wx, py, wz);
+        bikeMesh.rotation.y = yaw;
+        bikeMesh.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
+        });
+        group.add(bikeMesh);
+
+        const isAlongZ = Math.abs(Math.cos(yaw)) > 0.7;
+        const hw = isAlongZ ? 0.42 : 0.96;
+        const hd = isAlongZ ? 0.96 : 0.42;
+        colliders.push({
+          minX: wx - hw,
+          maxX: wx + hw,
+          minZ: wz - hd,
+          maxZ: wz + hd,
+          minY: py,
+          maxY: py + 1.35,
+          tag: 'parked_bike',
+        });
+      };
+
+      const spawnBuildingFrontVehicles = (
+        bx: number,
+        bz: number,
+        rotY: number,
+        bWidth: number,
+        bDepth: number,
+        seed: number,
+        bikesOnly = false,
+        frontStartOffset = 0
+      ) => {
+        const cosB = Math.cos(rotY);
+        const sinB = Math.sin(rotY);
+        const halfD = bDepth * 0.5;
+        const carZ = halfD + frontStartOffset + 3.45;
+        const bikeZ = halfD + frontStartOffset + 2.55;
+        const toW = (lx: number, lz: number) => ({
+          x: bx + lx * cosB + lz * sinB,
+          z: bz - lx * sinB + lz * cosB,
+        });
+
+        if (bikesOnly || bWidth < 8.5) {
+          for (const side of [-1, 1]) {
+            const roll = hash2D(Math.round(bx), Math.round(bz) + side * 9, seed + 31);
+            if (roll > 0.28) {
+              const pt = toW(side * 2.05, bikeZ);
+              tryPlaceFrontBike(pt.x, pt.z, rotY, seed + side * 19);
+            }
+          }
+          return;
+        }
+
+        const bayOffset = Math.min(3.55, Math.max(2.9, bWidth * 0.29));
+        for (const side of [-1, 1]) {
+          const bayRoll = hash2D(Math.round(bx) + side * 13, Math.round(bz) - side * 7, seed + 41);
+          if (bayRoll < 0.46) {
+            const pt = toW(side * bayOffset, carZ);
+            tryPlaceFrontCar(pt.x, pt.z, rotY, seed + side * 29);
+          } else if (bayRoll < 0.78) {
+            const ptA = toW(side * (bayOffset - 0.55), bikeZ);
+            const ptB = toW(side * (bayOffset + 0.65), bikeZ);
+            tryPlaceFrontBike(ptA.x, ptA.z, rotY, seed + side * 37);
+            tryPlaceFrontBike(ptB.x, ptB.z, rotY, seed + side * 53);
+          }
+        }
+      };
+
       if (isMetroChunk) {
         // =========================================================================
-        // ULTRA-DENSE WALL-TO-WALL METROPOLITAN BLOCK PACKING + CURBSIDE PARKED CARS
+        // METROPOLITAN BLOCK PACKING WITH DEDICATED FRONT-OF-BUILDING PARKING APRONS
         // =========================================================================
         interface MetroLotSpec {
           bx: number;
@@ -8335,56 +8604,56 @@ export class ChunkManager {
         const metroLots: MetroLotSpec[] = [];
         const blockCenters = [-92, -46, 0, 46, 92];
 
-        // 1) All 25 interior city blocks packed shoulder-to-shoulder
+        // 1) All 25 interior city blocks set back inward (±5.0m from block center, depth 8.8m)
+        // leaving ~6.7m open courtyard apron in front of every facade for cars & motorbikes facing the road!
         for (let bi = 0; bi < blockCenters.length; bi++) {
           for (let bj = 0; bj < blockCenters.length; bj++) {
             const bcx = cell.hubX + blockCenters[bi];
             const bcz = cell.hubZ + blockCenters[bj];
-            // Quick intersection culling with this chunk
             if (bcx + 20 < startX || bcx - 20 > endX || bcz + 20 < startZ || bcz - 20 > endZ) continue;
 
             const patRoll = hash2D(bi + mx * 7, bj + mz * 11, 511);
             const seedBase = (bi * 17 + bj * 31 + mx * 53 + mz * 97) & 0x7fffffff;
 
             if (patRoll < 0.36) {
-              // Pattern B (Image 2 streetwall canyon!): narrow colorful townhouse wedged between 2 towering skyscrapers + 2 back towers
+              // Pattern B: townhouse wedged between 2 towering skyscrapers + 2 back towers
               metroLots.push(
-                { bx: bcx - 9.2, bz: bcz + 7.4, rotY: 0, width: 10.6, depth: 11.4, tier: 'mega', seedKey: seedBase + 1 },
-                { bx: bcx, bz: bcz + 7.8, rotY: 0, width: 6.0, depth: 10.4, tier: 'townhouse', seedKey: seedBase + 2 },
-                { bx: bcx + 9.2, bz: bcz + 7.4, rotY: 0, width: 10.6, depth: 11.4, tier: 'high', seedKey: seedBase + 3 },
-                { bx: bcx - 7.6, bz: bcz - 7.4, rotY: Math.PI, width: 13.4, depth: 11.4, tier: 'high', seedKey: seedBase + 4 },
-                { bx: bcx + 7.6, bz: bcz - 7.4, rotY: Math.PI, width: 13.4, depth: 11.4, tier: 'mega', seedKey: seedBase + 5 }
+                { bx: bcx - 8.7, bz: bcz + 5.0, rotY: 0, width: 10.0, depth: 8.8, tier: 'mega', seedKey: seedBase + 1 },
+                { bx: bcx, bz: bcz + 5.2, rotY: 0, width: 5.8, depth: 8.4, tier: 'townhouse', seedKey: seedBase + 2 },
+                { bx: bcx + 8.7, bz: bcz + 5.0, rotY: 0, width: 10.0, depth: 8.8, tier: 'high', seedKey: seedBase + 3 },
+                { bx: bcx - 7.1, bz: bcz - 5.0, rotY: Math.PI, width: 12.6, depth: 8.8, tier: 'high', seedKey: seedBase + 4 },
+                { bx: bcx + 7.1, bz: bcz - 5.0, rotY: Math.PI, width: 12.6, depth: 8.8, tier: 'mega', seedKey: seedBase + 5 }
               );
             } else if (patRoll < 0.72) {
-              // Pattern A (4 dense corner high-rises / mega-skyscrapers facing outward toward surrounding avenues)
+              // Pattern A: 4 dense corner high-rises / mega-skyscrapers facing outward with front parking bays
               metroLots.push(
-                { bx: bcx - 7.6, bz: bcz - 7.4, rotY: Math.PI, width: 13.6, depth: 11.6, tier: 'mega', seedKey: seedBase + 11 },
-                { bx: bcx + 7.6, bz: bcz - 7.4, rotY: Math.PI, width: 13.6, depth: 11.6, tier: 'high', seedKey: seedBase + 12 },
-                { bx: bcx - 7.6, bz: bcz + 7.4, rotY: 0, width: 13.6, depth: 11.6, tier: 'high', seedKey: seedBase + 13 },
-                { bx: bcx + 7.6, bz: bcz + 7.4, rotY: 0, width: 13.6, depth: 11.6, tier: 'mid', seedKey: seedBase + 14 }
+                { bx: bcx - 7.1, bz: bcz - 5.0, rotY: Math.PI, width: 12.6, depth: 8.8, tier: 'mega', seedKey: seedBase + 11 },
+                { bx: bcx + 7.1, bz: bcz - 5.0, rotY: Math.PI, width: 12.6, depth: 8.8, tier: 'high', seedKey: seedBase + 12 },
+                { bx: bcx - 7.1, bz: bcz + 5.0, rotY: 0, width: 12.6, depth: 8.8, tier: 'high', seedKey: seedBase + 13 },
+                { bx: bcx + 7.1, bz: bcz + 5.0, rotY: 0, width: 12.6, depth: 8.8, tier: 'mid', seedKey: seedBase + 14 }
               );
             } else {
-              // Pattern C (Staggered brick watertower / glass towers / compact studios facing side avenues)
+              // Pattern C: staggered side-facing towers with East/West front parking bays
               metroLots.push(
-                { bx: bcx - 7.4, bz: bcz - 7.6, rotY: -Math.PI / 2, width: 13.4, depth: 11.4, tier: 'high', seedKey: seedBase + 21 },
-                { bx: bcx + 7.4, bz: bcz - 7.6, rotY: Math.PI / 2, width: 13.4, depth: 11.4, tier: 'mega', seedKey: seedBase + 22 },
-                { bx: bcx - 7.4, bz: bcz + 7.6, rotY: -Math.PI / 2, width: 13.4, depth: 11.4, tier: 'mid', seedKey: seedBase + 23 },
-                { bx: bcx + 7.4, bz: bcz + 7.6, rotY: Math.PI / 2, width: 13.4, depth: 11.4, tier: 'small', seedKey: seedBase + 24 }
+                { bx: bcx - 5.0, bz: bcz - 7.1, rotY: -Math.PI / 2, width: 12.6, depth: 8.8, tier: 'high', seedKey: seedBase + 21 },
+                { bx: bcx + 5.0, bz: bcz - 7.1, rotY: Math.PI / 2, width: 12.6, depth: 8.8, tier: 'mega', seedKey: seedBase + 22 },
+                { bx: bcx - 5.0, bz: bcz + 7.1, rotY: -Math.PI / 2, width: 12.6, depth: 8.8, tier: 'mid', seedKey: seedBase + 23 },
+                { bx: bcx + 5.0, bz: bcz + 7.1, rotY: Math.PI / 2, width: 12.6, depth: 8.8, tier: 'small', seedKey: seedBase + 24 }
               );
             }
           }
         }
 
-        // 2) Outer perimeter skyline flanking outside the +/-115 ring avenues (no abrupt empty green edges!)
+        // 2) Outer perimeter skyline set back to ±133.5m outside ±115 avenues (7.1m front parking apron!)
         for (let k = 0; k < blockCenters.length; k++) {
           const offset = blockCenters[k];
-          for (const sub of [-7.8, 7.8]) {
+          for (const sub of [-7.5, 7.5]) {
             const coord = offset + sub;
             const ringCandidates: MetroLotSpec[] = [
-              { bx: cell.hubX + coord, bz: cell.hubZ - 130.5, rotY: 0, width: 13.2, depth: 11.2, tier: k % 2 === 0 ? 'high' : 'mega', seedKey: 800 + k * 7 },
-              { bx: cell.hubX + coord, bz: cell.hubZ + 130.5, rotY: Math.PI, width: 13.2, depth: 11.2, tier: k % 2 === 1 ? 'high' : 'mid', seedKey: 900 + k * 7 },
-              { bx: cell.hubX - 130.5, bz: cell.hubZ + coord, rotY: Math.PI / 2, width: 13.2, depth: 11.2, tier: k % 3 === 0 ? 'mega' : 'high', seedKey: 1000 + k * 7 },
-              { bx: cell.hubX + 130.5, bz: cell.hubZ + coord, rotY: -Math.PI / 2, width: 13.2, depth: 11.2, tier: k % 2 === 0 ? 'mid' : 'high', seedKey: 1100 + k * 7 },
+              { bx: cell.hubX + coord, bz: cell.hubZ - 133.5, rotY: 0, width: 12.6, depth: 9.0, tier: k % 2 === 0 ? 'high' : 'mega', seedKey: 800 + k * 7 },
+              { bx: cell.hubX + coord, bz: cell.hubZ + 133.5, rotY: Math.PI, width: 12.6, depth: 9.0, tier: k % 2 === 1 ? 'high' : 'mid', seedKey: 900 + k * 7 },
+              { bx: cell.hubX - 133.5, bz: cell.hubZ + coord, rotY: Math.PI / 2, width: 12.6, depth: 9.0, tier: k % 3 === 0 ? 'mega' : 'high', seedKey: 1000 + k * 7 },
+              { bx: cell.hubX + 133.5, bz: cell.hubZ + coord, rotY: -Math.PI / 2, width: 12.6, depth: 9.0, tier: k % 2 === 0 ? 'mid' : 'high', seedKey: 1100 + k * 7 },
             ];
             for (const rc of ringCandidates) {
               metroLots.push(rc);
@@ -8399,11 +8668,12 @@ export class ChunkManager {
         for (let li = 0; li < metroLots.length; li++) {
           const lot = metroLots[li];
           if (lot.bx < startX || lot.bx >= endX || lot.bz < startZ || lot.bz >= endZ) continue;
+          if (isNearUndergroundStationEntrance(lot.bx, lot.bz, 17)) continue;
 
           const halfW = lot.width * 0.5;
           const halfD = lot.depth * 0.5;
-          // Ensure ground & doorway apron stay strictly off roads, rivers, rail viaducts & subway stairs
-          if (!isRotatedBoxClear(lot.bx, lot.bz, lot.rotY, -halfW, halfW, -halfD, halfD + 2.4, 7.1, false)) {
+          // Ensure building footprint + front parking bay stay strictly off roads, rivers, rail & subway stairs
+          if (!isRotatedBoxClear(lot.bx, lot.bz, lot.rotY, -halfW, halfW, -halfD, halfD + 4.4, 7.1, false)) {
             continue;
           }
 
@@ -8420,6 +8690,8 @@ export class ChunkManager {
               (c) =>
                 c.tag !== 'tree' &&
                 c.tag !== 'street_lamp' &&
+                c.tag !== 'parked_car' &&
+                c.tag !== 'parked_bike' &&
                 lotBox.maxX + 0.4 > c.minX &&
                 lotBox.minX - 0.4 < c.maxX &&
                 lotBox.maxZ + 0.4 > c.minZ &&
@@ -8458,84 +8730,18 @@ export class ChunkManager {
             lot.depth
           );
           placedFootprints.push(lotBox);
-        }
 
-        // 3) Curbside Parked Cars lining Metropolis Avenues (busy street canyons with all modern vehicle designs!)
-        const avenues = [-115, -69, -23, 23, 69, 115];
-        const blockMids = [-92, -46, 0, 46, 92];
-        const parkCarColors = [0xfacc15, 0xf8fafc, 0x94a3b8, 0x2563eb, 0xdc2626, 0x0f172a, 0x0d9488, 0xea580c, 0x15803d, 0x0284c7];
-        const parkStyles: StaticParkedCarStyle[] = [
-          'terios',
-          'suv',
-          'sedan',
-          'taxi',
-          'colt_pickup',
-          'sedan_cabrio',
-          'pickup',
-          'jeep_open',
-          'sport',
-          'van',
-        ];
-
-        const trySpawnParkedCar = (px: number, pz: number, rotY: number, seed: number) => {
-          if (px < startX || px >= endX || pz < startZ || pz >= endZ) return;
-          if (getMinDistToExpressRail(px, pz) < 6.5) return;
-          if (isBlockedByAnyBusStop(px, pz)) return;
-          for (const est of EXPRESS_RAIL_STATIONS) {
-            if (est.isUnderground && Math.hypot(px - est.x, pz - est.z) < 16.5) return;
-          }
-          if (colliders.some((c) => px > c.minX - 1.5 && px < c.maxX + 1.5 && pz > c.minZ - 1.5 && pz < c.maxZ + 1.5)) {
-            return;
-          }
-          const roll = hash2D(Math.round(px), Math.round(pz), seed);
-          if (roll < 0.18) return; // natural realistic spacing variation along curb
-          const cIdx = Math.floor(hash2D(Math.round(px), Math.round(pz), seed + 7) * parkCarColors.length);
-          const sIdx = Math.floor(hash2D(Math.round(px), Math.round(pz), seed + 13) * parkStyles.length);
-          const chosenStyle = parkStyles[sIdx];
-          const chosenColor =
-            chosenStyle === 'taxi'
-              ? 0xfacc15
-              : chosenStyle === 'terios' && cIdx % 2 === 0
-                ? 0xf8fafc
-                : parkCarColors[cIdx];
-          const terrainY = getTerrainHeight(px, pz);
-          if (terrainY <= 0.12 || getMinDistToRailLoop(px, pz) < 7.5) return;
-          const py = Math.max(0.18, terrainY + 0.24);
-          const carMesh = createStaticParkedCarMesh(chosenColor, chosenStyle);
-          carMesh.position.set(px, py, pz);
-          carMesh.rotation.y = rotY;
-          carMesh.traverse((obj) => {
-            if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
-          });
-          group.add(carMesh);
-
-          const isAlongZ = Math.abs(Math.cos(rotY)) > 0.7;
-          const hw = isAlongZ ? 1.12 : 2.38;
-          const hd = isAlongZ ? 2.38 : 1.12;
-          colliders.push({
-            minX: px - hw,
-            maxX: px + hw,
-            minZ: pz - hd,
-            maxZ: pz + hd,
-            minY: py,
-            maxY: py + 2.26,
-            tag: 'parked_car',
-          });
-        };
-
-        for (let ai = 0; ai < avenues.length; ai++) {
-          const av = avenues[ai];
-          for (let mi = 0; mi < blockMids.length; mi++) {
-            const bm = blockMids[mi];
-            for (const alongOff of [-10.0, -2.5, 5.0, 11.5]) {
-              // North-South avenue curbs (parked parallel to Z axis at x = av ± 4.82)
-              trySpawnParkedCar(cell.hubX + av - 4.82, cell.hubZ + bm + alongOff, Math.PI, ai * 31 + mi * 7);
-              trySpawnParkedCar(cell.hubX + av + 4.82, cell.hubZ + bm + alongOff, 0, ai * 37 + mi * 11);
-              // East-West avenue curbs (parked parallel to X axis at z = av ± 4.82)
-              trySpawnParkedCar(cell.hubX + bm + alongOff, cell.hubZ + av - 4.82, Math.PI / 2, ai * 41 + mi * 13);
-              trySpawnParkedCar(cell.hubX + bm + alongOff, cell.hubZ + av + 4.82, -Math.PI / 2, ai * 43 + mi * 17);
-            }
-          }
+          // Park modern glass cars & modern motorbikes cleanly in front of this building facing the road!
+          spawnBuildingFrontVehicles(
+            lot.bx,
+            lot.bz,
+            lot.rotY,
+            lot.width,
+            lot.depth,
+            lot.seedKey + li * 17,
+            lot.tier === 'townhouse',
+            0
+          );
         }
       } else {
         const candidates: { bx: number; bz: number; idx: number }[] = [];
@@ -8561,11 +8767,12 @@ export class ChunkManager {
 
         const maxBuildings = isDenseCity ? 6 : 3;
         let builtCount = 0;
-        const neighborMargin = isDenseCity ? 8.0 : 9.2;
+        const neighborMargin = isDenseCity ? 8.2 : 9.2;
 
         for (const cand of candidates) {
           if (builtCount >= maxBuildings) break;
           const { bx, bz, idx: b } = cand;
+          if (isNearUndergroundStationEntrance(bx, bz, 18)) continue;
 
           if (
             landmarkBoxes.some(
@@ -8583,8 +8790,8 @@ export class ChunkManager {
           }
 
           const roadInfo = getNearestRoadInfo(bx, bz);
-          const minRoadCenterDist = 14.0;
-          const maxRoadDist = isDenseCity ? 26 : 24;
+          const minRoadCenterDist = isDenseCity ? 17.5 : 14.0;
+          const maxRoadDist = isDenseCity ? 29.0 : 24.0;
           if (roadInfo.dist < minRoadCenterDist || roadInfo.dist > maxRoadDist) continue;
 
           const rotY = roadInfo.rotY;
@@ -8593,7 +8800,7 @@ export class ChunkManager {
             : hash2D(cx, cz, 108 + b * 11) > 0.44;
 
           if (isEnterableHouse) {
-            if (!isRotatedBoxClear(bx, bz, rotY, -6.2, 6.2, -5.4, 9.0, 7.8, true)) continue;
+            if (!isRotatedBoxClear(bx, bz, rotY, -6.2, 6.2, -5.4, isDenseCity ? 11.0 : 9.0, 7.6, true)) continue;
 
             const by = getTerrainHeight(bx, bz);
             this.buildEnterableChunkHouse(
@@ -8610,9 +8817,16 @@ export class ChunkManager {
               hash2D(cx, cz, 107 + b * 20),
               rotY
             );
+            if (isDenseCity && roadInfo.dist >= 19.6) {
+              // Park outside residential gate fence (fence is at d/2 + 3.8 = 8.5m) facing the street
+              spawnBuildingFrontVehicles(bx, bz, rotY, 10.6, 9.4, cx * 37 + cz * 17 + b * 13, false, 4.4);
+            }
           } else {
-            const halfT = isDenseCity ? 6.6 : 6.0;
-            if (!isRotatedBoxClear(bx, bz, rotY, -halfT, halfT, -halfT, halfT + 2.2, 7.8, true)) continue;
+            const halfW = isDenseCity ? 5.9 : 6.0;
+            const halfD = isDenseCity ? 4.8 : 6.0;
+            if (!isRotatedBoxClear(bx, bz, rotY, -halfW, halfW, -halfD, halfD + (isDenseCity ? 5.8 : 2.2), 7.6, true)) {
+              continue;
+            }
 
             const by = getTerrainHeight(bx, bz);
             this.buildDetailedCityTower(
@@ -8633,78 +8847,23 @@ export class ChunkManager {
               hash2D(cx, cz, 107 + b * 20),
               rotY
             );
+            if (isDenseCity) {
+              // Concrete parking bay apron directly in front of outer city tower + cars & motorbikes facing street
+              const apronGeo = new THREE.BoxGeometry(11.6, 0.12, 5.2);
+              disposables.push(apronGeo);
+              const apronMesh = new THREE.Mesh(apronGeo, this.shoulderMat);
+              apronMesh.position.set(
+                bx + Math.sin(rotY) * (4.6 + 2.85),
+                by + 0.04,
+                bz + Math.cos(rotY) * (4.6 + 2.85)
+              );
+              apronMesh.rotation.y = rotY;
+              apronMesh.receiveShadow = true;
+              group.add(apronMesh);
+              spawnBuildingFrontVehicles(bx, bz, rotY, 11.4, 9.2, cx * 41 + cz * 23 + b * 19, false, 0);
+            }
           }
           builtCount++;
-        }
-
-        // Also line standard outer cities (4x4 avenue grid) with modern parked vehicles along curbs
-        if (isDenseCity) {
-          const outerAvenues = [-84, -28, 28, 84];
-          const outerBlockMids = [-56, 0, 56];
-          const outerParkColors = [0xf8fafc, 0x2563eb, 0x0284c7, 0xdc2626, 0x10b981, 0xfacc15, 0x0f172a, 0xea580c];
-          const outerParkStyles: StaticParkedCarStyle[] = [
-            'terios',
-            'colt_pickup',
-            'sedan_cabrio',
-            'suv',
-            'jeep_open',
-            'pickup',
-            'sedan',
-            'taxi',
-            'sport',
-            'van',
-          ];
-          const trySpawnOuterParkedCar = (px: number, pz: number, rotY: number, seed: number) => {
-            if (px < startX || px >= endX || pz < startZ || pz >= endZ) return;
-            if (getMinDistToExpressRail(px, pz) < 6.5) return;
-            if (isBlockedByAnyBusStop(px, pz)) return;
-            if (landmarkBoxes.some((lb) => px > lb.minX - 2.5 && px < lb.maxX + 2.5 && pz > lb.minZ - 2.5 && pz < lb.maxZ + 2.5)) {
-              return;
-            }
-            if (colliders.some((c) => px > c.minX - 1.6 && px < c.maxX + 1.6 && pz > c.minZ - 1.6 && pz < c.maxZ + 1.6)) {
-              return;
-            }
-            if (hash2D(Math.round(px), Math.round(pz), seed) < 0.45) return;
-            const cIdx = Math.floor(hash2D(Math.round(px), Math.round(pz), seed + 7) * outerParkColors.length);
-            const sIdx = Math.floor(hash2D(Math.round(px), Math.round(pz), seed + 13) * outerParkStyles.length);
-            const style = outerParkStyles[sIdx];
-            const color = style === 'taxi' ? 0xfacc15 : outerParkColors[cIdx];
-            const terrainY = getTerrainHeight(px, pz);
-            if (terrainY <= 0.12 || getMinDistToRailLoop(px, pz) < 7.5) return;
-            const py = Math.max(0.18, terrainY + 0.24);
-            const carMesh = createStaticParkedCarMesh(color, style);
-            carMesh.position.set(px, py, pz);
-            carMesh.rotation.y = rotY;
-            carMesh.traverse((obj) => {
-              if (obj instanceof THREE.Mesh) disposables.push(obj.geometry);
-            });
-            group.add(carMesh);
-            const isAlongZ = Math.abs(Math.cos(rotY)) > 0.7;
-            const hw = isAlongZ ? 1.12 : 2.38;
-            const hd = isAlongZ ? 2.38 : 1.12;
-            colliders.push({
-              minX: px - hw,
-              maxX: px + hw,
-              minZ: pz - hd,
-              maxZ: pz + hd,
-              minY: py,
-              maxY: py + 2.26,
-              tag: 'parked_car',
-            });
-          };
-
-          for (let ai = 0; ai < outerAvenues.length; ai++) {
-            const av = outerAvenues[ai];
-            for (let mi = 0; mi < outerBlockMids.length; mi++) {
-              const bm = outerBlockMids[mi];
-              for (const alongOff of [-9.5, 9.5]) {
-                trySpawnOuterParkedCar(cell.hubX + av - 4.82, cell.hubZ + bm + alongOff, Math.PI, ai * 29 + mi * 7);
-                trySpawnOuterParkedCar(cell.hubX + av + 4.82, cell.hubZ + bm + alongOff, 0, ai * 31 + mi * 11);
-                trySpawnOuterParkedCar(cell.hubX + bm + alongOff, cell.hubZ + av - 4.82, Math.PI / 2, ai * 37 + mi * 13);
-                trySpawnOuterParkedCar(cell.hubX + bm + alongOff, cell.hubZ + av + 4.82, -Math.PI / 2, ai * 41 + mi * 17);
-              }
-            }
-          }
         }
       }
     }
@@ -9119,8 +9278,8 @@ export class ChunkManager {
         y,
         z,
         rotY,
-        width: 12.2,
-        depth: 12.2,
+        width: 11.4,
+        depth: 9.2,
         numFloors: floors,
         floorHeight: 4.2,
         bodyColor: palette[pIdx],

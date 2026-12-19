@@ -125,8 +125,11 @@ import {
   getSnowCoverage,
   getWarehousesInBounds,
   getWaterSurfaceAndDepth,
+  isBlockedByAnyBusStop,
   isMetropolitanMacroCell,
+  isNearUndergroundStationEntrance,
   isSnowRegionAt,
+  isUrbanOrResidentialArea,
   resolveBusDestinationForCell,
   sampleCableCarAtDist,
   sampleExpressRailAtDist,
@@ -239,6 +242,24 @@ interface NPCCar {
   stuckTimer?: number;
   lastSpeed?: number;
   isMetroRush?: boolean;
+  dropState?: 'none' | 'pulling_over' | 'stopped' | 'merging';
+  dropTimer?: number;
+  dropCooldown?: number;
+  dropOffset?: number;
+}
+
+interface DropoffPassenger {
+  rig: CharacterRig;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  sidewalkDirX: number;
+  sidewalkDirZ: number;
+  age: number;
+  maxAge: number;
+  walkPhase: number;
+  speed: number;
 }
 
 interface RemotePlayerActor {
@@ -459,6 +480,7 @@ export class GameEngine {
   // NPCs & Ambient Wildlife
   private pedestrians: NPCPedestrian[] = [];
   private npcCars: NPCCar[] = [];
+  private dropoffPassengers: DropoffPassenger[] = [];
   private petAnimals: {
     mesh: PetAnimalInstance;
     kind: 'cat' | 'dog';
@@ -3150,6 +3172,7 @@ export class GameEngine {
       const tz = baseZ + fz * along + rz * side;
       if (
         !getWaterSurfaceAndDepth(tx, tz).inWater &&
+        !isNearUndergroundStationEntrance(tx, tz, 22) &&
         (!requireGreenLawn || !this.isPointOnRoadOrSidewalk(tx, tz, lawnPad)) &&
         !this.checkCollision(tx, tz, checkRad) &&
         this.isVehicleSpotClear(tx, tz, minVehClear, excludeVehicle)
@@ -10060,7 +10083,8 @@ export class GameEngine {
         const lawnPad = Math.max(0.65, parkRad * 0.72);
         const onRoad = this.isPointOnRoadOrSidewalk(vx, vz, lawnPad);
         const colliding = this.checkCollision(vx, vz, parkRad);
-        if (onRoad || colliding) {
+        const nearSubwayStairs = isNearUndergroundStationEntrance(vx, vz, 22);
+        if (onRoad || colliding || nearSubwayStairs) {
           const clearSpot = this.findClearParkedSpot(vx, vz, v.group.rotation.y, parkRad + 0.1, v, true);
           if (clearSpot) {
             v.group.position.set(clearSpot.x, this.world.getGroundHeight(clearSpot.x, clearSpot.z), clearSpot.z);
@@ -10374,6 +10398,57 @@ export class GameEngine {
       return isMetropolitanMacroCell(mc.mx, mc.mz);
     };
 
+    const dropShirtPalette = [0xec4899, 0x8b5cf6, 0x14b8a6, 0xf97316, 0xeab308, 0x06b6d4, 0x3b82f6, 0x22c55e];
+    const dropPantsPalette = [0x1e293b, 0x334155, 0x1d4ed8, 0x475569, 0x3f3f46, 0x78350f];
+    const dropSkinPalette = [0xfde68a, 0xfed7aa, 0xfdba74, 0xe7c39f, 0xd4a373];
+    const canDropPassengerType = (vt: VehicleType): boolean =>
+      vt === 'sedan' ||
+      vt === 'terios' ||
+      vt === 'suv' ||
+      vt === 'sedan_cabrio' ||
+      vt === 'sport' ||
+      vt === 'pickup' ||
+      vt === 'colt_pickup' ||
+      vt === 'jeep_open' ||
+      vt === 'citybus';
+    const spawnDropoffPassenger = (
+      px: number,
+      pz: number,
+      rightX: number,
+      rightZ: number,
+      fwdX: number,
+      fwdZ: number
+    ) => {
+      if (this.dropoffPassengers.length >= 8) return;
+      const sx = px + rightX * 1.45;
+      const sz = pz + rightZ * 1.45;
+      if (getWaterSurfaceAndDepth(sx, sz).inWater) return;
+      const seed = this.dropoffPassengers.length + Math.floor(this.elapsedTime * 10);
+      const rig = createBlockyCharacter(
+        dropShirtPalette[seed % dropShirtPalette.length],
+        dropPantsPalette[seed % dropPantsPalette.length],
+        dropSkinPalette[seed % dropSkinPalette.length],
+        false
+      );
+      const walkSign = Math.random() > 0.5 ? 1 : -1;
+      rig.root.position.set(sx, this.world.getGroundHeight(sx, sz), sz);
+      rig.root.rotation.y = Math.atan2(rightX, rightZ);
+      this.adventureRoot.add(rig.root);
+      this.dropoffPassengers.push({
+        rig,
+        x: sx,
+        z: sz,
+        dirX: rightX,
+        dirZ: rightZ,
+        sidewalkDirX: fwdX * walkSign,
+        sidewalkDirZ: fwdZ * walkSign,
+        age: 0,
+        maxAge: 5.5 + Math.random() * 2.5,
+        walkPhase: Math.random() * 6,
+        speed: 1.9 + Math.random() * 0.65,
+      });
+    };
+
     for (const car of this.npcCars) {
       if (this.activeVehicle === car.vehicle) {
         car.vehicle.group.visible = true;
@@ -10467,6 +10542,9 @@ export class GameEngine {
         if (!isVisible) continue;
 
         let activeSegInMetro = isCoordInMetro(pos.x, pos.z);
+        let segProj = 0.5;
+        let segLenVal = 0;
+        let segMidInCity = activeSegInMetro;
         // Strict graph-connected road-segment following (NEVER cuts off-road or through hills!)
         if (car.segAx !== undefined && car.segAz !== undefined && car.segBx !== undefined && car.segBz !== undefined) {
           activeSegInMetro = isCoordInMetro((car.segAx + car.segBx) * 0.5, (car.segAz + car.segBz) * 0.5);
@@ -10498,7 +10576,11 @@ export class GameEngine {
           const distToEnd = Math.hypot(ex + rightX * laneOff - pos.x, ez + rightZ * laneOff - pos.z);
 
           // Advance onto next connected road segment when reaching endpoint (with natural city intersection turns!)
-          if ((proj >= 0.92 || distToEnd < 4.5) && nearbyRoadSegs.length > 0) {
+          if (
+            (car.dropState === undefined || car.dropState === 'none') &&
+            (proj >= 0.92 || distToEnd < 4.5) &&
+            nearbyRoadSegs.length > 0
+          ) {
             let bestNext: RoadSeg | null = null;
             let bestNextFwd = true;
             let bestScore = -10;
@@ -10560,6 +10642,7 @@ export class GameEngine {
 
           // Re-read current active segment after potential transition and steer cleanly along right lane
           activeSegInMetro = isCoordInMetro((car.segAx + car.segBx) * 0.5, (car.segAz + car.segBz) * 0.5);
+          segMidInCity = activeSegInMetro || isUrbanOrResidentialArea(pos.x, pos.z);
           const cf = car.forwardAlongSeg ?? true;
           const csx = cf ? car.segAx : car.segBx;
           const csz = cf ? car.segAz : car.segBz;
@@ -10568,6 +10651,7 @@ export class GameEngine {
           const cdx = cex - csx;
           const cdz = cez - csz;
           const cLen = Math.hypot(cdx, cdz) || 1;
+          segLenVal = cLen;
           const cux = cdx / cLen;
           const cuz = cdz / cLen;
           const crx = -cuz;
@@ -10584,18 +10668,30 @@ export class GameEngine {
             ? 2.15
             : 2.6;
           const avoidOff = car.avoidOffset ?? 0;
+          const dropOff = car.dropOffset ?? 0;
+          const totalLatOff = avoidOff + dropOff;
+          const isDropActive = Boolean(car.dropState && car.dropState !== 'none');
           const minRoadLat = car.segIsTunnel ? -3.4 : activeSegInMetro ? -2.95 : -4.4;
-          const maxRoadLat = car.segIsTunnel ? 3.6 : activeSegInMetro ? 3.15 : 4.9;
-          const activeLaneOff = THREE.MathUtils.clamp(baseActiveLaneOff + avoidOff, minRoadLat, maxRoadLat);
+          const maxRoadLat = car.segIsTunnel
+            ? 3.6
+            : isDropActive
+            ? activeSegInMetro
+              ? 4.35
+              : 5.1
+            : activeSegInMetro
+            ? 3.15
+            : 4.9;
+          const activeLaneOff = THREE.MathUtils.clamp(baseActiveLaneOff + totalLatOff, minRoadLat, maxRoadLat);
 
           const cProj = THREE.MathUtils.clamp(((pos.x - csx) * cux + (pos.z - csz) * cuz) / cLen, 0, 1);
-          const lookT = Math.min(1, cProj + (Math.abs(avoidOff) > 0.3 ? 3.4 : 4.2) / cLen);
+          segProj = cProj;
+          const lookT = Math.min(1, cProj + (Math.abs(totalLatOff) > 0.3 ? 3.4 : 4.2) / cLen);
           const targetX = csx + cdx * lookT + crx * activeLaneOff;
           const targetZ = csz + cdz * lookT + crz * activeLaneOff;
           car.roadYaw = Math.atan2(targetX - pos.x, targetZ - pos.z);
 
-          // Hard lane corridor clamp only when NOT actively swerving around an obstacle
-          if (Math.abs(avoidOff) < 0.25) {
+          // Hard lane corridor clamp only when NOT actively swerving or pulling over for drop-off
+          if (Math.abs(totalLatOff) < 0.25) {
             const lateralSigned = (pos.x - csx) * crx + (pos.z - csz) * crz;
             const maxDrift = car.segIsTunnel ? 1.4 : activeSegInMetro ? 1.25 : 2.4;
             if (Math.abs(lateralSigned - activeLaneOff) > maxDrift && cProj > 0.05 && cProj < 0.95) {
@@ -10614,13 +10710,59 @@ export class GameEngine {
         let diff = targetYaw - car.vehicle.group.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        car.vehicle.group.rotation.y += diff * Math.min(1, dt * 7.8);
+        if (car.dropState !== 'stopped') {
+          car.vehicle.group.rotation.y += diff * Math.min(1, dt * 7.8);
+        } else {
+          diff = 0;
+        }
 
         const hdg = car.vehicle.group.rotation.y;
         const fwdX = Math.sin(hdg);
         const fwdZ = Math.cos(hdg);
         const rightVecX = -fwdZ;
         const rightVecZ = fwdX;
+
+        // Random roadside passenger drop-off state machine (Metropolis + other cities!)
+        if (!car.dropState) {
+          car.dropState = 'none';
+          car.dropCooldown = 5 + (car.vehicle.group.id % 11) * 1.6 + Math.random() * 6;
+        }
+        if (car.dropState === 'none') {
+          car.dropCooldown = Math.max(0, (car.dropCooldown ?? 0) - dt);
+          if (
+            car.dropCooldown <= 0 &&
+            canDropPassengerType(car.vehicle.type) &&
+            distToPlayer < 120 &&
+            !car.segIsTunnel &&
+            car.segAx !== undefined &&
+            segMidInCity &&
+            segLenVal >= 18 &&
+            segProj > 0.22 &&
+            segProj < 0.72 &&
+            Math.abs(car.avoidOffset ?? 0) < 0.25 &&
+            !isNearUndergroundStationEntrance(pos.x, pos.z, 24) &&
+            getProceduralRoadAndLakeMask(pos.x, pos.z).bridgeHeight < 0.12
+          ) {
+            if (Math.random() < 0.35) {
+              const targetCurbOff = activeSegInMetro ? 1.85 : 2.15;
+              const curbX = pos.x + rightVecX * targetCurbOff + fwdX * 4.2;
+              const curbZ = pos.z + rightVecZ * targetCurbOff + fwdZ * 4.2;
+              if (
+                !isBlockedByAnyBusStop(curbX, curbZ) &&
+                !isNearUndergroundStationEntrance(curbX, curbZ, 24) &&
+                !this.checkCollision(curbX, curbZ, car.vehicle.halfWidth + 0.35) &&
+                this.isVehicleSpotClear(curbX, curbZ, 3.6, car.vehicle)
+              ) {
+                car.dropState = 'pulling_over';
+                car.dropTimer = 1.65;
+              } else {
+                car.dropCooldown = 3.5 + Math.random() * 4.0;
+              }
+            } else {
+              car.dropCooldown = 3.5 + Math.random() * 4.5;
+            }
+          }
+        }
 
         // Only yield/swerve for player if player is actually in front inside our lane (never freeze for opposite-lane player!)
         let speedFactor = 1;
@@ -10640,12 +10782,43 @@ export class GameEngine {
           speedFactor = 0.72;
         }
 
+        if (car.dropState === 'pulling_over') {
+          const targetCurbOff = activeSegInMetro ? 1.85 : 2.15;
+          car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, targetCurbOff, 4.2, dt);
+          car.dropTimer = (car.dropTimer ?? 0) - dt;
+          speedFactor = Math.min(speedFactor, Math.max(0.22, ((car.dropTimer ?? 0) / 1.65) * 0.65));
+          if (car.dropTimer <= 0 || segProj > 0.85) {
+            car.dropState = 'stopped';
+            car.dropTimer = 2.4 + Math.random() * 1.5;
+            spawnDropoffPassenger(pos.x, pos.z, rightVecX, rightVecZ, fwdX, fwdZ);
+          }
+        } else if (car.dropState === 'stopped') {
+          speedFactor = 0;
+          car.dropTimer = (car.dropTimer ?? 0) - dt;
+          if (car.dropTimer <= 0) {
+            car.dropState = 'merging';
+            car.dropTimer = 1.4;
+          }
+        } else if (car.dropState === 'merging') {
+          car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, 0, 3.6, dt);
+          car.dropTimer = (car.dropTimer ?? 0) - dt;
+          speedFactor = Math.min(speedFactor, 0.75);
+          if (car.dropTimer <= 0) {
+            car.dropState = 'none';
+            car.dropOffset = 0;
+            car.dropCooldown = 12 + Math.random() * 14;
+          }
+        } else if ((car.dropOffset ?? 0) !== 0) {
+          car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, 0, 4.0, dt);
+          if (Math.abs(car.dropOffset) < 0.05) car.dropOffset = 0;
+        }
+
         const stepDist = car.speed * speedFactor * dt;
         const nextX = pos.x + fwdX * stepDist;
         const nextZ = pos.z + fwdZ * stepDist;
         const clear = checkPathClearance(car.vehicle, pos.x, pos.z, fwdX, fwdZ, nextX, nextZ, hdg);
 
-        const wantsAvoid = clear.needAvoid || playerBlockingAhead;
+        const wantsAvoid = car.dropState !== 'stopped' && (clear.needAvoid || playerBlockingAhead);
         if (wantsAvoid) {
           const prefDir = clear.needAvoid ? clear.preferredDodgeDir : playerDodgeDir;
           if (!car.avoidDir || (clear.isHeadOnYield && car.avoidDir !== prefDir)) {
@@ -10664,10 +10837,15 @@ export class GameEngine {
           }
         }
 
-        let finalSpeed = clear.stop ? 0 : car.speed * Math.min(speedFactor, clear.factor);
+        let finalSpeed =
+          car.dropState === 'stopped' || clear.stop ? 0 : car.speed * Math.min(speedFactor, clear.factor);
 
         // Zero mid-road stalls: if blocked by a stopped obstacle, smoothly slide laterally around it!
-        if (finalSpeed < 0.8 && !( !this.activeVehicle && car.vehicle.hasNpcRider && distToPlayer < 4.5 )) {
+        if (
+          car.dropState !== 'stopped' &&
+          finalSpeed < 0.8 &&
+          !(!this.activeVehicle && car.vehicle.hasNpcRider && distToPlayer < 4.5)
+        ) {
           car.stuckTimer = (car.stuckTimer ?? 0) + dt;
           const sidestepDir = car.avoidDir || clear.preferredDodgeDir || -1;
           const latStep = sidestepDir * 3.8 * dt;
@@ -10698,10 +10876,19 @@ export class GameEngine {
 
         const outerNight = this.hudState.timeOfDay < 6.2 || this.hudState.timeOfDay > 18.2;
         const outerBlink = Math.floor(this.elapsedTime * 3.4 + car.vehicle.group.id * 0.37) % 2 === 0;
-        const outerBraking = clear.stop || clear.factor < 0.65 || finalSpeed < prevOuterSpeed - 0.5;
-        const outerStopped = finalSpeed < 1.1;
+        const outerBraking =
+          car.dropState === 'pulling_over' ||
+          car.dropState === 'stopped' ||
+          clear.stop ||
+          clear.factor < 0.65 ||
+          finalSpeed < prevOuterSpeed - 0.5;
+        const outerStopped = car.dropState === 'stopped' || finalSpeed < 1.1;
         let outerTurnDir: -1 | 0 | 1 = 0;
-        if (Math.abs(diff) > 0.13) {
+        if (car.dropState === 'pulling_over' || car.dropState === 'stopped') {
+          outerTurnDir = -1;
+        } else if (car.dropState === 'merging') {
+          outerTurnDir = 1;
+        } else if (Math.abs(diff) > 0.13) {
           outerTurnDir = diff > 0 ? 1 : -1;
         } else if (Math.abs(car.avoidOffset ?? 0) > 0.4) {
           outerTurnDir = (car.avoidOffset ?? 0) > 0 ? -1 : 1;
@@ -10725,7 +10912,7 @@ export class GameEngine {
         let toZ = wp[1] - pos.z;
         let distToWp = Math.hypot(toX, toZ);
 
-        if (distToWp < 3.8) {
+        if (distToWp < 3.8 && (car.dropState === undefined || car.dropState === 'none')) {
           wpIdx = (wpIdx + 1) % waypoints.length;
           car.loopIdx = wpIdx;
           wp = waypoints[wpIdx];
@@ -10740,7 +10927,7 @@ export class GameEngine {
         const segLen = Math.hypot(segDx, segDz) || 1;
         const segRightX = -segDz / segLen;
         const segRightZ = segDx / segLen;
-        const coreAvoid = THREE.MathUtils.clamp(car.avoidOffset ?? 0, -3.2, 2.2);
+        const coreAvoid = THREE.MathUtils.clamp((car.avoidOffset ?? 0) + (car.dropOffset ?? 0), -3.2, 2.5);
 
         const aimX = wp[0] + segRightX * coreAvoid;
         const aimZ = wp[1] + segRightZ * coreAvoid;
@@ -10748,7 +10935,11 @@ export class GameEngine {
         let diff = desiredYaw - car.vehicle.group.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        car.vehicle.group.rotation.y += diff * Math.min(1, dt * 8.0);
+        if (car.dropState !== 'stopped') {
+          car.vehicle.group.rotation.y += diff * Math.min(1, dt * 8.0);
+        } else {
+          diff = 0;
+        }
 
         const hdg = car.vehicle.group.rotation.y;
         const fwdX = Math.sin(hdg);
@@ -10775,6 +10966,45 @@ export class GameEngine {
           if (Math.abs(pos.z - stopRailZ) < 4.5) mustObeySignal = true;
         }
 
+        // Core City random curbside passenger drop-off (pulls right onto shoulder, drops pedestrian, merges back!)
+        if (!car.dropState) {
+          car.dropState = 'none';
+          car.dropCooldown = 6 + (car.vehicle.group.id % 9) * 1.8 + Math.random() * 5;
+        }
+        if (car.dropState === 'none') {
+          car.dropCooldown = Math.max(0, (car.dropCooldown ?? 0) - dt);
+          if (
+            car.dropCooldown <= 0 &&
+            canDropPassengerType(car.vehicle.type) &&
+            !mustObeySignal &&
+            distToPlayer < 120 &&
+            segLen >= 34 &&
+            distToWp > 14 &&
+            distToWp < segLen - 14 &&
+            pos.z <= 104 &&
+            Math.abs(car.avoidOffset ?? 0) < 0.25 &&
+            !isNearUndergroundStationEntrance(pos.x, pos.z, 24)
+          ) {
+            if (Math.random() < 0.36) {
+              const curbX = pos.x + rightVecX * 1.75 + fwdX * 4.0;
+              const curbZ = pos.z + rightVecZ * 1.75 + fwdZ * 4.0;
+              if (
+                !isBlockedByAnyBusStop(curbX, curbZ) &&
+                !isNearUndergroundStationEntrance(curbX, curbZ, 24) &&
+                !this.checkCollision(curbX, curbZ, car.vehicle.halfWidth + 0.35) &&
+                this.isVehicleSpotClear(curbX, curbZ, 3.6, car.vehicle)
+              ) {
+                car.dropState = 'pulling_over';
+                car.dropTimer = 1.6;
+              } else {
+                car.dropCooldown = 3.5 + Math.random() * 4.0;
+              }
+            } else {
+              car.dropCooldown = 3.5 + Math.random() * 4.5;
+            }
+          }
+        }
+
         let speedFactor = Math.abs(diff) > 0.35 ? 0.68 : 1;
         let playerBlockingAhead = false;
         let playerDodgeDir = -1;
@@ -10794,12 +11024,42 @@ export class GameEngine {
           speedFactor = Math.min(speedFactor, 0.72);
         }
 
+        if (car.dropState === 'pulling_over') {
+          car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, 1.75, 4.2, dt);
+          car.dropTimer = (car.dropTimer ?? 0) - dt;
+          speedFactor = Math.min(speedFactor, Math.max(0.22, ((car.dropTimer ?? 0) / 1.6) * 0.65));
+          if (car.dropTimer <= 0 || distToWp < 8) {
+            car.dropState = 'stopped';
+            car.dropTimer = 2.4 + Math.random() * 1.4;
+            spawnDropoffPassenger(pos.x, pos.z, rightVecX, rightVecZ, fwdX, fwdZ);
+          }
+        } else if (car.dropState === 'stopped') {
+          speedFactor = 0;
+          car.dropTimer = (car.dropTimer ?? 0) - dt;
+          if (car.dropTimer <= 0) {
+            car.dropState = 'merging';
+            car.dropTimer = 1.35;
+          }
+        } else if (car.dropState === 'merging') {
+          car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, 0, 3.6, dt);
+          car.dropTimer = (car.dropTimer ?? 0) - dt;
+          speedFactor = Math.min(speedFactor, 0.75);
+          if (car.dropTimer <= 0) {
+            car.dropState = 'none';
+            car.dropOffset = 0;
+            car.dropCooldown = 12 + Math.random() * 14;
+          }
+        } else if ((car.dropOffset ?? 0) !== 0) {
+          car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, 0, 4.0, dt);
+          if (Math.abs(car.dropOffset) < 0.05) car.dropOffset = 0;
+        }
+
         const candidateSpeed = mustObeySignal ? 0 : car.speed * speedFactor;
         const nextX = pos.x + fwdX * candidateSpeed * dt;
         const nextZ = pos.z + fwdZ * candidateSpeed * dt;
         const clear = checkPathClearance(car.vehicle, pos.x, pos.z, fwdX, fwdZ, nextX, nextZ, hdg);
 
-        if (!mustObeySignal && (clear.needAvoid || playerBlockingAhead)) {
+        if (car.dropState !== 'stopped' && !mustObeySignal && (clear.needAvoid || playerBlockingAhead)) {
           const prefDir = clear.needAvoid ? clear.preferredDodgeDir : playerDodgeDir;
           if (!car.avoidDir || (clear.isHeadOnYield && car.avoidDir !== prefDir)) {
             const candidateDir = prefDir || -1;
@@ -10815,10 +11075,13 @@ export class GameEngine {
           }
         }
 
-        let currentSpeed = mustObeySignal || boncengStop || clear.stop ? 0 : car.speed * Math.min(speedFactor, clear.factor);
+        let currentSpeed =
+          car.dropState === 'stopped' || mustObeySignal || boncengStop || clear.stop
+            ? 0
+            : car.speed * Math.min(speedFactor, clear.factor);
 
         // Never stall in the middle of a Core City street behind a stopped vehicle — swerve cleanly around!
-        if (!mustObeySignal && !boncengStop && currentSpeed < 0.8) {
+        if (car.dropState !== 'stopped' && !mustObeySignal && !boncengStop && currentSpeed < 0.8) {
           car.stuckTimer = (car.stuckTimer ?? 0) + dt;
           const sidestepDir = car.avoidDir || clear.preferredDodgeDir || -1;
           const latStep = sidestepDir * 3.6 * dt;
@@ -10850,11 +11113,22 @@ export class GameEngine {
         // Headlights at night, red brake lights when braking/stopped, and blinking amber turn signals BEFORE & DURING turns!
         const coreNight = this.hudState.timeOfDay < 6.2 || this.hudState.timeOfDay > 18.2;
         const coreBlink = Math.floor(this.elapsedTime * 3.4 + car.vehicle.group.id * 0.43) % 2 === 0;
-        const coreBraking = mustObeySignal || boncengStop || clear.stop || clear.factor < 0.65 || currentSpeed < prevCoreSpeed - 0.5;
-        const coreStopped = currentSpeed < 1.1;
+        const coreBraking =
+          car.dropState === 'pulling_over' ||
+          car.dropState === 'stopped' ||
+          mustObeySignal ||
+          boncengStop ||
+          clear.stop ||
+          clear.factor < 0.65 ||
+          currentSpeed < prevCoreSpeed - 0.5;
+        const coreStopped = car.dropState === 'stopped' || currentSpeed < 1.1;
 
         let coreTurnDir: -1 | 0 | 1 = 0;
-        if (Math.abs(diff) > 0.14) {
+        if (car.dropState === 'pulling_over' || car.dropState === 'stopped') {
+          coreTurnDir = -1;
+        } else if (car.dropState === 'merging') {
+          coreTurnDir = 1;
+        } else if (Math.abs(diff) > 0.14) {
           coreTurnDir = diff > 0 ? 1 : -1;
         } else if (distToWp < 20) {
           const nextWp = waypoints[(wpIdx + 1) % waypoints.length];
@@ -10870,6 +11144,37 @@ export class GameEngine {
         }
         this.updateVehicleLighting(car.vehicle, coreNight, coreBraking, coreStopped, coreTurnDir, coreBlink, false);
       }
+    }
+
+    // 3b. Animate Transient Disembarking Drop-Off Passengers walking onto sidewalks
+    for (let i = this.dropoffPassengers.length - 1; i >= 0; i--) {
+      const p = this.dropoffPassengers[i];
+      p.age += dt;
+      if (p.age >= p.maxAge || !cm.isCoordInActiveChunk(p.x, p.z, 0)) {
+        this.adventureRoot.remove(p.rig.root);
+        disposeCharacterRig(p.rig);
+        this.dropoffPassengers.splice(i, 1);
+        continue;
+      }
+      const stepX = p.age < 1.65 ? p.dirX : p.sidewalkDirX;
+      const stepZ = p.age < 1.65 ? p.dirZ : p.sidewalkDirZ;
+      const nx = p.x + stepX * p.speed * dt;
+      const nz = p.z + stepZ * p.speed * dt;
+      if (!this.checkCollision(nx, nz, 0.35)) {
+        p.x = nx;
+        p.z = nz;
+      } else {
+        p.sidewalkDirX = -p.sidewalkDirX;
+        p.sidewalkDirZ = -p.sidewalkDirZ;
+      }
+      p.rig.root.position.set(p.x, this.world.getGroundHeight(p.x, p.z), p.z);
+      p.rig.root.rotation.y = Math.atan2(stepX, stepZ);
+      p.walkPhase += dt * 7;
+      const sw = Math.sin(p.walkPhase) * 0.45;
+      p.rig.leftLegPivot.rotation.x = sw;
+      p.rig.rightLegPivot.rotation.x = -sw;
+      p.rig.leftArmPivot.rotation.x = -sw * 0.7;
+      p.rig.rightArmPivot.rotation.x = sw * 0.7;
     }
 
     // 4. Flash Emergency Vehicle Roof Beacons (visual only, no intrusive ambient siren chirps)
@@ -13185,6 +13490,11 @@ export class GameEngine {
       this.localLabelCtx = null;
       this.localLabelCanvas = null;
     }
+    for (const dp of this.dropoffPassengers) {
+      this.adventureRoot.remove(dp.rig.root);
+      disposeCharacterRig(dp.rig);
+    }
+    this.dropoffPassengers = [];
     if (this.playerRig) {
       disposeWorldPlayerRig(this.playerRig);
     }

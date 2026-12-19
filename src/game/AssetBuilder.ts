@@ -9344,6 +9344,157 @@ export function createStaticParkedCarMesh(
   return g;
 }
 
+export type StaticParkedBikeStyle = 'scooter' | 'cub' | 'street_naked' | 'motorsport';
+
+/**
+ * Modern parked motorbike mesh built strictly from shared PBR materials so ChunkManager's
+ * static mesh merger collapses every parked motorcycle in front of buildings into minimal draw calls.
+ * Faces +Z with tires resting cleanly at y = 0.
+ */
+export function createStaticParkedMotorbikeMesh(
+  bodyColor: number,
+  style: StaticParkedBikeStyle = 'scooter'
+): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = getPBRMat('parkBikeBody', bodyColor, 0.28, 0.48);
+  const darkMat = getPBRMat('parkBikeDark', 0x1e293b, 0.68, 0.22);
+  const chromeMat = getPBRMat('parkBikeChrome', 0xe2e8f0, 0.18, 0.88);
+  const tireMat = getPBRMat('parkBikeTire', 0x111827, 0.86, 0.08);
+  const rimMat = getPBRMat('parkBikeRim', 0xcbd5e1, 0.24, 0.85);
+  const accentMat = getPBRMat('parkBikeAccent', 0xf8fafc, 0.35, 0.2);
+  const glassMat = getArchGlassMat(0xbae6fd, 0.36);
+  const headMat = getPBRMat('parkBikeHead', 0xfef9c3, 0.2, 0.1, 0xfef08a, 0.85);
+  const tailMat = getPBRMat('parkBikeTail', 0xef4444, 0.25, 0.1, 0xdc2626, 0.8);
+
+  const isScooter = style === 'scooter';
+  const isCub = style === 'cub';
+  const isSport = style === 'motorsport';
+
+  const wheelR = isScooter ? 0.25 : isCub ? 0.29 : 0.32;
+  const tireW = isScooter ? 0.14 : isCub ? 0.12 : 0.17;
+  const frontZ = isScooter ? 0.62 : 0.68;
+  const rearZ = isScooter ? -0.58 : -0.64;
+
+  for (const wz of [frontZ, rearZ]) {
+    const tireGeo = new THREE.CylinderGeometry(wheelR, wheelR, tireW, 12);
+    tireGeo.rotateZ(Math.PI / 2);
+    const tire = new THREE.Mesh(tireGeo, tireMat);
+    tire.position.set(0, wheelR, wz);
+
+    const rimGeo = new THREE.CylinderGeometry(wheelR * 0.6, wheelR * 0.6, tireW + 0.02, 10);
+    rimGeo.rotateZ(Math.PI / 2);
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    rim.position.set(0, wheelR, wz);
+    g.add(tire, rim);
+  }
+
+  // Dual front fork tubes
+  const forkLen = isScooter ? 0.62 : 0.72;
+  for (const fx of [-0.11, 0.11]) {
+    const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, forkLen, 6), chromeMat);
+    fork.position.set(fx, wheelR + forkLen * 0.42, frontZ - 0.12);
+    fork.rotation.x = 0.28;
+    g.add(fork);
+  }
+
+  // Muffler exhaust along right flank
+  const muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, 0.72, 8), darkMat);
+  muffler.rotation.x = Math.PI / 2 + 0.12;
+  muffler.position.set(0.18, wheelR + 0.08, rearZ + 0.16);
+  const muffTip = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.14, 8), chromeMat);
+  muffTip.rotation.x = Math.PI / 2 + 0.12;
+  muffTip.position.set(0.18, wheelR + 0.12, rearZ - 0.18);
+  g.add(muffler, muffTip);
+
+  if (isScooter) {
+    // Modern Maxi-Scooter / Matic silhouette
+    const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.10, 0.68), darkMat);
+    floorDeck.position.set(0, 0.34, 0.05);
+    const frontShield = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.22), bodyMat);
+    frontShield.position.set(0, 0.64, 0.46);
+    frontShield.rotation.x = -0.22;
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.28, 0.04), glassMat);
+    screen.position.set(0, 1.04, 0.40);
+    screen.rotation.x = -0.35;
+    const rearCowl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.72), bodyMat);
+    rearCowl.position.set(0, 0.62, -0.30);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.64), darkMat);
+    seat.position.set(0, 0.80, -0.28);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.06, 0.12), bodyMat);
+    handle.position.set(0, 0.98, 0.34);
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.08), headMat);
+    hl.position.set(0, 0.72, 0.56);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.10, 0.06), tailMat);
+    tl.position.set(0, 0.72, -0.66);
+    g.add(floorDeck, frontShield, screen, rearCowl, seat, handle, hl, tl);
+  } else if (isCub) {
+    // Classic Underbone Bebek motorcycle
+    const frameBar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 1.15), bodyMat);
+    frameBar.position.set(0, 0.54, -0.02);
+    const legLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.56, 0.18), accentMat);
+    legLeft.position.set(-0.16, 0.60, 0.38);
+    legLeft.rotation.x = -0.2;
+    const legRight = legLeft.clone();
+    legRight.position.x = 0.16;
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.13, 0.66), darkMat);
+    seat.position.set(0, 0.76, -0.26);
+    const rearRack = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.24), chromeMat);
+    rearRack.position.set(0, 0.76, -0.68);
+    const cowl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.22), bodyMat);
+    cowl.position.set(0, 1.00, 0.38);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 0.06), chromeMat);
+    bar.position.set(0, 1.02, 0.36);
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.08), headMat);
+    hl.position.set(0, 0.98, 0.49);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.10, 0.06), tailMat);
+    tl.position.set(0, 0.70, -0.66);
+    g.add(frameBar, legLeft, legRight, seat, rearRack, cowl, bar, hl, tl);
+  } else {
+    // Street Naked or Full-Fairing Motorsport Bike
+    const engine = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.48), darkMat);
+    engine.position.set(0, 0.50, 0.02);
+    const tank = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.26, 0.52), bodyMat);
+    tank.position.set(0, 0.86, 0.16);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.12, 0.48), darkMat);
+    seat.position.set(0, 0.80, -0.28);
+    const tailCowl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.46), bodyMat);
+    tailCowl.position.set(0, 0.84, -0.46);
+    tailCowl.rotation.x = 0.22;
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.045, 0.06), darkMat);
+    bar.position.set(0, isSport ? 0.92 : 1.00, 0.38);
+    g.add(engine, tank, seat, tailCowl, bar);
+
+    if (isSport) {
+      const fairing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.46), bodyMat);
+      fairing.position.set(0, 0.74, 0.48);
+      fairing.rotation.x = -0.28;
+      const windScreen = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.04), glassMat);
+      windScreen.position.set(0, 1.02, 0.46);
+      windScreen.rotation.x = -0.58;
+      const belly = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.58), darkMat);
+      belly.position.set(0, 0.38, 0.18);
+      g.add(fairing, windScreen, belly);
+    } else {
+      const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.24, 0.28), bodyMat);
+      shroud.position.set(0, 0.74, 0.28);
+      g.add(shroud);
+    }
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.08), headMat);
+    hl.position.set(0, 0.84, isSport ? 0.68 : 0.54);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.06), tailMat);
+    tl.position.set(0, 0.88, -0.72);
+    g.add(hl, tl);
+  }
+
+  for (const mx of [-0.28, 0.28]) {
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.06, 0.05), darkMat);
+    mirror.position.set(mx, 1.12, 0.38);
+    g.add(mirror);
+  }
+
+  return g;
+}
+
 export interface KotaUtamaHouseParams {
   id: string;
   x: number;
