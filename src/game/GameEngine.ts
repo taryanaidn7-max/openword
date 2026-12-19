@@ -10419,7 +10419,7 @@ export class GameEngine {
       fwdX: number,
       fwdZ: number
     ) => {
-      if (this.dropoffPassengers.length >= 8) return;
+      if (this.dropoffPassengers.length >= 14) return;
       const sx = px + rightX * 1.45;
       const sz = pz + rightZ * 1.45;
       if (getWaterSurfaceAndDepth(sx, sz).inWater) return;
@@ -10676,7 +10676,7 @@ export class GameEngine {
             ? 3.6
             : isDropActive
             ? activeSegInMetro
-              ? 4.35
+              ? 4.55
               : 5.1
             : activeSegInMetro
             ? 3.15
@@ -10722,44 +10722,50 @@ export class GameEngine {
         const rightVecX = -fwdZ;
         const rightVecZ = fwdX;
 
-        // Random roadside passenger drop-off state machine (Metropolis + other cities!)
+        // Random roadside passenger drop-off state machine (high alternating cadence in bustling Metropolis!)
         if (!car.dropState) {
           car.dropState = 'none';
-          car.dropCooldown = 5 + (car.vehicle.group.id % 11) * 1.6 + Math.random() * 6;
+          car.dropCooldown =
+            car.isMetroRush || activeSegInMetro
+              ? 1.4 + (car.vehicle.group.id % 7) * 0.85 + Math.random() * 2.5
+              : 5 + (car.vehicle.group.id % 11) * 1.6 + Math.random() * 6;
         }
         if (car.dropState === 'none') {
           car.dropCooldown = Math.max(0, (car.dropCooldown ?? 0) - dt);
+          const minProj = activeSegInMetro ? 0.16 : 0.22;
+          const maxProj = activeSegInMetro ? 0.78 : 0.72;
           if (
             car.dropCooldown <= 0 &&
             canDropPassengerType(car.vehicle.type) &&
-            distToPlayer < 120 &&
+            distToPlayer < 125 &&
             !car.segIsTunnel &&
             car.segAx !== undefined &&
             segMidInCity &&
-            segLenVal >= 18 &&
-            segProj > 0.22 &&
-            segProj < 0.72 &&
+            segLenVal >= 16 &&
+            segProj > minProj &&
+            segProj < maxProj &&
             Math.abs(car.avoidOffset ?? 0) < 0.25 &&
             !isNearUndergroundStationEntrance(pos.x, pos.z, 24) &&
             getProceduralRoadAndLakeMask(pos.x, pos.z).bridgeHeight < 0.12
           ) {
-            if (Math.random() < 0.35) {
-              const targetCurbOff = activeSegInMetro ? 1.85 : 2.15;
+            const dropChance = activeSegInMetro ? 0.78 : 0.35;
+            if (Math.random() < dropChance) {
+              const targetCurbOff = activeSegInMetro ? 1.95 : 2.15;
               const curbX = pos.x + rightVecX * targetCurbOff + fwdX * 4.2;
               const curbZ = pos.z + rightVecZ * targetCurbOff + fwdZ * 4.2;
               if (
                 !isBlockedByAnyBusStop(curbX, curbZ) &&
                 !isNearUndergroundStationEntrance(curbX, curbZ, 24) &&
                 !this.checkCollision(curbX, curbZ, car.vehicle.halfWidth + 0.35) &&
-                this.isVehicleSpotClear(curbX, curbZ, 3.6, car.vehicle)
+                this.isVehicleSpotClear(curbX, curbZ, 3.8, car.vehicle)
               ) {
                 car.dropState = 'pulling_over';
-                car.dropTimer = 1.65;
+                car.dropTimer = activeSegInMetro ? 1.45 : 1.65;
               } else {
-                car.dropCooldown = 3.5 + Math.random() * 4.0;
+                car.dropCooldown = activeSegInMetro ? 1.6 + Math.random() * 2.0 : 3.5 + Math.random() * 4.0;
               }
             } else {
-              car.dropCooldown = 3.5 + Math.random() * 4.5;
+              car.dropCooldown = activeSegInMetro ? 1.8 + Math.random() * 2.2 : 3.5 + Math.random() * 4.5;
             }
           }
         }
@@ -10783,13 +10789,14 @@ export class GameEngine {
         }
 
         if (car.dropState === 'pulling_over') {
-          const targetCurbOff = activeSegInMetro ? 1.85 : 2.15;
-          car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, targetCurbOff, 4.2, dt);
+          const targetCurbOff = activeSegInMetro ? 1.95 : 2.15;
+          const pullDur = activeSegInMetro ? 1.45 : 1.65;
+          car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, targetCurbOff, 4.5, dt);
           car.dropTimer = (car.dropTimer ?? 0) - dt;
-          speedFactor = Math.min(speedFactor, Math.max(0.22, ((car.dropTimer ?? 0) / 1.65) * 0.65));
-          if (car.dropTimer <= 0 || segProj > 0.85) {
+          speedFactor = Math.min(speedFactor, Math.max(0.22, ((car.dropTimer ?? 0) / pullDur) * 0.65));
+          if (car.dropTimer <= 0 || segProj > 0.86) {
             car.dropState = 'stopped';
-            car.dropTimer = 2.4 + Math.random() * 1.5;
+            car.dropTimer = activeSegInMetro ? 2.0 + Math.random() * 1.6 : 2.4 + Math.random() * 1.5;
             spawnDropoffPassenger(pos.x, pos.z, rightVecX, rightVecZ, fwdX, fwdZ);
           }
         } else if (car.dropState === 'stopped') {
@@ -10797,16 +10804,16 @@ export class GameEngine {
           car.dropTimer = (car.dropTimer ?? 0) - dt;
           if (car.dropTimer <= 0) {
             car.dropState = 'merging';
-            car.dropTimer = 1.4;
+            car.dropTimer = 1.35;
           }
         } else if (car.dropState === 'merging') {
-          car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, 0, 3.6, dt);
+          car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, 0, 3.8, dt);
           car.dropTimer = (car.dropTimer ?? 0) - dt;
-          speedFactor = Math.min(speedFactor, 0.75);
+          speedFactor = Math.min(speedFactor, 0.78);
           if (car.dropTimer <= 0) {
             car.dropState = 'none';
             car.dropOffset = 0;
-            car.dropCooldown = 12 + Math.random() * 14;
+            car.dropCooldown = activeSegInMetro ? 3.2 + Math.random() * 4.5 : 12 + Math.random() * 14;
           }
         } else if ((car.dropOffset ?? 0) !== 0) {
           car.dropOffset = THREE.MathUtils.damp(car.dropOffset ?? 0, 0, 4.0, dt);

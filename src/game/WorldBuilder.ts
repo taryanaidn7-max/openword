@@ -10,6 +10,7 @@ import {
   createFurnishedBed,
   createAmusementParkRides,
   AmusementParkAnimRefs,
+  createDoubleDoorElevatorFacade,
   createEnterableSkyscraper,
   createRetailShopGroup,
   createBusStopMesh,
@@ -2622,19 +2623,17 @@ export function buildOpenWorld(
   }
 
   // Mall Panoramic Rooftop Deck + Working Lift across ALL 3 Floors + Atap Mall!
-  const mallGoldMat = getPBRMat('mallElevGold', 0xd97706, 0.25, 0.78);
-  const mallLiftDarkMat = getPBRMat('mallLiftDark', 0x1e293b, 0.4, 0.65);
   for (const ly of [0.18, 4.98, 9.78]) {
-    const mallLiftPanel = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.2, 0.45), mallGoldMat);
-    mallLiftPanel.position.set(-7.6, ly + 1.6, 0);
-    mallLiftPanel.rotation.y = Math.PI / 2;
-    const mallLiftDoor = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.8, 0.52), mallLiftDarkMat);
-    mallLiftDoor.position.set(-7.6, ly + 1.4, 0);
-    mallLiftDoor.rotation.y = Math.PI / 2;
-    mallGroup.add(mallLiftPanel, mallLiftDoor);
+    const mallLiftFacade = createDoubleDoorElevatorFacade(3.4, 3.2, 0.48, true);
+    mallLiftFacade.position.set(-7.6, ly, 0);
+    mallLiftFacade.rotation.y = Math.PI / 2;
+    mallGroup.add(mallLiftFacade);
   }
   const mallRoofPent = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.4, 4.2), getPBRMat('mallRoofPent', 0x1e293b, 0.4, 0.4));
   mallRoofPent.position.set(-6.5, 16.6, 0);
+  const mallRoofLiftFacade = createDoubleDoorElevatorFacade(3.0, 2.9, 0.4, true);
+  mallRoofLiftFacade.position.set(-4.35, 14.9, 0);
+  mallRoofLiftFacade.rotation.y = Math.PI / 2;
   const mallRoofRailN = new THREE.Mesh(new THREE.BoxGeometry(18, 1.15, 0.14), archBalconyGlassMat);
   mallRoofRailN.position.set(0, 15.48, -8.8);
   const mallRoofRailS = mallRoofRailN.clone();
@@ -2643,7 +2642,7 @@ export function buildOpenWorld(
   mallRoofRailW.position.set(-8.8, 15.48, 0);
   const mallRoofRailE = mallRoofRailW.clone();
   mallRoofRailE.position.x = 8.8;
-  mallGroup.add(mallRoofPent, mallRoofRailN, mallRoofRailS, mallRoofRailW, mallRoofRailE);
+  mallGroup.add(mallRoofPent, mallRoofLiftFacade, mallRoofRailN, mallRoofRailS, mallRoofRailW, mallRoofRailE);
   walkables.push({ minX: -29, maxX: -11, minZ: 11, maxZ: 29, topY: 14.9 });
   colliders.push(
     { minX: -29.2, maxX: -10.8, minZ: 10.7, maxZ: 11.4, minY: 14.3, maxY: 16.9, tag: 'building_wall' },
@@ -2815,8 +2814,14 @@ export function buildOpenWorld(
   );
   podium.position.set(0, 0.38, 0.5);
   // Showroom Rooftop Deck + Lift (Lt.1 <-> Atap Showroom)
-  const srLift = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 0.4), mallGoldMat);
-  srLift.position.set(-5.6, 1.68, 4.8);
+  const srLift = createDoubleDoorElevatorFacade(2.9, 3.0, 0.42, true);
+  srLift.position.set(-5.6, 0.18, 4.8);
+  srLift.rotation.y = Math.PI;
+  const srRoofPent = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.1, 2.6), getPBRMat('mallRoofPent', 0x1e293b, 0.4, 0.4));
+  srRoofPent.position.set(-5.6, 8.85, 4.4);
+  const srRoofLift = createDoubleDoorElevatorFacade(2.8, 2.8, 0.4, true);
+  srRoofLift.position.set(-5.6, 7.3, 3.05);
+  srRoofLift.rotation.y = Math.PI;
   const srRoofRailN = new THREE.Mesh(new THREE.BoxGeometry(16, 1.05, 0.12), archBalconyGlassMat);
   srRoofRailN.position.set(0, 7.82, -5.8);
   const srRoofRailS = srRoofRailN.clone();
@@ -2825,7 +2830,7 @@ export function buildOpenWorld(
   srRoofRailW.position.set(-7.8, 7.82, 0);
   const srRoofRailE = srRoofRailW.clone();
   srRoofRailE.position.x = 7.8;
-  showroomGroup.add(podium, srLift, srRoofRailN, srRoofRailS, srRoofRailW, srRoofRailE);
+  showroomGroup.add(podium, srLift, srRoofPent, srRoofLift, srRoofRailN, srRoofRailS, srRoofRailW, srRoofRailE);
   walkables.push(
     {
       shape: 'circle',
@@ -2995,10 +3000,17 @@ export function buildOpenWorld(
     getPBRMat('fishCounter', 0x0284c7, 0.35, 0.2)
   );
   fishCounter.position.set(0, 0.73, 3.2);
-  const fmLiftPanel = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 0.4), mallGoldMat);
-  fmLiftPanel.position.set(-4.2, 1.68, 3.8);
-  const fmLiftPanel2 = fmLiftPanel.clone();
-  fmLiftPanel2.position.y = 6.28;
+  const fmLiftPanel = createDoubleDoorElevatorFacade(2.9, 3.0, 0.42, true);
+  fmLiftPanel.position.set(-4.2, 0.18, 3.8);
+  fmLiftPanel.rotation.y = Math.PI;
+  const fmLiftPanel2 = createDoubleDoorElevatorFacade(2.9, 3.0, 0.42, true);
+  fmLiftPanel2.position.set(-4.2, 4.78, 3.8);
+  fmLiftPanel2.rotation.y = Math.PI;
+  const fmRoofPent = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.1, 2.2), getPBRMat('mallRoofPent', 0x1e293b, 0.4, 0.4));
+  fmRoofPent.position.set(-4.2, 11.25, 3.6);
+  const fmRoofLift = createDoubleDoorElevatorFacade(2.7, 2.8, 0.4, true);
+  fmRoofLift.position.set(-4.2, 9.7, 2.45);
+  fmRoofLift.rotation.y = Math.PI;
   const fmRoofRailN = new THREE.Mesh(new THREE.BoxGeometry(12, 1.05, 0.12), archBalconyGlassMat);
   fmRoofRailN.position.set(0, 10.22, -4.8);
   const fmRoofRailS = fmRoofRailN.clone();
@@ -3007,7 +3019,17 @@ export function buildOpenWorld(
   fmRoofRailW.position.set(-5.8, 10.22, 0);
   const fmRoofRailE = fmRoofRailW.clone();
   fmRoofRailE.position.x = 5.8;
-  fishMarketGroup.add(fishCounter, fmLiftPanel, fmLiftPanel2, fmRoofRailN, fmRoofRailS, fmRoofRailW, fmRoofRailE);
+  fishMarketGroup.add(
+    fishCounter,
+    fmLiftPanel,
+    fmLiftPanel2,
+    fmRoofPent,
+    fmRoofLift,
+    fmRoofRailN,
+    fmRoofRailS,
+    fmRoofRailW,
+    fmRoofRailE
+  );
   walkables.push({ minX: 52, maxX: 64, minZ: 47, maxZ: 57, topY: 9.7 });
   colliders.push(
     { minX: 51.8, maxX: 64.2, minZ: 46.7, maxZ: 47.4, minY: 9.1, maxY: 11.4, tag: 'building_wall' },

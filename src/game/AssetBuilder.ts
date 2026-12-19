@@ -7952,6 +7952,76 @@ export type SkyscraperModelVariant =
   | 'boutique_cafe'
   | 'cubic_studio';
 
+/**
+ * Builds a sleek 2-door double-leaf sliding elevator facade (single elevator shaft/unit)
+ * sitting on y = 0, facing +Z, using shared PBR materials for chunk/building efficiency.
+ */
+export function createDoubleDoorElevatorFacade(
+  frameW = 3.2,
+  frameH = 3.0,
+  depth = 0.46,
+  withGlow = true
+): THREE.Group {
+  const g = new THREE.Group();
+  const goldMat = getPBRMat('skyLiftGold', 0xd97706, 0.25, 0.78);
+  const trimMat = getPBRMat('skyElevTrim', 0x475569, 0.35, 0.72);
+  const seamMat = getPBRMat('skyElevSeam', 0x0f172a, 0.65, 0.35);
+  const doorMat = getPBRMat('skyElevDoorLeaf', 0xcbd5e1, 0.22, 0.82);
+  const doorTrimMat = getPBRMat('skyElevDoorAccent', 0x94a3b8, 0.26, 0.78);
+  const liftGlowMat = getPBRMat('skyLiftGlow', 0x38bdf8, 0.2, 0.2, 0x38bdf8, 1.3);
+
+  const openW = Math.max(1.5, frameW * 0.76);
+  const openH = Math.max(2.1, frameH - 0.32);
+  const jambW = Math.max(0.24, (frameW - openW) * 0.5);
+
+  // Outer brass/gold portal jambs & header lintel
+  const jambGeo = new THREE.BoxGeometry(jambW, frameH, depth);
+  const lintelGeo = new THREE.BoxGeometry(frameW, frameH - openH, depth);
+  const jambL = new THREE.Mesh(jambGeo, goldMat);
+  jambL.position.set(-openW * 0.5 - jambW * 0.5, frameH * 0.5, 0);
+  const jambR = new THREE.Mesh(jambGeo, goldMat);
+  jambR.position.set(openW * 0.5 + jambW * 0.5, frameH * 0.5, 0);
+  const lintel = new THREE.Mesh(lintelGeo, goldMat);
+  lintel.position.set(0, openH + (frameH - openH) * 0.5, 0);
+  g.add(jambL, jambR, lintel);
+
+  // Dark recessed inner reveal & crisp vertical meeting seam between the 2 doors
+  const backSeam = new THREE.Mesh(new THREE.BoxGeometry(openW + 0.04, openH, depth * 0.72), seamMat);
+  backSeam.position.set(0, openH * 0.5, -0.02);
+  const centerGap = new THREE.Mesh(new THREE.BoxGeometry(0.06, openH, depth * 0.94), seamMat);
+  centerGap.position.set(0, openH * 0.5, 0.01);
+  g.add(backSeam, centerGap);
+
+  // Two distinct sliding brushed-steel elevator door leaves (left & right)
+  const leafW = openW * 0.475;
+  const leafOffset = leafW * 0.5 + 0.032;
+  const leafGeo = new THREE.BoxGeometry(leafW, openH - 0.04, depth * 0.86);
+  const stripGeo = new THREE.BoxGeometry(leafW * 0.16, openH * 0.74, depth * 0.91);
+  for (const side of [-1, 1]) {
+    const leaf = new THREE.Mesh(leafGeo, doorMat);
+    leaf.position.set(side * leafOffset, openH * 0.5 - 0.01, 0);
+    const bevel = new THREE.Mesh(stripGeo, doorTrimMat);
+    bevel.position.set(side * (leafOffset - leafW * 0.22), openH * 0.5, 0.01);
+    g.add(leaf, bevel);
+  }
+
+  // Side call-button console box with indicator light (still 1 elevator unit)
+  const callBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.44, depth + 0.08), trimMat);
+  callBox.position.set(openW * 0.5 + jambW * 0.5, 1.25, 0.03);
+  const callBtn = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, depth + 0.11), liftGlowMat);
+  callBtn.position.set(openW * 0.5 + jambW * 0.5, 1.27, 0.04);
+  g.add(callBox, callBtn);
+
+  // Glowing floor & directional indicator bar centered above the double doors
+  if (withGlow) {
+    const glowBar = new THREE.Mesh(new THREE.BoxGeometry(Math.min(1.5, openW * 0.62), 0.22, depth + 0.1), liftGlowMat);
+    glowBar.position.set(0, frameH - 0.16, 0.02);
+    g.add(glowBar);
+  }
+
+  return g;
+}
+
 export function createEnterableSkyscraper(opts: {
   id: string;
   name: string;
@@ -8507,14 +8577,10 @@ export function createEnterableSkyscraper(opts: {
     }
 
     if (hasInterior) {
-      // Glowing Elevator Doors & Call Indicator
-      const elevFrame = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.3, width * 0.54), 3.05, 0.42), goldMat);
-      elevFrame.position.set(liftLocalX, fTopY + 1.52, liftLocalZ);
-      const elevDoors = new THREE.Mesh(new THREE.BoxGeometry(Math.min(2.45, width * 0.42), 2.75, 0.48), darkMat);
-      elevDoors.position.set(liftLocalX, fTopY + 1.38, liftLocalZ);
-      const elevGlow = new THREE.Mesh(new THREE.BoxGeometry(Math.min(1.5, width * 0.3), 0.24, 0.54), liftGlowMat);
-      elevGlow.position.set(liftLocalX, fTopY + 2.88, liftLocalZ);
-      group.add(elevFrame, elevDoors, elevGlow);
+      // Glowing Double-Door Elevator Facade & Call Indicator (single elevator shaft)
+      const elevFacade = createDoubleDoorElevatorFacade(Math.min(3.3, width * 0.54), 3.05, 0.46, true);
+      elevFacade.position.set(liftLocalX, fTopY, liftLocalZ);
+      group.add(elevFacade);
 
       // Furnished Cozy Bed cleanly placed along West wall without clipping elevator or entrance doorway
       if (width >= 6.8) {
@@ -8575,18 +8641,14 @@ export function createEnterableSkyscraper(opts: {
   roofSlab.receiveShadow = true;
   group.add(roofSlab);
 
-  // Rooftop Elevator Penthouse + Glowing Lift Door on Roof!
+  // Rooftop Elevator Penthouse + Glowing Double-Door Lift on Roof!
   const pentW = Math.min(5.0, width * 0.55);
   const penthouse = new THREE.Mesh(new THREE.BoxGeometry(pentW, 3.6, 3.0), accMat);
   penthouse.position.set(0, roofTopY + 1.8, -depth / 2 + 1.7);
   penthouse.castShadow = true;
-  const roofLiftFrame = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.9, 0.35), goldMat);
-  roofLiftFrame.position.set(0, roofTopY + 1.45, -depth / 2 + 3.25);
-  const roofLiftDoors = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.6, 0.42), darkMat);
-  roofLiftDoors.position.set(0, roofTopY + 1.3, -depth / 2 + 3.25);
-  const roofLiftGlow = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.22, 0.48), liftGlowMat);
-  roofLiftGlow.position.set(0, roofTopY + 2.75, -depth / 2 + 3.25);
-  group.add(penthouse, roofLiftFrame, roofLiftDoors, roofLiftGlow);
+  const roofElevFacade = createDoubleDoorElevatorFacade(Math.min(3.2, pentW * 0.84), 2.9, 0.4, true);
+  roofElevFacade.position.set(0, roofTopY, -depth / 2 + 3.25);
+  group.add(penthouse, roofElevFacade);
 
   // Rooftop Crowns tailored by building size & modelVariant!
   if (!isCompact) {

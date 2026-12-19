@@ -6688,7 +6688,8 @@ export class ChunkManager {
         if (
           !isPointBlockedByOtherRoad(lx, lz, s, 7.6 * 7.6) &&
           getProceduralRoadAndLakeMask(lx, lz).roadDist >= 6.7 &&
-          !isBlockedByAnyBusStop(lx, lz)
+          !isBlockedByAnyBusStop(lx, lz) &&
+          !isNearUndergroundStationEntrance(lx, lz, 15)
         ) {
           const roadY = 0.16 + getProceduralLakeLiftAt(lx, lz).bridgeLift + getHighlandBaseY(lx, lz);
           const poleGeo = new THREE.CylinderGeometry(0.1, 0.13, 4.8, 6);
@@ -8207,15 +8208,24 @@ export class ChunkManager {
           stGroup.add(r1, r2, blackFloorCap, deadEnd);
         }
 
-        const subLampGeo = new THREE.BoxGeometry(4.4, 0.14, 0.9);
-        const dimLampGeo = new THREE.BoxGeometry(2.8, 0.12, 0.55);
+        const subLampGeo = new THREE.BoxGeometry(4.2, 0.08, 0.8);
+        const dimLampGeo = new THREE.BoxGeometry(2.8, 0.1, 0.55);
         disposables.push(subLampGeo, dimLampGeo);
         for (const lx of [-8.0, 0, 8.0]) {
           const lampA = new THREE.Mesh(subLampGeo, this.tunnelLightMat);
-          lampA.position.set(lx, -0.52, 4.6);
-          const lampB = new THREE.Mesh(subLampGeo, this.tunnelLightMat);
-          lampB.position.set(lx, -0.52, 9.6);
-          stGroup.add(lampA, lampB);
+          lampA.position.set(lx, -0.42, 4.5);
+          stGroup.add(lampA);
+        }
+        // Place deck lamps strictly outside stairwell shaft ([-4.2..+5.8]) and flush overhead lamps high under pavilion roof
+        for (const lx of [-8.6, 9.2]) {
+          const lampEdge = new THREE.Mesh(subLampGeo, this.tunnelLightMat);
+          lampEdge.position.set(lx, -0.42, 9.3);
+          stGroup.add(lampEdge);
+        }
+        for (const lx of [-1.2, 3.0]) {
+          const pavLamp = new THREE.Mesh(dimLampGeo, this.tunnelLightMat);
+          pavLamp.position.set(lx, 3.44, 9.3);
+          stGroup.add(pavLamp);
         }
         // Single dim guide strip near tunnel mouth before fading into total darkness
         for (const dir of [-1, 1]) {
@@ -8467,7 +8477,12 @@ export class ChunkManager {
         if (landmarkBoxes.some((lb) => wx > lb.minX - 2.0 && wx < lb.maxX + 2.0 && wz > lb.minZ - 2.0 && wz < lb.maxZ + 2.0)) {
           return;
         }
-        if (colliders.some((c) => wx > c.minX - 1.4 && wx < c.maxX + 1.4 && wz > c.minZ - 1.4 && wz < c.maxZ + 1.4)) {
+        if (
+          colliders.some((c) => {
+            const margin = c.tag === 'parked_car' ? 1.08 : c.tag === 'parked_bike' ? 0.65 : 1.35;
+            return wx > c.minX - margin && wx < c.maxX + margin && wz > c.minZ - margin && wz < c.maxZ + margin;
+          })
+        ) {
           return;
         }
         const terrainY = getTerrainHeight(wx, wz);
@@ -8491,8 +8506,8 @@ export class ChunkManager {
         group.add(carMesh);
 
         const isAlongZ = Math.abs(Math.cos(yaw)) > 0.7;
-        const hw = isAlongZ ? 1.12 : 2.38;
-        const hd = isAlongZ ? 2.38 : 1.12;
+        const hw = isAlongZ ? 1.08 : 2.32;
+        const hd = isAlongZ ? 2.32 : 1.08;
         colliders.push({
           minX: wx - hw,
           maxX: wx + hw,
@@ -8555,35 +8570,55 @@ export class ChunkManager {
         const cosB = Math.cos(rotY);
         const sinB = Math.sin(rotY);
         const halfD = bDepth * 0.5;
-        const carZ = halfD + frontStartOffset + 3.45;
-        const bikeZ = halfD + frontStartOffset + 2.55;
+        const carZ = halfD + frontStartOffset + 3.25;
+        const bikeZ = halfD + frontStartOffset + 2.45;
         const toW = (lx: number, lz: number) => ({
           x: bx + lx * cosB + lz * sinB,
           z: bz - lx * sinB + lz * cosB,
         });
 
         if (bikesOnly || bWidth < 8.5) {
-          for (const side of [-1, 1]) {
-            const roll = hash2D(Math.round(bx), Math.round(bz) + side * 9, seed + 31);
-            if (roll > 0.28) {
-              const pt = toW(side * 2.05, bikeZ);
-              tryPlaceFrontBike(pt.x, pt.z, rotY, seed + side * 19);
+          for (const bxOff of [-2.2, -1.1, 1.1, 2.2]) {
+            const roll = hash2D(Math.round(bx + bxOff * 3), Math.round(bz), seed + 31);
+            if (roll > 0.22) {
+              const pt = toW(bxOff, bikeZ);
+              tryPlaceFrontBike(pt.x, pt.z, rotY, seed + Math.round(bxOff * 19));
             }
           }
           return;
         }
 
-        const bayOffset = Math.min(3.55, Math.max(2.9, bWidth * 0.29));
-        for (const side of [-1, 1]) {
-          const bayRoll = hash2D(Math.round(bx) + side * 13, Math.round(bz) - side * 7, seed + 41);
-          if (bayRoll < 0.46) {
-            const pt = toW(side * bayOffset, carZ);
-            tryPlaceFrontCar(pt.x, pt.z, rotY, seed + side * 29);
-          } else if (bayRoll < 0.78) {
-            const ptA = toW(side * (bayOffset - 0.55), bikeZ);
-            const ptB = toW(side * (bayOffset + 0.65), bikeZ);
-            tryPlaceFrontBike(ptA.x, ptA.z, rotY, seed + side * 37);
-            tryPlaceFrontBike(ptB.x, ptB.z, rotY, seed + side * 53);
+        // Guarantee multiple parked cars (+ motorbikes) in front of every wide city building, facing the road!
+        if (bWidth >= 11.4) {
+          const innerBays = [-2.55, 2.55];
+          const outerBays = [-4.95, 4.95];
+          for (let i = 0; i < innerBays.length; i++) {
+            const pt = toW(innerBays[i], carZ);
+            tryPlaceFrontCar(pt.x, pt.z, rotY, seed + (i + 1) * 29);
+          }
+          for (let i = 0; i < outerBays.length; i++) {
+            const ox = outerBays[i];
+            const roll = hash2D(Math.round(bx) + i * 17, Math.round(bz) - i * 11, seed + 47);
+            if (roll < 0.68) {
+              const pt = toW(ox, carZ);
+              tryPlaceFrontCar(pt.x, pt.z, rotY, seed + (i + 3) * 41);
+            } else {
+              const ptA = toW(ox - 0.55, bikeZ);
+              const ptB = toW(ox + 0.55, bikeZ);
+              tryPlaceFrontBike(ptA.x, ptA.z, rotY, seed + i * 37 + 11);
+              tryPlaceFrontBike(ptB.x, ptB.z, rotY, seed + i * 53 + 17);
+            }
+          }
+        } else {
+          // 9.4m - 11.3m wide buildings: 2 flanking cars + optional outer motorbikes
+          for (const side of [-1, 1]) {
+            const ptCar = toW(side * 2.95, carZ);
+            tryPlaceFrontCar(ptCar.x, ptCar.z, rotY, seed + side * 29);
+            const bikeRoll = hash2D(Math.round(bx) + side * 13, Math.round(bz), seed + 61);
+            if (bikeRoll > 0.35) {
+              const ptBike = toW(side * 4.55, bikeZ);
+              tryPlaceFrontBike(ptBike.x, ptBike.z, rotY, seed + side * 43);
+            }
           }
         }
       };
