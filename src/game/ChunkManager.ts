@@ -4103,7 +4103,7 @@ export function getTerrainHeight(x: number, z: number): number {
       const sinR = Math.sin(est.rotY);
       const lx = dx * cosR - dz * sinR;
       const lz = dx * sinR + dz * cosR;
-      if (lx >= -4.8 && lx <= 6.2 && lz >= 6.8 && lz <= 11.4) {
+      if (lx >= -6.5 && lx <= 6.5 && lz >= 1.2 && lz <= 12.1) {
         return -7.8;
       }
     }
@@ -4726,7 +4726,7 @@ export function getWorldGroundHeight(x: number, z: number, refY?: number): numbe
       }
     }
     // Surface flat sidewalk/plaza slab covering the underground station excavation
-    if (lx >= -7.8 && lx <= 7.8 && lz >= -2.0 && lz <= 11.75) {
+    if (lx >= -8.0 && lx <= 8.0 && lz >= -4.8 && lz <= 11.75) {
       return 0.08;
     }
   }
@@ -8244,8 +8244,8 @@ export class ChunkManager {
         // Track bed sits directly alongside at lz in [-3.2..+2.2], y = -7.20, extending 1 full Metropolis block (±46m) into darkness!
         const platGeo = new THREE.BoxGeometry(27.0, 0.85, 10.4);
         const edgeWarnGeo = new THREE.BoxGeometry(27.0, 0.06, 0.42);
-        const backWallGeo = new THREE.BoxGeometry(28.0, 7.2, 0.6);
-        const endWallGeo = new THREE.BoxGeometry(0.6, 7.2, 10.6);
+        const backWallGeo = new THREE.BoxGeometry(28.0, 7.1, 0.6);
+        const endWallGeo = new THREE.BoxGeometry(0.6, 7.1, 10.6);
         const sleeperGeo = new THREE.BoxGeometry(0.48, 0.12, 2.85);
         const trackBallastGeo = new THREE.BoxGeometry(92.0, 0.24, 5.4);
         const railWebGeo = new THREE.BoxGeometry(91.6, 0.12, 0.11);
@@ -8273,7 +8273,7 @@ export class ChunkManager {
         yellowWarn.position.set(0, est.platformY + 0.02, 2.45);
 
         const frontBackWall = new THREE.Mesh(backWallGeo, darkFloorMat);
-        frontBackWall.position.set(0, -3.6, 12.8);
+        frontBackWall.position.set(0, -3.95, 12.8);
 
         const ballast = new THREE.Mesh(trackBallastGeo, deepDarkMat);
         ballast.position.set(0, est.trackY - 0.20, -0.5);
@@ -8301,18 +8301,19 @@ export class ChunkManager {
         // Platform side end walls cover ONLY platform depth (lz in [2.2..12.8]), keeping train track corridors wide open!
         for (const ex of [-13.8, 13.8]) {
           const eWall = new THREE.Mesh(endWallGeo, darkFloorMat);
-          eWall.position.set(ex, -3.6, 7.5);
+          eWall.position.set(ex, -3.95, 7.5);
           stGroup.add(eWall);
         }
 
         // Continuous track-side walls & 1-block progressively darkening corridors ([-46..-13.5] & [+13.5..+46])
-        const hallSideGeo = new THREE.BoxGeometry(28.0, 7.2, 0.55);
-        const midTunnelWallGeo = new THREE.BoxGeometry(10.0, 7.2, 0.55);
-        const deepTunnelWallGeo = new THREE.BoxGeometry(13.0, 7.2, 0.55);
-        const darkEndWallGeo = new THREE.BoxGeometry(10.5, 7.2, 0.55);
-        const tunRoofMidGeo = new THREE.BoxGeometry(10.0, 0.55, 6.4);
-        const tunRoofDeepGeo = new THREE.BoxGeometry(23.2, 0.55, 6.4);
-        const deadEndCurtainGeo = new THREE.BoxGeometry(0.9, 7.4, 6.4);
+        // Recessed at yCenter = -3.95 (topY = -0.40) so zero underground wall ever touches or Z-fights with surface terrain!
+        const hallSideGeo = new THREE.BoxGeometry(28.0, 7.1, 0.55);
+        const midTunnelWallGeo = new THREE.BoxGeometry(10.0, 7.1, 0.55);
+        const deepTunnelWallGeo = new THREE.BoxGeometry(13.0, 7.1, 0.55);
+        const darkEndWallGeo = new THREE.BoxGeometry(10.5, 7.1, 0.55);
+        const tunRoofMidGeo = new THREE.BoxGeometry(10.0, 0.34, 6.4);
+        const tunRoofDeepGeo = new THREE.BoxGeometry(23.2, 0.34, 6.4);
+        const deadEndCurtainGeo = new THREE.BoxGeometry(0.9, 7.1, 6.4);
         disposables.push(
           hallSideGeo,
           midTunnelWallGeo,
@@ -8324,27 +8325,27 @@ export class ChunkManager {
         );
 
         const trackSideWall = new THREE.Mesh(hallSideGeo, darkFloorMat);
-        trackSideWall.position.set(0, -3.6, -3.45);
+        trackSideWall.position.set(0, -3.95, -3.45);
         stGroup.add(trackSideWall);
 
         for (const dir of [-1, 1]) {
           // Near station entrance zone (|lx| in [13.5..23.5]) -> dimly lit mouth inviting player in
           for (const tz of [-3.45, 2.45]) {
             const w1 = new THREE.Mesh(midTunnelWallGeo, darkFloorMat);
-            w1.position.set(dir * 18.5, -3.6, tz);
+            w1.position.set(dir * 18.5, -3.95, tz);
             const w2 = new THREE.Mesh(deepTunnelWallGeo, deepDarkMat);
-            w2.position.set(dir * 30.0, -3.6, tz);
+            w2.position.set(dir * 30.0, -3.95, tz);
             const w3 = new THREE.Mesh(darkEndWallGeo, pitchBlackMat);
-            w3.position.set(dir * 41.2, -3.6, tz);
+            w3.position.set(dir * 41.2, -3.95, tz);
             stGroup.add(w1, w2, w3);
           }
           const r1 = new THREE.Mesh(tunRoofMidGeo, darkFloorMat);
-          r1.position.set(dir * 18.5, -0.35, -0.5);
+          r1.position.set(dir * 18.5, -0.45, -0.5);
           const r2 = new THREE.Mesh(tunRoofDeepGeo, pitchBlackMat);
-          r2.position.set(dir * 34.8, -0.35, -0.5);
+          r2.position.set(dir * 34.8, -0.45, -0.5);
           // Pitch-black solid dead-end wall ("mentok gelap") at ±46m (1 full Metropolis block deep)
           const deadEnd = new THREE.Mesh(deadEndCurtainGeo, pitchBlackMat);
-          deadEnd.position.set(dir * 46.0, -3.6, -0.5);
+          deadEnd.position.set(dir * 46.0, -3.95, -0.5);
           stGroup.add(r1, r2, deadEnd);
         }
 
@@ -8399,23 +8400,25 @@ export class ChunkManager {
         };
 
         // Underground concourse ceiling (y in [-0.62..-0.28], strictly below surface plaza with 18cm clearance!)
-        // Cut cleanly around stairwell shaft [-3.45..+5.05, 7.35..11.25] and elevator [-6.4..-4.0, 8.1..10.5]
+        // Cut cleanly around stairwell shaft [-3.45..+5.05, 7.35..11.25]
         addSlab(0, 2.0, 28.0, 10.7, -0.45, 0.34, darkFloorMat);
         addSlab(-10.2, 9.3, 7.6, 3.9, -0.45, 0.34, darkFloorMat);
         addSlab(9.525, 9.3, 8.95, 3.9, -0.45, 0.34, darkFloorMat);
         addSlab(0, 12.125, 28.0, 1.75, -0.45, 0.34, darkFloorMat);
 
-        // Compact Surface Plaza Collar (y in [-0.10..+0.08], clear of ALL surrounding Metropolis roads & below 0.14 sidewalks!)
-        // 4 non-overlapping strips around stairwell hole lx in [-3.45..+5.05], lz in [7.35..11.25]
-        addSlab(0, 2.675, 15.6, 9.35, -0.01, 0.18, this.shoulderMat);
-        addSlab(-5.625, 9.3, 4.35, 3.9, -0.01, 0.18, this.shoulderMat);
-        addSlab(6.425, 9.3, 2.75, 3.9, -0.01, 0.18, this.shoulderMat);
-        addSlab(0, 11.5, 15.6, 0.5, -0.01, 0.18, this.shoulderMat);
+        // Surface Plaza Collar (y in [-0.10..+0.08]) completely seals the 5.33m terrain depression skirt
+        // while staying cleanly below adjacent 0.14m road sidewalks & 0.20m asphalt.
+        const maxPlazaLZ = Math.abs(Math.sin(est.rotY)) < 0.5 ? 17.6 : 12.5;
+        const northStripD = maxPlazaLZ - 11.25;
+        addSlab(0, 1.275, 23.0, 12.15, -0.01, 0.18, this.shoulderMat);
+        addSlab(-7.475, 9.3, 8.05, 3.9, -0.01, 0.18, this.shoulderMat);
+        addSlab(8.275, 9.3, 6.45, 3.9, -0.01, 0.18, this.shoulderMat);
+        addSlab(0, 11.25 + northStripD * 0.5, 23.0, northStripD, -0.01, 0.18, this.shoulderMat);
 
-        // Smooth finished vertical shaft walls lining stairwell opening from -6.80m up to -0.10m (zero Z-fighting!)
-        addSlab(0.8, 7.23, 8.74, 0.24, -3.45, 6.7, darkFloorMat);
-        addSlab(0.8, 11.37, 8.74, 0.24, -3.45, 6.7, darkFloorMat);
-        addSlab(-3.57, 9.3, 0.24, 3.9, -3.45, 6.7, darkFloorMat);
+        // Shallow 0.52m ceiling-opening fascia trim (y in [-0.62..-0.10]) with open view underneath so rails are visible from the stairs!
+        addSlab(0.8, 7.23, 8.74, 0.24, -0.36, 0.52, darkFloorMat);
+        addSlab(0.8, 11.37, 8.74, 0.24, -0.36, 0.52, darkFloorMat);
+        addSlab(-3.57, 9.3, 0.24, 3.9, -0.36, 0.52, darkFloorMat);
 
         // 2) Descending Subway Staircase (lx = +5.0 -> -3.4, lz = 7.375..11.225, 26 steps from 0.08 down to -6.80)
         const stepCount = 26;
