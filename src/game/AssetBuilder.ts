@@ -8826,13 +8826,14 @@ export function createStaticParkedCarMesh(
   const chromeMat = getPBRMat('parkCarChrome', 0xe2e8f0, 0.18, 0.88);
   const tireMat = getPBRMat('parkCarTire', 0x111827, 0.86, 0.08);
   const rimMat = getPBRMat('parkCarRim', 0xcbd5e1, 0.22, 0.86);
-  const tintedGlassMat = getPBRMat('parkCarTintedGlass', 0x09101c, 0.1, 0.62);
+  const tintedGlassMat = getPBRMat('parkCarTintedGlass', 0x04070e, 0.04, 0.18);
   const clearGlassMat = getArchGlassMat(0xbae6fd, 0.32);
   const interiorMat = getPBRMat('parkCarInterior', 0x1e293b, 0.82, 0.08);
   const leatherMat = getPBRMat('parkCarLeather', 0xebd5b3, 0.65, 0.08);
   const bedMat = getPBRMat('parkCarBed', 0x262d38, 0.78, 0.28);
   const headMat = getPBRMat('parkCarHead', 0xfef9c3, 0.2, 0.1, 0xfef08a, 0.9);
   const tailMat = getPBRMat('parkCarTail', 0xef4444, 0.25, 0.1, 0xdc2626, 0.85);
+  const amberMat = getPBRMat('parkCarAmber', 0xf59e0b, 0.25, 0.1, 0xf59e0b, 0.45);
 
   const addWheelWithArch = (
     wx: number,
@@ -8915,16 +8916,25 @@ export function createStaticParkedCarMesh(
       const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.06, 2.70), darkMat);
       topRail.position.set(sx * 1.02, 1.30, -0.98);
       g.add(aP, bP, mir, bedWall, topRail);
+      for (const rz of [-1.96, -1.08, -0.20]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.44, 0.08), darkMat);
+        rib.position.set(sx * 1.07, 1.00, rz);
+        g.add(rib);
+      }
     }
     for (const bx of [-0.72, 0.72]) {
       const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.09), headMat);
       hl.position.set(bx, 0.86, 2.30);
       const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.09), tailMat);
       tl.position.set(bx, 0.66, -2.35);
-      g.add(hl, tl);
+      const turnF = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.09), amberMat);
+      turnF.position.set(bx * 1.30, 0.86, 2.30);
+      const turnR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.09), amberMat);
+      turnR.position.set(bx * 1.30, 0.66, -2.35);
+      g.add(hl, tl, turnF, turnR);
     }
     for (const wx of [-0.94, 0.94]) {
-      for (const wz of [1.54, -1.44]) addWheelWithArch(wx, wz, 0.44, 0.28, false);
+      for (const wz of [1.54, -1.44]) addWheelWithArch(wx, wz, 0.44, 0.28, true);
     }
     return g;
   }
@@ -8983,10 +8993,14 @@ export function createStaticParkedCarMesh(
       seatBk.rotation.x = -0.14;
       const hl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.15, 0.12), headMat);
       hl.position.set(sx * 0.74, 0.75, 2.21);
-      g.add(door, trim, mir, aP, seatB, seatBk, hl);
+      const turnF = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.12, 0.12), amberMat);
+      turnF.position.set(sx * 0.98, 0.75, 2.20);
+      const turnR = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.12, 0.10), amberMat);
+      turnR.position.set(sx * 0.95, 0.82, -2.24);
+      g.add(door, trim, mir, aP, seatB, seatBk, hl, turnF, turnR);
     }
     for (const wx of [-0.94, 0.94]) {
-      for (const wz of [1.46, -1.46]) addWheelWithArch(wx, wz, 0.45, 0.28, false);
+      for (const wz of [1.46, -1.46]) addWheelWithArch(wx, wz, 0.45, 0.28, true);
     }
     return g;
   }
@@ -9006,6 +9020,9 @@ export function createStaticParkedCarMesh(
     }
     const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.22, 0.26), darkMat);
     frontBumper.position.set(0, 0.62, 2.30);
+    const winchDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.46, 8), chromeMat);
+    winchDrum.rotation.z = Math.PI / 2;
+    winchDrum.position.set(0, 0.76, 2.34);
     const floorDeck = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.12, 2.98), bedMat);
     floorDeck.position.set(0, 0.70, -0.62);
     const wHeader = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.10, 0.12), bodyMat);
@@ -9029,7 +9046,7 @@ export function createStaticParkedCarMesh(
     spareRim.rotation.x = Math.PI / 2;
     spareRim.position.set(0, 1.14, -2.30);
     g.add(
-      chassis, hood, grilleFrame, frontBumper, floorDeck, wHeader, windshield,
+      chassis, hood, grilleFrame, frontBumper, winchDrum, floorDeck, wHeader, windshield,
       dash, steer, tailgate, rearBumper, spareTire, spareRim
     );
     for (const sx of [-0.92, 0.92]) {
@@ -9259,7 +9276,14 @@ export function createStaticParkedCarMesh(
     roofSpoiler.position.set(0, 2.14, -2.02);
     const frontSkid = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.20, 0.14), chromeMat);
     frontSkid.position.set(0, 0.50, chassisL / 2 - 0.02);
-    g.add(roofSpoiler, frontSkid);
+    const darkGrille = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.26, 0.16), darkMat);
+    darkGrille.position.set(0, 0.94, chassisL / 2 - 0.01);
+    for (const fx of [-0.80, 0.80]) {
+      const fogPocket = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.17, 0.12), darkMat);
+      fogPocket.position.set(fx, 0.58, chassisL / 2 - 0.02);
+      g.add(fogPocket);
+    }
+    g.add(roofSpoiler, frontSkid, darkGrille);
   } else if (isSuv) {
     for (const sx of [-0.70, 0.70]) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.10, 2.16), darkMat);
@@ -9300,7 +9324,11 @@ export function createStaticParkedCarMesh(
     hl.position.set(sx, lightY, chassisL / 2 - 0.04);
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.17, 0.12), tailMat);
     tl.position.set(sx, lightY + 0.08, -chassisL / 2 + 0.02);
-    g.add(hl, tl);
+    const turnF = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.15, 0.13), amberMat);
+    turnF.position.set(sx * 1.42, lightY, chassisL / 2 - 0.05);
+    const turnR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.15, 0.13), amberMat);
+    turnR.position.set(sx * 1.42, lightY + 0.08, -chassisL / 2 + 0.03);
+    g.add(hl, tl, turnF, turnR);
   }
 
   const wheelRadius = isSuv ? 0.52 : isPickup || isVan ? 0.50 : 0.45;

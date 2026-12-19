@@ -8608,6 +8608,7 @@ export class ChunkManager {
             'sedan',
             'taxi',
             'sport',
+            'van',
           ];
           const trySpawnOuterParkedCar = (px: number, pz: number, rotY: number, seed: number) => {
             if (px < startX || px >= endX || pz < startZ || pz >= endZ) return;

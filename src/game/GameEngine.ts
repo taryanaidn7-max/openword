@@ -3309,6 +3309,51 @@ export class GameEngine {
         startIdx: 2,
         waypoints: [[-108, -43], [-108, 3], [43, 3], [43, -43]],
       },
+      {
+        type: 'colt_pickup',
+        color: 0x0284c7,
+        speed: 10.0,
+        startX: 43,
+        startZ: 18,
+        startIdx: 1,
+        waypoints: [[43, 102], [102, 102], [102, 3], [43, 3]],
+      },
+      {
+        type: 'sedan_cabrio',
+        color: 0xe11d48,
+        speed: 11.2,
+        startX: -43,
+        startZ: 74,
+        startIdx: 2,
+        waypoints: [[-102, 43], [-102, 102], [-3, 102], [-3, 43]],
+      },
+      {
+        type: 'jeep_open',
+        color: 0x15803d,
+        speed: 10.5,
+        startX: 37,
+        startZ: 68,
+        startIdx: 0,
+        waypoints: [[37, 102], [-37, 102], [-37, 37], [37, 37]],
+      },
+      {
+        type: 'suv',
+        color: 0x0f766e,
+        speed: 10.6,
+        startX: -3,
+        startZ: -64,
+        startIdx: 0,
+        waypoints: [[-3, -102], [102, -102], [102, -43], [-3, -43]],
+      },
+      {
+        type: 'sport',
+        color: 0xef4444,
+        speed: 11.8,
+        startX: -102,
+        startZ: 15,
+        startIdx: 1,
+        waypoints: [[-102, -37], [-102, 102], [3, 102], [3, -37]],
+      },
       // Occasional Emergency Patrol Vehicles cruising through the city (Polisi, Ambulan, Damkar!)
       {
         type: 'police',
@@ -3340,8 +3385,14 @@ export class GameEngine {
     ];
 
     coreCarLoops.forEach((cfg, idx) => {
-      const v = createVehicleMesh(cfg.type, cfg.color, `npc_car_${idx}`, { hasNpcRider: false });
-      v.driverDummy.visible = false;
+      const hasOpenDriver =
+        cfg.type === 'colt_pickup' || cfg.type === 'sedan_cabrio' || cfg.type === 'jeep_open';
+      const v = createVehicleMesh(cfg.type, cfg.color, `npc_car_${idx}`, {
+        hasNpcRider: hasOpenDriver,
+        npcShirtColor: shirtPalette[(idx + 2) % shirtPalette.length],
+        npcHelmetColor: idx % 2 === 0 ? 0x1e293b : 0xfacc15,
+      });
+      v.driverDummy.visible = hasOpenDriver;
       v.isNpcTraffic = true;
       const targetWp = cfg.waypoints[cfg.startIdx];
       const yaw = Math.atan2(targetWp[0] - cfg.startX, targetWp[1] - cfg.startZ);
