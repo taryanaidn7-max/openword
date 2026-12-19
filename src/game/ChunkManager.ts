@@ -6098,7 +6098,7 @@ export class ChunkManager {
           const maxLx = Math.max(alx, blx, clx);
           const minLz = Math.min(alz, blz, clz);
           const maxLz = Math.max(alz, blz, clz);
-          if (maxLx > -3.3 && minLx < 4.9 && maxLz > 7.45 && minLz < 11.15) {
+          if (maxLx > -3.3 && minLx < 4.9 && maxLz > 4.05 && minLz < 7.75) {
             dropTri = true;
             break;
           }
@@ -8886,7 +8886,7 @@ export class ChunkManager {
         }
         for (const lx of [-1.2, 3.0]) {
           const pavLamp = new THREE.Mesh(dimLampGeo, this.tunnelLightMat);
-          pavLamp.position.set(lx, 3.44, 9.3);
+          pavLamp.position.set(lx, 3.44, 5.9);
           stGroup.add(pavLamp);
         }
         // Single dim guide strip near tunnel mouth before fading into total darkness
@@ -8915,27 +8915,27 @@ export class ChunkManager {
         };
 
         // Underground concourse ceiling (y in [-0.62..-0.28], strictly below surface plaza with 18cm clearance!)
-        // Cut cleanly around stairwell shaft [-3.45..+5.05, 7.35..11.25]
-        addSlab(0, 2.0, 28.0, 10.7, -0.45, 0.34, darkFloorMat);
-        addSlab(-10.2, 9.3, 7.6, 3.9, -0.45, 0.34, darkFloorMat);
-        addSlab(9.525, 9.3, 8.95, 3.9, -0.45, 0.34, darkFloorMat);
-        addSlab(0, 12.125, 28.0, 1.75, -0.45, 0.34, darkFloorMat);
+        // Cut cleanly around inward-shifted stairwell shaft [-3.45..+5.05, 3.95..7.85] (clear of road sidewalks!)
+        addSlab(0, 0.3, 28.0, 7.3, -0.45, 0.34, darkFloorMat);
+        addSlab(-8.725, 5.9, 10.55, 3.9, -0.45, 0.34, darkFloorMat);
+        addSlab(9.525, 5.9, 8.95, 3.9, -0.45, 0.34, darkFloorMat);
+        addSlab(0, 10.425, 28.0, 5.15, -0.45, 0.34, darkFloorMat);
 
         // Surface Plaza Collar (y in [-0.10..+0.08]) completely seals the stairwell terrain cutout
-        // while staying cleanly below adjacent 0.14m road sidewalks & 0.20m asphalt.
-        const maxPlazaLZ = est.cityCode === 'MS1' ? 16.8 : est.cityCode === 'MU1' ? 14.5 : 12.5;
-        const northStripD = maxPlazaLZ - 11.25;
-        addSlab(0, 1.275, 23.0, 12.15, -0.01, 0.18, this.shoulderMat);
-        addSlab(-7.475, 9.3, 8.05, 3.9, -0.01, 0.18, this.shoulderMat);
-        addSlab(8.275, 9.3, 6.45, 3.9, -0.01, 0.18, this.shoulderMat);
-        addSlab(0, 11.25 + northStripD * 0.5, 23.0, northStripD, -0.01, 0.18, this.shoulderMat);
+        // while staying cleanly recessed inside the block plaza away from adjacent road sidewalks.
+        const maxPlazaLZ = est.cityCode === 'MS1' ? 12.2 : est.cityCode === 'MU1' ? 11.2 : 10.8;
+        const northStripD = maxPlazaLZ - 7.85;
+        addSlab(0, -0.425, 23.0, 8.75, -0.01, 0.18, this.shoulderMat);
+        addSlab(-7.475, 5.9, 8.05, 3.9, -0.01, 0.18, this.shoulderMat);
+        addSlab(8.275, 5.9, 6.45, 3.9, -0.01, 0.18, this.shoulderMat);
+        addSlab(0, 7.85 + northStripD * 0.5, 23.0, northStripD, -0.01, 0.18, this.shoulderMat);
 
         // Shallow 0.52m ceiling-opening fascia trim (y in [-0.62..-0.10]) with open view underneath so rails are visible from the stairs!
-        addSlab(0.8, 7.23, 8.74, 0.24, -0.36, 0.52, darkFloorMat);
-        addSlab(0.8, 11.37, 8.74, 0.24, -0.36, 0.52, darkFloorMat);
-        addSlab(-3.57, 9.3, 0.24, 3.9, -0.36, 0.52, darkFloorMat);
+        addSlab(0.8, 3.83, 8.74, 0.24, -0.36, 0.52, darkFloorMat);
+        addSlab(0.8, 7.97, 8.74, 0.24, -0.36, 0.52, darkFloorMat);
+        addSlab(-3.57, 5.9, 0.24, 3.9, -0.36, 0.52, darkFloorMat);
 
-        // 2) Descending Subway Staircase (lx = +5.0 -> -3.4, lz = 7.375..11.225, 26 steps from 0.08 down to -6.80)
+        // 2) Descending Subway Staircase (lx = +5.0 -> -3.4, lz = 3.975..7.825, 26 steps from 0.08 down to -6.80)
         const stepCount = 26;
         const subStepGeo = new THREE.BoxGeometry(0.42, 0.26, 3.85);
         disposables.push(subStepGeo);
@@ -8944,11 +8944,11 @@ export class ChunkManager {
           const sx = THREE.MathUtils.lerp(5.0, -3.4, t);
           const sy = THREE.MathUtils.lerp(0.08, est.platformY, t);
           const stp = new THREE.Mesh(subStepGeo, platMat);
-          stp.position.set(sx, sy - 0.13, 9.3);
+          stp.position.set(sx, sy - 0.13, 5.9);
           stGroup.add(stp);
         }
 
-        // Surface Open-View Entrance Pavilion & Safety Guardrails (zero glass glare or columns blocking the stairs & rails!)
+        // Surface Open-View Entrance Pavilion & Safety Guardrails (shifted inward off the sidewalk pedestrian path!)
         const pavPostGeo = new THREE.CylinderGeometry(0.12, 0.14, 3.6, 8);
         const pavRoofGeo = new THREE.BoxGeometry(10.4, 0.34, 4.8);
         const pavRailLongGeo = new THREE.BoxGeometry(8.8, 0.08, 0.08);
@@ -8958,18 +8958,18 @@ export class ChunkManager {
         disposables.push(pavPostGeo, pavRoofGeo, pavRailLongGeo, pavRailBackGeo, pavRailPostGeo);
 
         for (const px of [-3.72, 0.8, 5.2]) {
-          for (const pz of [6.96, 11.64]) {
+          for (const pz of [3.56, 8.24]) {
             const post = new THREE.Mesh(pavPostGeo, this.frameWhiteMat);
             post.position.set(px, 1.88, pz);
             stGroup.add(post);
           }
         }
         const pavRoof = new THREE.Mesh(pavRoofGeo, cyanAccentMat);
-        pavRoof.position.set(0.8, 3.72, 9.3);
+        pavRoof.position.set(0.8, 3.72, 5.9);
         pavRoof.castShadow = true;
         stGroup.add(pavRoof);
 
-        for (const pz of [6.96, 11.64]) {
+        for (const pz of [3.56, 8.24]) {
           const rTop = new THREE.Mesh(pavRailLongGeo, subSteelMat);
           rTop.position.set(0.8, 1.0, pz);
           const rMid = new THREE.Mesh(pavRailLongGeo, subSteelMat);
@@ -8982,11 +8982,11 @@ export class ChunkManager {
           }
         }
         const rBackTop = new THREE.Mesh(pavRailBackGeo, subSteelMat);
-        rBackTop.position.set(-3.72, 1.0, 9.3);
+        rBackTop.position.set(-3.72, 1.0, 5.9);
         const rBackMid = new THREE.Mesh(pavRailBackGeo, subSteelMat);
-        rBackMid.position.set(-3.72, 0.56, 9.3);
+        rBackMid.position.set(-3.72, 0.56, 5.9);
         const rBackPost = new THREE.Mesh(pavRailPostGeo, subSteelMat);
-        rBackPost.position.set(-3.72, 0.54, 9.3);
+        rBackPost.position.set(-3.72, 0.54, 5.9);
         stGroup.add(rBackTop, rBackMid, rBackPost);
 
         const stSignMat = getBilingualSignMaterial(
@@ -9000,14 +9000,15 @@ export class ChunkManager {
         const signGeo = new THREE.PlaneGeometry(7.2, 0.96);
         disposables.push(signGeo);
         const signF = new THREE.Mesh(signGeo, stSignMat);
-        signF.position.set(5.96, 3.05, 9.3);
+        signF.position.set(5.96, 3.05, 5.9);
         signF.rotation.y = Math.PI / 2;
         const signSide = new THREE.Mesh(signGeo, stSignMat);
-        signSide.position.set(0.8, 3.65, 11.72);
+        signSide.position.set(0.8, 3.65, 8.32);
         stGroup.add(signF, signSide);
 
-        // 3) Compact Wall-Mounted Station Lift (Surface Kiosk at (-9.5, 10.8) & Wall-Flush Underground Lift at (-9.5, 12.35))
-        // Keeps the entire stairwell & platform sightline 100% open with ZERO transparent pillar blocking the view!
+        // 3) Compact Wall-Mounted Station Lift (shifted cleanly off the sidewalk; MB1 mounts on +X side away from South road!)
+        const liftLX = est.cityCode === 'MB1' ? 8.6 : -6.2;
+        const liftLZ = 5.9;
         const liftMetalMat = getPBRMat('subLiftMetal', 0x94a3b8, 0.35, 0.72);
         const liftCabGeo = new THREE.BoxGeometry(2.4, 2.75, 2.1);
         const liftDoorGeo = new THREE.BoxGeometry(0.86, 2.25, 0.08);
@@ -9017,30 +9018,30 @@ export class ChunkManager {
         disposables.push(liftCabGeo, liftDoorGeo, liftHeaderGeo, liftWallMountGeo, liftHeadStripGeo);
 
         const surfKiosk = new THREE.Mesh(liftCabGeo, darkFloorMat);
-        surfKiosk.position.set(-9.5, 1.45, 10.8);
+        surfKiosk.position.set(liftLX, 1.45, liftLZ);
         surfKiosk.castShadow = true;
         const surfHeader = new THREE.Mesh(liftHeaderGeo, cyanAccentMat);
-        surfHeader.position.set(-9.5, 2.94, 10.8);
+        surfHeader.position.set(liftLX, 2.94, liftLZ);
         stGroup.add(surfKiosk, surfHeader);
         for (const dxDoor of [-0.46, 0.46]) {
           const sDoor = new THREE.Mesh(liftDoorGeo, liftMetalMat);
-          sDoor.position.set(-9.5 + dxDoor, 1.21, 9.72);
+          sDoor.position.set(liftLX + dxDoor, 1.21, liftLZ - 1.08);
           const uDoor = new THREE.Mesh(liftDoorGeo, liftMetalMat);
-          uDoor.position.set(-9.5 + dxDoor, est.platformY + 1.16, 12.14);
+          uDoor.position.set(liftLX + dxDoor, est.platformY + 1.16, 12.14);
           stGroup.add(sDoor, uDoor);
         }
         const subWallFrame = new THREE.Mesh(liftWallMountGeo, darkFloorMat);
-        subWallFrame.position.set(-9.5, est.platformY + 1.28, 12.34);
+        subWallFrame.position.set(liftLX, est.platformY + 1.28, 12.34);
         const subWallHead = new THREE.Mesh(liftHeadStripGeo, cyanAccentMat);
-        subWallHead.position.set(-9.5, est.platformY + 2.66, 12.34);
+        subWallHead.position.set(liftLX, est.platformY + 2.66, 12.34);
         stGroup.add(subWallFrame, subWallHead);
 
         group.add(stGroup);
 
-        const stairWorldBox = toWorldBox(-3.8, 5.6, 7.05, 11.55);
+        const stairWorldBox = toWorldBox(-3.8, 5.6, 3.65, 8.15);
         const stairAxis: 'x' | 'z' = Math.abs(cosR) > 0.5 ? 'x' : 'z';
-        const pTopW = toWorldPt(5.0, 9.3);
-        const pBotW = toWorldPt(-3.4, 9.3);
+        const pTopW = toWorldPt(5.0, 5.9);
+        const pBotW = toWorldPt(-3.4, 5.9);
         const topGreater = stairAxis === 'x' ? pTopW.x > pBotW.x : pTopW.z > pBotW.z;
         walkables.push(
           { ...toWorldBox(-13.5, 13.5, 2.2, 12.8), topY: est.platformY },
@@ -9066,10 +9067,10 @@ export class ChunkManager {
           { ...toWorldBox(-46.6, -45.4, -3.5, 2.5), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
           { ...toWorldBox(45.4, 46.6, -3.5, 2.5), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
           // Surface lift kiosk solid body & outer surface-only stairwell guardrails (kept outside stair lane so players never snag!)
-          { ...toWorldBox(-10.8, -8.2, 9.7, 11.9), minY: 0, maxY: 3.1, tag: 'subway_lift' },
-          { ...toWorldBox(-3.95, 4.95, 6.72, 7.02), minY: 0.05, maxY: 1.65, tag: 'subway_rail' },
-          { ...toWorldBox(-3.95, 4.95, 11.58, 11.88), minY: 0.05, maxY: 1.65, tag: 'subway_rail' },
-          { ...toWorldBox(-3.95, -3.68, 6.72, 11.88), minY: 0.05, maxY: 1.65, tag: 'subway_rail' }
+          { ...toWorldBox(liftLX - 1.3, liftLX + 1.3, liftLZ - 1.15, liftLZ + 1.15), minY: 0, maxY: 3.1, tag: 'subway_lift' },
+          { ...toWorldBox(-3.95, 4.95, 3.32, 3.62), minY: 0.05, maxY: 1.65, tag: 'subway_rail' },
+          { ...toWorldBox(-3.95, 4.95, 8.18, 8.48), minY: 0.05, maxY: 1.65, tag: 'subway_rail' },
+          { ...toWorldBox(-3.95, -3.68, 3.32, 8.48), minY: 0.05, maxY: 1.65, tag: 'subway_rail' }
         );
 
         interiors.push({
@@ -9079,8 +9080,8 @@ export class ChunkManager {
           name: est.name,
         });
 
-        const elevSurface = toWorldPt(-9.5, 8.8);
-        const elevSub = toWorldPt(-9.5, 11.1);
+        const elevSurface = toWorldPt(liftLX, liftLZ - 2.0);
+        const elevSub = toWorldPt(liftLX, 11.1);
         const liftDef: ElevatorDef = {
           id: `elev_${est.id}`,
           buildingName: est.name,
@@ -9188,27 +9189,54 @@ export class ChunkManager {
       const tryPlaceFrontCar = (wx: number, wz: number, yaw: number, seed: number) => {
         if (isNearUndergroundStationEntrance(wx, wz, 22)) return;
         if (!isPointClearOfInfraStatic(wx, wz, 7.6)) return;
+        const frontCheckX = wx + Math.sin(yaw) * 2.1;
+        const frontCheckZ = wz + Math.cos(yaw) * 2.1;
+        if (!isPointClearOfInfraStatic(frontCheckX, frontCheckZ, 6.9)) return;
         if (getMinDistToExpressRail(wx, wz) < 6.8 || getMinDistToRailLoop(wx, wz) < 7.5) return;
         if (isBlockedByAnyBusStop(wx, wz)) return;
-        if (landmarkBoxes.some((lb) => wx > lb.minX - 2.0 && wx < lb.maxX + 2.0 && wz > lb.minZ - 2.0 && wz < lb.maxZ + 2.0)) {
-          return;
-        }
-        if (colliders.some((c) => wx > c.minX - 1.35 && wx < c.maxX + 1.35 && wz > c.minZ - 1.35 && wz < c.maxZ + 1.35)) {
+
+        const cIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 7) * parkCarColors.length);
+        const sIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 13) * parkCarTypes.length);
+        const vType = parkCarTypes[sIdx];
+        const hw = vType === 'boxtruck' ? 1.24 : 1.12;
+        const hd = vType === 'boxtruck' ? 3.02 : 2.46;
+        const candBox = getRotatedAABB(wx, wz, yaw, -hw, hw, -hd, hd);
+
+        if (
+          landmarkBoxes.some(
+            (lb) =>
+              candBox.maxX + 0.8 > lb.minX &&
+              candBox.minX - 0.8 < lb.maxX &&
+              candBox.maxZ + 0.8 > lb.minZ &&
+              candBox.minZ - 0.8 < lb.maxZ
+          )
+        ) {
           return;
         }
         if (
-          reservedParkedBoxes.some((rb) => {
-            const margin = rb.isBike ? 0.65 : 1.08;
-            return wx > rb.minX - margin && wx < rb.maxX + margin && wz > rb.minZ - margin && wz < rb.maxZ + margin;
-          })
+          colliders.some(
+            (c) =>
+              candBox.maxX + 0.25 > c.minX &&
+              candBox.minX - 0.25 < c.maxX &&
+              candBox.maxZ + 0.25 > c.minZ &&
+              candBox.minZ - 0.25 < c.maxZ
+          )
+        ) {
+          return;
+        }
+        if (
+          reservedParkedBoxes.some(
+            (rb) =>
+              candBox.maxX + 0.4 > rb.minX &&
+              candBox.minX - 0.4 < rb.maxX &&
+              candBox.maxZ + 0.4 > rb.minZ &&
+              candBox.minZ - 0.4 < rb.maxZ
+          )
         ) {
           return;
         }
         const terrainY = getTerrainHeight(wx, wz);
         if (terrainY < -0.05) return;
-        const cIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 7) * parkCarColors.length);
-        const sIdx = Math.floor(hash2D(Math.round(wx), Math.round(wz), seed + 13) * parkCarTypes.length);
-        const vType = parkCarTypes[sIdx];
         const color =
           sIdx === 3
             ? 0xfacc15
@@ -9228,14 +9256,11 @@ export class ChunkManager {
           rot: yaw,
         });
 
-        const isAlongZ = Math.abs(Math.cos(yaw)) > 0.7;
-        const hw = isAlongZ ? 1.08 : 2.32;
-        const hd = isAlongZ ? 2.32 : 1.08;
         reservedParkedBoxes.push({
-          minX: wx - hw,
-          maxX: wx + hw,
-          minZ: wz - hd,
-          maxZ: wz + hd,
+          minX: candBox.minX,
+          maxX: candBox.maxX,
+          minZ: candBox.minZ,
+          maxZ: candBox.maxZ,
           isBike: false,
         });
       };
@@ -9245,15 +9270,37 @@ export class ChunkManager {
         if (!isPointClearOfInfraStatic(wx, wz, 7.4)) return;
         if (getMinDistToExpressRail(wx, wz) < 6.5 || getMinDistToRailLoop(wx, wz) < 7.5) return;
         if (isBlockedByAnyBusStop(wx, wz)) return;
-        if (landmarkBoxes.some((lb) => wx > lb.minX - 1.5 && wx < lb.maxX + 1.5 && wz > lb.minZ - 1.5 && wz < lb.maxZ + 1.5)) {
+
+        const candBox = getRotatedAABB(wx, wz, yaw, -0.52, 0.52, -1.12, 1.12);
+        if (
+          landmarkBoxes.some(
+            (lb) =>
+              candBox.maxX + 0.6 > lb.minX &&
+              candBox.minX - 0.6 < lb.maxX &&
+              candBox.maxZ + 0.6 > lb.minZ &&
+              candBox.minZ - 0.6 < lb.maxZ
+          )
+        ) {
           return;
         }
-        if (colliders.some((c) => wx > c.minX - 0.7 && wx < c.maxX + 0.7 && wz > c.minZ - 0.7 && wz < c.maxZ + 0.7)) {
+        if (
+          colliders.some(
+            (c) =>
+              candBox.maxX + 0.25 > c.minX &&
+              candBox.minX - 0.25 < c.maxX &&
+              candBox.maxZ + 0.25 > c.minZ &&
+              candBox.minZ - 0.25 < c.maxZ
+          )
+        ) {
           return;
         }
         if (
           reservedParkedBoxes.some(
-            (rb) => wx > rb.minX - 0.7 && wx < rb.maxX + 0.7 && wz > rb.minZ - 0.7 && wz < rb.maxZ + 0.7
+            (rb) =>
+              candBox.maxX + 0.45 > rb.minX &&
+              candBox.minX - 0.45 < rb.maxX &&
+              candBox.maxZ + 0.45 > rb.minZ &&
+              candBox.minZ - 0.45 < rb.maxZ
           )
         ) {
           return;
@@ -9275,14 +9322,11 @@ export class ChunkManager {
           rot: yaw,
         });
 
-        const isAlongZ = Math.abs(Math.cos(yaw)) > 0.7;
-        const hw = isAlongZ ? 0.42 : 0.96;
-        const hd = isAlongZ ? 0.96 : 0.42;
         reservedParkedBoxes.push({
-          minX: wx - hw,
-          maxX: wx + hw,
-          minZ: wz - hd,
-          maxZ: wz + hd,
+          minX: candBox.minX,
+          maxX: candBox.maxX,
+          minZ: candBox.minZ,
+          maxZ: candBox.maxZ,
           isBike: true,
         });
       };
@@ -9300,17 +9344,17 @@ export class ChunkManager {
         const cosB = Math.cos(rotY);
         const sinB = Math.sin(rotY);
         const halfD = bDepth * 0.5;
-        const carZ = halfD + frontStartOffset + 3.25;
-        const bikeZ = halfD + frontStartOffset + 2.45;
+        const carZ = halfD + frontStartOffset + 3.45;
+        const bikeZ = halfD + frontStartOffset + 2.75;
         const toW = (lx: number, lz: number) => ({
           x: bx + lx * cosB + lz * sinB,
           z: bz - lx * sinB + lz * cosB,
         });
 
         if (bikesOnly || bWidth < 8.5) {
-          for (const bxOff of [-2.2, -1.1, 1.1, 2.2]) {
+          for (const bxOff of [-2.45, -1.15, 1.15, 2.45]) {
             const roll = hash2D(Math.round(bx + bxOff * 3), Math.round(bz), seed + 31);
-            if (roll > 0.22) {
+            if (roll > 0.25) {
               const pt = toW(bxOff, bikeZ);
               tryPlaceFrontBike(pt.x, pt.z, rotY, seed + Math.round(bxOff * 19));
             }
@@ -9318,37 +9362,26 @@ export class ChunkManager {
           return;
         }
 
-        // Guarantee multiple parked cars (+ motorbikes) in front of every wide city building, facing the road!
+        // Guarantee well-spaced parked cars (+ outer motorbikes clear of car wheels!) facing straight outward toward the road!
         if (bWidth >= 11.4) {
-          const innerBays = [-2.55, 2.55];
-          const outerBays = [-4.95, 4.95];
-          for (let i = 0; i < innerBays.length; i++) {
-            const pt = toW(innerBays[i], carZ);
-            tryPlaceFrontCar(pt.x, pt.z, rotY, seed + (i + 1) * 29);
+          for (const side of [-1, 1]) {
+            const ptCar = toW(side * 3.45, carZ);
+            tryPlaceFrontCar(ptCar.x, ptCar.z, rotY, seed + side * 29);
           }
-          for (let i = 0; i < outerBays.length; i++) {
-            const ox = outerBays[i];
-            const roll = hash2D(Math.round(bx) + i * 17, Math.round(bz) - i * 11, seed + 47);
-            if (roll < 0.68) {
-              const pt = toW(ox, carZ);
-              tryPlaceFrontCar(pt.x, pt.z, rotY, seed + (i + 3) * 41);
-            } else {
-              const ptA = toW(ox - 0.55, bikeZ);
-              const ptB = toW(ox + 0.55, bikeZ);
-              tryPlaceFrontBike(ptA.x, ptA.z, rotY, seed + i * 37 + 11);
-              tryPlaceFrontBike(ptB.x, ptB.z, rotY, seed + i * 53 + 17);
+          if (bWidth >= 12.2) {
+            for (const side of [-1, 1]) {
+              const bikeRoll = hash2D(Math.round(bx) + side * 17, Math.round(bz) - side * 11, seed + 47);
+              if (bikeRoll > 0.35) {
+                const ptBike = toW(side * 5.85, bikeZ);
+                tryPlaceFrontBike(ptBike.x, ptBike.z, rotY, seed + side * 41 + 11);
+              }
             }
           }
         } else {
-          // 9.4m - 11.3m wide buildings: 2 flanking cars + optional outer motorbikes
+          // 9.4m - 11.3m wide buildings: 2 cleanly flanked cars leaving front lobby walkway wide open
           for (const side of [-1, 1]) {
-            const ptCar = toW(side * 2.95, carZ);
+            const ptCar = toW(side * 3.25, carZ);
             tryPlaceFrontCar(ptCar.x, ptCar.z, rotY, seed + side * 29);
-            const bikeRoll = hash2D(Math.round(bx) + side * 13, Math.round(bz), seed + 61);
-            if (bikeRoll > 0.35) {
-              const ptBike = toW(side * 4.55, bikeZ);
-              tryPlaceFrontBike(ptBike.x, ptBike.z, rotY, seed + side * 43);
-            }
           }
         }
       };

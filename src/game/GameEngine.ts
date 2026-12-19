@@ -7575,10 +7575,43 @@ export class GameEngine {
     }
     if (nearbySlots.length === 0) return;
 
+    const getApproxHalfExtents = (vType: VehicleType, yaw: number) => {
+      const isBike =
+        vType === 'bicycle' ||
+        vType === 'scooter' ||
+        vType === 'cub' ||
+        vType === 'motorbike' ||
+        vType === 'street_naked' ||
+        vType === 'motorsport';
+      const hw = isBike ? 0.52 : vType === 'boxtruck' ? 1.24 : vType === 'bus' || vType === 'citybus' ? 1.38 : 1.12;
+      const hd = isBike ? 1.12 : vType === 'boxtruck' ? 3.02 : vType === 'bus' || vType === 'citybus' ? 4.4 : 2.46;
+      const c = Math.abs(Math.cos(yaw));
+      const s = Math.abs(Math.sin(yaw));
+      return { rx: hw * c + hd * s, rz: hw * s + hd * c };
+    };
+
     nearbySlots.sort((a, b) => a.distSq - b.distSq);
     for (let i = 0; i < nearbySlots.length; i++) {
       if (this.chunkParkedVehicles.size >= maxChunkVehicles) break;
       const slot = nearbySlots[i].slot;
+      const ext = getApproxHalfExtents(slot.type, slot.rot);
+      let overlapsExisting = false;
+      for (let vi = 0; vi < this.vehicles.length; vi++) {
+        const other = this.vehicles[vi];
+        if (!other.group.visible) continue;
+        const oPos = other.group.position;
+        if (Math.abs(oPos.x - slot.x) > 8 || Math.abs(oPos.z - slot.z) > 8) continue;
+        const oExt = getApproxHalfExtents(other.type, other.group.rotation.y);
+        if (
+          Math.abs(oPos.x - slot.x) < ext.rx + oExt.rx + 0.4 &&
+          Math.abs(oPos.z - slot.z) < ext.rz + oExt.rz + 0.4
+        ) {
+          overlapsExisting = true;
+          break;
+        }
+      }
+      if (overlapsExisting) continue;
+
       const v = createVehicleMesh(slot.type, slot.color, slot.id, { hasNpcRider: false });
       v.chunkSlotKey = slot.id;
       v.homeOrigin = { x: slot.x, y: slot.y, z: slot.z, rot: slot.rot };
