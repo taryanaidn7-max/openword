@@ -1240,6 +1240,88 @@ function getMinDistToMetroSubwayHub(x: number, z: number): number {
   return minD;
 }
 
+export interface ExpressPortalSpec {
+  hubX: number;
+  hubZ: number;
+  axis: 'x' | 'z';
+  dir: -1 | 1;
+  dirX: number;
+  dirZ: number;
+  startDist: number;
+  endDist: number;
+  dMouth: number;
+  dSurf: number;
+  dBoxTail: number;
+  mouthX: number;
+  mouthZ: number;
+  surfX: number;
+  surfZ: number;
+  groundMouthY: number;
+  groundSurfY: number;
+  railMouthY: number;
+  railSurfY: number;
+  railTailY: number;
+  rotY: number;
+}
+
+let cachedExpressPortalSpecs: ExpressPortalSpec[] | null = null;
+
+export function getExpressPortalSpecs(): readonly ExpressPortalSpec[] {
+  if (cachedExpressPortalSpecs) return cachedExpressPortalSpecs;
+  const specs: ExpressPortalSpec[] = [];
+  for (let i = 0; i < METRO_PORTAL_CORRIDORS.length; i++) {
+    const c = METRO_PORTAL_CORRIDORS[i];
+    for (const dir of [-1, 1] as const) {
+      const startDist = dir > 0 ? c.posStart : c.negStart;
+      const endDist = dir > 0 ? c.posEnd : c.negEnd;
+      const dirX = c.axis === 'x' ? dir : 0;
+      const dirZ = c.axis === 'z' ? dir : 0;
+      let dMouth = startDist;
+      let dSurf = startDist;
+      for (let d = startDist; d <= endDist; d += 0.25) {
+        const wx = c.hubX + dirX * d;
+        const wz = c.hubZ + dirZ * d;
+        const g = getHighlandBaseY(wx, wz);
+        const ry = getExpressRailY(wx, wz);
+        if (ry <= g - 5.45) dMouth = d;
+        if (ry <= g + 0.55) dSurf = d;
+      }
+      const dBoxTail = dMouth - 20.0;
+      const mouthX = c.hubX + dirX * dMouth;
+      const mouthZ = c.hubZ + dirZ * dMouth;
+      const surfX = c.hubX + dirX * dSurf;
+      const surfZ = c.hubZ + dirZ * dSurf;
+      const tailX = c.hubX + dirX * dBoxTail;
+      const tailZ = c.hubZ + dirZ * dBoxTail;
+      specs.push({
+        hubX: c.hubX,
+        hubZ: c.hubZ,
+        axis: c.axis,
+        dir,
+        dirX,
+        dirZ,
+        startDist,
+        endDist,
+        dMouth,
+        dSurf,
+        dBoxTail,
+        mouthX,
+        mouthZ,
+        surfX,
+        surfZ,
+        groundMouthY: getHighlandBaseY(mouthX, mouthZ),
+        groundSurfY: getHighlandBaseY(surfX, surfZ),
+        railMouthY: getExpressRailY(mouthX, mouthZ),
+        railSurfY: getExpressRailY(surfX, surfZ),
+        railTailY: getExpressRailY(tailX, tailZ),
+        rotY: Math.atan2(dirX, dirZ),
+      });
+    }
+  }
+  cachedExpressPortalSpecs = specs;
+  return specs;
+}
+
 export function getExpressRailY(x: number, z: number): number {
   const highY = getHighlandBaseY(x, z);
   const viaductY = Math.max(7.2, highY + 6.8);
@@ -2290,6 +2372,8 @@ function getSmallRiverRowBaseZ(mz: number): number {
   if (mz === -2) return -562;
   if (mz === 1) return 466;
   if (mz === 2) return 702;
+  if (mz === -4) return -1372;
+  if (mz === 4) return 1372;
   return mz * CELL_SIZE + (hash2D(0, mz, 913) - 0.5) * 92;
 }
 
@@ -3025,6 +3109,15 @@ function isPointClearOfInfraStatic(wx: number, wz: number, minRoadDist = 7.8): b
   }
   const expY = getExpressRailY(wx, wz);
   if (expY > -4.8 && expY < 6.4 && getMinDistToExpressRail(wx, wz) < 12.5) return false;
+  const pCorridor = getExpressPortalCorridorAt(wx, wz);
+  if (
+    pCorridor &&
+    pCorridor.absAlong >= pCorridor.startDist - 12 &&
+    pCorridor.absAlong <= pCorridor.endDist + 8 &&
+    getMinDistToExpressRail(wx, wz) < 12.5
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -4128,23 +4221,6 @@ export function getTerrainHeight(x: number, z: number): number {
     return cutDepth * (1 - edgeBlend);
   }
 
-  // Carve clean underground station stairwell & subsurface concourse wells in the 4 Metropolitan Underground Stations
-  for (let i = 0; i < EXPRESS_RAIL_STATIONS.length; i++) {
-    const est = EXPRESS_RAIL_STATIONS[i];
-    if (!est.isUnderground) continue;
-    const dx = x - est.x;
-    const dz = z - est.z;
-    if (Math.abs(dx) < 22 && Math.abs(dz) < 22) {
-      const cosR = Math.cos(est.rotY);
-      const sinR = Math.sin(est.rotY);
-      const lx = dx * cosR - dz * sinR;
-      const lz = dx * sinR + dz * cosR;
-      if (lx >= -6.5 && lx <= 6.5 && lz >= 1.2 && lz <= 12.1) {
-        return -7.8;
-      }
-    }
-  }
-
   // Grand City-Sized Lake Basin & Smooth Sandy Shores (X in [-160..160], Z in [115..365])
   if (x >= -160 && x <= 160 && z >= 115 && z <= 368) {
     if (
@@ -4320,7 +4396,24 @@ export function getTerrainHeight(x: number, z: number): number {
 
   const roadMask = smoothstep(13.5, 29, roadDist);
   const railMask = smoothstep(12, 26, railDist);
-  const flatMask = Math.min(roadMask, railMask, plantFlat, cityFlatMask);
+  let portalPadMask = 1;
+  for (let i = 0; i < METRO_PORTAL_CORRIDORS.length; i++) {
+    const c = METRO_PORTAL_CORRIDORS[i];
+    const along = c.axis === 'x' ? x - c.hubX : z - c.hubZ;
+    const cross = c.axis === 'x' ? Math.abs(z - c.hubZ) : Math.abs(x - c.hubX);
+    if (cross < 26) {
+      const sDist = along >= 0 ? c.posStart : c.negStart;
+      const eDist = along >= 0 ? c.posEnd : c.negEnd;
+      const absA = Math.abs(along);
+      if (absA >= sDist - 24 && absA <= eDist + 16) {
+        const crossBlend = smoothstep(14, 26, cross);
+        const startBlend = 1 - smoothstep(sDist - 24, sDist - 12, absA);
+        const endBlend = smoothstep(eDist + 4, eDist + 16, absA);
+        portalPadMask = Math.min(portalPadMask, Math.max(crossBlend, startBlend, endBlend));
+      }
+    }
+  }
+  const flatMask = Math.min(roadMask, railMask, plantFlat, cityFlatMask, portalPadMask);
   let outY = highlandBaseY;
   if (flatMask > 0.001) {
     // Biome-driven elevation amplitude
@@ -4342,22 +4435,6 @@ export function getTerrainHeight(x: number, z: number): number {
   }
   if (natureSpotBlend > 0.001) {
     outY = THREE.MathUtils.lerp(outY, natureSpotTargetY, natureSpotBlend);
-  }
-  const portalCorridor = getExpressPortalCorridorAt(x, z);
-  if (
-    portalCorridor &&
-    portalCorridor.absAlong > portalCorridor.startDist - 2 &&
-    portalCorridor.absAlong < portalCorridor.endDist
-  ) {
-    const expY = getExpressRailY(x, z);
-    if (expY >= highlandBaseY - 6.6 && expY <= outY + 0.5) {
-      const expD = getMinDistToExpressRail(x, z);
-      if (expD < 8.4) {
-        const trenchT = 1 - smoothstep(3.6, 8.4, expD);
-        const baseTrenchY = Math.min(outY, expY - 0.36);
-        return THREE.MathUtils.lerp(outY, baseTrenchY, trenchT);
-      }
-    }
   }
   return outY;
 }
@@ -4765,8 +4842,9 @@ export function getWorldGroundHeight(x: number, z: number, refY?: number): numbe
         return est.trackY + 0.08;
       }
     }
-    // Surface flat sidewalk/plaza slab covering the underground station excavation
-    if (lx >= -8.0 && lx <= 8.0 && lz >= -4.8 && lz <= 11.75) {
+    // Surface flat sidewalk/plaza slab covering the underground station & stairwell cutout
+    const maxPlazaLZ = est.cityCode === 'MS1' ? 16.8 : est.cityCode === 'MU1' ? 14.5 : 12.5;
+    if (lx >= -11.5 && lx <= 11.5 && lz >= -4.8 && lz <= maxPlazaLZ) {
       return 0.08;
     }
   }
@@ -5871,8 +5949,13 @@ export class ChunkManager {
       const highCov = getHighlandCoverage(wx, wz);
       const trailF = getMountainTrailFieldInfo(wx, wz);
       const isUndergroundTunnelCut = wx >= -166 && wx <= -110 && wz >= 56 && wz <= 88;
+      const pCorridor = getExpressPortalCorridorAt(wx, wz);
+      const isExpressPortalCut =
+        pCorridor !== null &&
+        pCorridor.absAlong >= pCorridor.startDist - 12 &&
+        pCorridor.absAlong <= pCorridor.endDist + 6;
       const seaVertexInfo = getSeaLakeInfo(wx, wz);
-      if (!isUndergroundTunnelCut && (seaVertexInfo.beachFactor > 0.05 || seaVertexInfo.waterDepth > 0.02)) {
+      if (!isUndergroundTunnelCut && !isExpressPortalCut && (seaVertexInfo.beachFactor > 0.05 || seaVertexInfo.waterDepth > 0.02)) {
         const isWetSurf = seaVertexInfo.distToShore > -4 && seaVertexInfo.distToShore < 4.5;
         tmpCol.setHex(isWetSurf ? 0xd4b270 : 0xf2d99b);
         if (seaVertexInfo.beachFactor < 0.85 && seaVertexInfo.waterDepth <= 0.02) {
@@ -5881,7 +5964,7 @@ export class ChunkManager {
         if (snowCov > 0.01) {
           tmpCol.lerp(colSnowSand, snowCov * 0.72);
         }
-      } else if (!isUndergroundTunnelCut && (wy < -0.12 || (wz > 113 && wz < 356 && Math.abs(wx) < 158))) {
+      } else if (!isUndergroundTunnelCut && !isExpressPortalCut && (wy < -0.12 || (wz > 113 && wz < 356 && Math.abs(wx) < 158))) {
         tmpCol.copy(colSand);
         if (snowCov > 0.01) {
           tmpCol.lerp(colSnowSand, snowCov * 0.65);
@@ -5974,6 +6057,81 @@ export class ChunkManager {
     }
 
     terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    // Cleanly omit terrain triangles overlapping Underground Station stairwells ("tembok kuning")
+    // or Express Rail portal open-cut trenches so zero diagonal terrain walls intrude underground.
+    const nearSubStations = EXPRESS_RAIL_STATIONS.filter(
+      (est) => est.isUnderground && Math.abs(centerX - est.x) < CHUNK_SIZE && Math.abs(centerZ - est.z) < CHUNK_SIZE
+    );
+    const portalSpecs = getExpressPortalSpecs();
+    const nearPortalSpecs = portalSpecs.filter(
+      (ps) =>
+        Math.abs(centerX - (ps.mouthX + ps.surfX) * 0.5) < CHUNK_SIZE &&
+        Math.abs(centerZ - (ps.mouthZ + ps.surfZ) * 0.5) < CHUNK_SIZE
+    );
+    if ((nearSubStations.length > 0 || nearPortalSpecs.length > 0) && terrainGeo.index) {
+      const idxArr = terrainGeo.index.array;
+      const keptIndices: number[] = [];
+      for (let t = 0; t < idxArr.length; t += 3) {
+        const ia = idxArr[t];
+        const ib = idxArr[t + 1];
+        const ic = idxArr[t + 2];
+        const ax = centerX + posAttr.getX(ia);
+        const az = centerZ + posAttr.getZ(ia);
+        const bx = centerX + posAttr.getX(ib);
+        const bz = centerZ + posAttr.getZ(ib);
+        const cxW = centerX + posAttr.getX(ic);
+        const czW = centerZ + posAttr.getZ(ic);
+
+        let dropTri = false;
+        for (let si = 0; si < nearSubStations.length; si++) {
+          const est = nearSubStations[si];
+          const cosR = Math.cos(est.rotY);
+          const sinR = Math.sin(est.rotY);
+          const alx = (ax - est.x) * cosR - (az - est.z) * sinR;
+          const alz = (ax - est.x) * sinR + (az - est.z) * cosR;
+          const blx = (bx - est.x) * cosR - (bz - est.z) * sinR;
+          const blz = (bx - est.x) * sinR + (bz - est.z) * cosR;
+          const clx = (cxW - est.x) * cosR - (czW - est.z) * sinR;
+          const clz = (cxW - est.x) * sinR + (czW - est.z) * cosR;
+          const minLx = Math.min(alx, blx, clx);
+          const maxLx = Math.max(alx, blx, clx);
+          const minLz = Math.min(alz, blz, clz);
+          const maxLz = Math.max(alz, blz, clz);
+          if (maxLx > -3.3 && minLx < 4.9 && maxLz > 7.45 && minLz < 11.15) {
+            dropTri = true;
+            break;
+          }
+        }
+        if (!dropTri) {
+          for (let pi = 0; pi < nearPortalSpecs.length; pi++) {
+            const ps = nearPortalSpecs[pi];
+            const toAlong = (wx: number, wz: number) => (wx - ps.hubX) * ps.dirX + (wz - ps.hubZ) * ps.dirZ;
+            const toCross = (wx: number, wz: number) =>
+              ps.axis === 'x' ? wz - ps.hubZ : wx - ps.hubX;
+            const aA = toAlong(ax, az);
+            const bA = toAlong(bx, bz);
+            const cA = toAlong(cxW, czW);
+            const aC = toCross(ax, az);
+            const bC = toCross(bx, bz);
+            const cC = toCross(cxW, czW);
+            const minA = Math.min(aA, bA, cA);
+            const maxA = Math.max(aA, bA, cA);
+            const minC = Math.min(aC, bC, cC);
+            const maxC = Math.max(aC, bC, cC);
+            if (maxC > -2.7 && minC < 2.7 && maxA > ps.dMouth + 0.5 && minA < ps.dSurf - 0.15) {
+              dropTri = true;
+              break;
+            }
+          }
+        }
+        if (!dropTri) {
+          keptIndices.push(ia, ib, ic);
+        }
+      }
+      terrainGeo.setIndex(keptIndices);
+    }
+
     terrainGeo.computeVertexNormals();
     disposables.push(terrainGeo);
 
@@ -7137,42 +7295,42 @@ export class ChunkManager {
         }
 
         if (isSubwayTube) {
-          // Dark illuminated concrete subway tunnel bore (strictly buried beneath city, riverbeds & dry ground)
-          const segWater = getWaterSurfaceAndDepth(midX, midZ);
-          let tubeRoofLocalY = 5.9;
-          let tubeWallHeight = 6.4;
-          if (segWater.inWater && yM + 6.18 > segWater.bedY - 0.16) {
-            tubeRoofLocalY = Math.max(3.9, segWater.bedY - 0.44 - yM);
-            tubeWallHeight = Math.max(4.1, tubeRoofLocalY + 0.35);
+          // Skip bulky underground subway bore walls inside portal box zone (handled by compact train portal assembly)
+          let insidePortalBox = false;
+          for (const ps of portalSpecs) {
+            const along = (midX - ps.hubX) * ps.dirX + (midZ - ps.hubZ) * ps.dirZ;
+            const cross = ps.axis === 'x' ? Math.abs(midZ - ps.hubZ) : Math.abs(midX - ps.hubX);
+            if (cross < 8 && along >= ps.dBoxTail - 1.5 && along <= ps.dSurf + 2.0) {
+              insidePortalBox = true;
+              break;
+            }
           }
-          const wallGeo = new THREE.BoxGeometry(0.45, tubeWallHeight, segLen);
-          const roofGeo = new THREE.BoxGeometry(8.8, 0.55, segLen);
-          const stripGeo = new THREE.BoxGeometry(0.28, 0.14, segLen * 0.65);
-          disposables.push(wallGeo, roofGeo, stripGeo);
+          if (!insidePortalBox) {
+            // Dark illuminated concrete subway tunnel bore (strictly buried beneath city, riverbeds & dry ground)
+            const segWater = getWaterSurfaceAndDepth(midX, midZ);
+            let tubeRoofLocalY = 5.9;
+            let tubeWallHeight = 6.4;
+            if (segWater.inWater && yM + 6.18 > segWater.bedY - 0.16) {
+              tubeRoofLocalY = Math.max(3.9, segWater.bedY - 0.44 - yM);
+              tubeWallHeight = Math.max(4.1, tubeRoofLocalY + 0.35);
+            }
+            const wallGeo = new THREE.BoxGeometry(0.45, tubeWallHeight, segLen);
+            const roofGeo = new THREE.BoxGeometry(8.8, 0.55, segLen);
+            const stripGeo = new THREE.BoxGeometry(0.28, 0.14, segLen * 0.65);
+            disposables.push(wallGeo, roofGeo, stripGeo);
 
-          for (const sx of [-4.2, 4.2]) {
-            const tWall = new THREE.Mesh(wallGeo, this.tunnelConcMat);
-            tWall.position.set(sx, tubeWallHeight * 0.5 - 0.4, 0);
-            const ledLine = new THREE.Mesh(stripGeo, this.tunnelLightMat);
-            ledLine.position.set(sx - Math.sign(sx) * 0.3, Math.min(4.85, tubeRoofLocalY - 0.85), 0);
-            segGrp.add(tWall, ledLine);
+            for (const sx of [-4.2, 4.2]) {
+              const tWall = new THREE.Mesh(wallGeo, this.tunnelConcMat);
+              tWall.position.set(sx, tubeWallHeight * 0.5 - 0.4, 0);
+              const ledLine = new THREE.Mesh(stripGeo, this.tunnelLightMat);
+              ledLine.position.set(sx - Math.sign(sx) * 0.3, Math.min(4.85, tubeRoofLocalY - 0.85), 0);
+              segGrp.add(tWall, ledLine);
+            }
+            const tRoof = new THREE.Mesh(roofGeo, subDarkMat);
+            tRoof.position.set(0, tubeRoofLocalY, 0);
+            segGrp.add(tRoof);
           }
-          const tRoof = new THREE.Mesh(roofGeo, subDarkMat);
-          tRoof.position.set(0, tubeRoofLocalY, 0);
-          segGrp.add(tRoof);
-        } else if (isPortalRamp) {
-          // Open concrete U-trough retaining walls along empty-terrain ramp emergence
-          const rampWallGeo = new THREE.BoxGeometry(0.46, 2.55, segLen);
-          const rampCapGeo = new THREE.BoxGeometry(0.54, 0.16, segLen);
-          disposables.push(rampWallGeo, rampCapGeo);
-          for (const sx of [-2.8, 2.8]) {
-            const rWall = new THREE.Mesh(rampWallGeo, this.tunnelConcMat);
-            rWall.position.set(sx, 0.82, 0);
-            const rCap = new THREE.Mesh(rampCapGeo, this.frameWhiteMat);
-            rCap.position.set(sx, 2.14, 0);
-            segGrp.add(rWall, rCap);
-          }
-        } else {
+        } else if (!isPortalRamp) {
           // High-speed sleek viaduct side parapet
           for (const sx of [-2.45, 2.45]) {
             const parapet = new THREE.Mesh(beamStripeGeo, this.frameWhiteMat);
@@ -7203,6 +7361,293 @@ export class ChunkManager {
           }
         }
         group.add(segGrp);
+      }
+
+      // 4a-bis. Sleek Train-Sized Express Rail Tunnel Portal Assemblies (modeled after Personal City Box Portal)
+      for (const ps of portalSpecs) {
+        if (ps.mouthX < startX || ps.mouthX >= endX || ps.mouthZ < startZ || ps.mouthZ >= endZ) continue;
+
+        const pGrp = new THREE.Group();
+        pGrp.position.set(ps.mouthX, ps.groundMouthY, ps.mouthZ);
+        pGrp.rotation.y = ps.rotY;
+
+        const concreteWallMat = getPBRMat('expPortalConcWall', 0x475569, 0.88, 0.08);
+        const darkConcreteMat = getPBRMat('expPortalDarkConc', 0x1e293b, 0.86, 0.12);
+        const boxInteriorMat = getPBRMat('expPortalBoxInt', 0x070b14, 0.96, 0.04);
+        const portalSteelMat = getPBRMat('expPortalSteel', 0x334155, 0.42, 0.65);
+        const blackStripeMat = getPBRMat('expPortalStripeBlk', 0x0f172a, 0.7, 0.1);
+        const amberGlowMat = getPBRMat('expPortalAmberGlow', 0xf59e0b, 0.25, 0.1, 0xf59e0b, 1.5);
+        const cyanGlowMat = getPBRMat('expPortalCyanGlow', 0x38bdf8, 0.2, 0.1, 0x0ea5e9, 1.8);
+
+        const pSnow = getSnowCoverage(ps.mouthX, ps.mouthZ);
+        const pHigh = getHighlandCoverage(ps.mouthX, ps.mouthZ);
+        const pColor = new THREE.Color(0x3f8f4e);
+        if (pHigh > 0.08) {
+          pColor.lerp(new THREE.Color(0xa1622b), smoothstep(0.08, 0.85, pHigh) * 0.65);
+          pColor.lerp(new THREE.Color(0x8d6e3f), smoothstep(7.5, 13.5, ps.groundMouthY) * 0.85);
+        }
+        if (pSnow > 0.01) {
+          pColor.lerp(pHigh > 0.08 ? new THREE.Color(0xcbd5e1) : new THREE.Color(0xf1f5f9), pSnow * 0.94);
+        }
+        const apronHex = pColor.getHex();
+        const apronMat = getPBRMat(`expPortalApron_${apronHex.toString(16)}`, apronHex, 0.92, 0.0);
+
+        const railHalfW = 2.6; // 5.2m clear single-track channel ("seukuran kreta aja")
+        const wallThick = 0.85;
+        const wallCenterX = railHalfW + wallThick * 0.5; // ±3.025m
+        const openLen = Math.max(6.0, ps.dSurf - ps.dMouth);
+        const surfRelY = ps.groundSurfY - ps.groundMouthY;
+        const openSlope = Math.atan2(surfRelY, openLen);
+        const openHyp = Math.hypot(openLen + 0.2, surfRelY);
+        const railMouthRelY = ps.railMouthY - ps.groundMouthY;
+        const railSurfRelY = ps.railSurfY - ps.groundMouthY;
+        const railTailRelY = ps.railTailY - ps.groundMouthY;
+        const wallBotY = railMouthRelY - 0.8;
+
+        // 1) Continuous sloped open-cut retaining walls flanking the emerging ramp (z = -0.2 .. openLen)
+        const wallShape = new THREE.Shape();
+        wallShape.moveTo(-0.2, wallBotY);
+        wallShape.lineTo(openLen, wallBotY);
+        wallShape.lineTo(openLen, surfRelY + 0.72);
+        wallShape.lineTo(-0.2, 0.72);
+        wallShape.closePath();
+        const openWallGeo = new THREE.ExtrudeGeometry(wallShape, { depth: wallThick, bevelEnabled: false });
+        openWallGeo.translate(0, 0, -wallThick * 0.5);
+        const copingGeo = new THREE.BoxGeometry(wallThick + 0.14, 0.16, openHyp);
+        const railTopGeo = new THREE.BoxGeometry(0.10, 0.08, openHyp);
+        const railMidGeo = new THREE.BoxGeometry(0.08, 0.07, openHyp);
+        const postGeo = new THREE.BoxGeometry(0.10, 0.58, 0.10);
+        const pylonGeo = new THREE.BoxGeometry(0.42, 1.05, 0.42);
+        const pylonBandGeo = new THREE.BoxGeometry(0.45, 0.30, 0.45);
+        const sideAmberGeo = new THREE.BoxGeometry(0.12, 0.20, 0.85);
+        disposables.push(openWallGeo, copingGeo, railTopGeo, railMidGeo, postGeo, pylonGeo, pylonBandGeo, sideAmberGeo);
+
+        const wallMidZ = (openLen - 0.2) * 0.5;
+        const wallTopMidY = surfRelY * 0.5 + 0.72;
+        for (const side of [-1, 1]) {
+          const retWall = new THREE.Mesh(openWallGeo, concreteWallMat);
+          retWall.position.set(side * wallCenterX, 0, 0);
+          retWall.rotation.y = -Math.PI / 2;
+          retWall.castShadow = true;
+          retWall.receiveShadow = true;
+          pGrp.add(retWall);
+
+          const coping = new THREE.Mesh(copingGeo, darkConcreteMat);
+          coping.position.set(side * wallCenterX, wallTopMidY + 0.08, wallMidZ);
+          coping.rotation.x = -openSlope;
+          pGrp.add(coping);
+
+          const rTop = new THREE.Mesh(railTopGeo, portalSteelMat);
+          rTop.position.set(side * (wallCenterX + side * 0.16), wallTopMidY + 0.62, wallMidZ);
+          rTop.rotation.x = -openSlope;
+          const rMid = new THREE.Mesh(railMidGeo, portalSteelMat);
+          rMid.position.set(side * (wallCenterX + side * 0.16), wallTopMidY + 0.36, wallMidZ);
+          rMid.rotation.x = -openSlope;
+          pGrp.add(rTop, rMid);
+
+          const postCount = Math.max(3, Math.floor(openLen / 2.8) + 1);
+          for (let pi = 0; pi < postCount; pi++) {
+            const pt = postCount > 1 ? pi / (postCount - 1) : 0;
+            const pz = 0.2 + pt * Math.max(0.4, openLen - 0.6);
+            const pyTop = (pz / openLen) * surfRelY + 0.72;
+            const post = new THREE.Mesh(postGeo, portalSteelMat);
+            post.position.set(side * (wallCenterX + side * 0.16), pyTop + 0.34, pz);
+            pGrp.add(post);
+          }
+
+          // Hazard pylon at emergence corner
+          const pylon = new THREE.Mesh(pylonGeo, this.lineYellowMat);
+          pylon.position.set(side * wallCenterX, surfRelY + 0.72 + 0.52, openLen - 0.35);
+          const pBand = new THREE.Mesh(pylonBandGeo, blackStripeMat);
+          pBand.position.set(side * wallCenterX, surfRelY + 0.72 + 0.58, openLen - 0.35);
+          pGrp.add(pylon, pBand);
+
+          // Recessed warm amber guide lights inside the open cut
+          for (let li = 0; li < 3; li++) {
+            const lt = (li + 0.4) / 3;
+            const lz = lt * openLen;
+            const ryHere = THREE.MathUtils.lerp(railMouthRelY, railSurfRelY, lt);
+            const lamp = new THREE.Mesh(sideAmberGeo, amberGlowMat);
+            lamp.position.set(side * (railHalfW - 0.02), ryHere + 0.72, lz);
+            pGrp.add(lamp);
+          }
+        }
+
+        // 2) Overhead Rectangular Steel Entrance Gantry (straddling train-sized 5.2m channel)
+        const gantryZ = Math.max(2.2, openLen - 1.35);
+        const gantryGroundY = (gantryZ / openLen) * surfRelY + 0.72;
+        const gantryH = 5.45;
+        const gantryColGeo = new THREE.BoxGeometry(0.34, gantryH, 0.34);
+        const gantryBeamGeo = new THREE.BoxGeometry(wallCenterX * 2 + 0.45, 0.38, 0.40);
+        const gantrySignBoxGeo = new THREE.BoxGeometry(5.8, 1.18, 0.28);
+        const gantrySignPlaneGeo = new THREE.PlaneGeometry(5.5, 0.98);
+        disposables.push(gantryColGeo, gantryBeamGeo, gantrySignBoxGeo, gantrySignPlaneGeo);
+
+        for (const side of [-1, 1]) {
+          const gCol = new THREE.Mesh(gantryColGeo, portalSteelMat);
+          gCol.position.set(side * wallCenterX, gantryGroundY + gantryH * 0.5, gantryZ);
+          gCol.castShadow = true;
+          pGrp.add(gCol);
+        }
+        const gBeam = new THREE.Mesh(gantryBeamGeo, portalSteelMat);
+        gBeam.position.set(0, gantryGroundY + gantryH - 0.19, gantryZ);
+        gBeam.castShadow = true;
+        const gSignBox = new THREE.Mesh(gantrySignBoxGeo, darkConcreteMat);
+        gSignBox.position.set(0, gantryGroundY + gantryH - 0.2, gantryZ + 0.08);
+        pGrp.add(gBeam, gSignBox);
+
+        const gantrySignMat = getBilingualSignMaterial(
+          'exp_portal_gantry',
+          'TEROWONGAN KERETA CEPAT',
+          'EXPRESS TRAIN TUNNEL PORTAL',
+          '#0284c7',
+          'KHUSUS JALUR KERETA',
+          'HIGH-SPEED SUBWAY CORRIDOR'
+        );
+        const gSignFront = new THREE.Mesh(gantrySignPlaneGeo, gantrySignMat);
+        gSignFront.position.set(0, gantryGroundY + gantryH - 0.2, gantryZ + 0.24);
+        const gSignBack = new THREE.Mesh(gantrySignPlaneGeo, gantrySignMat);
+        gSignBack.position.set(0, gantryGroundY + gantryH - 0.2, gantryZ - 0.08);
+        gSignBack.rotation.y = Math.PI;
+        pGrp.add(gSignFront, gSignBack);
+
+        // 3) DARK RECTANGULAR CONCRETE BOX TUNNEL ("KOTAK GELAP") at z = 0..-20.0
+        const portalLintGeo = new THREE.BoxGeometry(wallCenterX * 2 + wallThick + 0.5, 1.15, 2.0);
+        const mouthSignPlaneGeo = new THREE.PlaneGeometry(5.1, 0.74);
+        const clearanceBarGeo = new THREE.BoxGeometry(railHalfW * 2, 0.13, 0.16);
+        disposables.push(portalLintGeo, mouthSignPlaneGeo, clearanceBarGeo);
+
+        const portalLint = new THREE.Mesh(portalLintGeo, darkConcreteMat);
+        portalLint.position.set(0, 0.62, -0.75);
+        portalLint.castShadow = true;
+        portalLint.receiveShadow = true;
+        pGrp.add(portalLint);
+
+        const mouthSignMat = getBilingualSignMaterial(
+          'exp_portal_mouth',
+          'PORTAL BAWAH TANAH',
+          'UNDERGROUND EXPRESS BOX',
+          '#0f172a',
+          'TEROWONGAN KOTAK GELAP',
+          'JANGAN MASUK JALUR REL'
+        );
+        const mouthSign = new THREE.Mesh(mouthSignPlaneGeo, mouthSignMat);
+        mouthSign.position.set(0, 0.64, 0.27);
+        const clearanceBar = new THREE.Mesh(clearanceBarGeo, amberGlowMat);
+        clearanceBar.position.set(0, 0.10, 0.20);
+        pGrp.add(mouthSign, clearanceBar);
+
+        // Sloped dark interior chamber descending smoothly into buried subway bore
+        const chamberLen = 20.0;
+        const ceilMouthY = 0.36;
+        const ceilTailY = Math.min(-0.15, railTailRelY + 5.75);
+        const chamberSlope = Math.atan2(ceilMouthY - ceilTailY, chamberLen);
+        const chamberHyp = Math.hypot(chamberLen, ceilMouthY - ceilTailY) + 0.6;
+        const chamberCeilGeo = new THREE.BoxGeometry(wallCenterX * 2 + wallThick, 0.65, chamberHyp);
+        const chamberWallGeo = new THREE.BoxGeometry(wallThick, 6.9, chamberHyp);
+        const ceilStripGeo = new THREE.BoxGeometry(2.6, 0.10, 0.28);
+        const lowLightGeo = new THREE.BoxGeometry(0.14, 0.18, 0.85);
+        disposables.push(chamberCeilGeo, chamberWallGeo, ceilStripGeo, lowLightGeo);
+
+        const innerCeil = new THREE.Mesh(chamberCeilGeo, boxInteriorMat);
+        innerCeil.position.set(0, (ceilMouthY + ceilTailY) * 0.5, -chamberLen * 0.5);
+        innerCeil.rotation.x = -chamberSlope;
+        pGrp.add(innerCeil);
+
+        for (const side of [-1, 1]) {
+          const innerW = new THREE.Mesh(chamberWallGeo, boxInteriorMat);
+          innerW.position.set(side * wallCenterX, (ceilMouthY + ceilTailY) * 0.5 - 3.3, -chamberLen * 0.5);
+          innerW.rotation.x = -chamberSlope;
+          pGrp.add(innerW);
+        }
+
+        // Receding amber & cyan tunnel interior ceiling + curb guide lights
+        for (let li = 0; li < 4; li++) {
+          const lz = -2.4 - li * 4.2;
+          const tCham = Math.abs(lz) / chamberLen;
+          const ceilHere = THREE.MathUtils.lerp(ceilMouthY, ceilTailY, tCham);
+          const floorHere = THREE.MathUtils.lerp(railMouthRelY, railTailRelY, tCham);
+          const lMat = li >= 2 ? cyanGlowMat : amberGlowMat;
+          const cStrip = new THREE.Mesh(ceilStripGeo, lMat);
+          cStrip.position.set(0, ceilHere - 0.36, lz);
+          pGrp.add(cStrip);
+          for (const side of [-1, 1]) {
+            const curbL = new THREE.Mesh(lowLightGeo, lMat);
+            curbL.position.set(side * (railHalfW - 0.04), floorHere + 0.55, lz);
+            pGrp.add(curbL);
+          }
+        }
+
+        // Hollow Glowing Cyan Rectangular Portal Frame inside dark chamber (train glides freely inside!)
+        const frameZ = -7.5;
+        const tFrame = Math.abs(frameZ) / chamberLen;
+        const frameTopY = THREE.MathUtils.lerp(ceilMouthY, ceilTailY, tFrame) - 0.38;
+        const frameBotY = THREE.MathUtils.lerp(railMouthRelY, railTailRelY, tFrame);
+        const frameH = Math.max(4.6, frameTopY - frameBotY);
+        const pfTopGeo = new THREE.BoxGeometry(railHalfW * 2 - 0.25, 0.20, 0.20);
+        const pfSideGeo = new THREE.BoxGeometry(0.20, frameH, 0.20);
+        disposables.push(pfTopGeo, pfSideGeo);
+        const pfTop = new THREE.Mesh(pfTopGeo, cyanGlowMat);
+        pfTop.position.set(0, frameTopY - 0.12, frameZ);
+        pGrp.add(pfTop);
+        for (const side of [-1, 1]) {
+          const pfSide = new THREE.Mesh(pfSideGeo, cyanGlowMat);
+          pfSide.position.set(side * (railHalfW - 0.16), frameBotY + frameH * 0.5, frameZ);
+          pGrp.add(pfSide);
+        }
+
+        // 4) Seamless Terrain-Matched Flanking Collar Aprons covering grid cutout gaps cleanly
+        const apronLen = openLen + 9.5;
+        const apronMidZ = (openLen - 3.5 + 5.5) * 0.5;
+        const apronMidY = (apronMidZ / openLen) * surfRelY + 0.025;
+        const sideApronGeo = new THREE.PlaneGeometry(8.6, apronLen);
+        const endApronGeo = new THREE.PlaneGeometry(7.6, 6.8);
+        disposables.push(sideApronGeo, endApronGeo);
+        for (const side of [-1, 1]) {
+          const sApron = new THREE.Mesh(sideApronGeo, apronMat);
+          sApron.rotation.order = 'YXZ';
+          sApron.rotation.x = -Math.PI / 2 - openSlope;
+          sApron.position.set(side * (wallCenterX + 4.35), apronMidY, apronMidZ);
+          sApron.receiveShadow = true;
+          pGrp.add(sApron);
+        }
+        const eApron = new THREE.Mesh(endApronGeo, apronMat);
+        eApron.rotation.x = -Math.PI / 2;
+        eApron.position.set(0, surfRelY + 0.025, openLen + 3.2);
+        eApron.receiveShadow = true;
+        pGrp.add(eApron);
+
+        group.add(pGrp);
+
+        // Retaining wall colliders around the open cut so players never clip or fall onto tracks
+        const cosP = Math.cos(ps.rotY);
+        const sinP = Math.sin(ps.rotY);
+        const toPortalWorldBox = (lx0: number, lx1: number, lz0: number, lz1: number) => {
+          const pts: [number, number][] = [
+            [lx0, lz0],
+            [lx1, lz0],
+            [lx0, lz1],
+            [lx1, lz1],
+          ];
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+          for (const [lx, lz] of pts) {
+            const wx = ps.mouthX + lx * cosP + lz * sinP;
+            const wz = ps.mouthZ - lx * sinP + lz * cosP;
+            if (wx < minX) minX = wx;
+            if (wx > maxX) maxX = wx;
+            if (wz < minZ) minZ = wz;
+            if (wz > maxZ) maxZ = wz;
+          }
+          return { minX, maxX, minZ, maxZ };
+        };
+        for (const side of [-1, 1]) {
+          colliders.push({
+            ...toPortalWorldBox(side * wallCenterX - 0.5, side * wallCenterX + 0.5, -1.5, openLen),
+            minY: ps.groundMouthY + wallBotY,
+            maxY: Math.max(ps.groundMouthY, ps.groundSurfY) + 2.2,
+            tag: 'express_portal_wall',
+          });
+        }
       }
     }
 
@@ -8308,7 +8753,6 @@ export class ChunkManager {
         const deepDarkMat = getPBRMat('subDeepDark', 0x0b0f19, 0.85, 0.1);
         const pitchBlackMat = getPBRMat('subPitchBlack', 0x000000, 1.0, 0.0);
         const cyanAccentMat = getPBRMat('subCyan', 0x0ea5e9, 0.3, 0.4, 0x0284c7, 0.45);
-        const glassMat = getArchGlassMat(0x7dd3fc, 0.36);
 
         // 1) Underground Concourse & Train Boarding Platform (lz in [2.2..12.6], lx in [-13.5..+13.5], topY = -6.80)
         // Track bed sits directly alongside at lz in [-3.2..+2.2], y = -7.20, extending 1 full Metropolis block (±46m) into darkness!
@@ -8476,9 +8920,9 @@ export class ChunkManager {
         addSlab(9.525, 9.3, 8.95, 3.9, -0.45, 0.34, darkFloorMat);
         addSlab(0, 12.125, 28.0, 1.75, -0.45, 0.34, darkFloorMat);
 
-        // Surface Plaza Collar (y in [-0.10..+0.08]) completely seals the 5.33m terrain depression skirt
+        // Surface Plaza Collar (y in [-0.10..+0.08]) completely seals the stairwell terrain cutout
         // while staying cleanly below adjacent 0.14m road sidewalks & 0.20m asphalt.
-        const maxPlazaLZ = Math.abs(Math.sin(est.rotY)) < 0.5 ? 17.6 : 12.5;
+        const maxPlazaLZ = est.cityCode === 'MS1' ? 16.8 : est.cityCode === 'MU1' ? 14.5 : 12.5;
         const northStripD = maxPlazaLZ - 11.25;
         addSlab(0, 1.275, 23.0, 12.15, -0.01, 0.18, this.shoulderMat);
         addSlab(-7.475, 9.3, 8.05, 3.9, -0.01, 0.18, this.shoulderMat);
@@ -8503,12 +8947,14 @@ export class ChunkManager {
           stGroup.add(stp);
         }
 
-        // Surface Glass Entrance Pavilion & Bilingual Signboard ("STASIUN BAWAH TANAH")
-        const pavPostGeo = new THREE.CylinderGeometry(0.14, 0.16, 3.6, 8);
+        // Surface Open-View Entrance Pavilion & Safety Guardrails (zero glass glare or columns blocking the stairs & rails!)
+        const pavPostGeo = new THREE.CylinderGeometry(0.12, 0.14, 3.6, 8);
         const pavRoofGeo = new THREE.BoxGeometry(10.4, 0.34, 4.8);
-        const pavSideGlassGeo = new THREE.BoxGeometry(8.8, 1.35, 0.12);
-        const pavBackGlassGeo = new THREE.BoxGeometry(0.12, 2.4, 4.2);
-        disposables.push(pavPostGeo, pavRoofGeo, pavSideGlassGeo, pavBackGlassGeo);
+        const pavRailLongGeo = new THREE.BoxGeometry(8.8, 0.08, 0.08);
+        const pavRailBackGeo = new THREE.BoxGeometry(0.08, 0.08, 4.2);
+        const pavRailPostGeo = new THREE.BoxGeometry(0.09, 0.96, 0.09);
+        const subSteelMat = getPBRMat('subPavSteel', 0x334155, 0.42, 0.65);
+        disposables.push(pavPostGeo, pavRoofGeo, pavRailLongGeo, pavRailBackGeo, pavRailPostGeo);
 
         for (const px of [-3.6, 0.8, 5.2]) {
           for (const pz of [7.2, 11.4]) {
@@ -8520,13 +8966,27 @@ export class ChunkManager {
         const pavRoof = new THREE.Mesh(pavRoofGeo, cyanAccentMat);
         pavRoof.position.set(0.8, 3.72, 9.3);
         pavRoof.castShadow = true;
-        const pavGlassN = new THREE.Mesh(pavSideGlassGeo, glassMat);
-        pavGlassN.position.set(0.8, 0.76, 7.25);
-        const pavGlassS = new THREE.Mesh(pavSideGlassGeo, glassMat);
-        pavGlassS.position.set(0.8, 0.76, 11.35);
-        const pavGlassW = new THREE.Mesh(pavBackGlassGeo, glassMat);
-        pavGlassW.position.set(-3.55, 1.28, 9.3);
-        stGroup.add(pavRoof, pavGlassN, pavGlassS, pavGlassW);
+        stGroup.add(pavRoof);
+
+        for (const pz of [7.25, 11.35]) {
+          const rTop = new THREE.Mesh(pavRailLongGeo, subSteelMat);
+          rTop.position.set(0.8, 1.0, pz);
+          const rMid = new THREE.Mesh(pavRailLongGeo, subSteelMat);
+          rMid.position.set(0.8, 0.56, pz);
+          stGroup.add(rTop, rMid);
+          for (const rpx of [-1.4, 3.0]) {
+            const rp = new THREE.Mesh(pavRailPostGeo, subSteelMat);
+            rp.position.set(rpx, 0.54, pz);
+            stGroup.add(rp);
+          }
+        }
+        const rBackTop = new THREE.Mesh(pavRailBackGeo, subSteelMat);
+        rBackTop.position.set(-3.55, 1.0, 9.3);
+        const rBackMid = new THREE.Mesh(pavRailBackGeo, subSteelMat);
+        rBackMid.position.set(-3.55, 0.56, 9.3);
+        const rBackPost = new THREE.Mesh(pavRailPostGeo, subSteelMat);
+        rBackPost.position.set(-3.55, 0.54, 9.3);
+        stGroup.add(rBackTop, rBackMid, rBackPost);
 
         const stSignMat = getBilingualSignMaterial(
           `sub_${est.id}`,
@@ -8545,15 +9005,34 @@ export class ChunkManager {
         signSide.position.set(0.8, 3.65, 11.72);
         stGroup.add(signF, signSide);
 
-        // 3) High-Speed Glass Elevator beside the stairwell (lx = -5.2, lz = 9.3) connecting Surface <-> Platform
-        const liftShaftGeo = new THREE.BoxGeometry(2.4, 10.2, 2.4);
-        const liftRimGeo = new THREE.BoxGeometry(2.55, 0.25, 2.55);
-        disposables.push(liftShaftGeo, liftRimGeo);
-        const liftShaft = new THREE.Mesh(liftShaftGeo, glassMat);
-        liftShaft.position.set(-5.2, -1.7, 9.3);
-        const liftTopRim = new THREE.Mesh(liftRimGeo, cyanAccentMat);
-        liftTopRim.position.set(-5.2, 3.45, 9.3);
-        stGroup.add(liftShaft, liftTopRim);
+        // 3) Compact Wall-Mounted Station Lift (Surface Kiosk at (-9.5, 10.8) & Wall-Flush Underground Lift at (-9.5, 12.35))
+        // Keeps the entire stairwell & platform sightline 100% open with ZERO transparent pillar blocking the view!
+        const liftMetalMat = getPBRMat('subLiftMetal', 0x94a3b8, 0.35, 0.72);
+        const liftCabGeo = new THREE.BoxGeometry(2.4, 2.75, 2.1);
+        const liftDoorGeo = new THREE.BoxGeometry(0.86, 2.25, 0.08);
+        const liftHeaderGeo = new THREE.BoxGeometry(2.48, 0.28, 2.18);
+        const liftWallMountGeo = new THREE.BoxGeometry(2.2, 2.55, 0.36);
+        const liftHeadStripGeo = new THREE.BoxGeometry(2.24, 0.24, 0.40);
+        disposables.push(liftCabGeo, liftDoorGeo, liftHeaderGeo, liftWallMountGeo, liftHeadStripGeo);
+
+        const surfKiosk = new THREE.Mesh(liftCabGeo, darkFloorMat);
+        surfKiosk.position.set(-9.5, 1.45, 10.8);
+        surfKiosk.castShadow = true;
+        const surfHeader = new THREE.Mesh(liftHeaderGeo, cyanAccentMat);
+        surfHeader.position.set(-9.5, 2.94, 10.8);
+        stGroup.add(surfKiosk, surfHeader);
+        for (const dxDoor of [-0.46, 0.46]) {
+          const sDoor = new THREE.Mesh(liftDoorGeo, liftMetalMat);
+          sDoor.position.set(-9.5 + dxDoor, 1.21, 9.72);
+          const uDoor = new THREE.Mesh(liftDoorGeo, liftMetalMat);
+          uDoor.position.set(-9.5 + dxDoor, est.platformY + 1.16, 12.14);
+          stGroup.add(sDoor, uDoor);
+        }
+        const subWallFrame = new THREE.Mesh(liftWallMountGeo, darkFloorMat);
+        subWallFrame.position.set(-9.5, est.platformY + 1.28, 12.34);
+        const subWallHead = new THREE.Mesh(liftHeadStripGeo, cyanAccentMat);
+        subWallHead.position.set(-9.5, est.platformY + 2.66, 12.34);
+        stGroup.add(subWallFrame, subWallHead);
 
         group.add(stGroup);
 
@@ -8585,7 +9064,8 @@ export class ChunkManager {
           { ...toWorldBox(13.4, 46.6, 2.2, 2.8), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
           { ...toWorldBox(-46.6, -45.4, -3.5, 2.5), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
           { ...toWorldBox(45.4, 46.6, -3.5, 2.5), minY: -8.2, maxY: -0.1, tag: 'subway_wall' },
-          // Surface stairwell guardrails
+          // Surface lift kiosk solid body & stairwell guardrails
+          { ...toWorldBox(-10.8, -8.2, 9.7, 11.9), minY: 0, maxY: 3.1, tag: 'subway_lift' },
           { ...toWorldBox(-3.8, 5.4, 7.0, 7.45), minY: -0.2, maxY: 2.2, tag: 'subway_rail' },
           { ...toWorldBox(-3.8, 5.4, 11.15, 11.6), minY: -0.2, maxY: 2.2, tag: 'subway_rail' },
           { ...toWorldBox(-3.8, -3.4, 7.0, 11.6), minY: -0.2, maxY: 2.2, tag: 'subway_rail' }
@@ -8598,8 +9078,8 @@ export class ChunkManager {
           name: est.name,
         });
 
-        const elevSurface = toWorldPt(-5.2, 6.6);
-        const elevSub = toWorldPt(-5.2, 6.6);
+        const elevSurface = toWorldPt(-9.5, 8.8);
+        const elevSub = toWorldPt(-9.5, 11.1);
         const liftDef: ElevatorDef = {
           id: `elev_${est.id}`,
           buildingName: est.name,
