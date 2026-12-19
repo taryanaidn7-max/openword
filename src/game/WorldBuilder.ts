@@ -681,14 +681,20 @@ export function buildOpenWorld(
     z: number,
     length: number,
     width: number,
-    isNorthSouth: boolean
+    isNorthSouth: boolean,
+    swTrimStart = 0,
+    swTrimEnd = 0
   ) => {
     const roadGroup = new THREE.Group();
     const w = isNorthSouth ? width : length;
     const d = isNorthSouth ? length : width;
+    const swLen = Math.max(0.5, length - swTrimStart - swTrimEnd);
+    const swOff = (swTrimStart - swTrimEnd) * 0.5;
+    const swW = isNorthSouth ? width + 2.6 : swLen;
+    const swD = isNorthSouth ? swLen : width + 2.6;
 
-    const sw = new THREE.Mesh(new THREE.BoxGeometry(w + 2.6, 0.14, d + 2.6), sidewalkMat);
-    sw.position.set(x, 0.07, z);
+    const sw = new THREE.Mesh(new THREE.BoxGeometry(swW, 0.14, swD), sidewalkMat);
+    sw.position.set(isNorthSouth ? x : x + swOff, 0.07, isNorthSouth ? z + swOff : z);
     sw.receiveShadow = true;
     roadGroup.add(sw);
 
@@ -698,55 +704,55 @@ export function buildOpenWorld(
     rMesh.receiveShadow = true;
     roadGroup.add(rMesh);
 
+    const crossCoords = [-105, -40, 0, 40, 105];
     const numDashes = Math.max(1, Math.floor(length / 7));
     for (let i = -numDashes / 2; i < numDashes / 2; i++) {
+      const offset = (i + 0.5) * 7;
+      const worldCoord = (isNorthSouth ? z : x) + offset;
+      if (crossCoords.some((c) => Math.abs(worldCoord - c) < 7.8)) continue;
       const dashW = isNorthSouth ? 0.25 : 3.2;
       const dashD = isNorthSouth ? 3.2 : 0.25;
       const dash = new THREE.Mesh(new THREE.PlaneGeometry(dashW, dashD), lineYellowMat);
       dash.rotation.x = -Math.PI / 2;
-      const offset = (i + 0.5) * 7;
-      dash.position.set(isNorthSouth ? x : x + offset, 0.18, isNorthSouth ? z + offset : z);
+      dash.position.set(isNorthSouth ? x : x + offset, 0.185, isNorthSouth ? z + offset : z);
       roadGroup.add(dash);
     }
 
     scene.add(roadGroup);
   };
 
-  // Inner Grid Roads
-  createRoadSegment(-40, 0, 210, 12, true);
-  createRoadSegment(0, 0, 210, 12, true);
-  createRoadSegment(40, 0, 210, 12, true);
+  // Continuous Non-Overlapping North-South Core Arteries (Z = -111 .. +111, X = 0 extends to Grand Bridge Z = +112.2)
+  createRoadSegment(-105, 0, 222, 12, true, -1.3, -1.3);
+  createRoadSegment(-40, 0, 222, 12, true, -1.3, -1.3);
+  createRoadSegment(0, 0.6, 223.2, 12, true, -1.3, 0);
+  createRoadSegment(40, 0, 222, 12, true, -1.3, -1.3);
+  createRoadSegment(105, 0, 222, 12, true, -1.3, -1.3);
 
-  createRoadSegment(0, -40, 180, 12, false);
-  createRoadSegment(0, 0, 160, 12, false);
-  createRoadSegment(0, 40, 160, 12, false);
-
-  // Outer Ring Road around Core City
-  createRoadSegment(0, -105, 210, 12, false);
-  createRoadSegment(0, 105, 210, 12, false);
-  createRoadSegment(-105, 0, 210, 12, true);
-  createRoadSegment(105, 0, 210, 12, true);
-
-  // Connectors from inner streets to Ring Road
-  createRoadSegment(-40, -90, 30, 12, true);
-  createRoadSegment(0, -90, 30, 12, true);
-  createRoadSegment(40, -90, 30, 12, true);
-
-  createRoadSegment(-40, 90, 30, 12, true);
-  createRoadSegment(0, 90, 30, 12, true);
-  createRoadSegment(0, 108.8, 7.6, 12, true);
-  createRoadSegment(40, 90, 30, 12, true);
-
-  createRoadSegment(-90, -40, 30, 12, false);
-  createRoadSegment(-90, 0, 30, 12, false);
-  createRoadSegment(-90, 40, 30, 12, false);
-
-  createRoadSegment(85, -40, 40, 12, false);
-  createRoadSegment(85, 40, 40, 12, false);
+  // Disjoint East-West Segments cleanly spanning between the 5 NS arteries (zero asphalt or sidewalk overlap!)
+  const ewSpans: [number, number][] = [
+    [-99, -46],
+    [-34, -6],
+    [6, 34],
+    [46, 99],
+  ];
+  for (const roadZ of [-105, -40, 40, 105]) {
+    for (const [x0, x1] of ewSpans) {
+      createRoadSegment((x0 + x1) * 0.5, roadZ, x1 - x0, 12, false, 1.3, 1.3);
+    }
+  }
+  for (const [x0, x1] of [
+    [-99, -46],
+    [-34, -6],
+    [6, 34],
+    [46, 80],
+  ] as [number, number][]) {
+    const isEastCap = x1 === 80;
+    createRoadSegment((x0 + x1) * 0.5, 0, x1 - x0, 12, false, 1.3, isEastCap ? -1.3 : 1.3);
+  }
 
   // -------------------------------------------------------------
   // OPEN DRIVE-THROUGH MOUNTAIN PASS TUNNELS TO EXPANDED GTA MAP
-  // Terowongan Barat (X = -112..-135, Z = 0) & Terowongan Utara (X = 0, Z = -112..-135)
+  // Terowongan Barat (X = -111..-136, Z = 0) & Terowongan Utara (X = 0, Z = -111..-136)
   // Sekarang terbuka penuh agar pemain bisa melaju menembus gunung ke peta pedesaan luas!
   // -------------------------------------------------------------
   const tunnelConcreteMat = getPBRMat('tunnelConc', 0x334155, 0.7, 0.2);
@@ -761,10 +767,10 @@ export function buildOpenWorld(
     tGroup.position.set(tx, 0, tz);
     tGroup.rotation.y = rotationY;
 
-    // Road floor through tunnel
-    const tRoad = new THREE.Mesh(new THREE.PlaneGeometry(12, 26), roadMat);
+    // Road floor through tunnel (flush with -111 Core Road outer edge, zero overlap)
+    const tRoad = new THREE.Mesh(new THREE.PlaneGeometry(12, 25), roadMat);
     tRoad.rotation.x = -Math.PI / 2;
-    tRoad.position.set(0, 0.16, -12);
+    tRoad.position.set(0, 0.16, -12.5);
     tGroup.add(tRoad);
 
     // Side concrete walls (hollow inside: clear 12m roadway from -6.0 to +6.0!)
@@ -945,8 +951,8 @@ export function buildOpenWorld(
     };
     const hw = widthZ * 0.5;
     for (let i = 0; i < segs; i++) {
-      const x0 = 110 + (50.0 * i) / segs;
-      const x1 = 110 + (50.0 * (i + 1)) / segs;
+      const x0 = 111.0 + (49.0 * i) / segs;
+      const x1 = 111.0 + (49.0 * (i + 1)) / segs;
       const y0 = getCoreEastRiverBridgeHeight(x0, -105) + yOff;
       const y1 = getCoreEastRiverBridgeHeight(x1, -105) + yOff;
       const zn = -105 + zOff - hw;
@@ -3625,16 +3631,16 @@ export function buildOpenWorld(
     walkables.push({ minX, maxX, minZ, maxZ, topY: 0.16 });
   };
 
-  // Continuous rectangular loop path around Sakura Park + Cross Paths + Connector Spur to Camping/Footbridge & Bus Gate
-  addParkPathStrip(pMinX - pathW * 0.5, pMaxX + pathW * 0.5, pMinZ - pathW * 0.5, pMinZ + pathW * 0.5); // North Loop
-  addParkPathStrip(pMinX - pathW * 0.5, pMaxX + pathW * 0.5, pMaxZ - pathW * 0.5, pMaxZ + pathW * 0.5); // South Loop
+  // Continuous non-overlapping rectangular loop path around Sakura Park + Cross Paths + Connector Spur
+  addParkPathStrip(pMinX + pathW * 0.5, pMaxX - pathW * 0.5, pMinZ - pathW * 0.5, pMinZ + pathW * 0.5); // North Loop
+  addParkPathStrip(pMinX + pathW * 0.5, pMaxX - pathW * 0.5, pMaxZ - pathW * 0.5, pMaxZ + pathW * 0.5); // South Loop
   addParkPathStrip(pMinX - pathW * 0.5, pMinX + pathW * 0.5, pMinZ - pathW * 0.5, pMaxZ + pathW * 0.5); // West Loop
   addParkPathStrip(pMaxX - pathW * 0.5, pMaxX + pathW * 0.5, pMinZ - pathW * 0.5, pMaxZ + pathW * 0.5); // East Loop
-  addParkPathStrip(pMinX, pMaxX, pCenterZ - 2.0, pCenterZ + 2.0); // East-West Center Promenade
-  addParkPathStrip(pCenterX - 2.0, pCenterX + 2.0, pMinZ, pMaxZ); // North-South Center Promenade
+  addParkPathStrip(pMinX + pathW * 0.5, pCenterX - 2.0, pCenterZ - 2.0, pCenterZ + 2.0); // West-Center Promenade
+  addParkPathStrip(pCenterX + 2.0, pMaxX - pathW * 0.5, pCenterZ - 2.0, pCenterZ + 2.0); // East-Center Promenade
+  addParkPathStrip(pCenterX - 2.0, pCenterX + 2.0, pMinZ + pathW * 0.5, pMaxZ - pathW * 0.5); // North-South Center Promenade
   // Spur connecting Footbridge (X=162, Z=82) -> Camping Edge -> Sakura Park West Loop (X=168, Z=132)
-  addParkPathStrip(160.5, 165.5, 80.5, 134.5);
-  addParkPathStrip(160.5, 170.5, 124.0, 134.5);
+  addParkPathStrip(160.5, pMinX - pathW * 0.5, 80.5, 134.5);
 
   // Central Sakura Plaza & Ornamental Koi Pond
   const centerPlaza = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 14.2, 0.18, 24), sPathMat);

@@ -4103,7 +4103,7 @@ export function getTerrainHeight(x: number, z: number): number {
       const sinR = Math.sin(est.rotY);
       const lx = dx * cosR - dz * sinR;
       const lz = dx * sinR + dz * cosR;
-      if (lx >= -10 && lx <= 11 && lz >= 2 && lz <= 16) {
+      if (lx >= -4.8 && lx <= 6.2 && lz >= 6.8 && lz <= 11.4) {
         return -7.8;
       }
     }
@@ -4726,8 +4726,8 @@ export function getWorldGroundHeight(x: number, z: number, refY?: number): numbe
       }
     }
     // Surface flat sidewalk/plaza slab covering the underground station excavation
-    if (lx >= -16 && lx <= 16 && lz >= -10 && lz <= 18) {
-      return 0.02;
+    if (lx >= -7.8 && lx <= 7.8 && lz >= -2.0 && lz <= 11.75) {
+      return 0.08;
     }
   }
 
@@ -6435,6 +6435,56 @@ export class ChunkManager {
       return false;
     };
 
+    const vertexDirs = new Map<string, { ux: number; uz: number }[]>();
+    const addVertexDir = (vx: number, vz: number, ux: number, uz: number) => {
+      const k = `${vx.toFixed(1)},${vz.toFixed(1)}`;
+      let list = vertexDirs.get(k);
+      if (!list) {
+        list = [];
+        vertexDirs.set(k, list);
+      }
+      list.push({ ux, uz });
+    };
+    for (let si = 0; si < nearbySegs.length; si++) {
+      const s = nearbySegs[si];
+      if (s.len < 0.01) continue;
+      const ux = (s.bx - s.ax) / s.len;
+      const uz = (s.bz - s.az) / s.len;
+      addVertexDir(s.ax, s.az, ux, uz);
+      addVertexDir(s.bx, s.bz, -ux, -uz);
+    }
+
+    const crossJointAngleMap = new Map<string, number>();
+    const straightJoinSet = new Set<string>();
+    for (const [k, dirs] of vertexDirs.entries()) {
+      if (dirs.length === 2) {
+        const dot = dirs[0].ux * dirs[1].ux + dirs[0].uz * dirs[1].uz;
+        if (dot < -0.995) {
+          straightJoinSet.add(k);
+        } else if (Math.abs(dot) < 0.35) {
+          const rawAng = Math.atan2(dirs[0].ux, dirs[0].uz);
+          const snapped = Math.round(rawAng / (Math.PI * 0.5)) * (Math.PI * 0.5);
+          crossJointAngleMap.set(k, Math.abs(rawAng - snapped) < 0.08 ? snapped : rawAng);
+        }
+      } else if (dirs.length >= 3) {
+        let hasPerp = false;
+        for (let i = 0; i < dirs.length && !hasPerp; i++) {
+          for (let j = i + 1; j < dirs.length; j++) {
+            const dot = dirs[i].ux * dirs[j].ux + dirs[i].uz * dirs[j].uz;
+            if (Math.abs(dot) < 0.35) {
+              hasPerp = true;
+              break;
+            }
+          }
+        }
+        if (hasPerp) {
+          const rawAng = Math.atan2(dirs[0].ux, dirs[0].uz);
+          const snapped = Math.round(rawAng / (Math.PI * 0.5)) * (Math.PI * 0.5);
+          crossJointAngleMap.set(k, Math.abs(rawAng - snapped) < 0.08 ? snapped : rawAng);
+        }
+      }
+    }
+
     const renderedMidKeys = new Set<string>();
     const renderedJointKeys = new Set<string>();
 
@@ -6455,42 +6505,69 @@ export class ChunkManager {
       const minEdgeLift = Math.min(centerLift, eL1, eL2, eL3, eL4);
       const isBridge = bridgeLift > 0.14;
       const isSlopedJoint = maxEdgeLift - minEdgeLift > 0.02;
-      const deckH = bridgeLift > 0.04 ? 0.42 : isSlopedJoint ? 0.36 : 0.16;
-
-      const swDiscGeo = new THREE.CylinderGeometry(6.95, 6.95, deckH, 14);
-      const rDiscGeo = new THREE.CylinderGeometry(5.72, 5.72, 0.07, 14);
-      if (maxEdgeLift - minEdgeLift > 0.003) {
-        const warpDisc = (geo: THREE.CylinderGeometry) => {
-          const p = geo.attributes.position as THREE.BufferAttribute;
-          for (let i = 0; i < p.count; i++) {
-            const lx = p.getX(i);
-            const lz = p.getZ(i);
-            const dLift =
-              getProceduralLakeLiftAt(vx + lx, vz + lz).bridgeLift +
-              getHighlandBaseY(vx + lx, vz + lz) -
-              centerLift;
-            p.setY(i, p.getY(i) + dLift);
-          }
-          p.needsUpdate = true;
-          geo.computeVertexNormals();
-        };
-        warpDisc(swDiscGeo);
-        warpDisc(rDiscGeo);
-      }
-      disposables.push(swDiscGeo, rDiscGeo);
-
+      const isFlatCross = !isBridge && !isSlopedJoint && crossJointAngleMap.has(jKey);
+      const isFlatStraightJoin = !isBridge && !isSlopedJoint && straightJoinSet.has(jKey);
       const isSnowJoint = !isBridge && isSnowRegionAt(vx, vz);
-      const swDisc = new THREE.Mesh(swDiscGeo, isBridge ? this.woodMat : isSnowJoint ? this.snowShoulderMat : this.shoulderMat);
-      swDisc.position.set(vx, 0.136 + centerLift - deckH * 0.5, vz);
-      swDisc.receiveShadow = true;
 
-      const rDisc = new THREE.Mesh(rDiscGeo, this.roadMat);
-      rDisc.position.set(vx, 0.186 + centerLift - 0.035, vz);
-      rDisc.receiveShadow = true;
+      if (isFlatCross) {
+        const jRot = crossJointAngleMap.get(jKey) ?? 0;
+        const swPadGeo = new THREE.BoxGeometry(13.8, 0.16, 13.8);
+        const rPadGeo = new THREE.BoxGeometry(11.4, 0.06, 11.4);
+        disposables.push(swPadGeo, rPadGeo);
 
-      group.add(swDisc, rDisc);
+        const swPad = new THREE.Mesh(
+          swPadGeo,
+          isSnowJoint ? this.snowShoulderMat : this.shoulderMat
+        );
+        swPad.position.set(vx, 0.14 + centerLift - 0.08, vz);
+        swPad.rotation.y = jRot;
+        swPad.receiveShadow = true;
 
-      // Zebra crosswalk stripes at every flat Metropolis intersection
+        const rPad = new THREE.Mesh(rPadGeo, this.roadMat);
+        rPad.position.set(vx, 0.20 + centerLift - 0.03, vz);
+        rPad.rotation.y = jRot;
+        rPad.receiveShadow = true;
+
+        group.add(swPad, rPad);
+      } else if (!isFlatStraightJoin) {
+        const deckH = bridgeLift > 0.04 ? 0.42 : isSlopedJoint ? 0.36 : 0.16;
+        const swDiscGeo = new THREE.CylinderGeometry(6.95, 6.95, deckH, 14);
+        const rDiscGeo = new THREE.CylinderGeometry(5.72, 5.72, 0.06, 14);
+        if (maxEdgeLift - minEdgeLift > 0.003) {
+          const warpDisc = (geo: THREE.CylinderGeometry) => {
+            const p = geo.attributes.position as THREE.BufferAttribute;
+            for (let i = 0; i < p.count; i++) {
+              const lx = p.getX(i);
+              const lz = p.getZ(i);
+              const dLift =
+                getProceduralLakeLiftAt(vx + lx, vz + lz).bridgeLift +
+                getHighlandBaseY(vx + lx, vz + lz) -
+                centerLift;
+              p.setY(i, p.getY(i) + dLift);
+            }
+            p.needsUpdate = true;
+            geo.computeVertexNormals();
+          };
+          warpDisc(swDiscGeo);
+          warpDisc(rDiscGeo);
+        }
+        disposables.push(swDiscGeo, rDiscGeo);
+
+        const swDisc = new THREE.Mesh(
+          swDiscGeo,
+          isBridge ? this.woodMat : isSnowJoint ? this.snowShoulderMat : this.shoulderMat
+        );
+        swDisc.position.set(vx, 0.132 + centerLift - deckH * 0.5, vz);
+        swDisc.receiveShadow = true;
+
+        const rDisc = new THREE.Mesh(rDiscGeo, this.roadMat);
+        rDisc.position.set(vx, 0.188 + centerLift - 0.03, vz);
+        rDisc.receiveShadow = true;
+
+        group.add(swDisc, rDisc);
+      }
+
+      // Zebra crosswalk stripes at every flat Metropolis intersection (cleanly proud of 0.20 asphalt, only on connected road sides)
       const jCoords = getMacroCellCoords(vx, vz);
       if (
         !isBridge &&
@@ -6498,16 +6575,25 @@ export class ChunkManager {
         Math.abs(vx - jCoords.mx * CELL_SIZE) <= 122 &&
         Math.abs(vz - jCoords.mz * CELL_SIZE) <= 122
       ) {
-        const zebraGeo = new THREE.BoxGeometry(0.46, 0.025, 2.1);
+        const jDirs = vertexDirs.get(jKey) ?? [];
+        const zebraGeo = new THREE.BoxGeometry(0.46, 0.028, 2.1);
         disposables.push(zebraGeo);
         for (const side of [-1, 1]) {
+          const hasNS = jDirs.some((d) => d.uz * side > 0.55);
+          const hasEW = jDirs.some((d) => d.ux * side > 0.55);
+          if (!hasNS && !hasEW) continue;
           for (let zi = -4; zi <= 4; zi++) {
-            const zBarNS = new THREE.Mesh(zebraGeo, this.frameWhiteMat);
-            zBarNS.position.set(vx + zi * 0.95, 0.198 + centerLift, vz + side * 6.0);
-            const zBarEW = new THREE.Mesh(zebraGeo, this.frameWhiteMat);
-            zBarEW.rotation.y = Math.PI / 2;
-            zBarEW.position.set(vx + side * 6.0, 0.198 + centerLift, vz + zi * 0.95);
-            group.add(zBarNS, zBarEW);
+            if (hasNS) {
+              const zBarNS = new THREE.Mesh(zebraGeo, this.frameWhiteMat);
+              zBarNS.position.set(vx + zi * 0.95, 0.214 + centerLift, vz + side * 6.85);
+              group.add(zBarNS);
+            }
+            if (hasEW) {
+              const zBarEW = new THREE.Mesh(zebraGeo, this.frameWhiteMat);
+              zBarEW.rotation.y = Math.PI / 2;
+              zBarEW.position.set(vx + side * 6.85, 0.214 + centerLift, vz + zi * 0.95);
+              group.add(zBarEW);
+            }
           }
         }
       }
@@ -6522,7 +6608,7 @@ export class ChunkManager {
         const pierGeo = new THREE.CylinderGeometry(0.62, 0.78, pierH, 8);
         disposables.push(pierGeo);
         const pier = new THREE.Mesh(pierGeo, this.tunnelConcMat);
-        pier.position.set(vx, 0.136 + centerLift - deckH - pierH * 0.5 + 0.08, vz);
+        pier.position.set(vx, 0.132 + centerLift - 0.42 - pierH * 0.5 + 0.08, vz);
         group.add(pier);
       }
     };
@@ -6531,7 +6617,7 @@ export class ChunkManager {
 
     for (let si = 0; si < nearbySegs.length; si++) {
       const s = nearbySegs[si];
-      // Add seamless circular road/bridge joint discs at every vertex owned by this chunk
+      // Add seamless road/bridge joints at every vertex owned by this chunk
       addRoadJointAt(s.ax, s.az);
       addRoadJointAt(s.bx, s.bz);
 
@@ -6566,34 +6652,57 @@ export class ChunkManager {
         Math.abs(highMR - highML) > 0.05;
       const isBridgeDeck = liftM > 0.14 || (lift0 > 0.14 && lift1 > 0.14);
       const slices = hasBridge ? 20 : isSlope ? 14 : 1;
-      const segBias = (Math.abs(Math.round(s.mx * 3 + s.mz * 7)) % 5) * 0.002;
+      const segBias = hasBridge || isSlope ? (Math.abs(Math.round(s.mx * 3 + s.mz * 7)) % 4) * 0.005 : 0;
       const deckThickness = hasBridge ? 0.42 : isSlope ? 0.36 : 0.16;
 
-      // Extend endpoints by 0.45m along travel tangent so consecutive sloped ribbons physically overlap with zero seams
-      const exAx = s.ax - ux * 0.45;
-      const exAz = s.az - uz * 0.45;
-      const exBx = s.bx + ux * 0.45;
-      const exBz = s.bz + uz * 0.45;
+      const keyA = `${s.ax.toFixed(1)},${s.az.toFixed(1)}`;
+      const keyB = `${s.bx.toFixed(1)},${s.bz.toFixed(1)}`;
+      const crossA = !hasBridge && !isSlope && crossJointAngleMap.has(keyA);
+      const crossB = !hasBridge && !isSlope && crossJointAngleMap.has(keyB);
+
+      let swStart = crossA ? 6.9 : hasBridge || isSlope ? -0.4 : 0;
+      let swEnd = crossB ? 6.9 : hasBridge || isSlope ? -0.4 : 0;
+      let rStart = crossA ? 5.7 : hasBridge || isSlope ? -0.4 : 0;
+      let rEnd = crossB ? 5.7 : hasBridge || isSlope ? -0.4 : 0;
+
+      if (swStart + swEnd >= s.len - 0.5) {
+        swStart = 0;
+        swEnd = 0;
+      }
+      if (rStart + rEnd >= s.len - 0.5) {
+        rStart = 0;
+        rEnd = 0;
+      }
+
+      const swAx = s.ax + ux * swStart;
+      const swAz = s.az + uz * swStart;
+      const swBx = s.bx - ux * swEnd;
+      const swBz = s.bz - uz * swEnd;
+
+      const rAx = s.ax + ux * rStart;
+      const rAz = s.az + uz * rStart;
+      const rBx = s.bx - ux * rEnd;
+      const rBz = s.bz - uz * rEnd;
 
       const swGeo = createSlopedRibbonGeo(
-        exAx,
-        exAz,
-        exBx,
-        exBz,
+        swAx,
+        swAz,
+        swBx,
+        swBz,
         13.8,
         deckThickness,
         slices,
         (wx, wz) => 0.14 + getProceduralLakeLiftAt(wx, wz).bridgeLift + getHighlandBaseY(wx, wz) + segBias
       );
       const rGeo = createSlopedRibbonGeo(
-        exAx,
-        exAz,
-        exBx,
-        exBz,
+        rAx,
+        rAz,
+        rBx,
+        rBz,
         11.4,
-        0.07,
+        0.06,
         slices,
-        (wx, wz) => 0.19 + getProceduralLakeLiftAt(wx, wz).bridgeLift + getHighlandBaseY(wx, wz) + segBias
+        (wx, wz) => 0.20 + getProceduralLakeLiftAt(wx, wz).bridgeLift + getHighlandBaseY(wx, wz) + segBias
       );
       disposables.push(swGeo, rGeo);
 
@@ -6604,25 +6713,31 @@ export class ChunkManager {
       rMesh.receiveShadow = true;
       group.add(sw, rMesh);
 
-      // Sloped yellow centerline dash (skip if another road crosses right over midpoint)
+      // Sloped yellow centerline dash (skip if another road crosses right over midpoint or inside intersection)
       if (s.len > 6 && !isPointBlockedByOtherRoad(s.mx, s.mz, s, 4.5 * 4.5)) {
-        const dashHalf = Math.min(1.85, s.len * 0.24);
-        const dax = s.mx - ux * dashHalf;
-        const daz = s.mz - uz * dashHalf;
-        const dbx = s.mx + ux * dashHalf;
-        const dbz = s.mz + uz * dashHalf;
-        const dashGeo = createSlopedRibbonGeo(
-          dax,
-          daz,
-          dbx,
-          dbz,
-          0.28,
-          0.03,
-          hasBridge || isSlope ? 3 : 1,
-          (wx, wz) => 0.215 + getProceduralLakeLiftAt(wx, wz).bridgeLift + getHighlandBaseY(wx, wz) + segBias
-        );
-        disposables.push(dashGeo);
-        group.add(new THREE.Mesh(dashGeo, this.lineYellowMat));
+        const usableLen = Math.max(0, s.len - rStart - rEnd);
+        if (usableLen > 3.6) {
+          const dashHalf = Math.min(1.85, usableLen * 0.24);
+          const dashCenterT = (rStart + (s.len - rEnd)) * 0.5;
+          const dmx = s.ax + ux * dashCenterT;
+          const dmz = s.az + uz * dashCenterT;
+          const dax = dmx - ux * dashHalf;
+          const daz = dmz - uz * dashHalf;
+          const dbx = dmx + ux * dashHalf;
+          const dbz = dmz + uz * dashHalf;
+          const dashGeo = createSlopedRibbonGeo(
+            dax,
+            daz,
+            dbx,
+            dbz,
+            0.28,
+            0.026,
+            hasBridge || isSlope ? 3 : 1,
+            (wx, wz) => 0.226 + getProceduralLakeLiftAt(wx, wz).bridgeLift + getHighlandBaseY(wx, wz) + segBias
+          );
+          disposables.push(dashGeo);
+          group.add(new THREE.Mesh(dashGeo, this.lineYellowMat));
+        }
       }
 
       // Smart Intersection-Clipped Sloped Bridge Guardrails (NEVER crosses or blocks another road!)
@@ -6807,20 +6922,20 @@ export class ChunkManager {
       group.add(coneInst, poolInst);
     }
 
-    // Core Tunnel Connector Stubs (strictly midpoint-owned so rendered exactly once with seamless border link)
-    const addStub = (rxPos: number, rzPos: number, w: number, d: number) => {
+    // Core Tunnel Connector Stubs (strictly flush between ±160 border and ±136 tunnel mouth)
+    const addStub = (rxPos: number, rzPos: number, w: number, d: number, isEW: boolean) => {
       if (rxPos < startX || rxPos >= endX || rzPos < startZ || rzPos >= endZ) return;
       const rGeo = new THREE.BoxGeometry(w, 0.06, d);
-      const sGeo = new THREE.BoxGeometry(w + 2.4, 0.14, d + 2.4);
+      const sGeo = new THREE.BoxGeometry(isEW ? w : w + 2.4, 0.16, isEW ? d + 2.4 : d);
       disposables.push(rGeo, sGeo);
       const sw = new THREE.Mesh(sGeo, this.shoulderMat);
-      sw.position.set(rxPos, 0.07, rzPos);
+      sw.position.set(rxPos, 0.06, rzPos);
       const r = new THREE.Mesh(rGeo, this.roadMat);
-      r.position.set(rxPos, 0.16, rzPos);
+      r.position.set(rxPos, 0.17, rzPos);
       group.add(sw, r);
     };
-    addStub(-147.5, 0, 27, 11.4);
-    addStub(0, -147.5, 11.4, 27);
+    addStub(-148.0, 0, 24.0, 11.4, true);
+    addStub(0, -148.0, 11.4, 24.0, false);
 
     // 4. Grand 8-City Closed-Loop Railway Tracks streamed cleanly per chunk (with High Boat-Clearance River Bridges!)
     if (
@@ -6922,6 +7037,26 @@ export class ChunkManager {
 
         const localGroundY = Math.max(0, getHighlandBaseY(midX, midZ));
         const isSubwayTube = yM < localGroundY - 2.4;
+        if (isSubwayTube) {
+          // Skip spline deck, rails & tube enclosure inside any underground station hall (built cleanly in 4d.)
+          let insideSubStationHall = false;
+          for (const est of EXPRESS_RAIL_STATIONS) {
+            if (!est.isUnderground) continue;
+            const sdx = midX - est.x;
+            const sdz = midZ - est.z;
+            if (Math.abs(sdx) > 50 || Math.abs(sdz) > 50) continue;
+            const cosS = Math.cos(est.rotY);
+            const sinS = Math.sin(est.rotY);
+            const slx = sdx * cosS - sdz * sinS;
+            const slz = sdx * sinS + sdz * cosS;
+            if (Math.abs(slx) < 47.0 && Math.abs(slz) < 7.5) {
+              insideSubStationHall = true;
+              break;
+            }
+          }
+          if (insideSubStationHall) continue;
+        }
+
         const isPortalRamp = !isSubwayTube && yM < localGroundY + 1.4;
         const deckGeo = new THREE.BoxGeometry(5.2, 0.52, segLen);
         const railGeo = new THREE.BoxGeometry(0.16, 0.16, segLen);
@@ -6939,40 +7074,22 @@ export class ChunkManager {
         }
 
         if (isSubwayTube) {
-          // Skip spline tube enclosure inside any underground station + 1-block dark hall (built cleanly in 4d.)
-          let insideSubStationHall = false;
-          for (const est of EXPRESS_RAIL_STATIONS) {
-            if (!est.isUnderground) continue;
-            const sdx = midX - est.x;
-            const sdz = midZ - est.z;
-            if (Math.abs(sdx) > 50 || Math.abs(sdz) > 50) continue;
-            const cosS = Math.cos(est.rotY);
-            const sinS = Math.sin(est.rotY);
-            const slx = sdx * cosS - sdz * sinS;
-            const slz = sdx * sinS + sdz * cosS;
-            if (Math.abs(slx) < 47.0 && Math.abs(slz) < 7.5) {
-              insideSubStationHall = true;
-              break;
-            }
-          }
-          if (!insideSubStationHall) {
-            // Dark illuminated concrete subway tunnel bore (completely buried beneath city & empty ground collar)
-            const wallGeo = new THREE.BoxGeometry(0.45, 6.4, segLen);
-            const roofGeo = new THREE.BoxGeometry(8.8, 0.55, segLen);
-            const stripGeo = new THREE.BoxGeometry(0.28, 0.14, segLen * 0.65);
-            disposables.push(wallGeo, roofGeo, stripGeo);
+          // Dark illuminated concrete subway tunnel bore (completely buried beneath city & empty ground collar)
+          const wallGeo = new THREE.BoxGeometry(0.45, 6.4, segLen);
+          const roofGeo = new THREE.BoxGeometry(8.8, 0.55, segLen);
+          const stripGeo = new THREE.BoxGeometry(0.28, 0.14, segLen * 0.65);
+          disposables.push(wallGeo, roofGeo, stripGeo);
 
-            for (const sx of [-4.2, 4.2]) {
-              const tWall = new THREE.Mesh(wallGeo, this.tunnelConcMat);
-              tWall.position.set(sx, 2.8, 0);
-              const ledLine = new THREE.Mesh(stripGeo, this.tunnelLightMat);
-              ledLine.position.set(sx - Math.sign(sx) * 0.3, 4.85, 0);
-              segGrp.add(tWall, ledLine);
-            }
-            const tRoof = new THREE.Mesh(roofGeo, subDarkMat);
-            tRoof.position.set(0, 5.9, 0);
-            segGrp.add(tRoof);
+          for (const sx of [-4.2, 4.2]) {
+            const tWall = new THREE.Mesh(wallGeo, this.tunnelConcMat);
+            tWall.position.set(sx, 2.8, 0);
+            const ledLine = new THREE.Mesh(stripGeo, this.tunnelLightMat);
+            ledLine.position.set(sx - Math.sign(sx) * 0.3, 4.85, 0);
+            segGrp.add(tWall, ledLine);
           }
+          const tRoof = new THREE.Mesh(roofGeo, subDarkMat);
+          tRoof.position.set(0, 5.9, 0);
+          segGrp.add(tRoof);
         } else if (isPortalRamp) {
           // Open concrete U-trough retaining walls along empty-terrain ramp emergence
           const rampWallGeo = new THREE.BoxGeometry(0.46, 2.55, segLen);
@@ -7921,14 +8038,14 @@ export class ChunkManager {
           const hw = isTerm ? 4.6 : 2.7;
           const hd = isTerm ? 1.9 : 1.3;
           const distToBus = Math.hypot(dest.busX - dest.x, dest.busZ - dest.z);
-          const bayDepth = Math.max(3.8, distToBus - hd + (isTerm ? 3.8 : 2.5));
+          const bayDepth = Math.max(3.6, distToBus - hd + (isTerm ? 2.2 : 1.6));
           const stopMesh = createBusStopMesh(
             isTerm,
             isTerm ? 0x0284c7 : 0x0d9488,
             `[${dest.cityCode}] ${dest.name}`,
             undefined,
             bayDepth,
-            0.188
+            0.178
           );
           stopMesh.position.set(dest.x, by, dest.z);
           stopMesh.rotation.y = rotY;
@@ -8012,14 +8129,14 @@ export class ChunkManager {
         const hw = isTerm ? 4.6 : 2.7;
         const hd = isTerm ? 1.9 : 1.3;
         const distToBus = Math.hypot(bx - hx, bz - hz);
-        const bayDepth = Math.max(3.8, distToBus - hd + (isTerm ? 3.8 : 2.5));
+        const bayDepth = Math.max(3.6, distToBus - hd + (isTerm ? 2.2 : 1.6));
         const stopMesh = createBusStopMesh(
           isTerm,
           isTerm ? 0x0284c7 : 0x10b981,
           `[${cInfo.code}] ${stopName}`,
           `[${cInfo.code}] ${stopNameEn}`,
           bayDepth,
-          0.188
+          0.178
         );
         stopMesh.position.set(hx, by, hz);
         stopMesh.rotation.y = rotY;
@@ -8129,9 +8246,24 @@ export class ChunkManager {
         const edgeWarnGeo = new THREE.BoxGeometry(27.0, 0.06, 0.42);
         const backWallGeo = new THREE.BoxGeometry(28.0, 7.2, 0.6);
         const endWallGeo = new THREE.BoxGeometry(0.6, 7.2, 10.6);
-        const sleeperGeo = new THREE.BoxGeometry(0.45, 0.12, 2.75);
-        const trackBallastGeo = new THREE.BoxGeometry(92.4, 0.32, 5.6);
-        disposables.push(platGeo, edgeWarnGeo, backWallGeo, endWallGeo, sleeperGeo, trackBallastGeo);
+        const sleeperGeo = new THREE.BoxGeometry(0.48, 0.12, 2.85);
+        const trackBallastGeo = new THREE.BoxGeometry(92.0, 0.24, 5.4);
+        const railWebGeo = new THREE.BoxGeometry(91.6, 0.12, 0.11);
+        const railHeadGeo = new THREE.BoxGeometry(91.6, 0.07, 0.18);
+        const powerRailGeo = new THREE.BoxGeometry(91.0, 0.1, 0.16);
+        const subBrightRailMat = getPBRMat('subBrightRail', 0xf1f5f9, 0.18, 0.86, 0x94a3b8, 0.18);
+        const subPowerRailMat = getPBRMat('subPowerRail', 0xf59e0b, 0.38, 0.45);
+        disposables.push(
+          platGeo,
+          edgeWarnGeo,
+          backWallGeo,
+          endWallGeo,
+          sleeperGeo,
+          trackBallastGeo,
+          railWebGeo,
+          railHeadGeo,
+          powerRailGeo
+        );
 
         const plat = new THREE.Mesh(platGeo, platMat);
         plat.position.set(0, est.platformY - 0.425, 7.4);
@@ -8144,15 +8276,27 @@ export class ChunkManager {
         frontBackWall.position.set(0, -3.6, 12.8);
 
         const ballast = new THREE.Mesh(trackBallastGeo, deepDarkMat);
-        ballast.position.set(0, est.trackY - 0.08, -0.5);
+        ballast.position.set(0, est.trackY - 0.20, -0.5);
         ballast.receiveShadow = true;
         stGroup.add(ballast);
 
-        for (let sx = -45.0; sx <= 45.0; sx += 2.0) {
+        for (let sx = -45.0; sx <= 45.0; sx += 1.5) {
           const sleeper = new THREE.Mesh(sleeperGeo, this.tunnelConcMat);
-          sleeper.position.set(sx, est.trackY + 0.07, 0);
+          sleeper.position.set(sx, est.trackY - 0.06, 0);
           stGroup.add(sleeper);
         }
+
+        // Twin gleaming continuous running steel rails (lz = ±0.92) + insulated third power rail (lz = -1.72)
+        for (const rSide of [-0.92, 0.92]) {
+          const railWeb = new THREE.Mesh(railWebGeo, this.railSteelMat);
+          railWeb.position.set(0, est.trackY + 0.06, rSide);
+          const railHead = new THREE.Mesh(railHeadGeo, subBrightRailMat);
+          railHead.position.set(0, est.trackY + 0.155, rSide);
+          stGroup.add(railWeb, railHead);
+        }
+        const powerRail = new THREE.Mesh(powerRailGeo, subPowerRailMat);
+        powerRail.position.set(0, est.trackY + 0.08, -1.72);
+        stGroup.add(powerRail);
 
         // Platform side end walls cover ONLY platform depth (lz in [2.2..12.8]), keeping train track corridors wide open!
         for (const ex of [-13.8, 13.8]) {
@@ -8198,28 +8342,30 @@ export class ChunkManager {
           r1.position.set(dir * 18.5, -0.35, -0.5);
           const r2 = new THREE.Mesh(tunRoofDeepGeo, pitchBlackMat);
           r2.position.set(dir * 34.8, -0.35, -0.5);
-          const blackFloorCap = new THREE.Mesh(darkEndWallGeo, pitchBlackMat);
-          blackFloorCap.rotation.x = Math.PI / 2;
-          blackFloorCap.scale.set(1, 0.88, 0.08);
-          blackFloorCap.position.set(dir * 41.2, est.trackY + 0.09, -0.5);
           // Pitch-black solid dead-end wall ("mentok gelap") at ±46m (1 full Metropolis block deep)
           const deadEnd = new THREE.Mesh(deadEndCurtainGeo, pitchBlackMat);
           deadEnd.position.set(dir * 46.0, -3.6, -0.5);
-          stGroup.add(r1, r2, blackFloorCap, deadEnd);
+          stGroup.add(r1, r2, deadEnd);
         }
 
         const subLampGeo = new THREE.BoxGeometry(4.2, 0.08, 0.8);
         const dimLampGeo = new THREE.BoxGeometry(2.8, 0.1, 0.55);
-        disposables.push(subLampGeo, dimLampGeo);
+        const pitLightGeo = new THREE.BoxGeometry(24.0, 0.08, 0.14);
+        disposables.push(subLampGeo, dimLampGeo, pitLightGeo);
         for (const lx of [-8.0, 0, 8.0]) {
           const lampA = new THREE.Mesh(subLampGeo, this.tunnelLightMat);
-          lampA.position.set(lx, -0.42, 4.5);
+          lampA.position.set(lx, -0.66, 4.5);
           stGroup.add(lampA);
         }
+        // Subtle under-platform-lip strip illuminating sleepers and twin rails clearly
+        const pitStrip = new THREE.Mesh(pitLightGeo, this.tunnelLightMat);
+        pitStrip.position.set(0, est.platformY - 0.18, 2.15);
+        stGroup.add(pitStrip);
+
         // Place deck lamps strictly outside stairwell shaft ([-4.2..+5.8]) and flush overhead lamps high under pavilion roof
         for (const lx of [-8.6, 9.2]) {
           const lampEdge = new THREE.Mesh(subLampGeo, this.tunnelLightMat);
-          lampEdge.position.set(lx, -0.42, 9.3);
+          lampEdge.position.set(lx, -0.66, 9.3);
           stGroup.add(lampEdge);
         }
         for (const lx of [-1.2, 3.0]) {
@@ -8235,36 +8381,52 @@ export class ChunkManager {
         }
         stGroup.add(plat, yellowWarn, frontBackWall);
 
-        const addDeckCap = (cxL: number, czL: number, wL: number, dL: number, yVal = -0.18, mat: THREE.Material = darkFloorMat) => {
-          const gCap = new THREE.BoxGeometry(wL, 0.38, dL);
+        const addSlab = (
+          cxL: number,
+          czL: number,
+          wL: number,
+          dL: number,
+          yCenter: number,
+          hL: number,
+          mat: THREE.Material
+        ) => {
+          const gCap = new THREE.BoxGeometry(wL, hL, dL);
           disposables.push(gCap);
           const mCap = new THREE.Mesh(gCap, mat);
-          mCap.position.set(cxL, yVal, czL);
+          mCap.position.set(cxL, yCenter, czL);
           mCap.receiveShadow = true;
           stGroup.add(mCap);
         };
-        // Underground ceiling segments at y = -0.18 (leaving stairwell hole lx in [-3.4..+5.0], lz in [7.4..11.2] open!)
-        addDeckCap(0, 2.3, 28.0, 10.2, -0.18);
-        addDeckCap(-8.7, 9.3, 10.6, 3.8, -0.18);
-        addDeckCap(9.5, 9.3, 9.0, 3.8, -0.18);
-        addDeckCap(0, 12.1, 28.0, 1.8, -0.18);
 
-        // Surface concrete & plaza collar slabs sealing terrain depression cleanly around stairwell curb
-        addDeckCap(0, -1.4, 24.0, 17.6, -0.14, this.shoulderMat);
-        addDeckCap(-9.7, 9.3, 12.6, 3.8, -0.14, this.shoulderMat);
-        addDeckCap(10.5, 9.3, 11.0, 3.8, -0.14, this.shoulderMat);
-        addDeckCap(0, 14.2, 24.0, 6.0, -0.14, this.shoulderMat);
+        // Underground concourse ceiling (y in [-0.62..-0.28], strictly below surface plaza with 18cm clearance!)
+        // Cut cleanly around stairwell shaft [-3.45..+5.05, 7.35..11.25] and elevator [-6.4..-4.0, 8.1..10.5]
+        addSlab(0, 2.0, 28.0, 10.7, -0.45, 0.34, darkFloorMat);
+        addSlab(-10.2, 9.3, 7.6, 3.9, -0.45, 0.34, darkFloorMat);
+        addSlab(9.525, 9.3, 8.95, 3.9, -0.45, 0.34, darkFloorMat);
+        addSlab(0, 12.125, 28.0, 1.75, -0.45, 0.34, darkFloorMat);
 
-        // 2) Descending Subway Staircase (lx = +5.0 -> -3.4, lz = 7.4..11.2, 26 steps from 0.02 down to -6.80)
+        // Compact Surface Plaza Collar (y in [-0.10..+0.08], clear of ALL surrounding Metropolis roads & below 0.14 sidewalks!)
+        // 4 non-overlapping strips around stairwell hole lx in [-3.45..+5.05], lz in [7.35..11.25]
+        addSlab(0, 2.675, 15.6, 9.35, -0.01, 0.18, this.shoulderMat);
+        addSlab(-5.625, 9.3, 4.35, 3.9, -0.01, 0.18, this.shoulderMat);
+        addSlab(6.425, 9.3, 2.75, 3.9, -0.01, 0.18, this.shoulderMat);
+        addSlab(0, 11.5, 15.6, 0.5, -0.01, 0.18, this.shoulderMat);
+
+        // Smooth finished vertical shaft walls lining stairwell opening from -6.80m up to -0.10m (zero Z-fighting!)
+        addSlab(0.8, 7.23, 8.74, 0.24, -3.45, 6.7, darkFloorMat);
+        addSlab(0.8, 11.37, 8.74, 0.24, -3.45, 6.7, darkFloorMat);
+        addSlab(-3.57, 9.3, 0.24, 3.9, -3.45, 6.7, darkFloorMat);
+
+        // 2) Descending Subway Staircase (lx = +5.0 -> -3.4, lz = 7.375..11.225, 26 steps from 0.08 down to -6.80)
         const stepCount = 26;
-        const subStepGeo = new THREE.BoxGeometry(0.4, 0.24, 3.5);
+        const subStepGeo = new THREE.BoxGeometry(0.42, 0.26, 3.85);
         disposables.push(subStepGeo);
         for (let si = 0; si < stepCount; si++) {
           const t = (si + 0.5) / stepCount;
           const sx = THREE.MathUtils.lerp(5.0, -3.4, t);
-          const sy = THREE.MathUtils.lerp(0.02, est.platformY, t);
+          const sy = THREE.MathUtils.lerp(0.08, est.platformY, t);
           const stp = new THREE.Mesh(subStepGeo, platMat);
-          stp.position.set(sx, sy - 0.12, 9.3);
+          stp.position.set(sx, sy - 0.13, 9.3);
           stGroup.add(stp);
         }
 
@@ -8278,19 +8440,19 @@ export class ChunkManager {
         for (const px of [-3.6, 0.8, 5.2]) {
           for (const pz of [7.2, 11.4]) {
             const post = new THREE.Mesh(pavPostGeo, this.frameWhiteMat);
-            post.position.set(px, 1.8, pz);
+            post.position.set(px, 1.88, pz);
             stGroup.add(post);
           }
         }
         const pavRoof = new THREE.Mesh(pavRoofGeo, cyanAccentMat);
-        pavRoof.position.set(0.8, 3.65, 9.3);
+        pavRoof.position.set(0.8, 3.72, 9.3);
         pavRoof.castShadow = true;
         const pavGlassN = new THREE.Mesh(pavSideGlassGeo, glassMat);
-        pavGlassN.position.set(0.8, 0.72, 7.25);
+        pavGlassN.position.set(0.8, 0.76, 7.25);
         const pavGlassS = new THREE.Mesh(pavSideGlassGeo, glassMat);
-        pavGlassS.position.set(0.8, 0.72, 11.35);
+        pavGlassS.position.set(0.8, 0.76, 11.35);
         const pavGlassW = new THREE.Mesh(pavBackGlassGeo, glassMat);
-        pavGlassW.position.set(-3.55, 1.2, 9.3);
+        pavGlassW.position.set(-3.55, 1.28, 9.3);
         stGroup.add(pavRoof, pavGlassN, pavGlassS, pavGlassW);
 
         const stSignMat = getBilingualSignMaterial(

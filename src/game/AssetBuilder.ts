@@ -10257,8 +10257,8 @@ export function createBusStopMesh(
     }
 
     // Yellow bus-bay stop curb line right outside shelter + crisp white dashed lane edge
-    const stopMark = new THREE.Mesh(new THREE.BoxGeometry(bayW - 0.8, 0.012, 0.16), yellowMat);
-    stopMark.position.set(0, bayTopY + 0.006, zFront + 0.28);
+    const stopMark = new THREE.Mesh(new THREE.BoxGeometry(bayW - 0.8, 0.02, 0.16), yellowMat);
+    stopMark.position.set(0, bayTopY + 0.012, zFront + 0.28);
     grp.add(stopMark);
 
     const dashZ = zFront + Math.min(bayDepth * 0.72, isTerminal ? 4.3 : 3.25);
@@ -10266,8 +10266,8 @@ export function createBusStopMesh(
     const dashSpan = bayW - 1.2;
     for (let i = 0; i < dashCount; i++) {
       const t = i / (dashCount - 1) - 0.5;
-      const dash = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.012, 0.16), whiteDashMat);
-      dash.position.set(t * dashSpan, bayTopY + 0.006, dashZ);
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.02, 0.16), whiteDashMat);
+      dash.position.set(t * dashSpan, bayTopY + 0.012, dashZ);
       grp.add(dash);
     }
   }
