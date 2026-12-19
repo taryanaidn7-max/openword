@@ -3335,7 +3335,7 @@ export function buildModularCharacter(
   fishingRod.position.set(0, -0.26, 0.12);
   fishingRod.visible = false;
   if (hasFishingRod) {
-    rightElbowPivot.add(fishingRod);
+    leftElbowPivot.add(fishingRod);
   }
 
   const bobber = new THREE.Mesh(

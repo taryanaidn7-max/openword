@@ -116,12 +116,12 @@ export function buildWorldPlayerRig(
 
   const extraDisposables: Array<THREE.BufferGeometry | THREE.Material> = [];
 
-  // Articulated 5-segment bendable fishing rod mounted to the right forearm / fist pivot
+  // Articulated 5-segment bendable fishing rod mounted to the character's right forearm/fist (-X side)
   const fishingRod = createBendableFishingRod(1.58, 1.0, extraDisposables);
-  fishingRod.position.set(0.02, -0.26, 0.02);
+  fishingRod.position.set(-0.02, -0.26, 0.02);
   fishingRod.visible = false;
   if (withFishingGear) {
-    baseRig.elbowRightPivot.add(fishingRod);
+    baseRig.elbowLeftPivot.add(fishingRod);
   }
 
   // Floating bobber placed in world space when fishing

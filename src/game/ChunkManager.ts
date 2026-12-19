@@ -5052,6 +5052,7 @@ export class ChunkManager {
           const maxCx = Math.floor(box.max.x / CHUNK_SIZE);
           const minCz = Math.floor(box.min.z / CHUNK_SIZE);
           const maxCz = Math.floor(box.max.z / CHUNK_SIZE);
+          if (this.isMobile) obj.castShadow = false;
           obj.matrixAutoUpdate = false;
           this.scene.add(obj);
           this.coreMultiChunkEntries.push({ obj, minCx, maxCx, minCz, maxCz, isWater });
@@ -5293,7 +5294,7 @@ export class ChunkManager {
     const centerZ = startZ + CHUNK_SIZE / 2;
 
     // 1. Smooth Infinite Terrain Mesh
-    const segs = this.isMobile ? 10 : 12;
+    const segs = this.isMobile ? 8 : 12;
     const terrainGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segs, segs);
     terrainGeo.rotateX(-Math.PI / 2);
 
@@ -5477,7 +5478,7 @@ export class ChunkManager {
     const nearbySeaLakes = getSeaLakesInBounds(centerX, centerZ, CHUNK_SIZE * 0.75);
     if (nearbySeaLakes.length > 0) {
       // Build chunk-clipped water mesh so huge 300m sea-lakes stay visible from ANY shoreline!
-      const wGrid = this.isMobile ? 8 : 10;
+      const wGrid = this.isMobile ? 6 : 10;
       const cellStep = CHUNK_SIZE / wGrid;
       const wPos: number[] = [];
       const wUvs: number[] = [];
@@ -8160,6 +8161,9 @@ export class ChunkManager {
 
     group.clear();
     for (const k of keptChildren) {
+      if (this.isMobile && (!dynamicRoots || !dynamicRoots.has(k))) {
+        k.castShadow = false;
+      }
       if (!dynamicRoots || !dynamicRoots.has(k)) {
         k.updateMatrix();
         k.matrixAutoUpdate = false;

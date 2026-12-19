@@ -157,6 +157,9 @@ const _worldRidePos = new THREE.Vector3();
 const _ferrisCabinPos = new THREE.Vector3();
 const _slidePos = new THREE.Vector3();
 const _slideTan = new THREE.Vector3();
+const _slideRight = new THREE.Vector3();
+const _slideUp = new THREE.Vector3();
+const _slideWorldUp = new THREE.Vector3(0, 1, 0);
 const _sitBox = new THREE.Box3();
 const _partBox = new THREE.Box3();
 const _partMat = new THREE.Matrix4();
@@ -418,6 +421,7 @@ export class GameEngine {
   private slideProgress = 0;
   private slideSpeed = 0;
   private slideCooldown = 0;
+  private slideSeatOffsetY = -0.92;
   private halfPipeS = 0;
   private halfPipeVel = 0;
   private halfPipeAirY = 0;
@@ -560,6 +564,8 @@ export class GameEngine {
   private avgFrameMs = 16.7;
   private perfAdjustTimer = 0;
   private isMobileDevice = false;
+  private waterWaveThrottle = 0;
+  private prevBulbNightFactor = -1;
 
   // Dynamic Weather System (Random Day/Night Rain & Snowfall in Snow Regions)
   private weatherMode: 'clear' | 'rain' = 'clear';
@@ -2760,9 +2766,12 @@ export class GameEngine {
       }
     })();
 
+    const isMobile = window.innerWidth < 900 || navigator.maxTouchPoints > 0;
+    this.isMobileDevice = isMobile;
+
     try {
       this.renderer = new THREE.WebGLRenderer({
-        antialias: !this.isSoftwareGl,
+        antialias: !this.isSoftwareGl && !isMobile,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -2772,14 +2781,14 @@ export class GameEngine {
       return;
     }
 
-    const isMobile = window.innerWidth < 900 || navigator.maxTouchPoints > 0;
-    this.isMobileDevice = isMobile;
     const maxDpr = this.isSoftwareGl
       ? 1
       : this.saveData.settings.graphicsQuality === 'low'
-      ? 1
+      ? isMobile
+        ? 0.78
+        : 1
       : isMobile
-      ? 1.25
+      ? 1.05
       : 1.5;
 
     this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
@@ -2791,14 +2800,14 @@ export class GameEngine {
     this.renderer.setSize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
     this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.saveData.settings.graphicsQuality !== 'low';
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = isMobile ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
 
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
-    this.baseFogDensity = isMobile ? 0.0052 : 0.0044;
+    this.baseFogDensity = isMobile ? 0.0054 : 0.0044;
     this.scene = new THREE.Scene();
     this.scene.background = _skyColor;
     this.scene.fog = new THREE.FogExp2(0x7dd3fc, this.baseFogDensity);
@@ -2807,7 +2816,7 @@ export class GameEngine {
       62,
       (this.container.clientWidth || window.innerWidth) / (this.container.clientHeight || window.innerHeight),
       0.06,
-      isMobile ? 210 : 275
+      isMobile ? 185 : 275
     );
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -2819,7 +2828,7 @@ export class GameEngine {
 
     const initQuality = this.saveData.settings.graphicsQuality;
     const shadowRes = initQuality === 'low' || isMobile ? 512 : initQuality === 'medium' ? 768 : 1024;
-    const shadowSpan = isMobile ? 64 : 76;
+    const shadowSpan = isMobile ? 48 : 76;
     this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.85);
     this.sunLight.position.set(65, 95, 45);
     this.sunLight.castShadow = !this.isSoftwareGl;
@@ -2829,7 +2838,7 @@ export class GameEngine {
     this.sunLight.shadow.camera.top = shadowSpan;
     this.sunLight.shadow.camera.bottom = -shadowSpan;
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 210;
+    this.sunLight.shadow.camera.far = isMobile ? 165 : 210;
     this.sunLight.shadow.bias = -0.0005;
     this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
@@ -5257,7 +5266,8 @@ export class GameEngine {
   }
 
   private getPopulationFraction(): number {
-    return THREE.MathUtils.clamp((this.saveData.settings.populationDensity ?? 60) / 100, 0, 1);
+    const base = THREE.MathUtils.clamp((this.saveData.settings.populationDensity ?? 60) / 100, 0, 1);
+    return this.isMobileDevice ? base * 0.78 : base;
   }
 
   private applyPopulationAndChunkVisibility() {
@@ -5321,18 +5331,18 @@ export class GameEngine {
       if (this.studioKeyLight) {
         this.studioKeyLight.castShadow = !this.isSoftwareGl && quality !== 'low';
       }
-      this.shadowUpdateInterval = quality === 'high' && !isMobile ? 2 : 3;
+      this.shadowUpdateInterval = isMobile ? (quality === 'high' ? 3 : 4) : quality === 'high' ? 2 : 3;
       const maxDpr =
         quality === 'low'
           ? isMobile
-            ? 0.85
+            ? 0.78
             : 1.0
           : quality === 'medium'
             ? isMobile
-              ? 1.1
+              ? 0.98
               : 1.25
             : isMobile
-              ? 1.3
+              ? 1.15
               : 1.65;
       this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
       this.renderer.setPixelRatio(this.currentPixelRatio);
@@ -5342,27 +5352,27 @@ export class GameEngine {
     this.baseFogDensity =
       quality === 'low'
         ? isMobile
-          ? 0.0068
+          ? 0.0072
           : 0.0058
         : quality === 'medium'
           ? isMobile
-            ? 0.0052
+            ? 0.0054
             : 0.0044
           : isMobile
-            ? 0.0042
+            ? 0.0044
             : 0.0035;
     if (this.camera) {
       this.camera.far =
         quality === 'low'
           ? isMobile
-            ? 165
+            ? 145
             : 195
           : quality === 'medium'
             ? isMobile
-              ? 215
+              ? 185
               : 265
             : isMobile
-              ? 250
+              ? 225
               : 320;
       this.camera.updateProjectionMatrix();
     }
@@ -6265,15 +6275,21 @@ export class GameEngine {
     rig.root.scale.setScalar((rig.root.userData.baseScale as number) || CHARACTER_WORLD_SCALE);
     rig.root.visible = !this.hideCharacter;
     rig.contactShadow.visible = false;
-    // Excited seated sliding pose: legs stretched forward, arms raised in joy!
-    rig.leftLegPivot.rotation.set(-1.35, 0, -0.06);
-    rig.rightLegPivot.rotation.set(-1.35, 0, 0.06);
-    rig.leftKneePivot.rotation.set(0.24, 0, 0);
-    rig.rightKneePivot.rotation.set(0.24, 0, 0);
-    rig.leftArmPivot.rotation.set(-2.25, 0, -0.34);
-    rig.rightArmPivot.rotation.set(-2.25, 0, 0.34);
+    rig.root.position.set(0, 0, 0);
+    rig.root.rotation.order = 'YXZ';
+    rig.root.rotation.set(0, 0, 0);
+    // Seated sliding pose: thighs flat along slide trough, knees lightly bent, torso slightly reclined, arms raised in joy!
+    rig.torso.rotation.set(-0.14, 0, 0);
+    rig.leftLegPivot.rotation.set(-1.52, 0, -0.05);
+    rig.rightLegPivot.rotation.set(-1.52, 0, 0.05);
+    rig.leftKneePivot.rotation.set(0.22, 0, 0);
+    rig.rightKneePivot.rotation.set(0.22, 0, 0);
+    rig.leftArmPivot.rotation.set(-2.22, 0, -0.34);
+    rig.rightArmPivot.rotation.set(-2.22, 0, 0.34);
     rig.leftElbowPivot.rotation.set(-0.25, 0, 0);
     rig.rightElbowPivot.rotation.set(-0.25, 0, 0);
+    this.alignRigSeatedBottomToLocalY(rig, 0.025, true);
+    this.slideSeatOffsetY = rig.root.position.y;
 
     soundSystem.playJump();
     this.showNotification('Meluncur di Perosotan Raksasa Berliku! Nikmati putarannya sampai bawah!');
@@ -6429,7 +6445,9 @@ export class GameEngine {
     rig.root.scale.setScalar((rig.root.userData.baseScale as number) || CHARACTER_WORLD_SCALE);
     rig.root.visible = !this.hideCharacter;
     rig.contactShadow.visible = true;
+    rig.root.rotation.order = 'XYZ';
     rig.root.rotation.set(0, this.playerYaw, 0);
+    rig.torso.rotation.set(0, 0, 0);
     rig.leftArmPivot.rotation.set(0, 0, 0);
     rig.rightArmPivot.rotation.set(0, 0, 0);
     rig.leftElbowPivot.rotation.set(0, 0, 0);
@@ -7859,10 +7877,11 @@ export class GameEngine {
       this.activeVehicle.speed = 0;
       this.playerRig.fishingRod.visible = true;
       this.playerRig.torso.rotation.x = 0;
-      this.playerRig.rightArmPivot.rotation.set(-0.42, -0.22, 0.12);
-      this.playerRig.rightElbowPivot.rotation.set(-0.82, 0, 0);
-      this.playerRig.leftArmPivot.rotation.set(-0.08, 0, -0.16);
-      this.playerRig.leftElbowPivot.rotation.set(-0.18, 0, 0);
+      // True right arm (-X = leftArmPivot) holds the rod; true left arm (+X = rightArmPivot) rests at side
+      this.playerRig.leftArmPivot.rotation.set(-0.42, 0.22, -0.12);
+      this.playerRig.leftElbowPivot.rotation.set(-0.82, 0, 0);
+      this.playerRig.rightArmPivot.rotation.set(-0.08, 0, 0.16);
+      this.playerRig.rightElbowPivot.rotation.set(-0.18, 0, 0);
       const waitTheta = Math.PI / 2 - THREE.MathUtils.degToRad(10);
       this.playerRig.fishingRod.rotation.set(
         waitTheta - (-0.42 - 0.82 + Math.PI * 0.34),
@@ -7876,10 +7895,11 @@ export class GameEngine {
       this.playerRig.root.rotation.y = this.playerYaw;
       this.playerRig.fishingRod.visible = true;
       this.playerRig.torso.rotation.x = 0;
-      this.playerRig.rightArmPivot.rotation.set(-0.36, -0.05, 0.12);
-      this.playerRig.rightElbowPivot.rotation.set(-0.78, 0, 0);
-      this.playerRig.leftArmPivot.rotation.set(-0.08, 0, -0.16);
-      this.playerRig.leftElbowPivot.rotation.set(-0.18, 0, 0);
+      // True right arm (-X = leftArmPivot) holds the rod; true left arm (+X = rightArmPivot) rests at side
+      this.playerRig.leftArmPivot.rotation.set(-0.36, 0.05, -0.12);
+      this.playerRig.leftElbowPivot.rotation.set(-0.78, 0, 0);
+      this.playerRig.rightArmPivot.rotation.set(-0.08, 0, 0.16);
+      this.playerRig.rightElbowPivot.rotation.set(-0.18, 0, 0);
       const waitTheta = Math.PI / 2 - THREE.MathUtils.degToRad(10);
       this.playerRig.fishingRod.rotation.set(
         waitTheta - (-0.36 - 0.78 + Math.PI * 0.34),
@@ -9979,6 +9999,10 @@ export class GameEngine {
           ped.rig.root.visible = false;
           continue;
         }
+        if (this.isMobileDevice && Math.hypot(ped.x - this.playerPos.x, ped.z - this.playerPos.z) > 90) {
+          ped.rig.root.visible = false;
+          continue;
+        }
 
         const span = ped.patrolSpan ?? 15;
         ped.patrolOffset = (ped.patrolOffset ?? 0) + ped.dir * ped.speed * dt;
@@ -9997,6 +10021,10 @@ export class GameEngine {
         ped.rig.root.visible = true;
       } else {
         if (!cm.isCoordInActiveChunk(ped.x, ped.z, 0)) {
+          ped.rig.root.visible = false;
+          continue;
+        }
+        if (this.isMobileDevice && Math.hypot(ped.x - this.playerPos.x, ped.z - this.playerPos.z) > 90) {
           ped.rig.root.visible = false;
           continue;
         }
@@ -10312,7 +10340,10 @@ export class GameEngine {
           }
         }
 
-        const isVisible = cm.isCoordInActiveChunk(pos.x, pos.z, 0) && (!car.isMetroRush || isCoordInMetro(pos.x, pos.z));
+        const isVisible =
+          cm.isCoordInActiveChunk(pos.x, pos.z, 0) &&
+          (!car.isMetroRush || isCoordInMetro(pos.x, pos.z)) &&
+          (!this.isMobileDevice || distToPlayer <= 120);
         car.vehicle.group.visible = isVisible;
         if (!isVisible) continue;
 
@@ -10561,7 +10592,8 @@ export class GameEngine {
       }
 
       // Core City Closed-Loop Circuit Following (chunk-gated — skipped completely when outside active chunks!)
-      const coreInChunk = cm.isCoordInActiveChunk(pos.x, pos.z, 0);
+      const coreInChunk =
+        cm.isCoordInActiveChunk(pos.x, pos.z, 0) && (!this.isMobileDevice || distToPlayer <= 120);
       car.vehicle.group.visible = coreInChunk;
       if (!coreInChunk) continue;
 
@@ -10735,8 +10767,12 @@ export class GameEngine {
   private updateWildlifeAndRides(dt: number, elapsed: number) {
     // 1. Animate ALL Active Taman Wahana Rekreasi Rides (Core City + every procedural outer city!)
     const parks = this.world.getAllActiveAmusementParks();
+    const parkAnimRange = this.isMobileDevice ? 135 : 195;
     for (let p = 0; p < parks.length; p++) {
       const ap = parks[p];
+      if (Math.hypot(ap.worldOrigin.x - this.playerPos.x, ap.worldOrigin.z - this.playerPos.z) > parkAnimRange) {
+        continue;
+      }
       ap.ferrisWheelHub.rotation.z += dt * 0.24;
       const hubAngle = ap.ferrisWheelHub.rotation.z;
       for (let i = 0; i < ap.ferrisCabins.length; i++) {
@@ -10794,14 +10830,26 @@ export class GameEngine {
         this.slideSpeed = Math.min(0.24, this.slideSpeed + dt * 0.115);
         this.slideProgress = Math.min(1.0, this.slideProgress + this.slideSpeed * dt);
         this.slideCurve.getPoint(this.slideProgress, _slidePos);
-        this.slideCurve.getTangent(this.slideProgress, _slideTan);
+        this.slideCurve.getTangent(this.slideProgress, _slideTan).normalize();
 
         const yaw = Math.atan2(_slideTan.x, _slideTan.z);
+        const horizLen = Math.hypot(_slideTan.x, _slideTan.z);
+        const slopePitch = Math.atan2(-_slideTan.y, horizLen);
+        _slideRight.crossVectors(_slideTan, _slideWorldUp);
+        if (_slideRight.lengthSq() < 1e-4) _slideRight.set(1, 0, 0);
+        _slideRight.normalize();
+        _slideUp.crossVectors(_slideRight, _slideTan).normalize();
+
         this.playerYaw = yaw;
-        this.playerPos.set(_slidePos.x, _slidePos.y + 0.18, _slidePos.z);
-        this.playerRig.root.position.copy(this.playerPos);
-        // Playful banking lean into the winding spiral turns
-        this.playerRig.root.rotation.set(0.24, yaw, Math.sin(this.slideProgress * Math.PI * 5.0) * 0.22);
+        this.playerPos.copy(_slidePos);
+        this.playerRig.root.position.set(
+          _slidePos.x + _slideUp.x * this.slideSeatOffsetY,
+          _slidePos.y + _slideUp.y * this.slideSeatOffsetY,
+          _slidePos.z + _slideUp.z * this.slideSeatOffsetY
+        );
+        // Align character's seated hips/butt flush onto the sloped slide trough + subtle curve bank
+        this.playerRig.root.rotation.order = 'YXZ';
+        this.playerRig.root.rotation.set(slopePitch, yaw, Math.sin(this.slideProgress * Math.PI * 5.0) * 0.14);
 
         if (!this.hideCharacter) {
           let diff = yaw - this.camYaw;
@@ -11008,47 +11056,47 @@ export class GameEngine {
       this.playerRig.bobber.visible = true;
       this.playerRig.bobber.position.copy(this.fishingBobberPos);
 
-      // Held calmly in right hand while left hand rests naturally at side
+      // Held calmly in true right hand (-X = leftArmPivot) while true left hand (+X = rightArmPivot) rests naturally
       const armBaseX = fromBoat ? -0.42 : -0.36;
-      const armBaseY = fromBoat ? -0.22 : -0.05;
+      const armBaseY = fromBoat ? 0.22 : 0.05;
       this.playerRig.torso.rotation.x = THREE.MathUtils.damp(this.playerRig.torso.rotation.x, 0, 8, dt);
-      this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(
-        this.playerRig.rightArmPivot.rotation.x,
+      this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(
+        this.playerRig.leftArmPivot.rotation.x,
         armBaseX + Math.sin(elapsed * 1.8) * 0.02,
         6,
         dt
       );
-      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(
-        this.playerRig.rightArmPivot.rotation.y,
+      this.playerRig.leftArmPivot.rotation.y = THREE.MathUtils.damp(
+        this.playerRig.leftArmPivot.rotation.y,
         armBaseY,
         6,
         dt
       );
-      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(
-        this.playerRig.rightArmPivot.rotation.z,
-        0.12,
+      this.playerRig.leftArmPivot.rotation.z = THREE.MathUtils.damp(
+        this.playerRig.leftArmPivot.rotation.z,
+        -0.12,
         6,
         dt
       );
-      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(
-        this.playerRig.rightElbowPivot.rotation.x,
+      this.playerRig.leftElbowPivot.rotation.x = THREE.MathUtils.damp(
+        this.playerRig.leftElbowPivot.rotation.x,
         fromBoat ? -0.82 : -0.78,
         6,
         dt
       );
-      // Left arm rests relaxed while waiting (right-hand cast/hold)
-      this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.x, -0.08, 6, dt);
-      this.playerRig.leftArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.y, 0, 6, dt);
-      this.playerRig.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.z, -0.16, 6, dt);
-      this.playerRig.leftElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbowPivot.rotation.x, -0.18, 6, dt);
+      // True left arm rests relaxed while waiting (right-hand cast/hold)
+      this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, -0.08, 6, dt);
+      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.y, 0, 6, dt);
+      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.z, 0.16, 6, dt);
+      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, -0.18, 6, dt);
 
       // Rod points forward and slightly upward (~10 degrees above horizontal)
       const waitElevDeg = 10 + Math.sin(elapsed * 2.1) * 0.6;
       const waitTargetTheta = Math.PI / 2 - THREE.MathUtils.degToRad(waitElevDeg);
       const waitArmSumX =
         this.playerRig.torso.rotation.x +
-        this.playerRig.rightArmPivot.rotation.x +
-        this.playerRig.rightElbowPivot.rotation.x +
+        this.playerRig.leftArmPivot.rotation.x +
+        this.playerRig.leftElbowPivot.rotation.x +
         Math.PI * 0.34;
       this.playerRig.fishingRod.rotation.set(waitTargetTheta - waitArmSumX, 0, 0);
 
@@ -11144,71 +11192,72 @@ export class GameEngine {
       this.playerRig.bobber.visible = true;
       this.playerRig.bobber.position.set(bobDrawX, bobDrawY, bobDrawZ);
 
-      // 4. Two-handed rod pull pose & rod lifted between 45-80 degrees against the fish!
+      // 4. Two-handed rod pull pose (true right hand holds handle, left hand assists) & rod pumped between 60-100 degrees!
       const dx = bobDrawX - actorPos.x;
       const dz = bobDrawZ - actorPos.z;
       const horizLen = Math.max(0.2, Math.hypot(dx, dz));
       const rightX = Math.cos(this.playerYaw);
       const rightZ = -Math.sin(this.playerYaw);
       const lateralDot = (dx * rightX + dz * rightZ) / horizLen;
-      const rodSwivelY = THREE.MathUtils.clamp(-lateralDot * 0.42, -0.38, 0.38) + (fromBoat ? -0.18 : 0);
+      const rodSwivelY = THREE.MathUtils.clamp(lateralDot * 0.38, -0.35, 0.35) + (fromBoat ? 0.16 : 0);
 
       const tensionNorm = THREE.MathUtils.clamp(this.fishingTension / 100, 0, 1);
+      const pumpWave = 0.5 + 0.5 * Math.sin(elapsed * (this.fishingPullHeld ? 5.2 : 3.0));
       const targetArmX = this.fishingPullHeld
-        ? -0.98 - tensionNorm * 0.24 + Math.sin(elapsed * 18) * 0.05
-        : -0.72 + Math.sin(elapsed * 14) * 0.06;
+        ? -1.06 - tensionNorm * 0.22 - pumpWave * 0.16
+        : -0.82 - pumpWave * 0.10;
       const targetElbowX = this.fishingPullHeld
-        ? -0.82 - tensionNorm * 0.16
-        : -0.68 + Math.sin(elapsed * 15) * 0.05;
+        ? -0.86 - tensionNorm * 0.16 - pumpWave * 0.08
+        : -0.72 + Math.sin(elapsed * 14) * 0.05;
 
       // Slight lean back while pulling with both hands
       this.playerRig.torso.rotation.x = THREE.MathUtils.damp(
         this.playerRig.torso.rotation.x,
-        this.fishingPullHeld ? -0.14 - tensionNorm * 0.06 : -0.05,
+        this.fishingPullHeld ? -0.16 - tensionNorm * 0.08 - pumpWave * 0.05 : -0.06,
         8,
         dt
       );
 
-      // Right arm holds the rod handle pulled slightly inward toward body center
-      this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, targetArmX, 11, dt);
-      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.y, rodSwivelY - 0.14, 9, dt);
-      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(
-        this.playerRig.rightArmPivot.rotation.z,
-        -0.08 + lateralDot * 0.16,
-        9,
-        dt
-      );
-      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, targetElbowX, 11, dt);
-
-      // Left arm reaches forward & inward to grip and pull the rod shaft with both hands!
-      this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.x, targetArmX - 0.12, 11, dt);
-      this.playerRig.leftArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.y, rodSwivelY + 0.44, 9, dt);
+      // True right arm (-X = leftArmPivot) holds the rod handle pulled slightly inward toward body center
+      this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.x, targetArmX, 11, dt);
+      this.playerRig.leftArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.y, rodSwivelY + 0.14, 9, dt);
       this.playerRig.leftArmPivot.rotation.z = THREE.MathUtils.damp(
         this.playerRig.leftArmPivot.rotation.z,
-        0.36 + lateralDot * 0.12,
+        0.08 + lateralDot * 0.16,
         9,
         dt
       );
-      this.playerRig.leftElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbowPivot.rotation.x, targetElbowX - 0.18, 11, dt);
+      this.playerRig.leftElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbowPivot.rotation.x, targetElbowX, 11, dt);
 
-      // Lift rod between 45° and 80° above horizontal while fighting/pulling
+      // True left arm (+X = rightArmPivot) reaches forward & inward to grip and pull the rod shaft with both hands!
+      this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, targetArmX - 0.12, 11, dt);
+      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.y, rodSwivelY - 0.44, 9, dt);
+      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(
+        this.playerRig.rightArmPivot.rotation.z,
+        -0.36 + lateralDot * 0.12,
+        9,
+        dt
+      );
+      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, targetElbowX - 0.18, 11, dt);
+
+      // Move & lift rod smoothly between 60° and 100° while fighting/pulling the fish!
       const pullElevDeg = this.fishingPullHeld
-        ? THREE.MathUtils.clamp(58 + tensionNorm * 19 + Math.sin(elapsed * 14) * 3, 45, 80)
-        : THREE.MathUtils.clamp(47 + Math.sin(elapsed * 10) * 2.5, 45, 55);
+        ? THREE.MathUtils.clamp(68 + tensionNorm * 20 + pumpWave * 12, 60, 100)
+        : THREE.MathUtils.clamp(60 + pumpWave * 16 + (isSurging ? 6 : 0), 60, 84);
       const pullTargetTheta = Math.PI / 2 - THREE.MathUtils.degToRad(pullElevDeg);
       const pullArmSumX =
         this.playerRig.torso.rotation.x +
-        this.playerRig.rightArmPivot.rotation.x +
-        this.playerRig.rightElbowPivot.rotation.x +
+        this.playerRig.leftArmPivot.rotation.x +
+        this.playerRig.leftElbowPivot.rotation.x +
         Math.PI * 0.34;
       this.playerRig.fishingRod.rotation.set(pullTargetTheta - pullArmSumX, 0, 0);
 
-      // 4b. Bend the flexible rod tip into a deep curved fighting arch (melengkung) when fighting the fish!
-      const sizeBendBonus = (sizeResist - 0.85) * 0.45; // Bigger fish bend the rod tip even deeper!
+      // 4b. Bend the flexible rod tip into a deep curved fighting arch (melengkung) when pulling the fish!
+      const sizeBendBonus = (sizeResist - 0.85) * 0.45;
       const tipTremble = Math.sin(elapsed * 30) * (this.fishingPullHeld ? 0.09 + tensionNorm * 0.08 : 0.05);
       const targetBendFwd = this.fishingPullHeld
-        ? 1.24 + tensionNorm * 0.56 + (isSurging ? 0.24 : 0) + sizeBendBonus + tipTremble
-        : 0.72 + (isSurging ? 0.32 : 0) + sizeBendBonus * 0.6 + tipTremble;
+        ? 1.35 + tensionNorm * 0.58 + (isSurging ? 0.25 : 0) + sizeBendBonus + tipTremble
+        : 0.92 + (isSurging ? 0.32 : 0) + sizeBendBonus * 0.6 + tipTremble;
       const targetBendSide = -lateralDot * (this.fishingPullHeld ? 0.58 + tensionNorm * 0.32 : 0.36);
 
       this.fishingRodBendForward = THREE.MathUtils.damp(this.fishingRodBendForward, targetBendFwd, 12, dt);
@@ -11248,24 +11297,24 @@ export class GameEngine {
       this.fishingCatchAnimTimer += dt;
       const t = this.fishingCatchAnimTimer;
 
-      // Character raises fishing rod proudly with right hand to showcase the hooked fish!
+      // Character raises fishing rod proudly with true right hand (-X = leftArmPivot) to showcase the hooked fish!
       const raiseArmX = fromBoat ? -1.12 : -1.18;
-      const raiseArmY = fromBoat ? -0.18 : 0.08;
+      const raiseArmY = fromBoat ? 0.18 : -0.08;
       this.playerRig.torso.rotation.x = THREE.MathUtils.damp(this.playerRig.torso.rotation.x, 0, 8, dt);
-      this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, raiseArmX, 8.5, dt);
-      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.y, raiseArmY, 8.5, dt);
-      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.z, 0.14, 8.5, dt);
-      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, -0.52, 8.5, dt);
-      this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.x, -0.08, 8.5, dt);
-      this.playerRig.leftArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.y, 0, 8.5, dt);
-      this.playerRig.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.z, -0.16, 8.5, dt);
-      this.playerRig.leftElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbowPivot.rotation.x, -0.18, 8.5, dt);
+      this.playerRig.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.x, raiseArmX, 8.5, dt);
+      this.playerRig.leftArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.y, raiseArmY, 8.5, dt);
+      this.playerRig.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.leftArmPivot.rotation.z, -0.14, 8.5, dt);
+      this.playerRig.leftElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbowPivot.rotation.x, -0.52, 8.5, dt);
+      this.playerRig.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.x, -0.08, 8.5, dt);
+      this.playerRig.rightArmPivot.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.y, 0, 8.5, dt);
+      this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.z, 0.16, 8.5, dt);
+      this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, -0.18, 8.5, dt);
 
       const caughtTargetTheta = Math.PI / 2 - THREE.MathUtils.degToRad(68);
       const caughtArmSumX =
         this.playerRig.torso.rotation.x +
-        this.playerRig.rightArmPivot.rotation.x +
-        this.playerRig.rightElbowPivot.rotation.x +
+        this.playerRig.leftArmPivot.rotation.x +
+        this.playerRig.leftElbowPivot.rotation.x +
         Math.PI * 0.34;
       this.playerRig.fishingRod.rotation.set(caughtTargetTheta - caughtArmSumX, 0, 0);
 
@@ -11349,7 +11398,10 @@ export class GameEngine {
   private updateDayNightAndWater(dt: number, elapsed: number) {
     this.elapsedTime = elapsed;
     if (this.world.chunkManager.hasVisibleWater()) {
-      updateWaterWaves(elapsed);
+      this.waterWaveThrottle++;
+      if (!this.isMobileDevice || (this.waterWaveThrottle & 1) === 0) {
+        updateWaterWaves(elapsed);
+      }
     }
     this.updateFishingVisualsFrame(dt, elapsed);
 
@@ -11433,9 +11485,12 @@ export class GameEngine {
     updateStreetLampGlowEffects(nightFactor, this.saveData.settings.graphicsQuality);
     updateNightLandmarkLights(nightFactor, elapsed);
 
-    const bulbIntensity = THREE.MathUtils.lerp(0.18, 3.0, nightFactor);
-    for (let i = 0; i < this.world.streetLightBulbs.length; i++) {
-      this.world.streetLightBulbs[i].emissiveIntensity = bulbIntensity;
+    if (Math.abs(nightFactor - this.prevBulbNightFactor) >= 0.015) {
+      this.prevBulbNightFactor = nightFactor;
+      const bulbIntensity = THREE.MathUtils.lerp(0.18, 3.0, nightFactor);
+      for (let i = 0; i < this.world.streetLightBulbs.length; i++) {
+        this.world.streetLightBulbs[i].emissiveIntensity = bulbIntensity;
+      }
     }
 
     const isNight = hour < 6.2 || hour > 18.2;
@@ -12202,7 +12257,7 @@ export class GameEngine {
     this.promptCheckTimer = 0;
 
     // Distance-cull distant parked playable vehicles so they consume zero GPU draw calls
-    const cullSq = this.isMobileDevice ? 165 * 165 : 220 * 220;
+    const cullSq = this.isMobileDevice ? 115 * 115 : 220 * 220;
     for (let i = 0; i < this.vehicles.length; i++) {
       const veh = this.vehicles[i];
       if (veh === this.activeVehicle || veh.isNpcTraffic) continue;
@@ -12541,17 +12596,19 @@ export class GameEngine {
 
       // Adaptive performance guard: smoothly dial down DPR/shadow cadence on slow GPUs so game stays lag-free
       if (!this.isSoftwareGl && this.hudState.started && !this.hudState.paused && rawDt < 0.25) {
-        this.avgFrameMs = this.avgFrameMs * 0.92 + rawDt * 1000 * 0.08;
+        this.avgFrameMs = this.avgFrameMs * 0.90 + rawDt * 1000 * 0.10;
         this.perfAdjustTimer += dt;
-        if (this.perfAdjustTimer >= 1.8) {
+        if (this.perfAdjustTimer >= 1.2) {
           this.perfAdjustTimer = 0;
           const minShadowInterval =
             this.isMobileDevice || this.saveData.settings.graphicsQuality !== 'high' ? 3 : 2;
-          if (this.avgFrameMs > 30 && this.currentPixelRatio > 0.85) {
-            this.currentPixelRatio = Math.max(0.85, Number((this.currentPixelRatio - 0.15).toFixed(2)));
+          const minAdaptiveDpr = this.isMobileDevice ? 0.72 : 0.85;
+          const maxShadowInterval = this.isMobileDevice ? 5 : 4;
+          if (this.avgFrameMs > 25 && this.currentPixelRatio > minAdaptiveDpr) {
+            this.currentPixelRatio = Math.max(minAdaptiveDpr, Number((this.currentPixelRatio - 0.12).toFixed(2)));
             this.renderer.setPixelRatio(this.currentPixelRatio);
-            this.shadowUpdateInterval = Math.min(4, this.shadowUpdateInterval + 1);
-          } else if (this.avgFrameMs < 19 && this.shadowUpdateInterval > minShadowInterval) {
+            this.shadowUpdateInterval = Math.min(maxShadowInterval, this.shadowUpdateInterval + 1);
+          } else if (this.avgFrameMs < 18 && this.shadowUpdateInterval > minShadowInterval) {
             this.shadowUpdateInterval -= 1;
           }
         }
