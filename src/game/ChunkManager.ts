@@ -4766,6 +4766,69 @@ export function isBlockedByAnyBusStop(px: number, pz: number): boolean {
   return false;
 }
 
+function isPointNearAnyBusStop(px: number, pz: number): boolean {
+  if (isBlockedByAnyBusStop(px, pz)) return true;
+  for (let i = 0; i < CORE_BUS_DESTINATIONS.length; i++) {
+    const dest = CORE_BUS_DESTINATIONS[i];
+    const shelterClear = dest.isTerminal ? 12.5 : 10.5;
+    if (
+      Math.hypot(px - dest.x, pz - dest.z) < shelterClear ||
+      Math.hypot(px - dest.busX, pz - dest.busZ) < 9.2
+    ) {
+      return true;
+    }
+  }
+  const { mx, mz } = getMacroCellCoords(px, pz);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const dyn = getDynamicBusStopForCell(mx + dx, mz + dz);
+      if (!dyn) continue;
+      const shelterClear = dyn.isTerminal ? 12.5 : 10.5;
+      if (
+        Math.hypot(px - dyn.x, pz - dyn.z) < shelterClear ||
+        Math.hypot(px - dyn.busX, pz - dyn.busZ) < 9.2
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isPointNearCoreCityRoad(x: number, z: number, margin = 3.2): boolean {
+  if (x < -172 || x > 172 || z < -172 || z > 370) return false;
+  const halfClear = 7.3 + margin;
+
+  // North-South Core Avenues (X = -105, -40, 0, 40, 105)
+  if (z >= -112 - margin && z <= 112 + margin) {
+    for (const rx of [-105, -40, 0, 40, 105]) {
+      if (Math.abs(x - rx) <= halfClear) return true;
+    }
+  }
+  // East-West Core Avenues (Z = -105, -40, 40, 105)
+  if (x >= -112 - margin && x <= 112 + margin) {
+    for (const rz of [-105, -40, 40, 105]) {
+      if (Math.abs(z - rz) <= halfClear) return true;
+    }
+  }
+  // Core Center East-West Avenue (Z = 0, X = -112 .. 82)
+  if (x >= -112 - margin && x <= 82 + margin && Math.abs(z) <= halfClear) return true;
+  // West Mountain Tunnel & Connector (X = -168..-105, Z = 0)
+  if (x >= -168 && x <= -105 && Math.abs(z) <= 10.2 + margin) return true;
+  // North Express Tunnel & Connector (X = 0, Z = -168..-105) including earthen mound flanks
+  if (z >= -168 && z <= -105 && Math.abs(x) <= 12.5 + margin) return true;
+  // East River Bridge & Connector (X = 105..168, Z = -105)
+  if (x >= 105 && x <= 168 && Math.abs(z + 105) <= 9.0 + margin) return true;
+  // Grand Bridge & South Lake Approach (X = 0, Z = 105..365)
+  if (z >= 105 && z <= 365 && Math.abs(x) <= 11.0 + margin) return true;
+  // Dark Valley Underground Box Tunnel Ramp (X = -168..-106, Z = 58..86)
+  if (x >= -168 && x <= -106 && z >= 58 && z <= 86) return true;
+  // Core City Regular Railway Straightaway (Z = -70)
+  if (x >= -172 && x <= 172 && Math.abs(z + 70) <= 6.5 + margin) return true;
+
+  return false;
+}
+
 function getCoreCityRoadSurfaceHeight(x: number, z: number): number {
   if (x < -162 || x > 162 || z < -162 || z > 115) return 0;
 
@@ -5361,6 +5424,7 @@ export class ChunkManager {
   private attachedCoreKeys = new Set<string>();
   private coreMultiChunkEntries: CoreMultiChunkEntry[] = [];
   private coreWaterChunks = new Set<string>();
+  private coreExclusionBoxes: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
   private hasVisibleWaterFlag = true;
   private lastPlayerChunkX = Number.NaN;
   private lastPlayerChunkZ = Number.NaN;
@@ -5580,7 +5644,25 @@ export class ChunkManager {
    * roads, lamps, water, and dynamic landmark groups into 64x64m chunks and merges static
    * geometry per material + foliage tier so Core City streams in/out just like outer chunks.
    */
-  public ingestCoreWorld(coreGroup: THREE.Group, dynamicRoots: Set<THREE.Object3D>): void {
+  public ingestCoreWorld(
+    coreGroup: THREE.Group,
+    dynamicRoots: Set<THREE.Object3D>,
+    coreColliders: ColliderBox[] = [],
+    coreWalkables: WalkableSurface[] = []
+  ): void {
+    this.coreExclusionBoxes = [
+      // Core City Elevated Express Station (hs_core) platform, stairs, lobby pad & elevator tower
+      { minX: -87.5, maxX: -43.5, minZ: -95.5, maxZ: -72.0 },
+    ];
+    for (let i = 0; i < coreColliders.length; i++) {
+      const c = coreColliders[i];
+      this.coreExclusionBoxes.push({ minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ });
+    }
+    for (let i = 0; i < coreWalkables.length; i++) {
+      const w = coreWalkables[i];
+      this.coreExclusionBoxes.push({ minX: w.minX, maxX: w.maxX, minZ: w.minZ, maxZ: w.maxZ });
+    }
+
     coreGroup.updateMatrixWorld(true);
 
     const staging = new Map<string, THREE.Group>();
@@ -7264,7 +7346,10 @@ export class ChunkManager {
         if (
           yM > 0.85 &&
           getInterCityRiverDepth(midX, midZ) < 0.28 &&
-          getSmallCityRiverInfo(midX, midZ).depth < 0.14
+          getSmallCityRiverInfo(midX, midZ).depth < 0.14 &&
+          !isPointNearCoreCityRoad(midX, midZ, 2.0) &&
+          !isPointNearAnyBusStop(midX, midZ) &&
+          getProceduralRoadAndLakeMask(midX, midZ).roadDist > 10.5
         ) {
           const pierH = yM + 0.4;
           const rPierGeo = new THREE.BoxGeometry(3.4, pierH, 0.95);
@@ -7388,28 +7473,7 @@ export class ChunkManager {
             parapet.position.set(sx, 0.2, 0);
             segGrp.add(parapet);
           }
-
-          // Concrete support piers grounded cleanly underneath the elevated viaduct (skipping Core City roads & water!)
-          const gHeight = Math.max(0, getTerrainHeight(midX, midZ));
-          const inCoreRoadX =
-            Math.abs(midZ + 88) < 4 &&
-            (Math.abs(midX) < 12 || Math.abs(midX + 40) < 11 || Math.abs(midX - 40) < 11 || Math.abs(midX + 105) < 11);
-          const pierClear =
-            i % 2 === 0 &&
-            !inCoreRoadX &&
-            yM - gHeight > 2.2 &&
-            getInterCityRiverDepth(midX, midZ) < 0.18 &&
-            getSmallCityRiverInfo(midX, midZ).depth < 0.12 &&
-            getProceduralRoadAndLakeMask(midX, midZ).roadDist > 9.5;
-          if (pierClear) {
-            const pierH = Math.max(1.2, yM - gHeight + 0.3);
-            const pierGeo = new THREE.BoxGeometry(2.6, pierH, 1.35);
-            disposables.push(pierGeo);
-            const pier = new THREE.Mesh(pierGeo, this.tunnelConcMat);
-            pier.position.set(midX, (yM - 0.42) - pierH * 0.5, midZ);
-            pier.rotation.y = angle;
-            group.add(pier);
-          }
+          // Viaduct support piers are placed in section 5b (uniform spacing + full obstacle clearance after buildings/bus stops/vehicles).
         }
         group.add(segGrp);
       }
@@ -9886,6 +9950,236 @@ export class ChunkManager {
           }
           builtCount++;
         }
+      }
+    }
+
+    // 5b. Obstacle-Free Express Railway Viaduct Support Piers
+    // Placed AFTER all chunk buildings, bus stops, shops, landmarks, walkables & parked vehicles
+    // with uniform ~34m spacing and strict multi-point clearance against every road, halte, building, station, water & prop.
+    if (
+      endX >= EXPRESS_RAIL_BOUNDS.minX - 24 &&
+      startX <= EXPRESS_RAIL_BOUNDS.maxX + 24 &&
+      endZ >= EXPRESS_RAIL_BOUNDS.minZ - 24 &&
+      startZ <= EXPRESS_RAIL_BOUNDS.maxZ + 24
+    ) {
+      const PIER_STEP = 34;
+      const PIER_W = 1.9;
+      const PIER_D = 1.15;
+      const placedPiers: { x: number; z: number }[] = [];
+
+      const isExpressPierPointClear = (wx: number, wz: number): boolean => {
+        // 1. Core City roads, sidewalks, tunnels & regular railway corridor
+        if (isPointNearCoreCityRoad(wx, wz, 3.2)) return false;
+
+        // 2. All Bus Stops, Terminals & Bus Bays (Core + Outer + Dynamic)
+        if (isPointNearAnyBusStop(wx, wz)) return false;
+
+        // 3. All Procedural Roads, Bridges, Metro Streets & Water Bodies
+        const mask = getProceduralRoadAndLakeMask(wx, wz);
+        if (mask.roadDist < 12.2 || mask.lakeDepth > 0.03) return false;
+        if (getWaterSurfaceAndDepth(wx, wz).inWater) return false;
+        if (getInterCityRiverDepth(wx, wz) > 0.06) return false;
+        if (getSmallCityRiverInfo(wx, wz).depth > 0.06) return false;
+        if (getSeaLakeInfo(wx, wz).waterDepth > 0.03) return false;
+
+        // 4. Regular Railway, Stations, Monorail Towers, Express Stations & Tunnel Portals
+        if (getMinDistToRailLoop(wx, wz) < 10.5) return false;
+        for (let ti = 0; ti < TRAIN_STATIONS.length; ti++) {
+          if (Math.hypot(wx - TRAIN_STATIONS[ti].x, wz - TRAIN_STATIONS[ti].z) < 22.0) return false;
+        }
+        for (let ci = 0; ci < CABLE_CAR_TOWERS.length; ci++) {
+          const ct = CABLE_CAR_TOWERS[ci];
+          if (Math.hypot(wx - ct.x, wz - ct.z) < (ct.isStation ? 18.5 : 7.5)) return false;
+        }
+        for (let ei = 0; ei < EXPRESS_RAIL_STATIONS.length; ei++) {
+          const est = EXPRESS_RAIL_STATIONS[ei];
+          if (est.isUnderground) {
+            if (Math.hypot(wx - est.x, wz - est.z) < 26.0) return false;
+          } else if (Math.abs(wx - est.x) < 24.5 && Math.abs(wz - est.z) < 15.0) {
+            return false;
+          }
+        }
+        for (let pi = 0; pi < portalSpecs.length; pi++) {
+          const ps = portalSpecs[pi];
+          const along = (wx - ps.hubX) * ps.dirX + (wz - ps.hubZ) * ps.dirZ;
+          const cross = ps.axis === 'x' ? Math.abs(wz - ps.hubZ) : Math.abs(wx - ps.hubX);
+          if (cross < 9.8 && along >= ps.dBoxTail - 5.0 && along <= ps.dSurf + 9.0) return false;
+        }
+
+        // 5. Special Parks, Trails, Plantations & Highland Nature Spots
+        if (
+          wx >= CAMPING_AREA_BOUNDS.minX - 6 &&
+          wx <= CAMPING_AREA_BOUNDS.maxX + 6 &&
+          wz >= CAMPING_AREA_BOUNDS.minZ - 6 &&
+          wz <= CAMPING_AREA_BOUNDS.maxZ + 6
+        ) {
+          return false;
+        }
+        if (
+          wx >= SAKURA_PARK_BOUNDS.minX - 6 &&
+          wx <= SAKURA_PARK_BOUNDS.maxX + 6 &&
+          wz >= SAKURA_PARK_BOUNDS.minZ - 6 &&
+          wz <= SAKURA_PARK_BOUNDS.maxZ + 6
+        ) {
+          return false;
+        }
+        const trailFld = getMountainTrailFieldInfo(wx, wz);
+        if (trailFld.trail && (trailFld.trailDist < 4.8 || trailFld.streamDist < 4.2)) return false;
+        const { mx: pmx, mz: pmz } = getMacroCellCoords(wx, wz);
+        const pl = getPlantationForCell(pmx, pmz);
+        if (pl && Math.abs(wx - pl.x) < 15.0 && Math.abs(wz - pl.z) < 15.0) return false;
+        const hSpots = getHighlandNatureSpotsForCell(pmx, pmz);
+        for (let hi = 0; hi < hSpots.length; hi++) {
+          if (Math.hypot(wx - hSpots[hi].x, wz - hSpots[hi].z) < hSpots[hi].radius + 3.2) return false;
+        }
+
+        // 6. Core City Static Landmarks, Buildings, Monuments, Rides, Bus Bays & Colliders
+        for (let bi = 0; bi < this.coreExclusionBoxes.length; bi++) {
+          const b = this.coreExclusionBoxes[bi];
+          if (wx >= b.minX - 2.2 && wx <= b.maxX + 2.2 && wz >= b.minZ - 2.2 && wz <= b.maxZ + 2.2) {
+            return false;
+          }
+        }
+
+        // 7. Chunk Landmarks, Buildings, Shops, Towers, Houses, Walkables, Interact Zones & Parked Vehicles
+        for (let li = 0; li < landmarkBoxes.length; li++) {
+          const lb = landmarkBoxes[li];
+          if (wx >= lb.minX - 2.2 && wx <= lb.maxX + 2.2 && wz >= lb.minZ - 2.2 && wz <= lb.maxZ + 2.2) {
+            return false;
+          }
+        }
+        for (let ci = 0; ci < colliders.length; ci++) {
+          const c = colliders[ci];
+          if (wx >= c.minX - 2.2 && wx <= c.maxX + 2.2 && wz >= c.minZ - 2.2 && wz <= c.maxZ + 2.2) {
+            return false;
+          }
+        }
+        for (let wi = 0; wi < walkables.length; wi++) {
+          const w = walkables[wi];
+          if (wx >= w.minX - 1.8 && wx <= w.maxX + 1.8 && wz >= w.minZ - 1.8 && wz <= w.maxZ + 1.8) {
+            return false;
+          }
+        }
+        for (let pvi = 0; pvi < parkedVehicles.length; pvi++) {
+          const pv = parkedVehicles[pvi];
+          if (Math.hypot(wx - pv.x, wz - pv.z) < 4.8) return false;
+        }
+        for (let izi = 0; izi < interactZones.length; izi++) {
+          const iz = interactZones[izi];
+          if (Math.hypot(wx - iz.x, wz - iz.z) < 4.2) return false;
+        }
+
+        return true;
+      };
+
+      const isExpressPierFootprintClear = (px: number, pz: number, rotY: number): boolean => {
+        const cosA = Math.cos(rotY);
+        const sinA = Math.sin(rotY);
+        const hx = PIER_W * 0.5 + 0.35;
+        const hz = PIER_D * 0.5 + 0.35;
+        const offsets: [number, number][] = [
+          [0, 0],
+          [-hx, -hz],
+          [hx, -hz],
+          [-hx, hz],
+          [hx, hz],
+        ];
+        for (let oi = 0; oi < offsets.length; oi++) {
+          const [ox, oz] = offsets[oi];
+          const wx = px + ox * cosA + oz * sinA;
+          const wz = pz - ox * sinA + oz * cosA;
+          if (!isExpressPierPointClear(wx, wz)) return false;
+        }
+        return true;
+      };
+
+      for (let baseDist = 0; baseDist < EXPRESS_RAIL_LOOP_LENGTH - 18; baseDist += PIER_STEP) {
+        const baseSample = sampleExpressRailAtDist(baseDist);
+        if (
+          baseSample.x < startX ||
+          baseSample.x >= endX ||
+          baseSample.z < startZ ||
+          baseSample.z >= endZ
+        ) {
+          continue;
+        }
+
+        // Try nominal pier station first; if obstructed by a road/halte/building, try small ±7.5m shift, otherwise cleanly bridge across
+        let chosen: { x: number; z: number; y: number; gHeight: number; angle: number } | null = null;
+        for (const shift of [0, 7.5, -7.5]) {
+          const sDist = baseDist + shift;
+          const spA = sampleExpressRailAtDist(sDist);
+          if (
+            spA.x < startX + 1.5 ||
+            spA.x >= endX - 1.5 ||
+            spA.z < startZ + 1.5 ||
+            spA.z >= endZ - 1.5
+          ) {
+            continue;
+          }
+          const localGroundY = Math.max(0, getHighlandBaseY(spA.x, spA.z));
+          const isSubwayTube = spA.y < localGroundY - 5.4;
+          const isPortalRamp = !isSubwayTube && spA.y < localGroundY + 1.4;
+          if (isSubwayTube || isPortalRamp) continue;
+
+          const gHeight = Math.max(0, getTerrainHeight(spA.x, spA.z));
+          if (spA.y - gHeight <= 2.4) continue;
+
+          let tooCloseToSibling = false;
+          for (let pi = 0; pi < placedPiers.length; pi++) {
+            if (Math.hypot(spA.x - placedPiers[pi].x, spA.z - placedPiers[pi].z) < 22.0) {
+              tooCloseToSibling = true;
+              break;
+            }
+          }
+          if (tooCloseToSibling) continue;
+
+          const spB = sampleExpressRailAtDist(sDist + 1.5);
+          const angle = Math.atan2(spB.x - spA.x, spB.z - spA.z);
+          if (isExpressPierFootprintClear(spA.x, spA.z, angle)) {
+            chosen = { x: spA.x, z: spA.z, y: spA.y, gHeight, angle };
+            break;
+          }
+        }
+
+        if (!chosen) continue;
+
+        const pierH = Math.max(1.4, chosen.y - chosen.gHeight + 0.35);
+        const pierGeo = new THREE.BoxGeometry(PIER_W, pierH, PIER_D);
+        const capGeo = new THREE.BoxGeometry(3.4, 0.34, PIER_D + 0.2);
+        disposables.push(pierGeo, capGeo);
+
+        const pier = new THREE.Mesh(pierGeo, this.tunnelConcMat);
+        pier.position.set(chosen.x, (chosen.y - 0.44) - pierH * 0.5, chosen.z);
+        pier.rotation.y = chosen.angle;
+        group.add(pier);
+
+        const cap = new THREE.Mesh(capGeo, this.tunnelConcMat);
+        cap.position.set(chosen.x, chosen.y - 0.54, chosen.z);
+        cap.rotation.y = chosen.angle;
+        group.add(cap);
+
+        placedPiers.push({ x: chosen.x, z: chosen.z });
+
+        const cosA = Math.abs(Math.cos(chosen.angle));
+        const sinA = Math.abs(Math.sin(chosen.angle));
+        const halfBoxX = (PIER_W * 0.5) * cosA + (PIER_D * 0.5) * sinA + 0.12;
+        const halfBoxZ = (PIER_W * 0.5) * sinA + (PIER_D * 0.5) * cosA + 0.12;
+        colliders.push({
+          minX: chosen.x - halfBoxX,
+          maxX: chosen.x + halfBoxX,
+          minZ: chosen.z - halfBoxZ,
+          maxZ: chosen.z + halfBoxZ,
+          minY: chosen.gHeight - 0.2,
+          maxY: chosen.y - 0.35,
+          tag: 'express_viaduct_pier',
+        });
+        landmarkBoxes.push({
+          minX: chosen.x - halfBoxX - 1.2,
+          maxX: chosen.x + halfBoxX + 1.2,
+          minZ: chosen.z - halfBoxZ - 1.2,
+          maxZ: chosen.z + halfBoxZ + 1.2,
+        });
       }
     }
 

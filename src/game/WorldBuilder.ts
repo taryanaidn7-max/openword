@@ -165,10 +165,9 @@ export function buildOpenWorld(
   const trafficLights: TrafficLightGroup[] = [];
   const streetLightBulbs: THREE.MeshStandardMaterial[] = [];
 
-  // 1. Initialize Chunk Streaming Manager and build initial active window around spawn
+  // 1. Initialize Chunk Streaming Manager (initial update runs after Core City ingestion so Core colliders/walkables are known)
   const chunkManager = new ChunkManager(targetScene);
   chunkManager.setGraphicsQuality(initialQuality);
-  chunkManager.update(initialX, initialZ);
 
   // Stage Core City static landmarks, trees, bridges, lamps, and water so ChunkManager
   // merges them by material per 64x64m chunk and streams them in/out with player movement.
@@ -4136,7 +4135,12 @@ export function buildOpenWorld(
         const cx = mp.x + mRightX * 3.6 * sign;
         const cz = mp.z + mRightZ * 3.6 * sign;
         const mask = getProceduralRoadAndLakeMask(cx, cz);
-        return mask.roadDist > 9.5 && mask.lakeDepth < 0.05 && !getWaterSurfaceAndDepth(cx, cz).inWater;
+        return (
+          mask.roadDist > 11.5 &&
+          mask.lakeDepth < 0.05 &&
+          !getWaterSurfaceAndDepth(cx, cz).inWater &&
+          !isBlockedByAnyBusStop(cx, cz)
+        );
       };
       if (!checkColClear(1)) {
         if (checkColClear(-1)) {
@@ -4376,7 +4380,9 @@ export function buildOpenWorld(
   }
 
   // Partition all Adventure City static structures, trees, lamps, bridges, water, and rides into chunks
-  chunkManager.ingestCoreWorld(scene, dynamicCoreRoots);
+  // and register Core City colliders & walkables before streaming initial chunks so viaduct piers stay 100% obstacle-free.
+  chunkManager.ingestCoreWorld(scene, dynamicCoreRoots, colliders, walkables);
+  chunkManager.update(initialX, initialZ);
 
   let cachedChunkParksRef: AmusementParkAnimRefs[] | null = null;
   let cachedCoreParkActive = true;
