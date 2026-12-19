@@ -2440,7 +2440,9 @@ export function createVehicleMesh(
     type === 'jeep_open';
 
   const group = new THREE.Group();
+  group.rotation.order = 'YXZ';
   const bodyGroup = new THREE.Group();
+  bodyGroup.rotation.order = 'YXZ';
   group.add(bodyGroup);
 
   const paintMat = new THREE.MeshPhysicalMaterial({

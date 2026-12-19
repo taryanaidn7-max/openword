@@ -2518,6 +2518,19 @@ export class GameEngine {
           if (actor.vehicleMesh.tailRotorPivot) {
             actor.vehicleMesh.tailRotorPivot.rotation.x += 28 * dt;
           }
+          actor.vehicleMesh.group.rotation.x = THREE.MathUtils.damp(actor.vehicleMesh.group.rotation.x, 0, 10, dt);
+          actor.vehicleMesh.group.rotation.z = THREE.MathUtils.damp(actor.vehicleMesh.group.rotation.z, 0, 10, dt);
+        } else if (actor.vehicleType !== 'boat' && actor.vehicleType !== 'jetski') {
+          const rSlope = this.computeRoadSlopeAlignment(
+            actor.currentPos.x,
+            actor.currentPos.z,
+            actor.currentPos.y,
+            actor.currentYaw,
+            actor.vehicleMesh.halfLength,
+            actor.vehicleMesh.halfWidth
+          );
+          actor.vehicleMesh.group.rotation.x = THREE.MathUtils.damp(actor.vehicleMesh.group.rotation.x, rSlope.pitch, 14, dt);
+          actor.vehicleMesh.group.rotation.z = THREE.MathUtils.damp(actor.vehicleMesh.group.rotation.z, rSlope.roll, 12, dt);
         }
       }
     }
@@ -7964,6 +7977,15 @@ export class GameEngine {
       if (veh.abandonedTimer <= 0 || playerLeftFar) {
         veh.group.position.set(orig.x, orig.y, orig.z);
         veh.group.rotation.y = orig.rot;
+        if (veh.type !== 'boat' && veh.type !== 'jetski' && veh.type !== 'helicopter') {
+          const origSlope = this.computeRoadSlopeAlignment(orig.x, orig.z, orig.y, orig.rot, veh.halfLength, veh.halfWidth);
+          veh.group.position.y = origSlope.supportY;
+          veh.group.rotation.x = origSlope.pitch;
+          veh.group.rotation.z = origSlope.roll;
+        } else {
+          veh.group.rotation.x = 0;
+          veh.group.rotation.z = 0;
+        }
         veh.bodyGroup.rotation.set(0, 0, 0);
         veh.speed = 0;
         veh.steering = 0;
@@ -9261,6 +9283,24 @@ export class GameEngine {
       olliePitch = this.skateOllieOffset > 0.01 ? THREE.MathUtils.clamp(-this.skateOllieVel * 0.055, -0.32, 0.22) : 0;
     }
 
+    let slopePitch = 0;
+    let slopeRoll = 0;
+    if (!isWaterVehicle) {
+      const align = this.computeRoadSlopeAlignment(
+        v.group.position.x,
+        v.group.position.z,
+        v.group.position.y,
+        heading,
+        v.halfLength,
+        v.halfWidth
+      );
+      groundY = isSubmerged && this.worldMode === 'adventure_city'
+        ? align.supportY + Math.sin(this.elapsedTime * 3.8) * 0.02
+        : align.supportY;
+      slopePitch = align.pitch;
+      slopeRoll = align.roll;
+    }
+
     const dampedVehY = THREE.MathUtils.damp(
       v.group.position.y,
       groundY,
@@ -9273,21 +9313,9 @@ export class GameEngine {
         : dampedVehY;
     v.group.position.y = snappedVehY + (isSkateboard ? this.skateOllieOffset : 0);
 
-    let slopePitch = 0;
-    if (!isWaterVehicle) {
-      const sampleDist = isSkateboard ? 0.65 : 1.4;
-      const aheadY = this.getActiveGroundHeight(
-        v.group.position.x + Math.sin(heading) * sampleDist,
-        v.group.position.z + Math.cos(heading) * sampleDist,
-        v.group.position.y
-      );
-      const behindY = this.getActiveGroundHeight(
-        v.group.position.x - Math.sin(heading) * sampleDist,
-        v.group.position.z - Math.cos(heading) * sampleDist,
-        v.group.position.y
-      );
-      slopePitch = THREE.MathUtils.clamp(-Math.atan2(aheadY - behindY, sampleDist * 2), -0.58, 0.58);
-    }
+    // Align the entire vehicle root (chassis + wheels + rider) parallel with the road slope
+    v.group.rotation.x = THREE.MathUtils.damp(v.group.rotation.x, slopePitch, 16, dt);
+    v.group.rotation.z = THREE.MathUtils.damp(v.group.rotation.z, slopeRoll, 14, dt);
 
     const leanMult =
       v.type === 'motorbike' ||
@@ -9299,10 +9327,11 @@ export class GameEngine {
       isSkateboard
         ? 0.28
         : 0.065;
-    const targetPitch = slopePitch - throttle * 0.035 + olliePitch;
-    const targetRoll = -steerInput * (v.speed / v.maxSpeed) * leanMult;
-    v.bodyGroup.rotation.x = THREE.MathUtils.damp(v.bodyGroup.rotation.x, targetPitch, 8, dt);
-    v.bodyGroup.rotation.z = THREE.MathUtils.damp(v.bodyGroup.rotation.z, targetRoll, 8, dt);
+    // Keep bodyGroup strictly for dynamic suspension squat/dive & cornering body roll on top of road alignment
+    const targetBodyPitch = -throttle * 0.03 + olliePitch;
+    const targetBodyRoll = -steerInput * (v.speed / v.maxSpeed) * leanMult;
+    v.bodyGroup.rotation.x = THREE.MathUtils.damp(v.bodyGroup.rotation.x, targetBodyPitch, 8, dt);
+    v.bodyGroup.rotation.z = THREE.MathUtils.damp(v.bodyGroup.rotation.z, targetBodyRoll, 8, dt);
 
     const wheelSpin = v.speed * dt * (isSkateboard ? 7.5 : 2.2);
     v.wheels.forEach((w) => {
@@ -9350,6 +9379,46 @@ export class GameEngine {
     if (!isBicycle && !isSkateboard) {
       soundSystem.updateEngine(v.speed / v.maxSpeed, brakingNow);
     }
+  }
+
+  /**
+   * Computes exact ground pitch, cross-slope roll, and wheel-chord support height so any ground
+   * vehicle (short bike to long bus/truck) stays flush and parallel with uphill/downhill roads.
+   */
+  private computeRoadSlopeAlignment(
+    x: number,
+    z: number,
+    refY: number,
+    heading: number,
+    halfLength: number,
+    halfWidth: number
+  ): { pitch: number; roll: number; supportY: number } {
+    const fwdX = Math.sin(heading);
+    const fwdZ = Math.cos(heading);
+    const leftX = Math.cos(heading);
+    const leftZ = -Math.sin(heading);
+    const sampleL = THREE.MathUtils.clamp(halfLength * 0.78, 0.55, 3.8);
+    const sampleW = THREE.MathUtils.clamp(halfWidth * 0.75, 0.35, 1.15);
+
+    const centerY = this.getActiveGroundHeight(x, z, refY);
+    let aheadY = this.getActiveGroundHeight(x + fwdX * sampleL, z + fwdZ * sampleL, centerY);
+    let behindY = this.getActiveGroundHeight(x - fwdX * sampleL, z - fwdZ * sampleL, centerY);
+    let leftY = this.getActiveGroundHeight(x + leftX * sampleW, z + leftZ * sampleW, centerY);
+    let rightY = this.getActiveGroundHeight(x - leftX * sampleW, z - leftZ * sampleW, centerY);
+
+    // Reject sheer drop-offs / vertical wall spikes outside normal driveable road gradients
+    const maxStepL = sampleL * 1.45;
+    if (Math.abs(aheadY - centerY) > maxStepL) aheadY = centerY;
+    if (Math.abs(behindY - centerY) > maxStepL) behindY = centerY;
+    const maxStepW = sampleW * 0.95;
+    if (Math.abs(leftY - centerY) > maxStepW) leftY = centerY;
+    if (Math.abs(rightY - centerY) > maxStepW) rightY = centerY;
+
+    const pitch = THREE.MathUtils.clamp(-Math.atan2(aheadY - behindY, sampleL * 2), -0.68, 0.68);
+    const roll = THREE.MathUtils.clamp(Math.atan2(leftY - rightY, sampleW * 2), -0.28, 0.28);
+    const chordMidY = (aheadY + behindY) * 0.5;
+    const supportY = Math.max(centerY, Math.min(centerY + 0.32, chordMidY));
+    return { pitch, roll, supportY };
   }
 
   private updateCamera(dt: number) {
@@ -9718,8 +9787,8 @@ export class GameEngine {
         paintColor: v.paintColor,
         worldPos: v.group.position,
         heading: v.group.rotation.y,
-        pitch: v.bodyGroup.rotation.x,
-        roll: v.bodyGroup.rotation.z,
+        pitch: v.group.rotation.x + v.bodyGroup.rotation.x,
+        roll: v.group.rotation.z + v.bodyGroup.rotation.z,
         steering: v.steering,
         speedKmh: Math.abs(v.speed) * 3.6,
         fuel: v.fuel,
@@ -9801,6 +9870,7 @@ export class GameEngine {
 
     if (this.activeVehicle && this.cameraMode === 'hood') {
       const heading = this.activeVehicle.group.rotation.y;
+      const vehPitch = this.activeVehicle.group.rotation.x + this.activeVehicle.bodyGroup.rotation.x;
       const isBox = this.activeVehicle.type === 'boxtruck';
       const isBus = this.activeVehicle.type === 'bus' || this.activeVehicle.type === 'citybus';
       const isHeli = this.activeVehicle.type === 'helicopter';
@@ -9808,12 +9878,12 @@ export class GameEngine {
       const hoodHeight = isHeli ? 1.58 : isBus ? 2.18 : isBox ? 1.98 : 1.65;
       _desiredCamPos.set(
         targetObjPos.x + Math.sin(heading) * hoodForward,
-        targetObjPos.y + hoodHeight,
+        targetObjPos.y + hoodHeight - Math.sin(vehPitch) * hoodForward,
         targetObjPos.z + Math.cos(heading) * hoodForward
       );
       _camTarget.set(
         targetObjPos.x + Math.sin(heading) * 18,
-        targetObjPos.y + (isHeli ? 0.65 : isBus ? 2.0 : isBox ? 1.7 : 1.4),
+        targetObjPos.y + (isHeli ? 0.65 : isBus ? 2.0 : isBox ? 1.7 : 1.4) - Math.sin(vehPitch) * 18,
         targetObjPos.z + Math.cos(heading) * 18
       );
       this.camera.position.lerp(_desiredCamPos, Math.min(1, dt * 16));
@@ -10258,9 +10328,12 @@ export class GameEngine {
             }
             if (clearSpot && cm.isCoordInActiveChunk(clearSpot.x, clearSpot.z, 0)) {
               const newY = this.world.getGroundHeight(clearSpot.x, clearSpot.z);
-              pv.group.position.set(clearSpot.x, newY, clearSpot.z);
+              const pSlope = this.computeRoadSlopeAlignment(clearSpot.x, clearSpot.z, newY, pt.yaw, pv.halfLength, pv.halfWidth);
+              pv.group.position.set(clearSpot.x, pSlope.supportY, clearSpot.z);
               pv.group.rotation.y = pt.yaw;
-              pv.homeOrigin = { x: clearSpot.x, y: newY, z: clearSpot.z, rot: pt.yaw };
+              pv.group.rotation.x = pSlope.pitch;
+              pv.group.rotation.z = pSlope.roll;
+              pv.homeOrigin = { x: clearSpot.x, y: pSlope.supportY, z: clearSpot.z, rot: pt.yaw };
             }
           }
         }
@@ -11131,7 +11204,17 @@ export class GameEngine {
         pos.x += fwdX * finalSpeed * dt;
         pos.z += fwdZ * finalSpeed * dt;
 
-        pos.y = this.world.getGroundHeight(pos.x, pos.z, pos.y);
+        const outerSlope = this.computeRoadSlopeAlignment(
+          pos.x,
+          pos.z,
+          pos.y,
+          car.vehicle.group.rotation.y,
+          car.vehicle.halfLength,
+          car.vehicle.halfWidth
+        );
+        pos.y = outerSlope.supportY;
+        car.vehicle.group.rotation.x = THREE.MathUtils.damp(car.vehicle.group.rotation.x, outerSlope.pitch, 14, dt);
+        car.vehicle.group.rotation.z = THREE.MathUtils.damp(car.vehicle.group.rotation.z, outerSlope.roll, 12, dt);
         for (let wi = 0; wi < car.vehicle.wheels.length; wi++) {
           car.vehicle.wheels[wi].rotation.x += finalSpeed * dt * 2.0;
         }
@@ -11384,7 +11467,17 @@ export class GameEngine {
         pos.x += fwdX * currentSpeed * dt;
         pos.z += fwdZ * currentSpeed * dt;
 
-        pos.y = this.world.getGroundHeight(pos.x, pos.z, pos.y);
+        const coreSlope = this.computeRoadSlopeAlignment(
+          pos.x,
+          pos.z,
+          pos.y,
+          car.vehicle.group.rotation.y,
+          car.vehicle.halfLength,
+          car.vehicle.halfWidth
+        );
+        pos.y = coreSlope.supportY;
+        car.vehicle.group.rotation.x = THREE.MathUtils.damp(car.vehicle.group.rotation.x, coreSlope.pitch, 14, dt);
+        car.vehicle.group.rotation.z = THREE.MathUtils.damp(car.vehicle.group.rotation.z, coreSlope.roll, 12, dt);
         for (let wi = 0; wi < car.vehicle.wheels.length; wi++) {
           car.vehicle.wheels[wi].rotation.x += currentSpeed * dt * 2.0;
         }
