@@ -9916,6 +9916,14 @@ export class GameEngine {
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _desiredCamPos.y, dampLambda, dt);
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _desiredCamPos.z, dampLambda, dt);
     this.camera.lookAt(_camTarget);
+    this.world.chunkManager.updateSubwayStairVisibility(
+      this.camera.position.x,
+      this.camera.position.y,
+      this.camera.position.z,
+      targetObjPos.x,
+      targetObjPos.y,
+      targetObjPos.z
+    );
   }
 
   private updateTrafficLights(dt: number) {

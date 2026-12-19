@@ -4828,8 +4828,8 @@ export function getWorldGroundHeight(x: number, z: number, refY?: number): numbe
     const sinR = Math.sin(est.rotY);
     const lx = dx * cosR - dz * sinR;
     const lz = dx * sinR + dz * cosR;
-    // Stairwell descending from (lx = +5.0, y = 0.02) down to (lx = -3.4, y = -6.80) along lz in [7.2..11.4]
-    if (lx >= -3.6 && lx <= 5.4 && lz >= 7.2 && lz <= 11.4) {
+    // Stairwell descending from (lx = +5.0, y = 0.02) down to (lx = -3.4, y = -6.80) along lz in [5.75..10.25]
+    if (lx >= -3.8 && lx <= 5.6 && lz >= 5.75 && lz <= 10.25) {
       const t = THREE.MathUtils.clamp((5.0 - lx) / 8.4, 0, 1);
       return THREE.MathUtils.lerp(0.02, est.platformY, t);
     }
@@ -4843,7 +4843,7 @@ export function getWorldGroundHeight(x: number, z: number, refY?: number): numbe
       }
     }
     // Surface flat sidewalk/plaza slab covering the underground station & stairwell cutout
-    const maxPlazaLZ = est.cityCode === 'MS1' ? 16.8 : est.cityCode === 'MU1' ? 14.5 : 12.5;
+    const maxPlazaLZ = est.cityCode === 'MS1' ? 14.2 : est.cityCode === 'MU1' ? 13.0 : 11.8;
     if (lx >= -11.5 && lx <= 11.5 && lz >= -4.8 && lz <= maxPlazaLZ) {
       return 0.08;
     }
@@ -5330,8 +5330,19 @@ interface LoadedChunk {
   campfireFlames: THREE.Group[];
   sakuraSpots: HighlandNatureSpotDef[];
   parkedVehicles: ChunkParkedVehicleSlot[];
+  subwayStairSteps: SubwayStairStepRef[];
   disposables: THREE.BufferGeometry[];
   hasWater: boolean;
+}
+
+interface SubwayStairStepRef {
+  mesh: THREE.Mesh;
+  stationX: number;
+  stationZ: number;
+  cosR: number;
+  sinR: number;
+  stepLX: number;
+  stepTopY: number;
 }
 
 interface CoreMultiChunkEntry {
@@ -5363,6 +5374,7 @@ export class ChunkManager {
   private activeCampfireFlamesCache: THREE.Group[] = [];
   private activeSakuraSpotsCache: HighlandNatureSpotDef[] = [];
   private activeParkedVehiclesCache: ChunkParkedVehicleSlot[] = [];
+  private activeSubwayStairStepsCache: SubwayStairStepRef[] = [];
   private isMobile: boolean;
   private loadRadius: number;
   private unloadRadius: number;
@@ -5824,6 +5836,7 @@ export class ChunkManager {
     const nextCampfires: THREE.Group[] = [];
     const nextSakuraSpots: HighlandNatureSpotDef[] = [];
     const nextParkedVehicles: ChunkParkedVehicleSlot[] = [];
+    const nextSubwayStairSteps: SubwayStairStepRef[] = [];
     for (const chunk of this.loadedChunks.values()) {
       for (const c of chunk.colliders) nextColliders.push(c);
       for (const room of chunk.interiors) nextInteriors.push(room);
@@ -5835,6 +5848,7 @@ export class ChunkManager {
       for (const fl of chunk.campfireFlames) nextCampfires.push(fl);
       for (const sp of chunk.sakuraSpots) nextSakuraSpots.push(sp);
       for (const pv of chunk.parkedVehicles) nextParkedVehicles.push(pv);
+      for (const ss of chunk.subwayStairSteps) nextSubwayStairSteps.push(ss);
     }
     this.activeCollidersCache = nextColliders;
     this.activeInteriorsCache = nextInteriors;
@@ -5846,6 +5860,41 @@ export class ChunkManager {
     this.activeCampfireFlamesCache = nextCampfires;
     this.activeSakuraSpotsCache = nextSakuraSpots;
     this.activeParkedVehiclesCache = nextParkedVehicles;
+    this.activeSubwayStairStepsCache = nextSubwayStairSteps;
+  }
+
+  public updateSubwayStairVisibility(
+    camX: number,
+    camY: number,
+    camZ: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number
+  ): void {
+    const steps = this.activeSubwayStairStepsCache;
+    if (steps.length === 0) return;
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      const pdx = playerX - s.stationX;
+      const pdz = playerZ - s.stationZ;
+      const pLX = pdx * s.cosR - pdz * s.sinR;
+      const pLZ = pdx * s.sinR + pdz * s.cosR;
+      const onStairs =
+        pLX >= -4.2 && pLX <= 6.2 && pLZ >= 5.2 && pLZ <= 10.8 && playerY <= 0.65 && playerY >= -7.3;
+      if (!onStairs) {
+        if (!s.mesh.visible) s.mesh.visible = true;
+        continue;
+      }
+      const cdx = camX - s.stationX;
+      const cdz = camZ - s.stationZ;
+      const cLX = cdx * s.cosR - cdz * s.sinR;
+      const hideBehindWhenDescending =
+        (cLX > pLX + 0.1 || camY > playerY + 0.6) &&
+        s.stepLX > pLX - 0.25 &&
+        s.stepTopY > playerY - 0.08;
+      const shouldShow = !hideBehindWhenDescending;
+      if (s.mesh.visible !== shouldShow) s.mesh.visible = shouldShow;
+    }
   }
 
   public getActiveColliders(): ColliderBox[] {
@@ -5904,6 +5953,7 @@ export class ChunkManager {
     const campfireFlames: THREE.Group[] = [];
     const sakuraSpots: HighlandNatureSpotDef[] = [];
     const parkedVehicles: ChunkParkedVehicleSlot[] = [];
+    const subwayStairSteps: SubwayStairStepRef[] = [];
     const reservedParkedBoxes: { minX: number; maxX: number; minZ: number; maxZ: number; isBike: boolean }[] = [];
     const dynamicRoots = new Set<THREE.Object3D>();
     const disposables: THREE.BufferGeometry[] = [];
@@ -8936,6 +8986,10 @@ export class ChunkManager {
         addSlab(-3.57, 8.0, 0.24, 3.9, -0.36, 0.52, darkFloorMat);
 
         // 2) Descending Subway Staircase (lx = +5.0 -> -3.4, lz = 6.075..9.925, 26 steps from 0.08 down to -6.80)
+        // Kept in its own top-level dynamic group so chunk merging preserves exact transform & per-step visibility
+        const subStairGroup = new THREE.Group();
+        subStairGroup.position.set(est.x, 0, est.z);
+        subStairGroup.rotation.y = est.rotY;
         const stepCount = 26;
         const subStepGeo = new THREE.BoxGeometry(0.42, 0.26, 3.85);
         disposables.push(subStepGeo);
@@ -8945,8 +8999,19 @@ export class ChunkManager {
           const sy = THREE.MathUtils.lerp(0.08, est.platformY, t);
           const stp = new THREE.Mesh(subStepGeo, platMat);
           stp.position.set(sx, sy - 0.13, 8.0);
-          stGroup.add(stp);
+          subStairGroup.add(stp);
+          subwayStairSteps.push({
+            mesh: stp,
+            stationX: est.x,
+            stationZ: est.z,
+            cosR,
+            sinR,
+            stepLX: sx,
+            stepTopY: sy,
+          });
         }
+        group.add(subStairGroup);
+        dynamicRoots.add(subStairGroup);
 
         // Surface Open-View Entrance Pavilion & Safety Guardrails (modestly recessed just off the sidewalk!)
         const pavPostGeo = new THREE.CylinderGeometry(0.12, 0.14, 3.6, 8);
@@ -10026,6 +10091,7 @@ export class ChunkManager {
       campfireFlames,
       sakuraSpots,
       parkedVehicles,
+      subwayStairSteps,
       disposables,
       hasWater,
     };
@@ -10057,6 +10123,9 @@ export class ChunkManager {
     const collect = (obj: THREE.Object3D) => {
       if (dynamicRoots && dynamicRoots.has(obj)) {
         keptChildren.push(obj);
+        obj.traverse((c) => {
+          if (c instanceof THREE.Mesh) keptGeos.add(c.geometry);
+        });
         return;
       }
       if (obj instanceof THREE.InstancedMesh) {
