@@ -8950,7 +8950,17 @@ export class GameEngine {
       olliePitch = this.skateOllieOffset > 0.01 ? THREE.MathUtils.clamp(-this.skateOllieVel * 0.055, -0.32, 0.22) : 0;
     }
 
-    v.group.position.y = THREE.MathUtils.damp(v.group.position.y, groundY, 14, dt) + (isSkateboard ? this.skateOllieOffset : 0);
+    const dampedVehY = THREE.MathUtils.damp(
+      v.group.position.y,
+      groundY,
+      groundY > v.group.position.y ? 28 : 14,
+      dt
+    );
+    const snappedVehY =
+      !isWaterVehicle && groundY > dampedVehY && groundY - dampedVehY < 1.25
+        ? groundY
+        : dampedVehY;
+    v.group.position.y = snappedVehY + (isSkateboard ? this.skateOllieOffset : 0);
 
     let slopePitch = 0;
     if (!isWaterVehicle) {

@@ -27,6 +27,7 @@ import {
 } from './AssetBuilder';
 
 export const CHUNK_SIZE = 64;
+export const TERRAIN_SEGS = 12;
 export const CHUNK_LOAD_RADIUS = 3; // 7x7 chunks = 448m x 448m active window
 export const CHUNK_UNLOAD_RADIUS = 4;
 export const CELL_SIZE = 320;
@@ -3980,14 +3981,17 @@ export function getTerrainHeight(x: number, z: number): number {
   if (roadDist < 8.0) return highlandBaseY - 0.06;
   if (roadDist < 13.5) return highlandBaseY;
 
-  // Keep the entire dense multi-block downtown footprint of every 'city' cell flat on its plateau/lowland
+  // Smoothly flatten the dense multi-block downtown footprint of every 'city' cell without creating a vertical cliff at the edge
   const { mx, mz } = getMacroCellCoords(x, z);
+  let cityFlatMask = 1;
   if (biome === 'city') {
     const cityCell = getMacroCellData(mx, mz);
     const flatSpan = isMetropolitanMacroCell(mx, mz) ? 148 : 112;
-    if (Math.abs(x - cityCell.hubX) < flatSpan && Math.abs(z - cityCell.hubZ) < flatSpan) {
+    const citySpanDist = Math.max(Math.abs(x - cityCell.hubX), Math.abs(z - cityCell.hubZ));
+    if (citySpanDist < flatSpan) {
       return highlandBaseY;
     }
+    cityFlatMask = smoothstep(flatSpan, flatSpan + 18, citySpanDist);
   }
 
   // Gentle wading basin under procedural lake water (submerges character halfway while remaining walkable)
@@ -4024,7 +4028,7 @@ export function getTerrainHeight(x: number, z: number): number {
 
   const roadMask = smoothstep(13.5, 29, roadDist);
   const railMask = smoothstep(12, 26, railDist);
-  const flatMask = Math.min(roadMask, railMask, plantFlat);
+  const flatMask = Math.min(roadMask, railMask, plantFlat, cityFlatMask);
   if (flatMask <= 0.001) return highlandBaseY;
 
   // Biome-driven elevation amplitude
@@ -4043,6 +4047,64 @@ export function getTerrainHeight(x: number, z: number): number {
 
   const hills = Math.max(0, (w1 + w2 + 0.58) * amp + w3 * 2.1);
   return highlandBaseY + hills * flatMask;
+}
+
+const terrainChunkGridCache = new Map<string, Float32Array>();
+
+function getOrBuildChunkTerrainGrid(cx: number, cz: number): Float32Array {
+  const key = `${cx},${cz}`;
+  const cached = terrainChunkGridCache.get(key);
+  if (cached) return cached;
+
+  if (terrainChunkGridCache.size >= 160) {
+    const oldestKey = terrainChunkGridCache.keys().next().value;
+    if (oldestKey !== undefined) terrainChunkGridCache.delete(oldestKey);
+  }
+
+  const stride = TERRAIN_SEGS + 1;
+  const grid = new Float32Array(stride * stride);
+  const startX = cx * CHUNK_SIZE;
+  const startZ = cz * CHUNK_SIZE;
+  const step = CHUNK_SIZE / TERRAIN_SEGS;
+
+  for (let iz = 0; iz <= TERRAIN_SEGS; iz++) {
+    const wz = startZ + iz * step;
+    for (let ix = 0; ix <= TERRAIN_SEGS; ix++) {
+      const wx = startX + ix * step;
+      grid[iz * stride + ix] = getTerrainHeight(wx, wz);
+    }
+  }
+  terrainChunkGridCache.set(key, grid);
+  return grid;
+}
+
+/**
+ * Evaluates the exact rendered triangle height of the chunk terrain PlaneGeometry at (x, z),
+ * preventing characters, vehicles, and props from sinking into coarse sloped highland triangles.
+ */
+export function getTerrainTriangleHeight(x: number, z: number): number {
+  const cx = Math.floor(x / CHUNK_SIZE);
+  const cz = Math.floor(z / CHUNK_SIZE);
+  const grid = getOrBuildChunkTerrainGrid(cx, cz);
+  const step = CHUNK_SIZE / TERRAIN_SEGS;
+  const fx = THREE.MathUtils.clamp((x - cx * CHUNK_SIZE) / step, 0, TERRAIN_SEGS);
+  const fz = THREE.MathUtils.clamp((z - cz * CHUNK_SIZE) / step, 0, TERRAIN_SEGS);
+  const ix = Math.min(TERRAIN_SEGS - 1, Math.floor(fx));
+  const iz = Math.min(TERRAIN_SEGS - 1, Math.floor(fz));
+  const u = fx - ix;
+  const v = fz - iz;
+  const stride = TERRAIN_SEGS + 1;
+
+  const h00 = grid[iz * stride + ix];
+  const h10 = grid[iz * stride + ix + 1];
+  const h01 = grid[(iz + 1) * stride + ix];
+  const h11 = grid[(iz + 1) * stride + ix + 1];
+
+  // Matches PlaneGeometry diagonal from (ix, iz+1) to (ix+1, iz) after rotateX(-PI/2)
+  if (u + v <= 1) {
+    return h00 + u * (h10 - h00) + v * (h01 - h00);
+  }
+  return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
 }
 
 const dynamicBusStopCache = new Map<string, BusStopDestination | null>();
@@ -4337,7 +4399,7 @@ export function getWorldGroundHeight(x: number, z: number, refY?: number): numbe
   if (roadDist < 7.0) return 0.14 + bridgeHeight + highY;
   if (bridgeHeight > 0) return 0.14 + bridgeHeight + highY;
 
-  return getTerrainHeight(x, z);
+  return getTerrainTriangleHeight(x, z);
 }
 
 // =========================================================================
@@ -5293,8 +5355,9 @@ export class ChunkManager {
     const centerX = startX + CHUNK_SIZE / 2;
     const centerZ = startZ + CHUNK_SIZE / 2;
 
-    // 1. Smooth Infinite Terrain Mesh
-    const segs = this.isMobile ? 8 : 12;
+    // 1. Smooth Infinite Terrain Mesh (unified TERRAIN_SEGS grid matched 1:1 with getTerrainTriangleHeight)
+    const segs = TERRAIN_SEGS;
+    const terrainGrid = getOrBuildChunkTerrainGrid(cx, cz);
     const terrainGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segs, segs);
     terrainGeo.rotateX(-Math.PI / 2);
 
@@ -5318,7 +5381,7 @@ export class ChunkManager {
       const lz = posAttr.getZ(i);
       const wx = centerX + lx;
       const wz = centerZ + lz;
-      const wy = getTerrainHeight(wx, wz);
+      const wy = terrainGrid[i];
       posAttr.setY(i, wy);
 
       const snowCov = getSnowCoverage(wx, wz);
@@ -7043,7 +7106,7 @@ export class ChunkManager {
             if (rx < startX + 1 || rx >= endX - 1 || rz < startZ + 1 || rz >= endZ - 1) continue;
             if (getMountainTrailFieldInfo(rx, rz).trailDist < 2.8) continue;
             if (getProceduralRoadAndLakeMask(rx, rz).roadDist < 8.5) continue;
-            const ry = getTerrainHeight(rx, rz);
+            const ry = getTerrainTriangleHeight(rx, rz);
             const rMesh = new THREE.Mesh(this.rockGeo, trailDef.isSnow ? this.snowRockMat : this.rockMat);
             const sc = 0.75 + hash2D(pi, rk + side * 3, 863) * 1.1;
             rMesh.scale.set(sc * 1.35, sc * 0.88, sc * 1.05);
@@ -7072,7 +7135,7 @@ export class ChunkManager {
             getMountainTrailFieldInfo(tx, tz).trailDist >= 3.8 &&
             getProceduralRoadAndLakeMask(tx, tz).roadDist >= 10
           ) {
-            const ty = getTerrainHeight(tx, tz);
+            const ty = getTerrainTriangleHeight(tx, tz);
             const scale = 0.82 + hash2D(pi, side + mz, 872) * 0.48;
             trailTrees.push({
               tx,
@@ -7913,7 +7976,7 @@ export class ChunkManager {
         continue;
       }
 
-      const ty = getTerrainHeight(tx, tz);
+      const ty = getTerrainTriangleHeight(tx, tz);
       if (ty < -0.05) continue; // Never grow trees underwater
 
       const isSnowTree = isSnowRegionAt(tx, tz);
@@ -8042,7 +8105,7 @@ export class ChunkManager {
         const rx = startX + 8 + hash2D(cx, cz, 400 + r) * (CHUNK_SIZE - 16);
         const rz = startZ + 8 + hash2D(cx, cz, 410 + r) * (CHUNK_SIZE - 16);
         if (!this.isClearForProp(rx, rz, 3.0)) continue;
-        const ry = getTerrainHeight(rx, rz);
+        const ry = getTerrainTriangleHeight(rx, rz);
         if (ry < 0) continue;
         const rMesh = new THREE.Mesh(this.rockGeo, isSnowRegionAt(rx, rz) ? this.snowRockMat : this.rockMat);
         const s = 0.8 + hash2D(cx, cz, 420 + r) * 1.15;
