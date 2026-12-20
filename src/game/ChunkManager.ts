@@ -1841,6 +1841,57 @@ export function sampleCableCarAtDist(dist: number): CableCarSample {
   };
 }
 
+/**
+ * Returns true if the suspended monorail / KRL Gantung spline track passes through
+ * or within `pad` meters of a building's rotated local footprint rectangle.
+ */
+export function isRotatedRectNearMonorail(
+  bx: number,
+  bz: number,
+  rotY: number,
+  minLX: number,
+  maxLX: number,
+  minLZ: number,
+  maxLZ: number,
+  pad = 4.5
+): boolean {
+  if (bx < -380 || bx > 380 || bz < -420 || bz > 435) return false;
+  const pts = ensureMonorailSpline();
+  const n = pts.length;
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+  const rx0 = minLX - pad;
+  const rx1 = maxLX + pad;
+  const rz0 = minLZ - pad;
+  const rz1 = maxLZ + pad;
+
+  const toLocal = (wx: number, wz: number) => {
+    const dx = wx - bx;
+    const dz = wz - bz;
+    return {
+      lx: dx * cosR - dz * sinR,
+      lz: dx * sinR + dz * cosR,
+    };
+  };
+
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    if (Math.abs(a.x - bx) > 42 || Math.abs(a.z - bz) > 42) continue;
+    const b = pts[(i + 1) % n];
+    const la = toLocal(a.x, a.z);
+    const lb = toLocal(b.x, b.z);
+    for (let s = 0; s <= 3; s++) {
+      const t = s / 3;
+      const lx = la.lx + (lb.lx - la.lx) * t;
+      const lz = la.lz + (lb.lz - la.lz) * t;
+      if (lx >= rx0 && lx <= rx1 && lz >= rz0 && lz <= rz1) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // =========================================================================
 // GRAND CITY-SIZED LAKE (DANAU RAYA), LONG SUSPENSION BRIDGE & RAIL OVERPASS
 // =========================================================================
@@ -3187,11 +3238,12 @@ function getCityBlockSlotsAssignment(mx: number, mz: number): {
     }
     return true;
   };
-  const pickSlot = (hw: number, hd: number): { x: number; z: number } | null => {
+  const pickSlot = (hw: number, hd: number, avoidMonorail = false): { x: number; z: number } | null => {
     for (const s of blockPool) {
       const sx = cell.hubX + s.ox;
       const sz = cell.hubZ + s.oz;
       if (used.some((u) => Math.abs(u.x - sx) < 4 && Math.abs(u.z - sz) < 4)) continue;
+      if (avoidMonorail && isRotatedRectNearMonorail(sx, sz, 0, -hw, hw, -hd, hd, 4.2)) continue;
       if (checkBox(sx, sz, hw, hd)) {
         const res = { x: sx, z: sz };
         used.push(res);
@@ -3201,7 +3253,7 @@ function getCityBlockSlotsAssignment(mx: number, mz: number): {
     return null;
   };
 
-  const skySlot = pickSlot(9.2, 10.2);
+  const skySlot = pickSlot(9.2, 10.2, true);
   const parkSlot = isMetro ? null : pickSlot(18.2, 16.0);
   // In Metropolis hubs, skip dedicated horizontal plaza lots (shop/fish) that break wall-to-wall skyscrapers
   const shopSlot = isMetro ? null : pickSlot(13.2, 7.2);
@@ -9992,6 +10044,27 @@ export class ChunkManager {
           const hSeed = hash2D(Math.round(lot.bx), Math.round(lot.bz), lot.seedKey + 43);
           const cSeed = hash2D(Math.round(lot.bx), Math.round(lot.bz), lot.seedKey + 53);
 
+          const nearMonorailMetro = isRotatedRectNearMonorail(lot.bx, lot.bz, lot.rotY, -halfW, halfW, -halfD, halfD, 5.0);
+          if (nearMonorailMetro) {
+            this.buildEnterableChunkHouse(
+              group,
+              colliders,
+              interiors,
+              walkables,
+              interactZones,
+              disposables,
+              lot.bx,
+              by,
+              lot.bz,
+              true,
+              cSeed,
+              lot.rotY
+            );
+            placedFootprints.push(lotBox);
+            spawnBuildingFrontVehicles(lot.bx, lot.bz, lot.rotY, 10.6, 9.4, lot.seedKey + li * 17, true, 4.4);
+            continue;
+          }
+
           this.buildMetroVarietyBuilding(
             group,
             colliders,
@@ -10079,12 +10152,18 @@ export class ChunkManager {
           if (roadInfo.dist < minRoadCenterDist || roadInfo.dist > maxRoadDist) continue;
 
           const rotY = roadInfo.rotY;
-          const isEnterableHouse = !isDenseCity
-            ? b % 3 !== 2
-            : hash2D(cx, cz, 108 + b * 11) > 0.44;
+          const nearMonorailTrack = isRotatedRectNearMonorail(bx, bz, rotY, -6.0, 6.0, -5.0, 5.0, 5.0);
+          const isEnterableHouse = nearMonorailTrack
+            ? true
+            : !isDenseCity
+              ? b % 3 !== 2
+              : hash2D(cx, cz, 108 + b * 11) > 0.44;
 
           if (isEnterableHouse) {
-            if (!isRotatedBoxClear(bx, bz, rotY, -6.2, 6.2, -5.4, isDenseCity ? 11.0 : 9.0, 7.6, true)) continue;
+            const houseClear = isRotatedBoxClear(bx, bz, rotY, -6.2, 6.2, -5.4, isDenseCity ? 11.0 : 9.0, 7.6, true);
+            const fallbackClear =
+              nearMonorailTrack && isRotatedBoxClear(bx, bz, rotY, -6.0, 6.0, -5.2, 9.4, 6.8, true);
+            if (!houseClear && !fallbackClear) continue;
 
             const by = getTerrainHeight(bx, bz);
             this.buildEnterableChunkHouse(
