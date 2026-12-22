@@ -130,7 +130,14 @@ export interface VehicleSpec {
   tierBadgeColor?: string;
 }
 
-export type FishSize = 'Kecil' | 'Sedang' | 'Cukup Besar' | 'Besar' | 'Sangat Besar';
+export type FishSize =
+  | 'Kecil'
+  | 'Sedang'
+  | 'Cukup Besar'
+  | 'Besar'
+  | 'Sangat Besar'
+  | 'Jumbo'
+  | 'Super Besar';
 
 export interface FishSizeTierDef {
   size: FishSize;
@@ -139,14 +146,33 @@ export interface FishSizeTierDef {
   maxKg: number;
   weight: number; // drop weight probability
   badgeColor: string;
+  sizeHint?: string;
 }
 
 export const FISH_SIZE_TIERS: FishSizeTierDef[] = [
-  { size: 'Kecil', multiplier: 0.6, minKg: 0.25, maxKg: 0.75, weight: 0.30, badgeColor: '#94a3b8' },
-  { size: 'Sedang', multiplier: 1.0, minKg: 0.8, maxKg: 1.6, weight: 0.32, badgeColor: '#38bdf8' },
+  { size: 'Kecil', multiplier: 0.6, minKg: 0.25, maxKg: 0.75, weight: 0.25, badgeColor: '#94a3b8' },
+  { size: 'Sedang', multiplier: 1.0, minKg: 0.8, maxKg: 1.6, weight: 0.27, badgeColor: '#38bdf8' },
   { size: 'Cukup Besar', multiplier: 1.5, minKg: 1.7, maxKg: 2.8, weight: 0.20, badgeColor: '#10b981' },
-  { size: 'Besar', multiplier: 2.2, minKg: 2.9, maxKg: 4.5, weight: 0.12, badgeColor: '#f59e0b' },
-  { size: 'Sangat Besar', multiplier: 3.2, minKg: 4.6, maxKg: 8.5, weight: 0.06, badgeColor: '#f43f5e' },
+  { size: 'Besar', multiplier: 2.2, minKg: 2.9, maxKg: 4.5, weight: 0.13, badgeColor: '#f59e0b' },
+  { size: 'Sangat Besar', multiplier: 3.2, minKg: 4.6, maxKg: 8.5, weight: 0.085, badgeColor: '#f43f5e' },
+  {
+    size: 'Jumbo',
+    multiplier: 5.5,
+    minKg: 9.0,
+    maxKg: 18.0,
+    weight: 0.05,
+    badgeColor: '#a855f7',
+    sizeHint: '~½ Orang',
+  },
+  {
+    size: 'Super Besar',
+    multiplier: 12.0,
+    minKg: 28.0,
+    maxKg: 58.0,
+    weight: 0.015,
+    badgeColor: '#eab308',
+    sizeHint: 'Seukuran Orang · Langka',
+  },
 ];
 
 export function getFishSizePrice(basePrice: number, size: FishSize): number {

@@ -379,8 +379,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
             const size = typeof entry.size === 'string' ? entry.size : 'Sedang';
             totalEarned += computeServerFishPrice(rarity, size);
           }
-          // Hard ceiling per single batch sale for anti-cheat safety
-          totalEarned = Math.min(25_000, totalEarned);
+          // Hard ceiling per single batch sale for anti-cheat safety (supports multiple rare Super Besar catches)
+          totalEarned = Math.min(60_000, totalEarned);
           vault.cash = Math.min(MAX_BALANCE, vault.cash + totalEarned);
           vault.rateLimits.lastFishSellAt = nowMs;
           actionResult = { count: items.length, totalEarned };

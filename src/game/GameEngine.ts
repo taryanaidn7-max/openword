@@ -88,7 +88,7 @@ import {
   type VaultActionPayload,
 } from '../services/backendApi';
 import type { AnimationId, CharacterConfig, EmotionId } from '../types/character';
-import { applyFishingRodBend, FishingVisualRig } from './FishingVisuals';
+import { applyFishingRodBend, FishingVisualRig, getFishVisualLength } from './FishingVisuals';
 import { buildOpenWorld, TrafficLightGroup, WorldContext } from './WorldBuilder';
 import {
   ADVENTURE_TUNNEL_SPAWN_EXIT,
@@ -8225,20 +8225,36 @@ export class GameEngine {
   }
 
   private rollCatchableFish(): FishItem {
+    // Weighted fish size distribution from Kecil (0.25kg) up to Jumbo (~½ person, 5%) & rare Super Besar (human-sized, 1.5%)
+    const totalWeight = FISH_SIZE_TIERS.reduce((sum, t) => sum + t.weight, 0);
+    let sizePick = Math.random() * totalWeight;
+    let tier = FISH_SIZE_TIERS[0];
+    for (let i = 0; i < FISH_SIZE_TIERS.length; i++) {
+      sizePick -= FISH_SIZE_TIERS[i].weight;
+      if (sizePick <= 0) {
+        tier = FISH_SIZE_TIERS[i];
+        break;
+      }
+    }
+
+    // Super Besar (seukuran orang) is an ultra-rare trophy catch — bias heavily toward Rare/Epic/Legendary species!
     const roll = Math.random();
     let template = FISH_CATALOG[0];
-    if (roll > 0.92) template = FISH_CATALOG[4];
-    else if (roll > 0.76) template = FISH_CATALOG[3];
-    else if (roll > 0.52) template = FISH_CATALOG[2];
-    else if (roll > 0.25) template = FISH_CATALOG[1];
-
-    // Balanced random fish size distribution from tiny Kecil (0.25kg) all the way up to giant Sangat Besar (8.5kg)!
-    const sizeRoll = Math.random();
-    let tier = FISH_SIZE_TIERS[0];
-    if (sizeRoll > 0.89) tier = FISH_SIZE_TIERS[4]; // 11% Sangat Besar
-    else if (sizeRoll > 0.72) tier = FISH_SIZE_TIERS[3]; // 17% Besar
-    else if (sizeRoll > 0.50) tier = FISH_SIZE_TIERS[2]; // 22% Cukup Besar
-    else if (sizeRoll > 0.24) tier = FISH_SIZE_TIERS[1]; // 26% Sedang (24% Kecil)
+    if (tier.size === 'Super Besar') {
+      if (roll > 0.45) template = FISH_CATALOG[4]; // 55% Mythic Koi (4,200$T!)
+      else if (roll > 0.14) template = FISH_CATALOG[3]; // 31% Golden Carp (1,800$T!)
+      else template = FISH_CATALOG[2]; // 14% Catfish (1,020$T!)
+    } else if (tier.size === 'Jumbo') {
+      if (roll > 0.80) template = FISH_CATALOG[4];
+      else if (roll > 0.56) template = FISH_CATALOG[3];
+      else if (roll > 0.30) template = FISH_CATALOG[2];
+      else if (roll > 0.10) template = FISH_CATALOG[1];
+    } else {
+      if (roll > 0.92) template = FISH_CATALOG[4];
+      else if (roll > 0.76) template = FISH_CATALOG[3];
+      else if (roll > 0.52) template = FISH_CATALOG[2];
+      else if (roll > 0.25) template = FISH_CATALOG[1];
+    }
 
     const weight = Number((tier.minKg + Math.random() * (tier.maxKg - tier.minKg)).toFixed(2));
     const finalPrice = getFishSizePrice(template.price, tier.size);
@@ -8447,11 +8463,22 @@ export class GameEngine {
       );
     } else {
       soundSystem.playMissionComplete();
-      this.showNotification(`Berhasil menangkap ${caught.name} [${caught.size}] (${caught.weight} kg) senilai ${caught.price}$T!`);
+      if (caught.size === 'Super Besar') {
+        this.showNotification(
+          `🏆 IKAN LANGKA SUPER BESAR! ${caught.name} [Seukuran Orang] (${caught.weight} kg) senilai ${caught.price}$T!`
+        );
+      } else if (caught.size === 'Jumbo') {
+        this.showNotification(
+          `🐟 Mantap! Menangkap ${caught.name} [Jumbo ~½ Orang] (${caught.weight} kg) senilai ${caught.price}$T!`
+        );
+      } else {
+        this.showNotification(`Berhasil menangkap ${caught.name} [${caught.size}] (${caught.weight} kg) senilai ${caught.price}$T!`);
+      }
     }
 
     this.advanceMission('m_fish3', 1);
-    this.gainXp(18);
+    const catchXp = caught.size === 'Super Besar' ? 65 : caught.size === 'Jumbo' ? 35 : 18;
+    this.gainXp(catchXp);
     this.completeTutorialStep('work');
     this.emitHUD();
   }
@@ -12219,7 +12246,11 @@ export class GameEngine {
       // 2. Hold-to-pull tug-of-war struggle vs fish size resistance
       const sizeTier = this.pendingCaughtFish?.size || 'Sedang';
       const sizeResist =
-        sizeTier === 'Sangat Besar'
+        sizeTier === 'Super Besar'
+          ? 1.76
+          : sizeTier === 'Jumbo'
+          ? 1.48
+          : sizeTier === 'Sangat Besar'
           ? 1.32
           : sizeTier === 'Besar'
           ? 1.2
@@ -12393,7 +12424,10 @@ export class GameEngine {
       this.playerRig.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.playerRig.rightArmPivot.rotation.z, 0.16, 8.5, dt);
       this.playerRig.rightElbowPivot.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbowPivot.rotation.x, -0.18, 8.5, dt);
 
-      const caughtTargetTheta = Math.PI / 2 - THREE.MathUtils.degToRad(68);
+      const caughtSize = this.hudState.lastCaughtFish?.size || 'Sedang';
+      const caughtKg = this.hudState.lastCaughtFish?.weight ?? 1.2;
+      const caughtElevDeg = caughtSize === 'Super Besar' ? 80 : caughtSize === 'Jumbo' ? 73 : 68;
+      const caughtTargetTheta = Math.PI / 2 - THREE.MathUtils.degToRad(caughtElevDeg);
       const caughtArmSumX =
         this.playerRig.torso.rotation.x +
         this.playerRig.leftArmPivot.rotation.x +
@@ -12401,9 +12435,8 @@ export class GameEngine {
         Math.PI * 0.34;
       this.playerRig.fishingRod.rotation.set(caughtTargetTheta - caughtArmSumX, 0, 0);
 
-      // Rod tip bends realistically under the caught fish's weight (tiny fish = slight bend, huge fish = deep droop!)
-      const caughtKg = this.hudState.lastCaughtFish?.weight ?? 1.2;
-      const weightDroop = THREE.MathUtils.clamp(0.18 + Math.pow(caughtKg, 0.55) * 0.22, 0.2, 0.78);
+      // Rod tip bends realistically under the caught fish's weight (tiny fish = slight bend, human-sized fish = deep dramatic droop!)
+      const weightDroop = THREE.MathUtils.clamp(0.18 + Math.pow(caughtKg, 0.44) * 0.16, 0.2, 0.94);
       const launchDuration = 0.58;
       const targetCaughtBendFwd =
         t < launchDuration
@@ -12415,15 +12448,20 @@ export class GameEngine {
       applyFishingRodBend(this.playerRig.fishingRod, this.fishingRodBendForward, this.fishingRodBendSide);
 
       this.getRodTipWorldPosition(this._rodTipWorld);
-      const lineDropLen = 0.84;
-      this._fishBaseAnchor.set(this._rodTipWorld.x, this._rodTipWorld.y - lineDropLen, this._rodTipWorld.z);
+      const fishVisualLen = getFishVisualLength(caughtSize, caughtKg);
+      const baseDropLen = caughtSize === 'Super Besar' ? 0.26 : caughtSize === 'Jumbo' ? 0.56 : 0.84;
+      const actorBaseY = this.activeVehicle ? this.activeVehicle.group.position.y : this.playerPos.y;
+      const minSafeHookY = actorBaseY + fishVisualLen + 0.06;
+      const clampedAnchorY = Math.max(this._rodTipWorld.y - baseDropLen, minSafeHookY);
+      const lineDropLen = Math.max(0.18, this._rodTipWorld.y - clampedAnchorY);
+      this._fishBaseAnchor.set(this._rodTipWorld.x, clampedAnchorY, this._rodTipWorld.z);
 
       if (t < launchDuration) {
         // Stage A: Fish launches dramatically upward out of the water in a parabolic arc!
         const u = THREE.MathUtils.clamp(t / launchDuration, 0, 1);
         const easeU = 1 - Math.pow(1 - u, 2.2);
         this._fishHookWorld.lerpVectors(this.fishingCatchLaunchStart, this._fishBaseAnchor, easeU);
-        this._fishHookWorld.y += Math.sin(u * Math.PI) * 1.95;
+        this._fishHookWorld.y += Math.sin(u * Math.PI) * (caughtSize === 'Super Besar' ? 2.35 : 1.95);
 
         this.fishingVisuals.animateHookedFish(this._fishHookWorld, 'launch', t, this.playerYaw, elapsed, 0, 0);
         this.fishingVisuals.updateLine(this._rodTipWorld, this._fishHookWorld, 0.04 * (1 - u), 0.18, false, elapsed);
@@ -12439,9 +12477,13 @@ export class GameEngine {
         this.fishingCatchPendulumX = THREE.MathUtils.clamp(this.fishingCatchPendulumX + this.fishingCatchPendulumVelX * dt, -0.45, 0.45);
         this.fishingCatchPendulumZ = THREE.MathUtils.clamp(this.fishingCatchPendulumZ + this.fishingCatchPendulumVelZ * dt, -0.52, 0.52);
 
+        const swingHookY = Math.max(
+          minSafeHookY,
+          this._rodTipWorld.y - Math.cos(this.fishingCatchPendulumZ) * Math.cos(this.fishingCatchPendulumX) * lineDropLen
+        );
         this._fishHookWorld.set(
           this._rodTipWorld.x + Math.sin(this.fishingCatchPendulumZ) * lineDropLen,
-          this._rodTipWorld.y - Math.cos(this.fishingCatchPendulumZ) * Math.cos(this.fishingCatchPendulumX) * lineDropLen,
+          swingHookY,
           this._rodTipWorld.z + Math.sin(this.fishingCatchPendulumX) * lineDropLen
         );
 
@@ -13360,8 +13402,23 @@ export class GameEngine {
         this.fishingProgress = 26;
         this.fishingTension = 36;
         this.fishingPullHeld = false;
-        this.fishingTimer = 8.5;
+        const isSuperGiant = this.pendingCaughtFish.size === 'Super Besar';
+        const isJumboFish = this.pendingCaughtFish.size === 'Jumbo';
+        this.fishingTimer = isSuperGiant ? 10.5 : isJumboFish ? 9.5 : 8.5;
         this.pickRandomFishDragTarget(true);
+        if (isSuperGiant || isJumboFish) {
+          this.fishingVisuals?.triggerBurstSplash(
+            this.fishingBobberPos.x,
+            this.fishingWaterY,
+            this.fishingBobberPos.z,
+            true
+          );
+          if (isSuperGiant) {
+            this.showNotification('⚡ TARIKAN IKAN LANGKA SUPER BESAR! Tahan tombol TARIK sekuatnya!');
+          } else {
+            this.showNotification('🌊 Tarikan kuat! Ikan Jumbo menyambar umpan — tahan tombol TARIK!');
+          }
+        }
         this.hudState.fishingProgress = this.fishingProgress;
         this.hudState.fishingTension = this.fishingTension;
         this.hudState.fishingPulling = false;

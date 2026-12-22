@@ -12,26 +12,41 @@ const _colCalm = new THREE.Color(0xf8fafc);
 const _colWarn = new THREE.Color(0xfde047);
 const _colTense = new THREE.Color(0xfb7185);
 
-function getFishScaleForSize(size: FishSize, weightKg?: number): number {
-  if (typeof weightKg === 'number' && Number.isFinite(weightKg) && weightKg > 0) {
-    // Smooth continuous size curve: tiny 0.25kg (~0.56x) -> medium 1.2kg (~0.98x) -> trophy 8.5kg (~2.28x)!
-    const clampedW = THREE.MathUtils.clamp(weightKg, 0.2, 9.5);
-    return THREE.MathUtils.clamp(0.46 + Math.pow(clampedW, 0.52) * 0.56, 0.52, 2.35);
-  }
+// Base 3D fish mesh length from mouth (y=0) to tail tip (y=-0.73) at scale 1.0 is ~0.73m
+const BASE_FISH_LENGTH_M = 0.73;
+
+export function getFishScaleForSize(size: FishSize, weightKg?: number): number {
+  const tierRange = (minS: number, maxS: number, minKg: number, maxKg: number) => {
+    if (typeof weightKg === 'number' && Number.isFinite(weightKg) && weightKg > 0) {
+      const t = THREE.MathUtils.clamp((weightKg - minKg) / Math.max(0.1, maxKg - minKg), 0, 1);
+      return THREE.MathUtils.lerp(minS, maxS, t);
+    }
+    return (minS + maxS) * 0.5;
+  };
   switch (size) {
     case 'Kecil':
-      return 0.62;
+      return tierRange(0.36, 0.46, 0.25, 0.75); // ~0.26 - 0.34m
     case 'Sedang':
-      return 0.98;
+      return tierRange(0.50, 0.62, 0.8, 1.6); // ~0.37 - 0.45m
     case 'Cukup Besar':
-      return 1.34;
+      return tierRange(0.66, 0.76, 1.7, 2.8); // ~0.48 - 0.55m
     case 'Besar':
-      return 1.72;
+      return tierRange(0.80, 0.90, 2.9, 4.5); // ~0.58 - 0.66m
     case 'Sangat Besar':
-      return 2.18;
+      return tierRange(0.94, 1.05, 4.6, 8.5); // ~0.69 - 0.77m
+    case 'Jumbo':
+      // Setengah kurang tinggi karakter (~1.75m -> ~0.82 - 0.88m)
+      return tierRange(1.12, 1.20, 9.0, 18.0);
+    case 'Super Besar':
+      // Seukuran penuh tinggi karakter (~1.65 - 1.78m) — ikan langka!
+      return tierRange(2.26, 2.44, 28.0, 58.0);
     default:
-      return 1.0;
+      return 0.56;
   }
+}
+
+export function getFishVisualLength(size: FishSize, weightKg?: number): number {
+  return BASE_FISH_LENGTH_M * getFishScaleForSize(size, weightKg);
 }
 
 const ROD_BEND_WEIGHTS = [0.14, 0.27, 0.38, 0.46] as const;
@@ -380,6 +395,23 @@ export class FishingVisualRig {
     const baseColor = new THREE.Color(hexColor || '#38bdf8');
     this.bodyMat.color.copy(baseColor);
     this.finMat.color.copy(baseColor).multiplyScalar(0.76);
+    if (size === 'Super Besar') {
+      // Rare human-sized trophy fish shimmers with a subtle golden aura
+      this.bodyMat.emissive.setHex(0xf59e0b);
+      this.bodyMat.emissiveIntensity = 0.22;
+      this.finMat.emissive.setHex(0xfde047);
+      this.finMat.emissiveIntensity = 0.18;
+    } else if (size === 'Jumbo') {
+      this.bodyMat.emissive.copy(baseColor);
+      this.bodyMat.emissiveIntensity = 0.08;
+      this.finMat.emissive.setHex(0x000000);
+      this.finMat.emissiveIntensity = 0;
+    } else {
+      this.bodyMat.emissive.setHex(0x000000);
+      this.bodyMat.emissiveIntensity = 0;
+      this.finMat.emissive.setHex(0x000000);
+      this.finMat.emissiveIntensity = 0;
+    }
     const scale = getFishScaleForSize(size, weightKg);
     this.fishBodyGroup.scale.setScalar(scale);
   }

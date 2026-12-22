@@ -325,6 +325,8 @@ export const FISH_SIZE_MULTIPLIER: Record<string, number> = {
   'Cukup Besar': 1.5,
   Besar: 2.2,
   'Sangat Besar': 3.2,
+  Jumbo: 5.5,
+  'Super Besar': 12.0,
 };
 
 export function computeServerFishPrice(rarity: string, size?: string): number {

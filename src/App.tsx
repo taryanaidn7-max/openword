@@ -2617,17 +2617,42 @@ export default function App() {
           )}
 
           {hud.fishingState === 'caught' && hud.lastCaughtFish && (
-            <div className="bg-[#090d16]/95 border border-emerald-400/70 rounded-2xl px-4 py-2.5 shadow-2xl flex items-center gap-3 text-xs sm:text-sm">
+            <div
+              className={`bg-[#090d16]/95 rounded-2xl px-4 py-2.5 shadow-2xl flex items-center gap-3 text-xs sm:text-sm border ${
+                hud.lastCaughtFish.size === 'Super Besar'
+                  ? 'border-yellow-400 ring-2 ring-yellow-400/40'
+                  : hud.lastCaughtFish.size === 'Jumbo'
+                  ? 'border-purple-400/80'
+                  : 'border-emerald-400/70'
+              }`}
+            >
               <span
                 className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/60"
                 style={{ backgroundColor: hud.lastCaughtFish.color }}
               />
               <div>
-                <div className="font-bold text-emerald-300">
-                  {t('Ikan Terangkat!', 'Fish Caught!')} · {hud.lastCaughtFish.name}
+                <div
+                  className={`font-bold ${
+                    hud.lastCaughtFish.size === 'Super Besar'
+                      ? 'text-yellow-300'
+                      : hud.lastCaughtFish.size === 'Jumbo'
+                      ? 'text-purple-300'
+                      : 'text-emerald-300'
+                  }`}
+                >
+                  {hud.lastCaughtFish.size === 'Super Besar'
+                    ? t('🏆 Ikan Langka Super Besar!', '🏆 Rare Giant Catch!')
+                    : t('Ikan Terangkat!', 'Fish Caught!')}{' '}
+                  · {hud.lastCaughtFish.name}
                 </div>
                 <div className="text-[11px] text-slate-300 font-mono-num">
-                  {hud.lastCaughtFish.size} · {hud.lastCaughtFish.weight} kg · {hud.lastCaughtFish.price}$T
+                  {hud.lastCaughtFish.size}
+                  {hud.lastCaughtFish.size === 'Super Besar'
+                    ? t(' (Seukuran Orang)', ' (Human-Sized)')
+                    : hud.lastCaughtFish.size === 'Jumbo'
+                    ? t(' (~½ Orang)', ' (~½ Person)')
+                    : ''}{' '}
+                  · {hud.lastCaughtFish.weight} kg · {hud.lastCaughtFish.price}$T
                 </div>
               </div>
             </div>
@@ -3171,10 +3196,19 @@ export default function App() {
                     className="flex items-center justify-between bg-[#090d16] border border-white/10 px-3.5 py-2.5 rounded-xl text-xs"
                   >
                     <div>
-                      <div className="font-semibold text-white flex items-center gap-2">
+                      <div className="font-semibold text-white flex items-center gap-2 flex-wrap">
                         <span>{item.name}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-[10px] font-bold">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                            item.size === 'Super Besar'
+                              ? 'bg-yellow-500/20 border-yellow-400/60 text-yellow-300'
+                              : item.size === 'Jumbo'
+                              ? 'bg-purple-500/20 border-purple-400/50 text-purple-300'
+                              : 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300'
+                          }`}
+                        >
                           {item.size || 'Sedang'}
+                          {item.size === 'Super Besar' ? ' · Langka' : item.size === 'Jumbo' ? ' · ~½ Orang' : ''}
                         </span>
                       </div>
                       <div className="text-slate-400">
@@ -3261,10 +3295,19 @@ export default function App() {
                         className="flex items-center justify-between gap-2 bg-[#090d16] border border-white/10 px-3 py-2 rounded-xl text-xs"
                       >
                         <div>
-                          <div className="font-semibold text-white flex items-center gap-2">
+                          <div className="font-semibold text-white flex items-center gap-2 flex-wrap">
                             <span>{item.name}</span>
-                            <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-[10px] font-bold">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                item.size === 'Super Besar'
+                                  ? 'bg-yellow-500/20 border-yellow-400/60 text-yellow-300'
+                                  : item.size === 'Jumbo'
+                                  ? 'bg-purple-500/20 border-purple-400/50 text-purple-300'
+                                  : 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300'
+                              }`}
+                            >
                               {item.size || 'Sedang'}
+                              {item.size === 'Super Besar' ? ' · Langka' : item.size === 'Jumbo' ? ' · ~½ Orang' : ''}
                             </span>
                           </div>
                           <div className="text-[11px] text-slate-400">
@@ -3342,10 +3385,10 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Full 5x5 Size-Tier Price List */}
+              {/* Full 5x7 Size-Tier Price List */}
               <div className="space-y-2">
                 <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider">
-                  Daftar Harga Jual Ikan (Kecil → Sangat Besar)
+                  Daftar Harga Jual Ikan (Kecil → Jumbo ~½ Orang → Super Besar Langka)
                 </h3>
                 <div className="overflow-x-auto bg-[#090d16] border border-white/10 rounded-xl">
                   <table className="w-full text-[11px] text-left">
@@ -3353,8 +3396,20 @@ export default function App() {
                       <tr className="border-b border-white/10 text-slate-400">
                         <th className="py-2 px-2.5 font-semibold">Jenis Ikan</th>
                         {FISH_SIZE_TIERS.map((tier) => (
-                          <th key={tier.size} className="py-2 px-2 text-right font-semibold whitespace-nowrap">
-                            {tier.size}
+                          <th
+                            key={tier.size}
+                            className={`py-2 px-2 text-right font-semibold whitespace-nowrap ${
+                              tier.size === 'Super Besar'
+                                ? 'text-yellow-300'
+                                : tier.size === 'Jumbo'
+                                ? 'text-purple-300'
+                                : ''
+                            }`}
+                          >
+                            <div>{tier.size}</div>
+                            {tier.sizeHint && (
+                              <div className="text-[9px] font-normal opacity-80">{tier.sizeHint}</div>
+                            )}
                           </th>
                         ))}
                       </tr>
@@ -3367,7 +3422,16 @@ export default function App() {
                             <div className="text-[10px] text-slate-500">{fish.rarity}</div>
                           </td>
                           {FISH_SIZE_TIERS.map((tier) => (
-                            <td key={tier.size} className="py-2 px-2 text-right font-mono-num font-bold text-emerald-400">
+                            <td
+                              key={tier.size}
+                              className={`py-2 px-2 text-right font-mono-num font-bold ${
+                                tier.size === 'Super Besar'
+                                  ? 'text-yellow-300'
+                                  : tier.size === 'Jumbo'
+                                  ? 'text-purple-300'
+                                  : 'text-emerald-400'
+                              }`}
+                            >
                               {getFishSizePrice(fish.price, tier.size)}$T
                             </td>
                           ))}
@@ -3888,7 +3952,7 @@ export default function App() {
                 <p><strong className="text-white">Shift:</strong> Berlari Cepat (Sprint) / Turun Terbang (Helikopter)</p>
                 <p><strong className="text-white">Helikopter VIP (Helipad -86, 62):</strong> Beli seharga 3500$T di Helipad atau Showroom. Tahan <strong className="text-sky-300">Space / R</strong> untuk naik, <strong className="text-amber-300">Shift / Q</strong> untuk turun, <strong className="text-white">W/A/S/D</strong> terbang bebas keliling peta, lalu tekan <strong className="text-white">E</strong> saat rendah untuk keluar.</p>
                 <p><strong className="text-white">E (Interaksi):</strong> Masuk/Keluar Kendaraan, Duduk di Bangku Taman Sakura, Buka Toko Ikan, Naik Wahana Bermain ({TRANSIT_FARES.park_ride}$T), Kereta ({TRANSIT_FARES.train}$T), KRL Gantung ({TRANSIT_FARES.cable_car}$T), atau Bus ({TRANSIT_FARES.bus}$T). Mobil, motor, sepeda & perahu gratis dan otomatis kembali ke posisi awal bila ditinggal 30 detik!</p>
-                <p><strong className="text-white">F (Mancing) & Toko Ikan:</strong> Memancing ikan acak (Kecil hingga Sangat Besar) lalu jual di maksimal 2 Toko Ikan di setiap kota.</p>
+                <p><strong className="text-white">F (Mancing) & Toko Ikan:</strong> Memancing ikan acak (Kecil, Jumbo ~½ orang, hingga Super Besar langka seukuran orang!) lalu jual di maksimal 2 Toko Ikan di setiap kota.</p>
                 <p><strong className="text-white">Kemah Sungai & Taman Bunga Sakura:</strong> Seberangi jembatan kayu Timur (Z: 82) menuju 5 Tenda Kemah & Api Unggun di tepi sungai, atau bersepeda santai di jalur Taman Bunga Sakura.</p>
                 <p><strong className="text-white">C / V / M / Drag Layar:</strong> Ganti Sudut Kamera (C), Hide Karakter / Mode POV Kokpit Stang & Stir (V), Peta Dunia & Misi (M), Putar Kamera 360 Derajat.</p>
               </div>
