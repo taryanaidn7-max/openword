@@ -3453,6 +3453,15 @@ export function buildOpenWorld(
         post.position.set(xm, ym + 0.44, sideZ);
         footbridgeGroup.add(post);
       }
+      colliders.push({
+        minX: x0 - 0.06,
+        maxX: x1 + 0.06,
+        minZ: sideZ - 0.18,
+        maxZ: sideZ + 0.18,
+        minY: Math.min(y0, y1) - 0.12,
+        maxY: ym + 1.02,
+        tag: 'wooden_bridge_rail',
+      });
     }
   }
   for (const px of [125.0, 147.0]) {
@@ -3463,17 +3472,6 @@ export function buildOpenWorld(
       pier.position.set(px, deckY - pierH * 0.5 - 0.08, pz);
       footbridgeGroup.add(pier);
     }
-  }
-  for (const sideZ of [79.45, 84.55]) {
-    colliders.push({
-      minX: 112,
-      maxX: 160,
-      minZ: sideZ - 0.22,
-      maxZ: sideZ + 0.22,
-      minY: 1.8,
-      maxY: 4.5,
-      tag: 'bridge_rail',
-    });
   }
   scene.add(footbridgeGroup);
 

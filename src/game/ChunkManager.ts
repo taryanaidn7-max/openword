@@ -6527,9 +6527,31 @@ export class ChunkManager {
             pierGroup.add(rail);
           }
 
+          const pierYaw = Math.atan2(pier.dirX, pier.dirZ);
           pierGroup.position.set(pier.midX, 0, pier.midZ);
-          pierGroup.rotation.y = Math.atan2(pier.dirX, pier.dirZ);
+          pierGroup.rotation.y = pierYaw;
           group.add(pierGroup);
+
+          // Solid jumpable side-railing colliders along both edges of the wooden beach pier
+          const pCos = Math.cos(pierYaw);
+          const pSin = Math.sin(pierYaw);
+          const pSubSteps = Math.max(4, Math.ceil((pier.length * 0.96) / 0.7));
+          for (const side of [-2.05, 2.05]) {
+            for (let psi = 0; psi < pSubSteps; psi++) {
+              const lz = -pier.length * 0.48 + ((psi + 0.5) / pSubSteps) * (pier.length * 0.96);
+              const wx = pier.midX + side * pCos + lz * pSin;
+              const wz = pier.midZ - side * pSin + lz * pCos;
+              colliders.push({
+                minX: wx - 0.2,
+                maxX: wx + 0.2,
+                minZ: wz - 0.2,
+                maxZ: wz + 0.2,
+                minY: 0.5,
+                maxY: 1.62,
+                tag: 'wooden_bridge_rail',
+              });
+            }
+          }
 
           interactZones.push({
             id: `zone_sea_pier_${sea.id}`,
@@ -7448,6 +7470,25 @@ export class ChunkManager {
             );
             disposables.push(railGeo);
             group.add(new THREE.Mesh(railGeo, this.woodMat));
+
+            // Tight jumpable side-railing colliders matching the wooden bridge guardrails at any angle
+            const railSegDist = Math.hypot(x1 - x0, z1 - z0);
+            const subCount = Math.max(2, Math.ceil(railSegDist / 0.72));
+            for (let si = 0; si < subCount; si++) {
+              const st = (si + 0.5) / subCount;
+              const rxPos = x0 + (x1 - x0) * st;
+              const rzPos = z0 + (z1 - z0) * st;
+              const deckY = 0.14 + THREE.MathUtils.lerp(l0, l1, st);
+              colliders.push({
+                minX: rxPos - 0.22,
+                maxX: rxPos + 0.22,
+                minZ: rzPos - 0.22,
+                maxZ: rzPos + 0.22,
+                minY: deckY - 0.12,
+                maxY: deckY + 1.04,
+                tag: 'wooden_bridge_rail',
+              });
+            }
           }
         }
       }
@@ -8567,6 +8608,30 @@ export class ChunkManager {
           }
         }
         group.add(bGrp);
+
+        // Solid jumpable side-railing colliders along both edges of the arched mountain wooden footbridge
+        const bCos = Math.cos(trailDef.bridgeYaw);
+        const bSin = Math.sin(trailDef.bridgeYaw);
+        const railColSteps = 15;
+        for (const sx of [-1.42, 1.42]) {
+          for (let ri = 0; ri < railColSteps; ri++) {
+            const zL = -bridgeSpan * 0.49 + ((ri + 0.5) / railColSteps) * (bridgeSpan * 0.98);
+            const tArch = Math.min(1, Math.abs(zL) / (bridgeSpan * 0.5));
+            const yArch = Math.cos(tArch * Math.PI * 0.5) * 0.82;
+            const deckY = trailDef.bridgeDeckY + yArch + 0.14;
+            const wx = trailDef.bridgeX + sx * bCos + zL * bSin;
+            const wz = trailDef.bridgeZ - sx * bSin + zL * bCos;
+            colliders.push({
+              minX: wx - 0.18,
+              maxX: wx + 0.18,
+              minZ: wz - 0.18,
+              maxZ: wz + 0.18,
+              minY: deckY - 0.14,
+              maxY: deckY + 1.02,
+              tag: 'wooden_bridge_rail',
+            });
+          }
+        }
       }
 
       // Trailhead signpost at points[0]

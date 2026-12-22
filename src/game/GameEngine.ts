@@ -8725,6 +8725,32 @@ export class GameEngine {
     return false;
   }
 
+  private isBlockedByWoodenBridgeRail(
+    x: number,
+    z: number,
+    radius: number,
+    currentY?: number
+  ): boolean {
+    const activeColliders = this.getActiveColliders();
+    for (let i = 0; i < activeColliders.length; i++) {
+      const box = activeColliders[i];
+      if (box.tag !== 'wooden_bridge_rail') continue;
+      if (currentY !== undefined) {
+        if (box.minY !== undefined && currentY + 1.85 <= box.minY + 0.08) continue;
+        if (box.maxY !== undefined && currentY >= box.maxY - 0.12) continue;
+      }
+      if (
+        x + radius > box.minX &&
+        x - radius < box.maxX &&
+        z + radius > box.minZ &&
+        z - radius < box.maxZ
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Smooth vehicle obstacle & tree-trunk sliding resolver:
    * - Round/narrow props (trees, rocks, pillars) deflect along their circular tangent so steering
@@ -8923,7 +8949,16 @@ export class GameEngine {
         actualMoveDist < wantDist * 0.25 ||
         this.checkCollision(prevX, prevZ, 0.5, undefined, this.playerPos.y);
 
-      if (isBlockedOnFoot) {
+      const hittingWoodBridgeRail = this.isBlockedByWoodenBridgeRail(
+        prevX + stepX,
+        prevZ + stepZ,
+        0.52,
+        this.playerPos.y
+      );
+      if (hittingWoodBridgeRail) {
+        // Never phase through wooden bridge railings on foot — user must jump over them!
+        this.playerBlockedTimer = 0;
+      } else if (isBlockedOnFoot) {
         this.playerBlockedTimer += dt;
         if (this.playerBlockedTimer >= 1.25) {
           // Hold 1-2s continuously while trapped/blocked -> cleanly phase through the obstacle silently
@@ -9354,8 +9389,15 @@ export class GameEngine {
       (isSkateboard && overlapsOtherVehicle(rawNextX, rawNextZ));
 
     const phaseHoldThreshold = isSkateboard ? 0.55 : 1.25;
+    const vehHittingWoodBridgeRail = this.isBlockedByWoodenBridgeRail(rawNextX, rawNextZ, v.halfWidth, vehY);
     let phasingNow = false;
-    if (holdingDrive && (isVehStuck || (this.vehicleBlockedTimer >= phaseHoldThreshold && this.checkCollision(rawNextX, rawNextZ, v.halfWidth, undefined, vehY)))) {
+    if (
+      !vehHittingWoodBridgeRail &&
+      holdingDrive &&
+      (isVehStuck ||
+        (this.vehicleBlockedTimer >= phaseHoldThreshold &&
+          this.checkCollision(rawNextX, rawNextZ, v.halfWidth, undefined, vehY)))
+    ) {
       this.vehicleBlockedTimer += dt;
       if (this.vehicleBlockedTimer >= phaseHoldThreshold) {
         // Hold Gas/Reverse continuously while wedged/trapped -> phase cleanly through obstacle or vehicle
@@ -9368,7 +9410,7 @@ export class GameEngine {
         finalX = currX + Math.sin(heading) * v.speed * dt;
         finalZ = currZ + Math.cos(heading) * v.speed * dt;
       }
-    } else if (!holdingDrive) {
+    } else if (!holdingDrive || vehHittingWoodBridgeRail) {
       this.vehicleBlockedTimer = 0;
     } else if (!isVehStuck && !overlapsOtherVehicle(finalX, finalZ)) {
       this.vehicleBlockedTimer = 0;
