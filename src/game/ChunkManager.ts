@@ -1156,52 +1156,59 @@ const METRO_SUBWAY_HUBS: readonly { x: number; z: number }[] = [
 
 const EXPRESS_RAIL_CONTROL_PTS: [number, number][] = [
   // K0 Kota Utama elevated viaduct station at (-62, -88), tangent +X
-  [-94, -88],    // 0 -> 1 straight
+  [-90, -88],    // 0 -> 1 straight
   [-62, -88],    // 1 -> 2 straight
-  [-30, -88],    // 2
-  [-10, -130],   // 3
-  [-18, -280],   // 4
-  [-56, -540],   // 5
-  [-280, -1100], // 6
+  [-50, -88],    // 2 (clears hs_core east end, curves smoothly N past bus stop & North Tunnel)
+  [-26, -118],   // 3 (cleanly west of Bus Stop (-16,-93.4) & North Tunnel earthMound)
+  [-42, -195],   // 4 (cleanly west of Monorail tower (-4,-206))
+  [-66, -305],   // 5 (cleanly west of Monorail tower (-26,-272))
+  [-108, -465],  // 6 (cleanly west of Perkebunan Tomat (-47,-445))
+  [-245, -920],  // 7 (smooth wide sweep toward MU1)
+  [-335, -1210], // 8 (smooth entry approach to MU1 west portal)
   // MU1 Metropolis Utara underground station at (0, -1277), straight dead-level past X = ±226
-  [-226, -1277], // 7 -> 8 straight
-  [-48, -1277],  // 8 -> 9 straight
-  [0, -1277],    // 9 -> 10 straight
-  [48, -1277],   // 10 -> 11 straight
-  [226, -1277],  // 11
-  [520, -1120],  // 12
-  [840, -720],   // 13
-  [955, -240],   // 14 -> 15 straight
+  [-226, -1277], // 9 -> 10 straight
+  [-48, -1277],  // 10 -> 11 straight
+  [0, -1277],    // 11 -> 12 straight
+  [48, -1277],   // 12 -> 13 straight
+  [226, -1277],  // 13
+  [520, -1120],  // 14
+  [840, -720],   // 15
+  [955, -240],   // 16 -> 17 straight
   // MT1 Metropolis Timur underground station at (955, 328), straight past Z = 94..556
-  [955, 94],     // 15 -> 16 straight
-  [955, 280],    // 16 -> 17 straight
-  [955, 328],    // 17 -> 18 straight
-  [955, 376],    // 18 -> 19 straight
-  [955, 556],    // 19
-  [820, 940],    // 20
-  [460, 1230],   // 21
+  [955, 94],     // 17 -> 18 straight
+  [955, 280],    // 18 -> 19 straight
+  [955, 328],    // 19 -> 20 straight
+  [955, 376],    // 20 -> 21 straight
+  [955, 556],    // 21
+  [828, 690],    // 22 (clears Perkebunan DT3S2 (900, 668) & stays west of SE sea lake)
+  [765, 865],    // 23 (cleanly west of SE sea lake shoreline)
+  [680, 1080],   // 24
+  [445, 1250],   // 25
   // MS1 Metropolis Selatan underground station at (0, 1292), straight past X = ±226
-  [226, 1292],   // 22 -> 23 straight
-  [48, 1292],    // 23 -> 24 straight
-  [0, 1292],     // 24 -> 25 straight
-  [-48, 1292],   // 25 -> 26 straight
-  [-226, 1292],  // 26
-  [-460, 1230],  // 27
-  [-820, 940],   // 28
-  [-955, 556],   // 29 -> 30 straight
+  [226, 1292],   // 26 -> 27 straight
+  [48, 1292],    // 27 -> 28 straight
+  [0, 1292],     // 28 -> 29 straight
+  [-48, 1292],   // 29 -> 30 straight
+  [-226, 1292],  // 30
+  [-385, 1308],  // 31 (cleanly south of KB1S4 bus stop (-323, 1272))
+  [-615, 1185],  // 32 (cleanly south-west of Perkebunan KB2S3 (-662, 1084))
+  [-835, 935],   // 33
+  [-955, 556],   // 34 -> 35 straight
   // MB1 Metropolis Barat underground station at (-955, 328), straight past Z = 94..556
-  [-955, 376],   // 30 -> 31 straight
-  [-955, 328],   // 31 -> 32 straight
-  [-955, 280],   // 32 -> 33 straight
-  [-955, 94],    // 33
-  [-810, -170],  // 34
-  [-460, -135],  // 35
-  [-185, -88],   // 36
+  [-955, 376],   // 35 -> 36 straight
+  [-955, 328],   // 36 -> 37 straight
+  [-955, 280],   // 37 -> 38 straight
+  [-955, 94],    // 38
+  [-885, -38],   // 39 (cleanly south of NW sea lake shoreline)
+  [-675, -96],   // 40 (cleanly south of NW sea lake & north of hiking trail)
+  [-510, -86],   // 41 (cleanly north of trail (-530,-47))
+  [-365, -55],   // 42 (cleanly south of Stasiun Kota Barat (-320,-101))
+  [-200, -76],   // 43 (smooth tangent entry into hs_core)
 ];
 
 // Indices inside EXPRESS_RAIL_CONTROL_PTS that define dead-straight station & portal corridors
 const EXPRESS_STRAIGHT_LEG_INDICES = new Set<number>([
-  0, 1, 7, 8, 9, 10, 14, 15, 16, 17, 18, 22, 23, 24, 25, 29, 30, 31, 32,
+  0, 1, 9, 10, 11, 12, 16, 17, 18, 19, 20, 26, 27, 28, 29, 34, 35, 36, 37,
 ]);
 
 // Verified river-free & road-free portal emergence distances measured along each station's straight axis
@@ -1365,28 +1372,52 @@ function buildClosedExpressRailSamples(): { points: RailPoint[]; totalLen: numbe
       continue;
     }
 
-    const steps = 16;
-
     const p0 = EXPRESS_RAIL_CONTROL_PTS[(i - 1 + n) % n];
     const p1 = [ax, az];
     const p2 = [bx, bz];
     const p3 = EXPRESS_RAIL_CONTROL_PTS[(i + 2) % n];
+    const prevStraight = EXPRESS_STRAIGHT_LEG_INDICES.has((i - 1 + n) % n);
+    const nextStraight = EXPRESS_STRAIGHT_LEG_INDICES.has((i + 1) % n);
+    const d01 = Math.max(1, Math.hypot(p1[0] - p0[0], p1[1] - p0[1]));
+    const d12 = Math.max(1, Math.hypot(p2[0] - p1[0], p2[1] - p1[1]));
+    const d23 = Math.max(1, Math.hypot(p3[0] - p2[0], p3[1] - p2[1]));
+
+    // C1 tangent-continuous cubic Hermite interpolation (guarantees zero kinks at station/portal transitions)
+    let m1x: number;
+    let m1z: number;
+    if (prevStraight) {
+      m1x = ((p1[0] - p0[0]) / d01) * d12 * 1.05;
+      m1z = ((p1[1] - p0[1]) / d01) * d12 * 1.05;
+    } else {
+      const w0 = d12 / (d01 + d12);
+      const w1 = d01 / (d01 + d12);
+      m1x = (w0 * ((p1[0] - p0[0]) / d01) + w1 * ((p2[0] - p1[0]) / d12)) * d12;
+      m1z = (w0 * ((p1[1] - p0[1]) / d01) + w1 * ((p2[1] - p1[1]) / d12)) * d12;
+    }
+
+    let m2x: number;
+    let m2z: number;
+    if (nextStraight) {
+      m2x = ((p3[0] - p2[0]) / d23) * d12 * 1.05;
+      m2z = ((p3[1] - p2[1]) / d23) * d12 * 1.05;
+    } else {
+      const w1 = d23 / (d12 + d23);
+      const w2 = d12 / (d12 + d23);
+      m2x = (w1 * ((p2[0] - p1[0]) / d12) + w2 * ((p3[0] - p2[0]) / d23)) * d12;
+      m2z = (w1 * ((p2[1] - p1[1]) / d12) + w2 * ((p3[1] - p2[1]) / d23)) * d12;
+    }
+
+    const steps = Math.max(20, Math.min(44, Math.round(d12 / 11)));
     for (let s = 0; s < steps; s++) {
       const t = s / steps;
       const t2 = t * t;
       const t3 = t2 * t;
-      const x =
-        0.5 *
-        (2 * p1[0] +
-          (-p0[0] + p2[0]) * t +
-          (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 +
-          (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
-      const z =
-        0.5 *
-        (2 * p1[1] +
-          (-p0[1] + p2[1]) * t +
-          (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
-          (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+      const h00 = 2 * t3 - 3 * t2 + 1;
+      const h10 = t3 - 2 * t2 + t;
+      const h01 = -2 * t3 + 3 * t2;
+      const h11 = t3 - t2;
+      const x = h00 * p1[0] + h10 * m1x + h01 * p2[0] + h11 * m2x;
+      const z = h00 * p1[1] + h10 * m1z + h01 * p2[1] + h11 * m2z;
       rawPts.push(new THREE.Vector3(x, 0, z));
     }
   }
@@ -3158,14 +3189,17 @@ function isPointClearOfInfraStatic(wx: number, wz: number, minRoadDist = 7.8): b
   for (const est of EXPRESS_RAIL_STATIONS) {
     if (est.isUnderground && Math.hypot(wx - est.x, wz - est.z) < 18.0) return false;
   }
-  const expY = getExpressRailY(wx, wz);
-  if (expY > -4.8 && expY < 6.4 && getMinDistToExpressRail(wx, wz) < 12.5) return false;
+  const expDist = getMinDistToExpressRail(wx, wz);
+  if (expDist < 14.5) {
+    const expRelY = getExpressRailY(wx, wz) - getHighlandBaseY(wx, wz);
+    if (expRelY > -5.0) return false;
+  }
   const pCorridor = getExpressPortalCorridorAt(wx, wz);
   if (
     pCorridor &&
     pCorridor.absAlong >= pCorridor.startDist - 12 &&
     pCorridor.absAlong <= pCorridor.endDist + 8 &&
-    getMinDistToExpressRail(wx, wz) < 12.5
+    expDist < 14.5
   ) {
     return false;
   }
@@ -4419,6 +4453,23 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
+  // Smooth valley grading along elevated Express Rail viaduct so hills never penetrate the track
+  let expressRailMask = 1;
+  if (
+    x >= EXPRESS_RAIL_BOUNDS.minX - 36 &&
+    x <= EXPRESS_RAIL_BOUNDS.maxX + 36 &&
+    z >= EXPRESS_RAIL_BOUNDS.minZ - 36 &&
+    z <= EXPRESS_RAIL_BOUNDS.maxZ + 36
+  ) {
+    const expDist = getMinDistToExpressRail(x, z);
+    if (expDist < 34) {
+      const expRelY = getExpressRailY(x, z) - highlandBaseY;
+      if (expRelY > -5.0) {
+        expressRailMask = smoothstep(14.5, 34, expDist);
+      }
+    }
+  }
+
   let computedTerrainY: number | null = null;
   if (trailField.trail) {
     const ridgeBase = highlandBaseY + trailField.trailElevOffset * trailField.hillEnvelope;
@@ -4433,7 +4484,7 @@ export function getTerrainHeight(x: number, z: number): number {
     } else if (trailField.hillEnvelope > 0.02) {
       const roadMaskT = smoothstep(13.5, 24, roadDist);
       const railMaskT = smoothstep(12, 24, railDist);
-      const blendT = trailField.hillEnvelope * Math.min(roadMaskT, railMaskT) * plantFlat;
+      const blendT = trailField.hillEnvelope * Math.min(roadMaskT, railMaskT, expressRailMask) * plantFlat;
       computedTerrainY = THREE.MathUtils.lerp(highlandBaseY, ridgeBase, blendT);
     }
   } else if (natureSpotBlend >= 0.999) {
@@ -4465,7 +4516,7 @@ export function getTerrainHeight(x: number, z: number): number {
       }
     }
   }
-  const flatMask = Math.min(roadMask, railMask, plantFlat, cityFlatMask, portalPadMask);
+  const flatMask = Math.min(roadMask, railMask, expressRailMask, plantFlat, cityFlatMask, portalPadMask);
   let outY = highlandBaseY;
   if (flatMask > 0.001) {
     // Biome-driven elevation amplitude
@@ -11827,8 +11878,11 @@ export class ChunkManager {
     for (const est of EXPRESS_RAIL_STATIONS) {
       if (est.isUnderground && Math.hypot(tx - est.x, tz - est.z) < 20) return false;
     }
-    const expY = getExpressRailY(tx, tz);
-    if (expY > -4.8 && expY < 6.4 && getMinDistToExpressRail(tx, tz) < 10.0 + margin) return false;
+    const expDist = getMinDistToExpressRail(tx, tz);
+    if (expDist < 11.5 + margin) {
+      const expRelY = getExpressRailY(tx, tz) - getHighlandBaseY(tx, tz);
+      if (expRelY > -5.0) return false;
+    }
     // Keep all bus stops & bays clear of trees/rocks
     if (isBlockedByAnyBusStop(tx, tz)) return false;
     // Keep hiking trails & plantation clearings free of stray trees/rocks
