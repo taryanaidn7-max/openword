@@ -47,6 +47,7 @@ interface Viewport3DProps {
   activeAnimation: AnimationId;
   background: BackgroundId;
   sandboxMode: boolean;
+  overlaySide?: 'left' | 'right' | null;
   onStatsChange?: (stats: StudioStats) => void;
   onSandboxStateChange?: (info: { actionLabel: string; nearbyProp: string | null }) => void;
 }
@@ -75,6 +76,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(
       activeAnimation,
       background,
       sandboxMode,
+      overlaySide = null,
       onStatsChange,
       onSandboxStateChange,
     },
@@ -94,6 +96,8 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(
     bgRef.current = background;
     const sandboxRef = useRef(sandboxMode);
     sandboxRef.current = sandboxMode;
+    const overlaySideRef = useRef<'left' | 'right' | null>(overlaySide);
+    overlaySideRef.current = overlaySide;
     const onStatsRef = useRef(onStatsChange);
     onStatsRef.current = onStatsChange;
     const onSandboxStateRef = useRef(onSandboxStateChange);
@@ -108,6 +112,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(
       animator: CharacterAnimationController | null;
       rebuildCharacter: () => void;
       applyBackground: (bg: BackgroundId) => void;
+      applyCameraFraming: () => void;
       targetCamPos: THREE.Vector3 | null;
       targetOrbit: THREE.Vector3 | null;
       sandboxGroup: THREE.Group;
@@ -146,8 +151,13 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(
       capturePng() {
         const ctrl = sceneCtrlRef.current;
         if (!ctrl) return null;
+        ctrl.camera.clearViewOffset();
+        ctrl.camera.fov = 38;
+        ctrl.camera.updateProjectionMatrix();
         ctrl.renderer.render(ctrl.scene, ctrl.camera);
-        return ctrl.renderer.domElement.toDataURL('image/png');
+        const url = ctrl.renderer.domElement.toDataURL('image/png');
+        ctrl.applyCameraFraming();
+        return url;
       },
       async captureTurnaroundSheet() {
         const ctrl = sceneCtrlRef.current;
@@ -159,6 +169,10 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(
         const ctx = out.getContext('2d')!;
         ctx.fillStyle = '#F0F9FF';
         ctx.fillRect(0, 0, out.width, out.height);
+
+        ctrl.camera.clearViewOffset();
+        ctrl.camera.fov = 38;
+        ctrl.camera.updateProjectionMatrix();
 
         // Save camera state
         const origPos = ctrl.camera.position.clone();
@@ -188,6 +202,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(
         ctrl.camera.position.copy(origPos);
         ctrl.controls.target.copy(origTarget);
         ctrl.controls.update();
+        ctrl.applyCameraFraming();
         ctrl.renderer.render(ctrl.scene, ctrl.camera);
         return out.toDataURL('image/png');
       },
@@ -365,6 +380,23 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(
           groundMat.map = bg === 'night_plaza' ? plazaTex : null;
           groundMat.needsUpdate = true;
         },
+        applyCameraFraming: () => {
+          const w = container.clientWidth || 800;
+          const h = container.clientHeight || 600;
+          camera.aspect = w / h;
+          const side = sandboxRef.current ? null : overlaySideRef.current;
+          if (side === 'left') {
+            camera.fov = 46;
+            camera.setViewOffset(w, h, -Math.round(w * 0.29), 0, w, h);
+          } else if (side === 'right') {
+            camera.fov = 46;
+            camera.setViewOffset(w, h, Math.round(w * 0.29), 0, w, h);
+          } else {
+            camera.fov = 38;
+            camera.clearViewOffset();
+          }
+          camera.updateProjectionMatrix();
+        },
         targetCamPos: null as THREE.Vector3 | null,
         targetOrbit: null as THREE.Vector3 | null,
         sandboxGroup,
@@ -454,6 +486,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(
 
       sceneCtrlRef.current = ctrlState;
       ctrlState.applyBackground(bgRef.current);
+      ctrlState.applyCameraFraming();
       ctrlState.rebuildCharacter();
 
       if (!isSoftwareGl) {
@@ -464,9 +497,8 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(
         if (!container) return;
         const w = container.clientWidth || 800;
         const h = container.clientHeight || 600;
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        ctrlState.applyCameraFraming();
       };
       const resizeObserver = new ResizeObserver(handleResize);
       resizeObserver.observe(container);
@@ -667,7 +699,13 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(
         ctrl.targetCamPos = new THREE.Vector3(...CAMERA_PRESETS.hero.pos);
         ctrl.targetOrbit = new THREE.Vector3(...CAMERA_PRESETS.hero.target);
       }
+      ctrl.applyCameraFraming();
     }, [background, sandboxMode]);
+
+    // Re-frame camera cleanly when compact portrait overlay sidebar opens/closes
+    useEffect(() => {
+      sceneCtrlRef.current?.applyCameraFraming();
+    }, [overlaySide]);
 
     return (
       <div className="relative w-full h-full overflow-hidden select-none">

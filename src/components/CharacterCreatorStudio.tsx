@@ -126,8 +126,12 @@ export default function CharacterCreatorStudio({
   const checkCompactViewport = () =>
     typeof window !== 'undefined' &&
     (window.innerWidth < 1024 || window.innerHeight > window.innerWidth);
+  const checkOverlaySidebar = () =>
+    typeof window !== 'undefined' &&
+    (window.innerWidth < 640 || window.innerHeight > window.innerWidth);
 
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(checkCompactViewport);
+  const [isOverlaySidebar, setIsOverlaySidebar] = useState<boolean>(checkOverlaySidebar);
   const [showLeftPanel, setShowLeftPanel] = useState<boolean>(() => !checkCompactViewport());
   const [showRightPanel, setShowRightPanel] = useState<boolean>(() => !checkCompactViewport());
   const [showAnimationStrip, setShowAnimationStrip] = useState<boolean>(false);
@@ -169,6 +173,7 @@ export default function CharacterCreatorStudio({
     const handleResize = () => {
       const nextCompact = checkCompactViewport();
       setIsCompactViewport(nextCompact);
+      setIsOverlaySidebar(checkOverlaySidebar());
       if (nextCompact && !wasCompact) {
         setShowLeftPanel(false);
         setShowRightPanel(false);
@@ -1037,27 +1042,12 @@ export default function CharacterCreatorStudio({
         />
       ) : (
         <div className="flex-1 flex min-h-0 overflow-hidden relative">
-          {/* Backdrop to close mobile overlay sidebar */}
-          {viewMode === 'creator' &&
-            !zenMode &&
-            isCompactViewport &&
-            (showLeftPanel || showRightPanel) && (
-              <div
-                onClick={() => {
-                  setShowLeftPanel(false);
-                  setShowRightPanel(false);
-                }}
-                className="absolute inset-0 z-20 bg-slate-950/35 backdrop-blur-[1px]"
-                aria-hidden="true"
-              />
-            )}
-
-          {/* Left Panel (hidden by default on mobile portrait; slides over cleanly when shown) */}
+          {/* Left Panel (no blur or dark backdrop behind so live 3D character preview stays crisp & interactive) */}
           {viewMode === 'creator' && !zenMode && showLeftPanel && (
             <div
               className={
-                isCompactViewport
-                  ? 'absolute inset-y-0 left-0 z-30 flex flex-col max-w-[85vw] bg-white shadow-2xl'
+                isOverlaySidebar
+                  ? 'absolute inset-y-0 left-0 z-30 flex flex-col w-[min(17.5rem,64vw)] bg-white shadow-2xl'
                   : 'h-full shrink-0 flex flex-col'
               }
             >
@@ -1116,6 +1106,15 @@ export default function CharacterCreatorStudio({
               activeAnimation={activeAnimation}
               background={background}
               sandboxMode={viewMode === 'sandbox'}
+              overlaySide={
+                viewMode === 'creator' && !zenMode && isOverlaySidebar
+                  ? showLeftPanel
+                    ? 'left'
+                    : showRightPanel
+                      ? 'right'
+                      : null
+                  : null
+              }
               onStatsChange={setStats}
               onSandboxStateChange={setSandboxInfo}
             />
@@ -1294,12 +1293,12 @@ export default function CharacterCreatorStudio({
             </div>
           </main>
 
-          {/* Right Panel (hidden by default on mobile portrait; slides over cleanly when shown) */}
+          {/* Right Panel (no blur or dark backdrop behind so live 3D character preview stays crisp & interactive) */}
           {viewMode === 'creator' && !zenMode && showRightPanel && (
             <div
               className={
-                isCompactViewport
-                  ? 'absolute inset-y-0 right-0 z-30 flex flex-col max-w-[85vw] bg-white shadow-2xl'
+                isOverlaySidebar
+                  ? 'absolute inset-y-0 right-0 z-30 flex flex-col w-[min(17.5rem,64vw)] bg-white shadow-2xl'
                   : 'h-full shrink-0 flex flex-col'
               }
             >

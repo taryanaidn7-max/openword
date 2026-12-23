@@ -516,7 +516,7 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
   };
 
   return (
-    <aside className="w-[min(19rem,85vw)] shrink-0 bg-white border-l border-slate-200 flex flex-col h-full min-h-0 overflow-hidden">
+    <aside className="w-[min(19rem,85vw)] max-w-full shrink-0 bg-white border-l border-slate-200 flex flex-col h-full min-h-0 overflow-hidden">
       {/* Selected Target Switcher */}
       <div className="p-3 border-b border-slate-200 space-y-2">
         <div className="flex items-center justify-between">
@@ -550,7 +550,7 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
       <div className="flex-1 overflow-y-auto studio-scroll p-3 space-y-5">
         {activePart ? (
           <>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[11px] text-slate-500">Selected Part</div>
                 <div className="text-sm font-semibold text-slate-900 truncate">{activePart.label}</div>
